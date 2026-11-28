@@ -1,7 +1,7 @@
 import type { Message } from "@standardagents/spec"
 import { Effect, Result } from "effect"
-import { describeCause } from "../registry/load-error.ts"
 import { RunStore } from "../store/RunStore.ts"
+import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import { deliverQueued, queueRecipient, runQueuedTool } from "./drain.ts"
 import type { End } from "./Execution.ts"

@@ -25,6 +25,7 @@ import {
 import { isAttachmentRef } from "../store/schema.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
+import { someIndex } from "../untrusted.ts"
 import type { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { addSecret, type EnvScope, instanceEnv, lookupEnv, type Secrets } from "./env.ts"
@@ -536,7 +537,8 @@ export const makeThreadState = (state: StateContext): ThreadState => {
       if (
         !isRecord(options) ||
         Array.isArray(options) ||
-        (["result", "notifyParent", "status"] as const).some(
+        someIndex(
+          ["result", "notifyParent", "status"] as const,
           (key) => options[key] !== undefined && typeof options[key] !== "string",
         )
       )
