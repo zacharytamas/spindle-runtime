@@ -32,6 +32,13 @@
   },
   "overrides": [
     {
+      "includes": ["packages/runtime/src/**", "!packages/runtime/src/untrusted.ts"],
+      "plugins": [
+        "./packages/runtime/lint/no-hole-skipping-check.grit",
+        "./packages/runtime/lint/describe-thrown-value.grit"
+      ]
+    },
+    {
       "includes": ["**", "!packages/runtime/src/platform/**"],
       "linter": {
         "rules": {

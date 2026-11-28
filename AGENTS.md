@@ -16,6 +16,7 @@ Core code imports Effect services only. Only platform adapters under `packages/r
 
 - `pnpm check` runs Biome, the Effect language service type check, Vitest, the requirement check, and the ledger check. `bun --bun run check` runs the same steps under Bun.
 - The 13 default Effect error rules and `duplicatePackage`, `effectInFailure`, `effectInVoidSuccess`, `layerMergeAllWithDependencies`, `lazyPromiseInEffectSync`, `promiseInEffectSuccess`, and `scopeInLayerEffect` are errors. Fix each finding at its source and never disable a rule with a comment.
+- Biome runs the GritQL rules in `packages/runtime/lint/` over `packages/runtime/src`. Check an array with `everyIndex` or `someIndex`, because `every` and `some` skip the holes of a sparse array that user code returned. Format a thrown value with `describeCause`, because `String()` and a `message` getter can throw again. These helpers live in `packages/runtime/src/untrusted.ts`, the only file the rules exempt.
 - `pnpm test` runs the tests on Node. `bun --bun run test` runs them on Bun. Each result line names the runtime, as in `|bun|`.
 - `pnpm build` writes `packages/runtime/dist`. `node packages/runtime/dist/cli/main.js --version` prints the platform.
 

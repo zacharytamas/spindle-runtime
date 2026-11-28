@@ -1,0 +1,10 @@
+language js
+
+or {
+  `$list.every($...)`,
+  `$list.some($...)`,
+  `$list?.every($...)`,
+  `$list?.some($...)`
+} as $call where {
+  register_diagnostic(span=$call, message="every and some skip the holes of a sparse array, so a check can pass with an element missing. Use everyIndex or someIndex from src/untrusted.ts.", severity="error")
+}
