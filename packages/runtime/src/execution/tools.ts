@@ -5,7 +5,7 @@ import type { NewMessage } from "../store/model.ts"
 import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
-import { type EnvScope, learnVariable, resolveEnv, type Secrets } from "./env.ts"
+import { type EnvScope, learnVariable, lookupEnv, registerVariables, type Secrets } from "./env.ts"
 import type { WriteContext } from "./messages.ts"
 import { isPlain } from "./redact.ts"
 import {
@@ -106,16 +106,15 @@ export const learnToolVariables = Effect.fnUntraced(function* (
   tool: Loaded<FunctionTool>,
   secrets: Secrets,
 ) {
-  for (const variable of tool.value.variables ?? []) {
-    if (variable.type === "secret") secrets.names.add(variable.name)
-    yield* learnVariable(scope, variable.name, secrets)
-  }
+  const variables = tool.value.variables ?? []
+  registerVariables(secrets, variables)
+  for (const variable of variables) yield* learnVariable(scope, variable.name, secrets)
 })
 
-const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>, scope: EnvScope) {
+const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>, scope: EnvScope, secrets: Secrets) {
   for (const variable of tool.value.variables ?? []) {
     if (!variable.required) continue
-    const value = yield* Effect.result(resolveEnv(scope, variable.name))
+    const value = yield* Effect.result(lookupEnv(scope, variable.name, secrets))
     if (Result.isFailure(value)) return value.failure.message
     if (value.success === undefined)
       return `Tool ${tool.qualifiedName} requires variable ${variable.name}, which has no value`
@@ -134,8 +133,9 @@ export const executeTool = Effect.fn("executeTool")(function* (
 ) {
   const name = tool.qualifiedName
   const scope = scopeFor(context.turn, entry)
-  yield* learnToolVariables(scope, tool, context.secrets)
-  const missing = yield* missingVariable(tool, scope)
+  const learned = yield* Effect.result(learnToolVariables(scope, tool, context.secrets))
+  if (Result.isFailure(learned)) return failed(learned.failure.message)
+  const missing = yield* missingVariable(tool, scope, context.secrets)
   if (missing) return failed(missing)
   const schema = tool.value.args ?? null
   let args: unknown
@@ -261,11 +261,6 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
     context.turn.kind === "prompt"
       ? [...context.turn.tools.values()].find((exposed) => exposed.tool === target)?.entry
       : undefined
-  const env = scopeFor(context.turn, entry)
-  for (const variable of target.value.variables ?? []) {
-    if (variable.type === "secret") context.secrets.names.add(variable.name)
-    yield* learnVariable(env, variable.name, context.secrets)
-  }
   return (yield* executeTool(context, target, entry, input, onExecute, writeCall)) ?? notRun
 })
 

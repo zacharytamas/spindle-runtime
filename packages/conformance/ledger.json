@@ -2542,41 +2542,54 @@
 		"reason": ""
 	},
 	"specification:threads:6a7a34b7": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 12, 13, 14: env precedence is thread_env > agent > toolEntry > prompt > instance; instanceEnv ignores all non-instance sources; envType returns secret for non-thread sources",
+			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > instanceEnv rejects when its configuration source fails and resolves undefined for an absent key"
+		],
 		"reason": ""
 	},
 	"specification:threads:287f2aef": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M2b",
 		"tests": [
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 15, 16: envType upgrades stored text to secret when any active prompt, exposed tool, nested tool, or provider config marks it secret, while returning text only when uncontested",
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rule 17: learnSecrets loads thread_env secrets at execution start and at-rest handle creation without user code reading env",
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rule 18: setEnv registers secret into Secrets before resolving and retains previous secret value on rotation for the rest of the execution",
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rule 19 (nested function tool): entering a nested-only tool via invokeTool registers its secret declarations and learns their values before user code runs",
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rule 20: an untyped provider config env source registers its name and resolved string value as secret, while an explicit non-secret type does not",
 			"packages/runtime/test/conformance.test.ts > step loop > S32 resolves env by agent, tool entry, prompt, then instance, classifies it secret, and invokes a listed tool",
-			"packages/runtime/test/conformance.test.ts > step loop > S26b redacts a secret of any length from stored tool results, later requests, and run errors",
+			"packages/runtime/test/conformance.test.ts > step loop > S26b redacts secrets of at least 8 non-whitespace code points and skips shorter ones from stored results, requests, and errors",
 			"packages/runtime/test/conformance.test.ts > step loop > S26f redacts the text a tool writes into the thread and keeps what the human and the model wrote",
 			"packages/runtime/test/conformance.test.ts > step loop > S26g replaces a secret wherever a tool writes it, in property names and in nested JSON text alike",
 			"packages/runtime/test/conformance.test.ts > step loop > S26h redacts a stored result after Spindle adds its own note, so a secret that is a word of the note is removed",
 			"packages/runtime/test/conformance.test.ts > step loop > S26i redacts a secret that a tool or a hook writes as a property name, in a result, an injection, and an edit",
 			"packages/runtime/test/cli/run.test.ts > spindle run > learns the secret set before it prints a setup error about the database or the script",
-			"packages/runtime/test/cli/run.test.ts > spindle run > redacts the endpoint key and a three-character token from every printed line and the database",
-			"packages/runtime/test/cli/run.test.ts > spindle run > redacts a three-character common word from every line it prints, the summary line included",
+			"packages/runtime/test/cli/run.test.ts > spindle run > redacts the endpoint key and an eight-code-point token from every printed line and the database",
+			"packages/runtime/test/cli/run.test.ts > spindle run > redacts an eight-code-point secret from every line it prints, the summary line included",
 			"packages/runtime/test/conformance.test.ts > hooks > H22 redacts the text a hook writes into the thread and fails a run whose system prompt a hook gives a secret",
 			"packages/runtime/test/conformance.test.ts > hooks > H22b redacts a write with the secrets that its hooks learned before the write was stored",
 			"packages/runtime/test/cli/chat.test.ts > spindle chat > a secret prints as [redacted] in a typed line, a reply, call arguments, and a provider error, and the stored text keeps it (F12)"
 		],
-		"reason": "A value from any source but the thread defaults to secret, and envType always returns secret. Spindle replaces each secret wherever it appears in the text of a stored tool result, property names included, and in the content and metadata of each message a tool or a hook injects or edits, every line spindle run prints, and run errors, and it stores the model's response as returned. It redacts a write after its create or update hooks run, with every secret known by then. It finds a value as written and JSON-escaped, not a transformed copy. Thread values marked text arrive with setEnv in M2b."
+		"reason": ""
 	},
 	"specification:threads:4e919532": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M2b",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 1, 2, 3, 4: setEnv persists across executions, defaults new keys to secret, preserves existing type on overwrite, and honors explicit type flips",
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 5, 6: setEnv rejects invalid arguments with InvalidArguments and lone surrogates with KeyNotWellFormed without modifying thread_env",
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rule 7: setEnv checks WriteOrigin inside SQLite and rejects with ThreadTerminated, HandleExpired, or FlowEnded",
+			"packages/runtime/test/store/thread-env.test.ts > thread_env store and migration 0010 > rules 1, 8, 21: thread_env persists across database reopen with NUL bytes, surrogate normalization, and kv isolation"
+		],
+		"reason": "Thread-local writes persist and preserve or change classification. M3b owns recursive propagation, scoped names, and terminated descendants."
 	},
 	"specification:threads:274ed7a7": {
-		"status": "planned",
+		"status": "deferred",
 		"milestone": "M2b",
 		"tests": [],
-		"reason": ""
+		"reason": "Spindle stores thread environment values in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md."
 	},
 	"specification:threads:682ba8c5": {
 		"status": "planned",
@@ -4155,10 +4168,10 @@
 		"reason": "M1-2 checks the uses of packed tools at load, and Q10 shows that queueTool throws and invokeTool returns an error result for a function tool outside a supplied uses list, that an empty list permits none, and that an omitted list permits any. A prompt or an agent that a uses list names becomes a target in M2b, which owes the rule for those targets."
 	},
 	"specification:tools:462ec47b": {
-		"status": "planned",
+		"status": "deferred",
 		"milestone": "M2b",
 		"tests": [],
-		"reason": ""
+		"reason": "Spindle stores thread environment values in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md."
 	},
 	"specification:tools:f50277e6": {
 		"status": "planned",
@@ -6634,19 +6647,20 @@
 	},
 	"specification:threads:341727f4": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > step loop > S32 resolves env by agent, tool entry, prompt, then instance, classifies it secret, and invokes a listed tool"
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 12, 13, 14: env precedence is thread_env > agent > toolEntry > prompt > instance; instanceEnv ignores all non-instance sources; envType returns secret for non-thread sources"
 		],
-		"reason": "Agent, prompt, and instance values resolve in that order. Thread values arrive with setEnv in M2b, and user values with the Users page."
+		"reason": "Thread, agent, tool-entry, prompt, and instance precedence is implemented. User-account environment values await the Users page."
 	},
 	"specification:threads:a01f5667": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > step loop > S32 resolves env by agent, tool entry, prompt, then instance, classifies it secret, and invokes a listed tool"
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 12, 13, 14: env precedence is thread_env > agent > toolEntry > prompt > instance; instanceEnv ignores all non-instance sources; envType returns secret for non-thread sources",
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 15, 16: envType upgrades stored text to secret when any active prompt, exposed tool, nested tool, or provider config marks it secret, while returning text only when uncontested"
 		],
-		"reason": "A value from any source but the thread is secret. Thread values and their text classification arrive with setEnv in M2b."
+		"reason": ""
 	},
 	"specification:threads:39260b1a": {
 		"status": "covered",
@@ -6668,10 +6682,12 @@
 		"reason": ""
 	},
 	"specification:threads:4495359b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
-		"reason": "Thread values arrive with setEnv in M2b."
+		"tests": [
+			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 12, 13, 14: env precedence is thread_env > agent > toolEntry > prompt > instance; instanceEnv ignores all non-instance sources; envType returns secret for non-thread sources"
+		],
+		"reason": ""
 	},
 	"specification:threads:65b3e24e": {
 		"status": "covered",

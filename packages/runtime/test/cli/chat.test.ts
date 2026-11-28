@@ -404,6 +404,38 @@ describe("spindle chat", () => {
   )
 
   it.live(
+    "redacts persisted thread secrets from setup errors when resuming chat",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const made = yield* spindleWith(gate, ["run", "assistant", "-m", "setup", "--dir", queue, "--db", db])
+        expect(yield* made.exit).toBe(0)
+        const thread = yield* threadOf(made)
+        const token = "chat-setup-token"
+        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'TOKEN', ?, 'secret')", [
+          thread,
+          token,
+        ])
+        const session = yield* chat(gate, [
+          "assistant",
+          "--dir",
+          queue,
+          "--db",
+          db,
+          "--thread",
+          thread,
+          "--script",
+          at(token),
+        ])
+        yield* session.end
+        expect(yield* session.exit).toBe(1)
+        expect(session.err()).toContain(at("[redacted]"))
+        expect(session.err()).not.toContain(token)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
     "--thread fails before the prompt for a missing thread, a terminated thread, and no --db (O15, F02)",
     () =>
       Effect.gen(function* () {

@@ -8,7 +8,7 @@ import type {
 } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { addSecret, instanceEnv, type Secrets } from "../execution/env.ts"
+import { instanceEnv, type Secrets } from "../execution/env.ts"
 import { type Loaded, SetupError } from "../execution/turn.ts"
 import { describeCause } from "../untrusted.ts"
 
@@ -30,7 +30,7 @@ interface Resolution {
 
 const learn = (found: Resolution, name: string | undefined, value: unknown) => {
   if (name !== undefined) found.secrets.names.add(name)
-  if (typeof value === "string") addSecret(found.secrets, value)
+  if (typeof value === "string") found.secrets.values.add(value)
 }
 
 const fromSlot = Effect.fn("fromSlot")(function* (key: string, slot: ProviderConfigSlot, found: Resolution) {
@@ -58,7 +58,7 @@ const fromSource = (
       const required = typeof source.required === "boolean" ? source.required : slot?.required === true
       if (value === undefined && required) found.missing.push(name)
       const type = source.valueType ?? slot?.type
-      if (source.valueType === "secret" || slot?.type === "secret") learn(found, name, value)
+      if (type === undefined || source.valueType === "secret" || slot?.type === "secret") learn(found, name, value)
       return coerce(value, type)
     }
     if (!Predicate.isObject(source)) {

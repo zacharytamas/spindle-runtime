@@ -5,7 +5,7 @@ import { FlowEnded } from "../store/model.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
 import type { End, Execution } from "./Execution.ts"
-import { newSecrets } from "./env.ts"
+import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { makeHistory } from "./history.ts"
 import { agentHooks } from "./hooks.ts"
 import { CLOSING } from "./run-status.ts"
@@ -30,7 +30,10 @@ export function directExecution(call: DirectCall) {
       const agent = yield* loadAgent(thread.agentId)
       run.directSide = agent.value.sideA.human ? "b" : "a"
       const services = yield* Effect.context<Registry | Stores>()
-      const secrets = call.secrets ?? newSecrets(options.secrets)
+      const secrets = yield* loadThreadSecrets(threadId, newSecrets(call.secrets?.values ?? options.secrets), {
+        kind: "flow",
+        flowId: run.flowId,
+      })
       if (call.secrets && options.secrets) for (const value of options.secrets) secrets.values.add(value)
       const base = {
         thread,

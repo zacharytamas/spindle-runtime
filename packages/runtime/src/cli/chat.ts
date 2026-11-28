@@ -344,7 +344,7 @@ export const chatCommand = Command.make(
       return withProject(
         Option.getOrElse(args.dir, () => "."),
         db,
-        { agent: args.agent, resume: Option.isSome(args.thread) },
+        { agent: args.agent, resume: Option.getOrUndefined(args.thread) },
         args.script,
         args.toolTimeout,
         args.loadTimeout,

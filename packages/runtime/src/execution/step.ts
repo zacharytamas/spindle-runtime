@@ -11,7 +11,7 @@ import { assembleRequest, type HistoryView, promptScope } from "./assemble.ts"
 import { type CallContext, callModel, type ModelCall, type ModelResponse } from "./call.ts"
 import { drainQueue, queueRecipient } from "./drain.ts"
 import type { End, Execution } from "./Execution.ts"
-import { instanceEnv, learnVariable, newSecrets, type Secrets } from "./env.ts"
+import { instanceEnv, learnVariable, loadThreadSecrets, newSecrets, registerVariables, type Secrets } from "./env.ts"
 import { type HandlerCall, HandlerDeliveries, handlerTurn } from "./handler.ts"
 import { type History, makeHistory } from "./history.ts"
 import { agentHooks, turnHooks } from "./hooks.ts"
@@ -133,8 +133,7 @@ export const prepareSides = Effect.fn("prepareSides")(function* (agent: AgentSid
   const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
   const scopes = prompts.flatMap(secretScopes)
   for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
-  for (const { variables } of scopes)
-    for (const variable of variables) if (variable.type === "secret") secrets.names.add(variable.name)
+  for (const { variables } of scopes) registerVariables(secrets, variables)
 
   for (const { variables, scope } of scopes) {
     const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
@@ -477,7 +476,18 @@ export const prepareSteps = Effect.fnUntraced(function* (
         onUpdate: (message) => deliveries.updated(message),
         onDelete: (messageId) => deliveries.deleted(messageId),
       })
-      return { thread, services, secrets, control, history, run, context: {}, ...log, deliveries, executionStartSeq }
+      return {
+        thread,
+        services,
+        secrets: yield* loadThreadSecrets(threadId, secrets, { kind: "flow", flowId: run.flowId }),
+        control,
+        history,
+        run,
+        context: {},
+        ...log,
+        deliveries,
+        executionStartSeq,
+      }
     }),
   )
   const dispatch = Effect.gen(function* () {
