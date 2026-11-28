@@ -8,6 +8,7 @@ import { spindle } from "../../src/cli/main.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { layer as sqliteStore } from "../../src/store/sqlite.ts"
+import { until } from "./processes.ts"
 
 const invoke = (
   subcommand: "run" | "send",
@@ -15,6 +16,7 @@ const invoke = (
   env: Record<string, string> = {},
   fixture = "step-loop",
   interrupts?: Parameters<typeof Interrupts.of>[0],
+  onStderr?: (line: string) => void,
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
@@ -24,7 +26,11 @@ const invoke = (
     const capture = {
       ...globalThis.console,
       log: (...parts: ReadonlyArray<unknown>) => out.push(parts.join(" ")),
-      error: (...parts: ReadonlyArray<unknown>) => err.push(parts.join(" ")),
+      error: (...parts: ReadonlyArray<unknown>) => {
+        const line = parts.join(" ")
+        err.push(line)
+        onStderr?.(line)
+      },
     }
     const argv = args.map((arg) => (arg.startsWith("@") ? path.join(project, "scripts", arg.slice(1)) : arg))
     const command = Command.runWith(spindle, { version: "test" })([subcommand, "--dir", project, ...argv]).pipe(
@@ -507,6 +513,8 @@ describe("spindle run", () => {
 
       const entered = gate()
       const release = gate()
+      const stopping = gate()
+      yield* Effect.addFinalizer(() => Effect.sync(release.release))
       const signals = yield* Queue.unbounded<void>()
       const interrupts = Interrupts.of({ listen: Effect.succeed(signals) })
       const fetch = async (_input: string | URL | Request, _init?: RequestInit) => {
@@ -523,6 +531,9 @@ describe("spindle run", () => {
           { SPINDLE_TEST_BASE_URL: "http://endpoint.test/v1" },
           "sides",
           interrupts,
+          (line) => {
+            if (line.startsWith(`spindle: stopping thread ${threadId} after its current operation.`)) stopping.release()
+          },
         ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch)),
       )
       yield* Effect.promise(() => entered.opened)
@@ -534,10 +545,18 @@ describe("spindle run", () => {
       const checkQueue = RunStore.use((store) => store.queueLength(threadId)).pipe(
         Effect.provide(Layer.provide(sqliteStore, SqliteLive({ filename: db }))),
       )
-      while ((yield* checkQueue) === 0) yield* Effect.sleep("20 millis")
+      yield* until(
+        "the third send to queue its message",
+        Effect.map(checkQueue, (length) => length > 0),
+      )
 
       yield* Queue.offer(signals, undefined)
-      yield* Effect.sleep("20 millis")
+      yield* Effect.promise(() => stopping.opened).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die(new Error("spindle send did not acknowledge the stop request")),
+        }),
+      )
       release.release()
       const secondResult = yield* Fiber.join(second)
       const thirdResult = yield* Fiber.join(third)

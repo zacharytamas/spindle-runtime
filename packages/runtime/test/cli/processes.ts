@@ -88,10 +88,17 @@ export const spindle = (gate: string, args: ReadonlyArray<string>, options?: Spa
 const command = (name: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner
-    const handle = yield* spawner.spawn(ChildProcess.make(name, [...args]))
+    const handle = yield* spawner
+      .spawn(ChildProcess.make(name, [...args]))
+      .pipe(Effect.catch((cause) => Effect.die(new Error(`Could not start ${name} ${args.join(" ")}`, { cause }))))
     const out: Array<string> = []
-    yield* collectLines(Stream.decodeText(handle.stdout), out)
-    yield* Effect.ignore(handle.exitCode)
+    const err: Array<string> = []
+    yield* Effect.all(
+      [collectLines(Stream.decodeText(handle.stdout), out), collectLines(Stream.decodeText(handle.stderr), err)],
+      { concurrency: 2 },
+    )
+    const code = yield* handle.exitCode
+    if (code !== 0) return yield* Effect.die(new Error(`${name} ${args.join(" ")} exited ${code}: ${err.join("\n")}`))
     return out
   }).pipe(Effect.scoped)
 
@@ -117,17 +124,19 @@ export const printed = (what: string, text: () => string, line: string | RegExp)
 const processState = (pid: number) =>
   Effect.map(command("ps", ["-o", "stat=", "-p", String(pid)]), (lines) => lines.join("").trim())
 
-// Stops the process as a debugger or a suspended machine does. It stays alive and runs nothing until resume.
-export const freeze = (child: Child) =>
-  Effect.andThen(
-    command("kill", ["-STOP", String(child.pid)]),
-    until(
+export const whileFrozen = <A, E, R>(child: Child, body: Effect.Effect<A, E, R>) => {
+  const resume = command("kill", ["-CONT", String(child.pid)])
+  return Effect.gen(function* () {
+    yield* command("kill", ["-STOP", String(child.pid)]).pipe(Effect.uninterruptible)
+    yield* until(
       `process ${child.pid} to stop`,
       Effect.map(processState(child.pid), (state) => state.startsWith("T")),
-    ),
-  )
-
-export const resume = (child: Child) => Effect.asVoid(command("kill", ["-CONT", String(child.pid)]))
+    )
+    const result = yield* body
+    yield* resume
+    return result
+  }).pipe(Effect.onError(() => Effect.ignoreCause(resume)))
+}
 
 export const exists = (file: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(file))
 

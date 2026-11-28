@@ -5,12 +5,10 @@ import {
   type Child,
   entries,
   exists,
-  freeze,
   lines,
   probe,
   project,
   query,
-  resume,
   setup,
   spawn,
   spindle,
@@ -18,6 +16,7 @@ import {
   threadIn,
   touch,
   until,
+  whileFrozen,
 } from "./processes.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -210,13 +209,17 @@ describe("spindle ownership across processes", () => {
         ])
         const thread = yield* threadIn(old)
         yield* until("the tool to start", exists(at("tool-entered-l")))
-        yield* freeze(old)
-        yield* takeFromLiveProcess(gate, db, thread)
-        const successor = yield* spindle(gate, ["send", thread, "-m", "second", ...project, "--db", db])
-        expect([yield* successor.exit, successor.out]).toEqual([0, ["ack: second"]])
-        const before = yield* stored(db, thread)
-        yield* touch(at("release-l"))
-        yield* resume(old)
+        const before = yield* whileFrozen(
+          old,
+          Effect.gen(function* () {
+            yield* takeFromLiveProcess(gate, db, thread)
+            const successor = yield* spindle(gate, ["send", thread, "-m", "second", ...project, "--db", db])
+            expect([yield* successor.exit, successor.out]).toEqual([0, ["ack: second"]])
+            const snapshot = yield* stored(db, thread)
+            yield* touch(at("release-l"))
+            return snapshot
+          }),
+        )
         const code = yield* old.exit
         const outcomes = (yield* exists(at("late-l.log"))) ? yield* lines(at("late-l.log")) : []
         const refused = (write: string) => expect.stringMatching(new RegExp(`^${write} refused [A-Z][A-Za-z]+$`))

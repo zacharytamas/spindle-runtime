@@ -8,13 +8,13 @@ export interface StepFacts {
   readonly totalSteps: number
 }
 
-export interface StopRule {
+interface StopRule {
   readonly reason: "stop_tool" | "stop_on_response" | "max_side_steps" | "max_total_steps"
   readonly applies: (step: StepFacts, side: PromptSide, stepCap: number) => boolean
 }
 
 // Runtime section 6 and Agents section 4 order the rules. The session bindings come first and arrive with M2.
-export const STOP_RULES: ReadonlyArray<StopRule> = [
+const STOP_RULES: ReadonlyArray<StopRule> = [
   {
     reason: "stop_tool",
     applies: (step, side) =>

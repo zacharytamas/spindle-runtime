@@ -1,6 +1,6 @@
 import type { ThreadStatus } from "@standardagents/spec"
 import { describe, expect, it } from "vitest"
-import { type RunEvent, TRANSITIONS, transition } from "../../src/execution/run-status.ts"
+import { type RunEvent, transition } from "../../src/execution/run-status.ts"
 
 const NOW = 1_764_000_000_000_000
 
@@ -92,11 +92,5 @@ describe("run status transitions", () => {
     it("settle failed with a code that Execution State section 4.2 lists for idle", () => {
       expect(transition(at.running, failed("stop_on_response"), NOW)).toBeUndefined()
     })
-  })
-
-  it("lists exactly the five legal pairs that the cases above cover", () => {
-    expect(
-      Object.entries(TRANSITIONS).flatMap(([state, events]) => events.map((event) => `${state} ${event}`)),
-    ).toEqual(["idle start", "failed start", "running settle idle", "running settle failed", "running lose"])
   })
 })

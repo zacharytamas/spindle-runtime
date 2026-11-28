@@ -5,6 +5,7 @@ import type { Issue } from "../../src/registry/definition.ts"
 import { describeImportFailure } from "../../src/registry/load-error.ts"
 import { Registry } from "../../src/registry/Registry.ts"
 import { counts, validate } from "../../src/registry/validate.ts"
+import { packageEntryNames } from "../package-entry-fixture.ts"
 
 const fixture = (name: string) =>
   Path.Path.pipe(
@@ -635,17 +636,7 @@ describe("validate", () => {
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("package-entries")
         expect(issues).toEqual([])
-        expect(definitions.map((d) => d.qualifiedName)).toEqual([
-          "standardagent-exports-array/exports_array",
-          "standardagent-exports-conditions/exports_conditions",
-          "standardagent-exports-dot-string/exports_dot_string",
-          "standardagent-exports-nested/exports_nested",
-          "standardagent-exports-order/exports_order",
-          "standardagent-exports-over-main/exports_over_main",
-          "standardagent-exports-string/exports_string",
-          "standardagent-main-directory/main_directory",
-          "standardagent-main-no-extension/main_no_extension",
-        ])
+        expect(definitions.map((d) => d.qualifiedName)).toEqual(packageEntryNames)
       }).pipe(Effect.provide(PlatformLive)),
     )
 
