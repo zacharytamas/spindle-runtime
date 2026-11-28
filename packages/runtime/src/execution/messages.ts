@@ -1,4 +1,4 @@
-import type { AttachmentRef, Message, MessageUpdates } from "@standardagents/spec"
+import type { Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { nowMicros } from "../store/database.ts"
 import { MessageStore } from "../store/MessageStore.ts"
@@ -17,7 +17,7 @@ import {
   vetoHooks,
 } from "./hooks.ts"
 import { mapStrings, redactor } from "./redact.ts"
-import { redactAttachment } from "./tools.ts"
+import { projectAttachment } from "./tools.ts"
 
 export interface WriteContext {
   readonly threadId: string
@@ -105,11 +105,7 @@ const redactField = (
 ) => {
   if (field === "metadata") return Predicate.isObject(value) ? redactMetadata(value, redact, result) : value
   if (field === "attachments")
-    return Array.isArray(value)
-      ? value.map((item) =>
-          Predicate.isObject(item) ? redactAttachment(item as unknown as AttachmentRef, redact) : item,
-        )
-      : value
+    return Array.isArray(value) ? value.flatMap((item) => projectAttachment(item, redact) ?? []) : value
   return typeof value === "string" ? redact(value) : value
 }
 

@@ -333,11 +333,13 @@ describe("ThreadState", () => {
       return Effect.gen(function* () {
         const { id } = yield* createThread("pair")
         const secrets = new Set<string>()
-        const { outcome } = yield* sendMessage(id, "go", { secrets, retries: 0 })
+        const { outcome } = yield* sendMessage(id, "go", { secrets, retries: 0, stepCap: 1 })
         expect(secrets.has("prompt-marker")).toBe(true)
         expect(secrets.has("entry-marker")).toBe(true)
         expect(providerA.requests[0]?.messages[0]).toEqual({ role: "system", content: "System text with [redacted]" })
-        expect(outcome?.error?.message).not.toContain("prompt-marker")
+        expect(outcome).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 1 })
+        expect(providerB.requests).toHaveLength(0)
+        expect(providerA.requests).toHaveLength(1)
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     },
   )

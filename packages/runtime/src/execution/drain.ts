@@ -8,7 +8,7 @@ import { commitMessage } from "./messages.ts"
 import { mapStrings } from "./redact.ts"
 import type { SideScope, ThreadScope, ToolScope } from "./step.ts"
 import { callStarted, completeCall, hookCall } from "./tool-lifecycle.ts"
-import { executeTool, failed, learnToolVariables, scopeFor, type ToolCall } from "./tools.ts"
+import { executeTool, learnToolVariables, scopeFor, type ToolCall, toolFailure } from "./tools.ts"
 import { type AgentSides, isFunctionTool, otherSide, roleOf } from "./turn.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
@@ -73,7 +73,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
       seq,
       call,
       tool === undefined
-        ? Effect.succeed(failed(call.problem ?? ""))
+        ? Effect.succeed(toolFailure(call.problem ?? ""))
         : executeTool(toolContext, tool, exposed?.entry, entry.args),
     )
   })

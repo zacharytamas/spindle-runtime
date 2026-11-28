@@ -63,7 +63,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                   { type: "image_url", image_url: { url: `https://example.com/${s}/img.png?k=${sh}`, detail: "high" } },
                   {
                     type: "image",
-                    data: `data:image/png;name=${s};base64,${s}`,
+                    data: `DaTa:image/png;name=${s};base64,${s}`,
                     mediaType: `image/${s}`,
                     detail: "low",
                   },
@@ -205,7 +205,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               },
               {
                 type: "image",
-                data: `data:image/png;name=[redacted];base64,${secret}`,
+                data: `DaTa:image/png;name=[redacted];base64,${secret}`,
                 mediaType: "image/[redacted]",
                 detail: "low",
               },

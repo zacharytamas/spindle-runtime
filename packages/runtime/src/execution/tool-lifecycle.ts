@@ -8,13 +8,13 @@ import { commitMessage } from "./messages.ts"
 import { argumentsOf } from "./response.ts"
 import type { ThreadScope, ToolScope } from "./step.ts"
 import {
-  checkedResult,
   describe,
   notRun,
   ResultUnreadable,
   resultOf,
   storedResult,
   type ToolCall,
+  type ToolOutcome,
   unstorableResult,
 } from "./tools.ts"
 import type { PromptSideValue } from "./turn.ts"
@@ -60,20 +60,20 @@ export const completeCall = (
   { run, record, observe }: ThreadScope,
   callerSeq: number,
   call: ToolCall,
-  outcome: Effect.Effect<ToolResult | undefined, never, Registry | Stores>,
+  outcome: Effect.Effect<ToolOutcome | undefined, never, Registry | Stores>,
 ) =>
   Effect.gen(function* () {
     const { hooks } = write
     const result = run.stopAtBoundary() ? undefined : yield* outcome
     const skipped = result === undefined
-    const returned = result === undefined ? notRun : checkedResult(result)
+    const returned = result?.result ?? notRun
     const toolCall = hookCall(call, argumentsOf(call))
     const branched = skipped
       ? returned
       : yield* transformHooks(
           hooks,
           // The tool's own status picks the branch, even when its error data could not be kept.
-          result.status === "success" ? "after_tool_call_success" : "after_tool_call_failure",
+          result.originalStatus === "success" ? "after_tool_call_success" : "after_tool_call_failure",
           [toolCall],
           returned,
         )

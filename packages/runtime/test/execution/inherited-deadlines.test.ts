@@ -470,7 +470,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             )
             childLeave.release()
             yield* Fiber.join(sent)
-            expect(invokeResult?.status).toBe("error")
+            expect(invokeResult).toEqual({ status: "error", error: "Tool child timed out at its inherited deadline" })
             expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "before-expiry"))).toBe(true)
             expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "after-expiry"))).toBeNull()
           }).pipe(
@@ -755,7 +755,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           const delivery = yield* Fiber.join(sent)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
           expect(hookSawChild?.status).toBe("error")
-          expect(hookSawChild?.error).toContain("timed out")
+          expect(hookSawChild?.error).toBe("Tool short_child timed out after 20ms")
           expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "hook-survived"))).toBe("error")
         }).pipe(
           Effect.ensuring(
@@ -1023,16 +1023,47 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         },
       })
 
+      const nested = defineTool({
+        description: "Reads nested result fields under the tool deadline",
+        execute: async () => ({
+          status: "error" as const,
+          error_data: {
+            get label() {
+              monoOffsetNanos += 60_000_000n
+              return "sample"
+            },
+          },
+        }),
+      })
+      const attachment = defineTool({
+        description: "Reads attachment fields under the tool deadline",
+        execute: async () => ({
+          status: "success" as const,
+          attachments: [
+            {
+              type: "file" as const,
+              id: "f",
+              path: "/f",
+              name: "sample",
+              mimeType: "text/plain",
+              get size() {
+                monoOffsetNanos += 60_000_000n
+                return 1
+              },
+            },
+          ],
+        }),
+      })
       yield* Effect.gen(function* () {
         const thread = yield* createThread("assistant")
         const delivery = yield* sendMessage(thread.id, "go")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
 
         const stored = (yield* storedMessages(thread.id)).messages
-        const toolRow = stored.find((m) => m.role === "tool")
-        expect(toolRow?.tool_status).toBe("error")
-        expect(toolRow?.content).toContain("timed out")
-        expect(toolRow?.content).not.toContain("overtime-tool-result")
+        const toolRows = stored.filter((m) => m.role === "tool")
+        expect(toolRows.map((row) => [row.tool_status, row.content])).toEqual(
+          ["slow_getter", "nested", "attachment"].map((name) => ["error", `Tool ${name} timed out after 50ms`]),
+        )
 
         const asstRow = stored.find((m) => m.role === "assistant" && m.content !== null)
         expect(asstRow?.content).toBe("done")
@@ -1045,10 +1076,12 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           makeFixture(
             {
               provider: new ScriptedProvider([
-                { toolCalls: [{ id: "c1", name: "slow_getter", arguments: {} }] },
+                {
+                  toolCalls: ["slow_getter", "nested", "attachment"].map((name) => ({ id: name, name, arguments: {} })),
+                },
                 { text: "done" },
               ]),
-              tools: { slow_getter: slowGetterTool },
+              tools: { slow_getter: slowGetterTool, nested, attachment },
               hooks: [slowGetterHook],
               prompt: { hooks: ["slow_getter_hook"] },
             },

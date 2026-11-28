@@ -23,7 +23,6 @@ import {
   ValueNotJson,
   type WriteOrigin,
 } from "../store/model.ts"
-import { isAttachmentRef } from "../store/schema.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
 import { someIndex } from "../untrusted.ts"
@@ -31,7 +30,7 @@ import type { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { type EnvScope, instanceEnv, learnRow, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
-import { type HookCall, HookExpired, type HookScope } from "./hooks.ts"
+import { type HookCall, HookExpired, type HookFailed, type HookScope } from "./hooks.ts"
 import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "./messages.ts"
 import { isPlain, mapStrings, redactor, secretPatterns } from "./redact.ts"
 import type { InvalidOption } from "./ThreadSupervisor.ts"
@@ -40,9 +39,9 @@ import {
   failed,
   invokeTool,
   notRun,
+  projectAttachment,
   QueueRefused,
   queueTarget,
-  redactAttachment,
   type ToolContext,
 } from "./tools.ts"
 import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "./turn.ts"
@@ -120,26 +119,24 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
       return yield* refuse("takes metadata as an object")
     const attachments: ReadonlyArray<unknown> = input.attachments === undefined ? [] : input.attachments
     if (!Array.isArray(attachments)) return yield* refuse("takes attachments as an array")
-    for (const item of attachments)
-      if (!isAttachmentRef(item))
+    const redact = redactor(secrets.values)
+    const refs: AttachmentRef[] = []
+    for (const item of attachments) {
+      const ref = projectAttachment(item, redact)
+      if (!ref)
         return yield* refuse(
           Predicate.isObject(item) && typeof item.data === "string"
             ? "cannot store a new file in this version of Spindle. The thread file system arrives in M3, so pass a reference to a stored file."
             : "takes attachments that are references to stored files",
         )
-    const redact = redactor(secrets.values)
+      refs.push(ref)
+    }
     return {
       role: input.role,
       content: redact(input.content),
       ...(input.silent === undefined ? {} : { silent: input.silent }),
       ...(input.metadata === undefined ? {} : { metadata: redactMetadata(input.metadata, redact) }),
-      ...(attachments.length === 0
-        ? {}
-        : {
-            attachments: attachments.map((item) =>
-              redactAttachment(item as AttachmentRef, redact),
-            ) as Array<AttachmentRef>,
-          }),
+      ...(refs.length === 0 ? {} : { attachments: refs }),
     } satisfies QueueMessageInput
   })
 
@@ -329,6 +326,7 @@ function messageMethods(
     history: state.execution?.history,
     origin,
   }
+  const writeFailure = (error: HookFailed) => Effect.fail(state.callback?.pastDeadline ? new HandleExpired() : error)
   return {
     getMessages: messageQuery(messageStore, threadId, run),
     getMessage: (id) =>
@@ -349,9 +347,7 @@ function messageMethods(
           ...(metadata !== undefined && { metadata }),
           status: "completed",
         }).pipe(
-          Effect.catchTag("HookFailed", (error) =>
-            Effect.fail(state.callback?.pastDeadline ? new HandleExpired() : error),
-          ),
+          Effect.catchTag("HookFailed", writeFailure),
           Effect.map((inserted) => inserted.message),
         ),
       )
@@ -362,7 +358,7 @@ function messageMethods(
       const patch = { ...updates }
       if (patch.content !== undefined && typeof patch.content !== "string") return invalid("content must be a string")
       if (patch.metadata !== undefined && !isRecord(patch.metadata)) return invalid("metadata must be an object")
-      return run(updateMessage(write, id, patch))
+      return run(updateMessage(write, id, patch).pipe(Effect.catchTag("HookFailed", writeFailure)))
     },
     deleteMessage: (id) =>
       typeof id === "string"

@@ -343,6 +343,11 @@ export class HookFailed extends Data.TaggedError("HookFailed")<{
   }
 }
 
+const timeoutProblem = (call: HookCall, scope: HookScope, timeout: Duration.Duration) =>
+  scope.deadlineNanos !== undefined && scope.deadlineNanos === call.deadlineNanos
+    ? "did not settle within its inherited deadline"
+    : `did not settle within ${Duration.format(timeout)}`
+
 const invoke = Effect.fnUntraced(function* (
   scope: HookScope,
   hook: SelectedHook,
@@ -355,9 +360,7 @@ const invoke = Effect.fnUntraced(function* (
     try: () => (scope.execution ? scope.execution.call(call, `hook ${hook.id}`, execute) : call.invoke(execute)),
     catch: () => "threw an error",
   })
-  const result = yield* Effect.result(
-    call.within(work, timeout, () => `did not settle within ${Duration.format(timeout)}`),
-  )
+  const result = yield* Effect.result(call.within(work, timeout, () => timeoutProblem(call, scope, timeout)))
   return result._tag === "Failure" ? { problem: result.failure } : { value: result.success }
 })
 
@@ -414,7 +417,7 @@ const pipeline = <V, E = never>(
       if (problem === undefined) {
         if (!transform) continue
         const next = accept(transform, returned.value, current)
-        if (call.pastDeadline) problem = `did not settle within ${Duration.format(timeout)}`
+        if (call.pastDeadline) problem = timeoutProblem(call, scope, timeout)
         else if (next === INVALID) problem = `returned a value that is not ${transform.expects}`
         else {
           problem = options.check ? yield* options.check(next, current, hook.id) : undefined
@@ -424,7 +427,7 @@ const pipeline = <V, E = never>(
           }
         }
       }
-      const late = call.expired
+      const late = call.pastDeadline
         ? " Its ThreadState refuses every later call, and Spindle cannot undo what it does after this point by other means."
         : ""
       const where = typeof contract === "string" ? contract : contract.where

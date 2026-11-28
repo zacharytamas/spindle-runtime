@@ -98,7 +98,8 @@ export const H22: Scenario = {
       },
       { instanceEnv: { MARK: marker } },
     )
-    expect(masked.requests[0]?.messages[0]?.content).toEqual(expect.stringContaining("[redacted]"))
+    expect(masked.requests).toHaveLength(1)
+    expect(masked.requests[0]?.messages[0]).toEqual({ role: "system", content: "You are a test assistant. [redacted]" })
     expect(JSON.stringify(masked.requests)).not.toContain(marker)
   },
 }

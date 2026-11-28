@@ -83,7 +83,7 @@ it("keeps shared call metadata shared inside a prefilter and isolates its failed
   ).toEqual(["original", "original"])
 })
 
-for (const defect of ["orphan", "split"] as const) {
+for (const defect of ["orphan", "hidden peer", "split"] as const) {
   it(`rejects filter_messages history with a pairing defect (${defect})`, async () => {
     const provider = new ScriptedProvider([{ text: "unexpected" }])
     const filter = defineHook({
@@ -99,6 +99,7 @@ for (const defect of ["orphan", "split"] as const) {
           created_at: 0,
           tool_calls: JSON.stringify([{ id: "call", function: { name: "tool", arguments: "{}" } }]),
         }
+        if (defect === "hidden peer") return [...messages, { ...holder, role: "user" as const }, result]
         return [...messages, holder, { id: "split", role: "user" as const, content: "between", created_at: 0 }, result]
       },
     })
@@ -111,4 +112,29 @@ for (const defect of ["orphan", "split"] as const) {
 it("rejects prefilter history with invalid JSON in a tool call's arguments", () => {
   const call = { id: "one", function: { name: "echo", arguments: "{" } }
   expect(isRequestHistory([{ role: "assistant", tool_calls: [call] }])).toBe(false)
+})
+
+it("omits non-JSON tool metadata from a provider call", async () => {
+  const filter = defineHook({
+    hook: "filter_messages",
+    id: "metadata",
+    execute: async (_state, messages) => [
+      ...messages,
+      {
+        id: "a",
+        role: "assistant" as const,
+        content: null,
+        created_at: 0,
+        tool_calls: JSON.stringify([{ id: "one", function: { name: "sample", arguments: "{}" } }]),
+        metadata: { tool_call_extra: { one: { labels: new Set(["sample"]) } } },
+      },
+      { id: "b", role: "tool" as const, tool_call_id: "one", content: "ok", created_at: 0 },
+    ],
+  })
+  const provider = new ScriptedProvider([{ text: "done" }])
+  const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: [filter.id] } }, "go")
+  expect(outcome?.reason).toBe("stop_on_response")
+  expect(provider.requests[0]?.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []))).toEqual([
+    { id: "one", name: "sample", arguments: {} },
+  ])
 })

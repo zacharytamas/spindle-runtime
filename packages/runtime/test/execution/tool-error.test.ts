@@ -35,3 +35,31 @@ it("stores a tool error and runs its sibling when reading the thrown Error's mes
     ])
   })
 })
+
+it("keeps valid file references and reports malformed attachments on the stored result", async () => {
+  const ref = { type: "file" as const, id: "f", path: "/f", name: "sample", mimeType: "text/plain", size: 1 }
+  const files = defineTool({
+    description: "Returns sample file references",
+    execute: async () =>
+      ({
+        status: "success",
+        result: "files",
+        attachments: [
+          { ...ref, label: "extra" },
+          { ...ref, size: { value: 1 } },
+          { ...ref, description: 5 },
+        ],
+      }) as never,
+  })
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ id: "call", name: "files", arguments: {} }] },
+    { text: "done" },
+  ])
+  await using(spindleDriver, { provider, tools: { files } }, async (session, thread) => {
+    expect((await session.send(thread, "go")).reason).toBe("stop_on_response")
+    const [result] = toolResults(await session.messages(thread))
+    expect(result?.attachments).toEqual([ref])
+    expect(result?.tool_status).toBe("error")
+    expect(result?.content).toContain("dropped 2 attachments")
+  })
+})

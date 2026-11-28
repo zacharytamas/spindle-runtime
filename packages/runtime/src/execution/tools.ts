@@ -2,6 +2,7 @@ import type { AttachmentRef, Message, PromptToolConfig, ThreadState, ToolResult 
 import { Data, Duration, Effect, Predicate, Result, type Scope } from "effect"
 import type { Definition } from "../registry/definition.ts"
 import type { NewMessage } from "../store/model.ts"
+import { isAttachmentRef } from "../store/schema.ts"
 import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
@@ -95,11 +96,8 @@ const fieldsOf = (value: unknown) => {
   return fields
 }
 
-const isAttachmentRef = (value: unknown): value is AttachmentRef =>
-  Predicate.isObject(value) && value.type === "file" && typeof value.id === "string" && typeof value.path === "string"
-
-const isNewAttachment = (value: unknown): value is Record<string, unknown> =>
-  Predicate.isObject(value) && typeof value.data === "string"
+const isNewAttachment = (value: unknown): value is { name: string; data: string } =>
+  Predicate.isObject(value) && typeof value.name === "string" && typeof value.data === "string"
 
 const skipped = Symbol("skipped")
 
@@ -127,6 +125,13 @@ const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>,
   }
 })
 
+export interface ToolOutcome {
+  readonly originalStatus: ToolResult["status"]
+  readonly result: ToolResult
+}
+
+export const toolFailure = (message: string): ToolOutcome => ({ originalStatus: "error", result: failed(message) })
+
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.
 export const executeTool = Effect.fn("executeTool")(function* (
@@ -148,42 +153,42 @@ export const executeTool = Effect.fn("executeTool")(function* (
   )
   if (Result.isFailure(setup)) {
     if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") return undefined
-    return failed(setup.failure.message)
+    return toolFailure(setup.failure.message)
   }
-  if (setup.success.missing) return failed(setup.success.missing)
+  if (setup.success.missing) return toolFailure(setup.success.missing)
   const localSecrets = setup.success.localSecrets
   const schema = tool.value.args ?? null
   const timeout = context.toolTimeout?.(name)
   const timeoutMessage = () =>
-    timeout === undefined
+    timeout === undefined || (context.deadlineNanos !== undefined && active.deadlineNanos === context.deadlineNanos)
       ? `Tool ${name} timed out at its inherited deadline`
       : `Tool ${name} timed out after ${Duration.format(timeout)}`
-  let deadline = context.deadlineNanos
+  let active = new Callback(context.deadlineNanos)
   let args: unknown
   if (schema !== null) {
     const validate = () => schema.safeParseAsync(input)
     // Interrupting a nested invocation can return notRun while its user-supplied validator is still running.
-    const validator = new Callback(deadline)
+    const validator = active
     const parsing = Effect.tryPromise({
       try: () => (onExecute ? context.execution.call(validator, `tool ${name}`, validate) : validate()),
       catch: (cause) => `Validating the arguments of ${name} threw: ${describe(cause)}`,
     })
     const parsed = yield* Effect.result(
-      timeout === undefined && deadline === undefined
+      timeout === undefined && context.deadlineNanos === undefined
         ? parsing
         : validator.within(parsing, timeout ?? Duration.infinity, timeoutMessage, context.scope),
     )
-    deadline = validator.deadlineNanos
-    if (Result.isFailure(parsed)) return failed(parsed.failure)
+    active = new Callback(validator.deadlineNanos)
+    if (Result.isFailure(parsed)) return toolFailure(parsed.failure)
     if (!parsed.success.success) {
       const issues = parsed.success.error.issues
         .map((issue) => `${issue.path.length === 0 ? "(arguments)" : issue.path.join(".")}: ${issue.message}`)
         .join("; ")
-      return failed(`The arguments for ${name} do not match its schema. ${issues}`)
+      return toolFailure(`The arguments for ${name} do not match its schema. ${issues}`)
     }
     args = parsed.success.data
   }
-  const callback = new Callback(deadline)
+  const callback = active
   const state = context.stateFor(tool, entry, callback, writeCall, localSecrets)
   const work = Effect.tryPromise({
     try: () =>
@@ -199,14 +204,22 @@ export const executeTool = Effect.fn("executeTool")(function* (
       ? work
       : callback.within(work, timeout ?? Duration.infinity, timeoutMessage, context.scope)
   const returned = yield* Effect.result(bounded)
-  if (Result.isFailure(returned)) return failed(returned.failure)
+  if (Result.isFailure(returned)) return toolFailure(returned.failure)
   if (returned.success === skipped) return undefined
-  const read = yield* Effect.result(Effect.try({ try: () => readResult(returned.success), catch: describe }))
-  if (callback.pastDeadline) return failed(timeoutMessage())
-  if (Result.isFailure(read)) return failed(`Reading the result of tool ${name} threw: ${read.failure}`)
+  const read = yield* Effect.result(
+    Effect.try({
+      try: () => {
+        const result = readResult(returned.success)
+        return result && { originalStatus: result.status, result: materializeResult(result) }
+      },
+      catch: describe,
+    }),
+  )
+  if (callback.pastDeadline) return toolFailure(timeoutMessage())
+  if (Result.isFailure(read)) return toolFailure(`Reading the result of tool ${name} threw: ${read.failure}`)
   const result = read.success
   if (result === undefined)
-    return failed(
+    return toolFailure(
       `Tool ${name} returned a value that is not a ToolResult. A tool returns an object with status "success" or "error".`,
     )
   return result
@@ -218,11 +231,11 @@ export const readResult = (value: unknown): ToolResult | undefined => {
 }
 
 export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolContext<PromptSideValue>, call: ToolCall) {
-  if (call.problem !== undefined) return failed(call.problem)
+  if (call.problem !== undefined) return toolFailure(call.problem)
   const exposed = context.turn.tools.get(call.name)
   if (exposed === undefined) {
     const offered = [...context.turn.tools.keys()]
-    return failed(
+    return toolFailure(
       `The model called ${call.name}, which prompt ${context.turn.prompt.qualifiedName} does not offer.${offered.length === 0 ? "" : ` It offers ${offered.join(", ")}.`}`,
     )
   }
@@ -287,20 +300,25 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
     context.turn.kind === "prompt"
       ? [...context.turn.tools.values()].find((exposed) => exposed.tool === target)?.entry
       : undefined
-  return (yield* executeTool(context, target, entry, input, onExecute, writeCall)) ?? notRun
+  return (yield* executeTool(context, target, entry, input, onExecute, writeCall))?.result ?? notRun
 })
 
-export const redactAttachment = (item: AttachmentRef, redact: (text: string) => string): AttachmentRef => ({
-  type: item.type,
-  id: item.id,
-  path: item.path,
-  name: typeof item.name === "string" ? redact(item.name) : item.name,
-  mimeType: item.mimeType,
-  size: item.size,
-  ...(item.width === undefined ? {} : { width: item.width }),
-  ...(item.height === undefined ? {} : { height: item.height }),
-  ...(item.description === undefined ? {} : { description: redact(item.description) }),
-})
+const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
+
+export function projectAttachment(value: unknown, redact: (text: string) => string): AttachmentRef | undefined {
+  if (!Predicate.isObject(value)) return undefined
+  const ref: Record<string, unknown> = {}
+  for (const key of REF_FIELDS) {
+    const field = value[key]
+    if (field !== undefined) ref[key] = field
+  }
+  if (!isAttachmentRef(ref)) return undefined
+  return {
+    ...ref,
+    name: redact(ref.name),
+    ...(ref.description === undefined ? {} : { description: redact(ref.description) }),
+  }
+}
 
 const contentOf = (result: ToolResult) =>
   result.status === "success"
@@ -337,12 +355,30 @@ const copyErrorData = (value: unknown, copies = new Map<object, object>()): unkn
   return copy
 }
 
+// Preserve attachment extensions for result hooks. An uncloneable field still prevents a hook from
+// receiving an isolated copy. Only the reference fields survive the later projection for storage.
+function snapshotAttachment<A>(item: A): A {
+  if (!Predicate.isObject(item)) return item
+  const keys = new Set([...Object.keys(item), ...REF_FIELDS, "data"])
+  const fields = []
+  for (const key of keys) {
+    const value = item[key]
+    if (value !== undefined)
+      fields.push([key, value !== null && typeof value === "object" ? structuredClone(value) : value])
+  }
+  return Object.fromEntries(fields) as A
+}
+
 // A hook receives a structured clone, which strips a prototype. Checking here, before any hook, keeps a class
 // instance from reaching the store as its own fields, and reads each getter of the tool's data once.
-export const checkedResult = (result: ToolResult): ToolResult => {
-  if (result.error_data === undefined) return result
+const materializeResult = (result: ToolResult): ToolResult => {
+  if (result.error_data === undefined && result.attachments === undefined) return result
   try {
-    return { ...result, error_data: copyErrorData(result.error_data) as typeof result.error_data }
+    return {
+      ...result,
+      ...(result.attachments && { attachments: Array.from(result.attachments, snapshotAttachment) }),
+      ...(result.error_data && { error_data: copyErrorData(result.error_data) as typeof result.error_data }),
+    }
   } catch (cause) {
     return unstorableResult(result, `reading it threw: ${describe(cause)}`)
   }
@@ -353,14 +389,19 @@ export const checkedResult = (result: ToolResult): ToolResult => {
 // createMessage redacts the message after Spindle adds its notes, so a secret that is a word of a note is removed too.
 export const storedResult = (turn: AutomatedSide, call: ToolCall, result: ToolResult): NewMessage => {
   const attachments: ReadonlyArray<unknown> = result.attachments ?? []
-  const refs = attachments.filter(isAttachmentRef).map((item) => redactAttachment(item, (text) => text))
-  const fresh = attachments.filter(isNewAttachment)
+  const refs: AttachmentRef[] = []
+  const fresh: string[] = []
+  for (const item of attachments) {
+    const ref = projectAttachment(item, (text) => text)
+    if (ref) refs.push(ref)
+    else if (isNewAttachment(item)) fresh.push(item.name)
+  }
   const odd = attachments.length - refs.length - fresh.length
   const dropped = [
     ...(fresh.length === 0
       ? []
       : [
-          `Spindle dropped the new file ${fresh.map((item) => String(item.name)).join(", ")}, because this version cannot store a new file. The thread file system arrives in M3.`,
+          `Spindle dropped the new file ${fresh.join(", ")}, because this version cannot store a new file. The thread file system arrives in M3.`,
         ]),
     ...(odd === 0
       ? []

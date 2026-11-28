@@ -624,11 +624,10 @@ it.effect("concurrent nested tools expire at their own or their parent deadline"
     yield* Effect.promise(() => long.state().setValue("long", "sibling timed out"))
     yield* TestClock.adjust("5 millis")
     expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(timeout)
-    yield* TestClock.adjust("9 millis")
     yield* Effect.promise(() =>
       expect(long.state().setValue("long", "parent timed out")).rejects.toMatchObject({ _tag: "HandleExpired" }),
     )
-    yield* TestClock.adjust("1 millis")
+    yield* TestClock.adjust("10 millis")
     yield* Effect.promise(() =>
       expect(long.state().setValue("long", "late")).rejects.toMatchObject({ _tag: "HandleExpired" }),
     )

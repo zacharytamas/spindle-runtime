@@ -10,14 +10,15 @@ import type {
   ProviderToolCallPart,
 } from "@standardagents/spec"
 import { Effect, Equal, Predicate, Scheduler } from "effect"
+import { ZodObject, ZodPipe, ZodUnion } from "zod"
 import type { Definition } from "../registry/definition.ts"
-import { parseJson } from "../store/json.ts"
+import { parseJson, toJson } from "../store/json.ts"
 import { someIndex } from "../untrusted.ts"
 import { type EnvScope, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
 import { countHooks, type HookScope, transformHooks } from "./hooks.ts"
 import { fromLLMMessage, toLLMMessage } from "./llm-history.ts"
-import { mapStrings, redactor, sanitize } from "./redact.ts"
+import { isPlain, mapStrings, redactor, sanitize } from "./redact.ts"
 import type { SideScope, ThreadScope } from "./step.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "./turn.ts"
 
@@ -37,8 +38,21 @@ export const validatedArguments = Effect.fnUntraced(function* (
     new SetupError({ message: `Arguments for prompt ${prompt.qualifiedName} do not match its requiredSchema` })
   const result = yield* Effect.tryPromise({ try: () => schema.safeParseAsync(structuredClone(args)), catch: invalid })
   if (!result.success) return yield* invalid()
-  return result.data as Record<string, unknown>
+  return yield* Effect.try({
+    try: () => {
+      const output: unknown = result.data
+      if (!Predicate.isObject(output) || Array.isArray(output) || !isPlain(output)) throw invalid()
+      return Object.fromEntries(Object.entries(output))
+    },
+    catch: invalid,
+  })
 })
+
+function declaresArgument(schema: unknown, property: string): boolean {
+  if (schema instanceof ZodObject) return Object.hasOwn(schema.shape, property)
+  if (schema instanceof ZodPipe) return declaresArgument(schema.in, property)
+  return schema instanceof ZodUnion && someIndex(schema.options, (branch) => declaresArgument(branch, property))
+}
 
 const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   turn: PromptSideValue,
@@ -87,19 +101,26 @@ const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
           if (validated && Object.hasOwn(validated, part.property)) {
             const value = validated[part.property]
             if (value !== undefined) {
-              text += sanitize(redactor(secrets.values)(typeof value === "string" ? value : JSON.stringify(value)))
+              const encoded =
+                typeof value === "string"
+                  ? value
+                  : yield* Effect.try({
+                      try: () => {
+                        const text = JSON.stringify(value)
+                        if (text === undefined) throw new TypeError()
+                        return text
+                      },
+                      catch: () =>
+                        new SetupError({
+                          message: `Argument ${part.property} for prompt ${root.qualifiedName} is not JSON`,
+                        }),
+                    })
+              text += sanitize(redactor(secrets.values)(encoded))
               continue
             }
             if (!variable) continue
           }
-          if (
-            validated &&
-            !variable &&
-            root.value.requiredSchema &&
-            "shape" in root.value.requiredSchema &&
-            Object.hasOwn(root.value.requiredSchema.shape as object, part.property)
-          )
-            continue
+          if (validated && !variable && declaresArgument(root.value.requiredSchema, part.property)) continue
           if (variable === undefined || variable.type !== "text")
             return yield* new SetupError({
               message: `Prompt ${root.qualifiedName} interpolates ${part.property}, which it does not declare as a text variable. A system prompt holds only declared text variables, never a secret.`,
@@ -150,7 +171,7 @@ function redactMessages(messages: ProviderMessage[], redact: (text: string) => s
     if (value.type === "text") return { ...value, text: redact(value.text) }
     if (value.type === "image_url")
       return { ...value, image_url: { ...value.image_url, url: redact(value.image_url.url) } }
-    const comma = value.data.startsWith("data:") ? value.data.indexOf(",") : -1
+    const comma = /^data:/i.test(value.data) ? value.data.indexOf(",") : -1
     return {
       ...value,
       data: comma < 0 ? value.data : redact(value.data.slice(0, comma)) + value.data.slice(comma),
@@ -227,19 +248,31 @@ function callEntries(message: Message) {
     : []
 }
 
-export const toolCallsOf = (message: Message): Array<ProviderToolCallPart> => {
+type Extras = WeakMap<object, Record<string, unknown> | undefined>
+
+// Keep shared extras shared inside request hooks. Dispatch only the fields represented by JSON.
+function jsonExtra(value: unknown, copies: Extras) {
+  if (!Predicate.isObject(value) || Array.isArray(value)) return undefined
+  if (copies.has(value)) return copies.get(value)
+  const encoded = toJson(value)
+  const copy: Record<string, unknown> | undefined = typeof encoded === "string" ? JSON.parse(encoded) : undefined
+  copies.set(value, copy)
+  return copy
+}
+
+export const toolCallsOf = (message: Message, copies: Extras = new WeakMap()): Array<ProviderToolCallPart> => {
   const extra =
     Predicate.isObject(message.metadata) && Predicate.isObject(message.metadata.tool_call_extra)
       ? message.metadata.tool_call_extra
       : {}
   return callEntries(message).map((entry) => {
     const args = typeof entry.function.arguments === "string" ? parseJson(entry.function.arguments) : undefined
-    const extraContent = extra[entry.id]
+    const extraContent = Object.hasOwn(extra, entry.id) ? jsonExtra(extra[entry.id], copies) : undefined
     return {
       id: entry.id,
       name: String(entry.function.name),
       arguments: Predicate.isObject(args) ? args : {},
-      ...(Predicate.isObject(extraContent) ? { extraContent } : {}),
+      ...(extraContent === undefined ? {} : { extraContent }),
     }
   })
 }
@@ -363,25 +396,23 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
   // Only a legacy or synthetic result needs to resolve its holder by id. A hidden holder can shadow a visible id.
   const needsIds = someIndex(history, ({ message, callerSeq }) => message.role === "tool" && callerSeq == null)
   const hiddenIds = new Map<number, Array<{ id: string }>>()
+  const extras: Extras = new WeakMap()
   const parsed = history.map(({ message, seq }, index) => {
     if (message.tool_calls == null || (message.role !== own && message.role !== other)) return NO_CALLS
     if (message.role === own && (view.includePastTools || seq === undefined || seq >= view.turnStartSeq))
-      return toolCallsOf(message)
+      return toolCallsOf(message, extras)
     if (needsIds) hiddenIds.set(index, callEntries(message))
     return NO_CALLS
   })
   const callsAt = (index: number) => hiddenIds.get(index) ?? parsed[index] ?? NO_CALLS
-  const visitResult = ({ message, callerSeq, filtered }: RequestRow) => {
-    const holderCalls = callerSeq == null ? undefined : shownBySeq.get(callerSeq)
-    const visible =
-      callerSeq == null
-        ? shownCalls.get(message.tool_call_id ?? "")
-        : someIndex(holderCalls ?? [], (call) => call.id === message.tool_call_id)
-    if (
-      !visible &&
-      !(filtered && (callerSeq == null ? !shownCalls.has(message.tool_call_id ?? "") : holderCalls?.length !== 0))
-    )
-      return
+  const visitResult = ({ message, seq, callerSeq, filtered }: RequestRow) => {
+    if (seq !== undefined) {
+      const id = message.tool_call_id ?? ""
+      const calls = callerSeq == null ? undefined : shownBySeq.get(callerSeq)
+      const visible = callerSeq == null ? shownCalls.get(id) : someIndex(calls ?? [], (call) => call.id === id)
+      const hidden = callerSeq == null ? visible === false : calls?.length === 0
+      if (!visible && (!filtered || hidden)) return
+    }
     const text = textOf(message, "")
     messages.push({
       role: "tool",
@@ -496,6 +527,7 @@ const requestHistory = Effect.fnUntraced(
     if (filtered === snapshot) return { rows, total }
     let byId: Map<string, (typeof rows)[number]> | undefined
     let retainedIds: Set<string> | undefined
+    const retainedResults = new Set<number>()
     const mapped = filtered.map((message, index) => {
       let row = rows[index]
       if (row?.message.id !== message.id) {
@@ -507,6 +539,15 @@ const requestHistory = Effect.fnUntraced(
           if (!retainedIds.has(row.message.id)) return row
         }
         row = stored
+      }
+      if (row && message.role === "tool") {
+        if (
+          row.message.role !== "tool" ||
+          row.message.tool_call_id !== message.tool_call_id ||
+          retainedResults.has(row.seq)
+        )
+          return { message, filtered: true }
+        retainedResults.add(row.seq)
       }
       return row ? { message, seq: row.seq, callerSeq: row.callerSeq, filtered: true } : { message, filtered: true }
     })
@@ -540,10 +581,10 @@ export const assembleRequest = Effect.fnUntraced(function* (
   const beforeRequest = run.stopAtBoundary()
   if (beforeRequest) return undefined
   const request = buildRequest(turn, system, messages, run.signal)
-  yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))
+  yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
   yield* observe({ type: "request", request })
   return request
 })

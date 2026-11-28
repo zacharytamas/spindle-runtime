@@ -15,9 +15,6 @@ export class Callback {
   get finished() {
     return this.#finished
   }
-  get expired() {
-    return this.#expired
-  }
 
   get pastDeadline() {
     return this.#expired || this.#overdue?.() === true

@@ -635,6 +635,56 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
       }),
   )
 
+  it.effect("reads omitted optional fields through transformed and union object schemas", () =>
+    Effect.gen(function* () {
+      const object = z.object({ opt: z.string().optional() })
+      for (const schema of [object.transform((value) => value), z.union([object, z.object({ other: z.string() })])]) {
+        const provider = new ScriptedProvider([{ text: "done" }])
+        yield* Effect.gen(function* () {
+          const thread = yield* createThread("assistant")
+          const { outcome } = yield* sendMessage(thread.id, "go")
+          expect(outcome?.reason).toBe("stop_on_response")
+          expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "" })
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider,
+              prompt: {
+                requiredSchema: schema as unknown as ToolArgs,
+                prompt: [{ type: "env", property: "opt" }],
+              },
+            }),
+          ),
+        )
+      }
+    }),
+  )
+
+  it.effect("rejects invalid transform outputs before dispatch", () =>
+    Effect.gen(function* () {
+      for (const output of ["sample", { value: 1n }]) {
+        const provider = new ScriptedProvider([])
+        yield* Effect.gen(function* () {
+          const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
+          const { outcome } = yield* sendMessage(thread.id, "go")
+          expect(outcome).toMatchObject({ reason: "fatal_error", steps: 0 })
+          expect(outcome?.error?.message).toMatch(/requiredSchema|not JSON/)
+          expect(provider.requests).toHaveLength(0)
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider,
+              prompt: {
+                requiredSchema: z.object({}).transform(() => output) as unknown as ToolArgs,
+                prompt: [{ type: "env", property: "value" }],
+              },
+            }),
+          ),
+        )
+      }
+    }),
+  )
+
   it.effect(
     "rule 9: sanitizes CRLF, CR, ASCII controls, and Unicode BiDi overrides in interpolated argument strings while preserving tab and LF",
     () => {
