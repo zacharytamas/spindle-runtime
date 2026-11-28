@@ -2,6 +2,7 @@ import type { AttachmentRef, Message, PromptToolConfig, ThreadState, ToolResult 
 import { Data, Duration, Effect, Predicate, Result, type Scope } from "effect"
 import type { Definition } from "../registry/definition.ts"
 import type { NewMessage } from "../store/model.ts"
+import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { type EnvScope, resolveEnv } from "./env.ts"
@@ -30,12 +31,14 @@ export interface ToolContext {
 
 // A thrown value that is not an Error, such as a plain object, is shown as JSON where it can be.
 export const describe = (cause: unknown) => {
-  if (cause instanceof Error) return cause.message
   try {
-    return JSON.stringify(cause) ?? String(cause)
+    if (cause instanceof Error) return describeCause(cause)
+    const json = JSON.stringify(cause)
+    if (json !== undefined) return json
   } catch {
-    return String(cause)
+    // JSON can fail on cycles, BigInts, and user-defined getters.
   }
+  return describeCause(cause)
 }
 
 export class ResultUnreadable extends Data.TaggedError("ResultUnreadable")<{ readonly message: string }> {}

@@ -1,8 +1,8 @@
 import { parseQualifiedName, RESERVED_RELATIONSHIP_NAMES, validateAgentDefinition } from "@standardagents/spec"
 import { Predicate } from "effect"
 import { ZodObject } from "zod"
+import { describeCause, everyIndex, someIndex } from "../untrusted.ts"
 import { type Definition, type Issue, issue, type Kind, namespaceOf } from "./definition.ts"
-import { describeCause } from "./load-error.ts"
 import type { Registry } from "./Registry.ts"
 import type { Resolution } from "./resolve.ts"
 
@@ -59,9 +59,8 @@ const isNonEmptyString = (value: unknown): value is string => typeof value === "
 
 const isOneOf = (allowed: ReadonlyArray<string>, value: unknown) => typeof value === "string" && allowed.includes(value)
 
-// Array.from visits a missing element, which every would skip.
 const isStringArray = (value: unknown): value is Array<string> =>
-  Array.isArray(value) && Array.from(value).every((item) => typeof item === "string")
+  Array.isArray(value) && everyIndex(value, (item) => typeof item === "string")
 
 const hasName = <K extends string>(object: Shape, key: K): object is Shape & Record<K, string> =>
   isNonEmptyString(object[key])
@@ -134,7 +133,7 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
       return resolution._tag === "Found" ? [{ target: resolution.definition, path }] : []
     })
 
-  const hasPackage = (id: string) => registry.packages.some((pkg) => pkg.signature.packageId === id)
+  const hasPackage = (id: string) => someIndex(registry.packages, (pkg) => pkg.signature.packageId === id)
   return { definition, report, resolve, reference, tool, describe, snakeCase, hookList, edgesTo, hasPackage }
 }
 

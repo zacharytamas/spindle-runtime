@@ -1,4 +1,5 @@
 import { Effect, FileSystem, Path, Predicate, Result } from "effect"
+import { someIndex } from "../untrusted.ts"
 
 // Node and Bun both match these conditions, so a package resolves to the same entry on either runtime.
 const CONDITIONS = ["import", "node", "default"]
@@ -25,7 +26,7 @@ const exportTarget = (value: unknown): Entry | undefined => {
     return value.startsWith("./")
       ? { _tag: "Export", target: value }
       : invalid(`exports the root target ${value}, which does not start with ./`)
-  if (!Predicate.isObject(value) || Object.keys(value).some((key) => key.startsWith(".")))
+  if (!Predicate.isObject(value) || someIndex(Object.keys(value), (key) => key.startsWith(".")))
     return invalid("has a root export that is not a path, null, or an object of conditions")
   for (const [condition, target] of Object.entries(value)) {
     if (!CONDITIONS.includes(condition)) continue

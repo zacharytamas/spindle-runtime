@@ -10,6 +10,7 @@ import { Context, Data, Duration, Effect, Predicate, Schema } from "effect"
 import type { Definition } from "../registry/definition.ts"
 import { parseJson, toJson } from "../store/json.ts"
 import { isAttachmentRef } from "../store/schema.ts"
+import { everyIndex } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { isRequestHistory, type RequestMessage } from "./llm-history.ts"
@@ -105,12 +106,12 @@ const isMessage = (value: unknown): value is Message =>
   isCount(value.created_at) &&
   (value.role === "system" || value.role === "user" || value.role === "assistant" || value.role === "tool") &&
   (value.content === null || isString(value.content)) &&
-  TEXT_FIELDS.every((field) => isText(value[field])) &&
+  everyIndex(TEXT_FIELDS, (field) => isText(value[field])) &&
   oneOf(value.tool_status, ["success", "error", null]) &&
   oneOf(value.status, ["pending", "completed", "failed", null]) &&
   optional(value.depth, isCount) &&
   optional(value.silent, (silent) => typeof silent === "boolean") &&
-  optional(value.attachments, (list) => list === null || (Array.isArray(list) && list.every(isAttachmentRef))) &&
+  optional(value.attachments, (list) => list === null || (Array.isArray(list) && everyIndex(list, isAttachmentRef))) &&
   optional(value.metadata, Predicate.isObject)
 
 // The returned message is stored as it is, so every field it sets must be one the store can hold. A hook may not
@@ -135,7 +136,7 @@ const acceptMessage = (returned: unknown, current: Message): Message | typeof IN
 // than a round trip through JSON on a long history, is enough to run each getter once.
 const acceptMessages = (returned: unknown) => {
   const value: unknown = structuredClone(returned)
-  return Array.isArray(value) && value.every(isMessage) ? value : INVALID
+  return Array.isArray(value) && everyIndex(value, isMessage) ? value : INVALID
 }
 
 // MessageUpdates holds content and metadata. A key the hook adds or changes beyond those has nowhere to go, so the
@@ -170,7 +171,8 @@ const acceptResult = (returned: unknown) => {
   if (result === undefined) return INVALID
   const value = plain(result)
   return isToolResult(value) &&
-    (value.attachments === undefined || value.attachments.every((item) => isAttachmentRef(item) || isNewFile(item)))
+    (value.attachments === undefined ||
+      everyIndex(value.attachments, (item) => isAttachmentRef(item) || isNewFile(item)))
     ? value
     : INVALID
 }

@@ -9,12 +9,12 @@ import { layer as supervisorLayer } from "../execution/ThreadSupervisor.ts"
 import { prepareTurn, roleOf, sidesOf } from "../execution/turn.ts"
 import { decodeScript, scriptedProvider } from "../providers/script.ts"
 import { issue } from "../registry/definition.ts"
-import { describeCause } from "../registry/load-error.ts"
 import { Registry } from "../registry/Registry.ts"
 import { validate } from "../registry/validate.ts"
 import { ThreadTerminated } from "../store/model.ts"
 import { type Stores, layer as sqliteStore } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
+import { describeCause } from "../untrusted.ts"
 
 // A hook always has a time limit. A tool has one only when the operator sets it. The kind is read before the
 // operation is redacted, because a secret can be the word that names the kind.
@@ -24,7 +24,6 @@ export const holdNote = (threadId: string, operation: string, clean: (text: stri
     : `${clean(operation)} has not returned. Thread ${threadId} stays held until it returns or reaches its time limit. Press Ctrl-C twice to ${exit}.`
 
 export const note = (text: string) => Console.error(`spindle: ${text}`)
-export const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 export const toolCallLine = (call: ProviderToolCallPart) => `[tool call] ${call.name} ${JSON.stringify(call.arguments)}`
 export const requestText = ({ signal: _, ...request }: ProviderRequest) => JSON.stringify(request, null, 2)
@@ -41,7 +40,7 @@ export const commandErrors =
     Effect.catchCause(effect, (cause): Effect.Effect<never, E | CommandFailed> => {
       const error = Cause.squash(cause)
       if (error instanceof CommandFailed || Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause)
-      return error instanceof ThreadTerminated ? fail(error.message, identify) : fail(describe(error))
+      return error instanceof ThreadTerminated ? fail(error.message, identify) : fail(describeCause(error))
     })
 
 interface Output {
@@ -99,9 +98,7 @@ export const openDatabase = (filename: string) =>
       }
       return Layer.provide(sqliteStore, SqliteLive({ filename })).pipe(
         Layer.catchTag("SqlError", (error) =>
-          Layer.effectContext<Stores, CommandFailed, never>(
-            problem(error.cause.cause instanceof Error ? error.cause.cause.message : error.message),
-          ),
+          Layer.effectContext<Stores, CommandFailed, never>(problem(describeCause(error.cause.cause ?? error))),
         ),
       )
     }),

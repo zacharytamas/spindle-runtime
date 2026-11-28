@@ -10,6 +10,7 @@ import { Effect, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { addSecret, instanceEnv, type Secrets } from "../execution/env.ts"
 import { type Loaded, SetupError } from "../execution/turn.ts"
+import { describeCause } from "../untrusted.ts"
 
 const isSource = (value: unknown): value is Record<string, unknown> =>
   Predicate.isObject(value) && ((value.type === "env" && typeof value.name === "string") || value.type === "const")
@@ -124,7 +125,7 @@ export const providerFor = Effect.fn("providerFor")(function* (
     },
     catch: (cause) =>
       new SetupError({
-        message: `The provider factory of model ${name} failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+        message: `The provider factory of model ${name} failed: ${describeCause(cause)}`,
       }),
   })
   return definition?.createFetch === undefined

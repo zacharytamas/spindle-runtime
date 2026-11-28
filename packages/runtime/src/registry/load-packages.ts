@@ -1,8 +1,9 @@
 import type { PackageSignature } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Predicate, Result, SemVer } from "effect"
 import { readDefinition } from "#platform"
+import { describeCause, someIndex } from "../untrusted.ts"
 import { type Issue, issue, KINDS, type Package, pluralKind } from "./definition.ts"
-import { type Discovered, describeCause, type ImportFile, loadFailure } from "./load-error.ts"
+import { type Discovered, type ImportFile, loadFailure } from "./load-error.ts"
 import { packageEntry } from "./package-entry.ts"
 
 type Source = PackageSignature["source"]
@@ -30,7 +31,7 @@ const checkEntryAgents = (pkg: Package, issues: Array<Issue>) => {
   if (!Predicate.isObject(manifest) || !isStringArray(manifest.entryAgents)) return
   const declared = new Set(manifest.entryAgents)
   const exported = new Set(pkg.entryAgents)
-  if (declared.size !== exported.size || [...exported].some((name) => !declared.has(name)))
+  if (declared.size !== exported.size || someIndex([...exported], (name) => !declared.has(name)))
     issues.push(
       issue(
         "package_entry_agents_mismatch",
@@ -219,7 +220,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
     }
     const meta = exports.__meta
     const packageId = String(meta.packageId)
-    if (packages.some((existing) => existing.signature.packageId === packageId)) {
+    if (someIndex(packages, (existing) => existing.signature.packageId === packageId)) {
       report("package_duplicate", relativeManifest, `${packageId} is installed more than once`)
       return
     }

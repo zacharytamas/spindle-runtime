@@ -12,6 +12,7 @@ import type {
 import { Data, Effect, Predicate } from "effect"
 import { type Definition, type Kind, namespaceOf } from "../registry/definition.ts"
 import { Registry } from "../registry/Registry.ts"
+import { describeCause } from "../untrusted.ts"
 
 export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}
 
@@ -135,7 +136,7 @@ const exposedTools = Effect.fn("exposedTools")(function* (
       try: () => parametersOf(tool.value.args ?? null),
       catch: (cause) =>
         new SetupError({
-          message: `The arguments of tool ${tool.qualifiedName} have no JSON Schema form: ${cause instanceof Error ? cause.message : String(cause)}`,
+          message: `The arguments of tool ${tool.qualifiedName} have no JSON Schema form: ${describeCause(cause)}`,
         }),
     })
     tools.set(tool.name, {

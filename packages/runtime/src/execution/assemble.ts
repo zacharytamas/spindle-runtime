@@ -11,6 +11,7 @@ import type {
 import { Effect, Equal, Predicate, Scheduler } from "effect"
 import type { Definition } from "../registry/definition.ts"
 import { parseJson } from "../store/json.ts"
+import { someIndex } from "../untrusted.ts"
 import { type EnvScope, lookupEnv, resolveEnv, type Secrets } from "./env.ts"
 import { copyMessage } from "./history.ts"
 import { countHooks, transformHooks } from "./hooks.ts"
@@ -81,7 +82,7 @@ const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: Turn
 })
 
 const holdsSecret = (text: string, secrets: Secrets) =>
-  [...secrets.barred].some((secret) => secret !== "" && text.includes(secret))
+  someIndex([...secrets.barred], (secret) => secret !== "" && text.includes(secret))
 
 // Runs on the finished system prompt, after after_system_message, so that a hook cannot put a secret into it either.
 const checkSystemPrompt = (turn: Turn, text: string, secrets: Secrets) =>
@@ -96,7 +97,7 @@ const checkSystemPrompt = (turn: Turn, text: string, secrets: Secrets) =>
 // Runs after the last request hook, so that a system message that filter_messages or prefilter_llm_history adds is
 // held to the rule of the system prompt.
 const checkSystemMessages = (messages: ReadonlyArray<ProviderMessage>, secrets: Secrets) =>
-  messages.some((message) => message.role === "system" && holdsSecret(message.content, secrets))
+  someIndex(messages, (message) => message.role === "system" && holdsSecret(message.content, secrets))
     ? Effect.fail(
         new SetupError({
           message:
@@ -254,7 +255,7 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
   const shownBySeq = new Map<number, ReadonlyArray<ProviderToolCallPart>>()
   const messages: Array<ProviderMessage> = []
   // Only a legacy or synthetic result needs to resolve its holder by id. A hidden holder can shadow a visible id.
-  const needsIds = history.some(({ message, callerSeq }) => message.role === "tool" && callerSeq == null)
+  const needsIds = someIndex(history, ({ message, callerSeq }) => message.role === "tool" && callerSeq == null)
   const hiddenIds = new Map<number, Array<{ id: string }>>()
   const parsed = history.map(({ message }, index) => {
     if (message.tool_calls == null || (message.role !== own && message.role !== other)) return NO_CALLS
@@ -269,7 +270,7 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
       const visible =
         callerSeq == null
           ? shownCalls.get(message.tool_call_id ?? "")
-          : shownBySeq.get(callerSeq)?.some((call) => call.id === message.tool_call_id)
+          : someIndex(shownBySeq.get(callerSeq) ?? [], (call) => call.id === message.tool_call_id)
       if (!visible) return
       const text = textOf(message, "")
       messages.push({

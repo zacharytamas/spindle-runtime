@@ -1,4 +1,5 @@
 import type { PromptSide } from "@standardagents/spec"
+import { someIndex } from "../untrusted.ts"
 
 export interface StepFacts {
   readonly text: string | null
@@ -16,7 +17,8 @@ export interface StopRule {
 export const STOP_RULES: ReadonlyArray<StopRule> = [
   {
     reason: "stop_tool",
-    applies: (step, side) => side.stopTool !== undefined && step.calls.some((call) => call.name === side.stopTool),
+    applies: (step, side) =>
+      side.stopTool !== undefined && someIndex(step.calls, (call) => call.name === side.stopTool),
   },
   {
     reason: "stop_on_response",

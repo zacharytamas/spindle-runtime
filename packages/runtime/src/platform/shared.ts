@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { someIndex } from "../untrusted.ts"
 
 export { openChatTerminal } from "./chat-terminal.ts"
 export { isolateDefinitionLoads, readDefinition } from "./definition-load.ts"
@@ -12,7 +13,7 @@ export const processId = process.pid
 export const isMain = (meta: ImportMeta): boolean => {
   if (meta.main !== undefined) return meta.main
   const entry = process.argv[1]
-  if (entry === undefined || process.execArgv.some((arg) => /^(?:-[ep]|--(?:eval|print)(?:=|$))/.test(arg)))
+  if (entry === undefined || someIndex(process.execArgv, (arg) => /^(?:-[ep]|--(?:eval|print)(?:=|$))/.test(arg)))
     return false
   try {
     const url = new URL(meta.url)

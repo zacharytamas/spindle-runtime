@@ -20,6 +20,7 @@ import {
   type ProviderUsage,
 } from "@standardagents/spec"
 import { Predicate } from "effect"
+import { describeCause } from "../untrusted.ts"
 import { isTimeout } from "./errors.ts"
 
 const NAME = "openai_compatible"
@@ -223,7 +224,7 @@ const transportError = (cause: unknown, timedOut: boolean): ProviderError =>
           origin: ORIGIN,
         })
       : new ProviderError(
-          `The request to the endpoint failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `The request to the endpoint failed: ${describeCause(cause)}`,
           "unknown",
           undefined,
           undefined,

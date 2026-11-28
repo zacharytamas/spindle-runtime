@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { describeCause } from "../untrusted.ts"
 
 export const processAlive = (pid: number) =>
   Effect.suspend(() => {
@@ -9,6 +10,6 @@ export const processAlive = (pid: number) =>
       const code = (error as NodeJS.ErrnoException).code
       if (code === "ESRCH") return Effect.succeed(false)
       if (code === "EPERM") return Effect.succeed(true)
-      return Effect.as(Effect.logWarning(`Could not probe process ${pid}: ${String(error)}`), true)
+      return Effect.as(Effect.logWarning(`Could not probe process ${pid}: ${describeCause(error)}`), true)
     }
   })
