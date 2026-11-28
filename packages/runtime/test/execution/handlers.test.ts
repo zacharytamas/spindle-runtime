@@ -562,4 +562,52 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       expect(received).toContain("from-unawaited-prompt-tool")
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
   })
+
+  it.effect("unawaited invokeTool inside a turn-ending prompt tool can forceTurn before the boundary is chosen", () => {
+    const received: Array<string | null> = []
+    const delayed = defineTool({
+      description: "Forces another prompt turn after a delay",
+      execute: async (state: ThreadState) => {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        state.execution?.forceTurn("a")
+        return ok("forced")
+      },
+    })
+    const launcher = defineTool({
+      description: "Starts an unawaited nested tool and ends the turn",
+      execute: async (state: ThreadState) => {
+        void state.invokeTool("delayed", {})
+        return ok("launched")
+      },
+    })
+    const receiver = handlerOf(async (_state, message) => {
+      received.push(message.content)
+    })
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: "c1", name: "launcher", arguments: {} }] },
+      { text: "second-prompt-turn" },
+    ])
+    const setup = handlerProject({
+      provider,
+      sideA: { prompt: "main", stopTool: "launcher" },
+      sideB: { handler: "receiver" },
+      prompts: [
+        definePrompt({
+          name: "main",
+          toolDescription: "Main prompt",
+          model: "scripted",
+          prompt: "Call launcher.",
+          tools: ["launcher", "delayed"],
+        }),
+      ],
+      handlers: { receiver },
+      tools: { launcher, delayed },
+    })
+    return Effect.gen(function* () {
+      const thread = yield* createThread("relay")
+      yield* sendMessage(thread.id, "go")
+      expect(provider.requests).toHaveLength(2)
+      expect(received).toEqual([null, "second-prompt-turn"])
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+  })
 })

@@ -391,6 +391,8 @@ const promptTurn = Effect.fnUntraced(function* (
     if (steps === 0 && !handoff && !prompted) return idle("awaiting_human", true)
     const step = yield* promptStep(side, thread, options.retries ?? 2)
     if (!step || run.stopAtBoundary()) return run.abortEnd
+    yield* run.settledCallbacks
+    if (run.stopAtBoundary()) return run.abortEnd
     const boundary = yield* afterStep(side, thread, step, ++steps, options)
     if (boundary) return boundary
     yield* record("stop", "continue")
@@ -430,7 +432,6 @@ const advance = Effect.fnUntraced(function* (thread: ThreadScope, options: Execu
       const peer = sides[otherSide(active.side)]
       thread.deliveries.begin(peer.kind === "handler" ? active.role : undefined)
       boundary = yield* promptTurn(side, thread, options, reason !== "queue")
-      if (peer.kind === "handler") yield* run.settledCallbacks
       thread.deliveries.finish(peer, "next" in boundary)
     }
     run.turns.pending = undefined
