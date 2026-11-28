@@ -228,7 +228,7 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
     },
   },
   {
-    name: "I6 fails the run before the model call when a request hook adds a system message that holds a secret",
+    name: "I6 redacts a secret that a request hook adds in a system message before the model call",
     requirements: [],
     run: async (driver) => {
       for (const position of ["filter_messages", "prefilter_llm_history"] as const) {
@@ -262,13 +262,14 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
           { provider, hooks, prompt: { hooks: ["add_system"] } },
           async (session, thread) => {
             const outcome = await session.send(thread, "go")
-            expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
-            expect(outcome.error?.message).toContain("holds a secret value")
+            expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
             expect(holding(outcome, CANARY)).toEqual([])
           },
           { instanceEnv: { CANARY } },
         )
-        expect(provider.requests).toEqual([])
+        expect(provider.requests).toHaveLength(1)
+        expect(provider.requests[0]?.messages.at(-1)).toEqual({ role: "system", content: "key [redacted]" })
+        expect(holding(provider.requests, CANARY)).toEqual([])
       }
     },
   },

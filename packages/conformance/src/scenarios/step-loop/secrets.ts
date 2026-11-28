@@ -119,7 +119,7 @@ export const S26: Scenario = {
 }
 
 export const S26d: Scenario = {
-  name: "S26d fails before any request when a secret variable or a secret value reaches the finished system prompt",
+  name: "S26d refuses secret variable interpolation and redacts a literal secret value in the finished system prompt",
   requirements: ["d263e879"],
   run: async (driver) => {
     const marker = "SECRET-MARKER-9c2e"
@@ -131,7 +131,7 @@ export const S26d: Scenario = {
       }),
     }
     const keyed = new ScriptedProvider([{ text: "never" }])
-    const cases: Array<[string, Setup, RegExp]> = [
+    const refusedCases: Array<[string, Setup, RegExp]> = [
       [
         "a tool entry gives the secret variable another value",
         {
@@ -147,23 +147,6 @@ export const S26d: Scenario = {
           } as Partial<PromptDefinition>,
         },
         /^Prompt assistant interpolates variable API_TOKEN, which a declaration or the provider config marks secret/,
-      ],
-      [
-        "an included prompt holds the secret value as text",
-        {
-          provider: new ScriptedProvider([{ text: "never" }]),
-          tools: declaresSecret,
-          prompt: { prompt: [{ type: "include", prompt: "house" }] } as Partial<PromptDefinition>,
-          prompts: [
-            definePrompt({
-              name: "house",
-              toolDescription: "House rules",
-              model: "scripted",
-              prompt: `Use ${marker}.`,
-            }),
-          ],
-        },
-        /^The system prompt that prompt assistant renders holds a secret value/,
       ],
       [
         "the provider config reads the variable as a secret and the agent gives it a value",
@@ -185,7 +168,7 @@ export const S26d: Scenario = {
         /^Prompt assistant interpolates variable SERVICE_KEY, which a declaration or the provider config marks secret/,
       ],
     ]
-    for (const [label, setup, message] of cases) {
+    for (const [label, setup, message] of refusedCases) {
       await using(
         driver,
         setup,
@@ -203,6 +186,31 @@ export const S26d: Scenario = {
       )
       expect([label, setup.provider.requests.length]).toEqual([label, 0])
     }
+    const included = new ScriptedProvider([{ text: "done" }])
+    await using(
+      driver,
+      {
+        provider: included,
+        tools: declaresSecret,
+        prompt: { prompt: [{ type: "include", prompt: "house" }] } as Partial<PromptDefinition>,
+        prompts: [
+          definePrompt({
+            name: "house",
+            toolDescription: "House rules",
+            model: "scripted",
+            prompt: `Use ${marker}.`,
+          }),
+        ],
+      },
+      async (session, thread) => {
+        const outcome = await session.send(thread, "go")
+        expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
+      },
+      { instanceEnv: { API_TOKEN: marker, SERVICE_KEY: marker } },
+    )
+    expect(included.requests).toHaveLength(1)
+    expect(included.requests[0]?.messages[0]).toEqual({ role: "system", content: "Use [redacted]." })
+    expect(holding(included.requests, marker)).toEqual([])
   },
 }
 
@@ -235,7 +243,7 @@ export const S26e: Scenario = {
       { instanceEnv: instance },
     )
     expect(display.requests).toHaveLength(0)
-    const region = new ScriptedProvider([{ text: "never" }])
+    const region = new ScriptedProvider([{ text: "done" }])
     await using(
       driver,
       {
@@ -251,12 +259,14 @@ export const S26e: Scenario = {
       },
       async (session, thread) => {
         const outcome = await session.send(thread, "go")
-        expect(outcome.error?.message).toMatch(/^The system prompt that prompt assistant renders holds a secret value/)
+        expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
       },
       { instanceEnv: instance },
     )
-    expect(region.requests).toHaveLength(0)
-    const zone = new ScriptedProvider([{ toolCalls: [{ name: "zone", arguments: {} }] }, { text: "never" }])
+    expect(region.requests).toHaveLength(1)
+    expect(region.requests[0]?.messages[0]).toEqual({ role: "system", content: "Serve [redacted] only." })
+    expect(holding(region.requests, instance.REGION)).toEqual([])
+    const zone = new ScriptedProvider([{ toolCalls: [{ name: "zone", arguments: {} }] }, { text: "done" }])
     await using(
       driver,
       {
@@ -271,12 +281,13 @@ export const S26e: Scenario = {
       },
       async (session, thread) => {
         const outcome = await session.send(thread, "go")
-        expect([outcome.reason, outcome.steps]).toEqual(["fatal_error", 1])
-        expect(outcome.error?.message).toMatch(/^The system prompt that prompt assistant renders holds a secret value/)
+        expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
       },
       { instanceEnv: instance },
     )
-    expect(zone.requests).toHaveLength(1)
+    expect(zone.requests).toHaveLength(2)
+    expect(zone.requests[1]?.messages[0]).toEqual({ role: "system", content: "Serve [redacted] only." })
+    expect(holding(zone.requests[1], instance.ZONE)).toEqual([])
   },
 }
 
@@ -329,12 +340,13 @@ export const S26f: Scenario = {
     )
     expect(written.map((m) => m.content)).toEqual(["injected [redacted]", "edited [redacted]"])
     expect(history(provider.requests[1]).map((m) => m.content)).toEqual([
-      `hello ${marker}`,
-      `calling ${marker}`,
+      "hello [redacted]",
+      "calling [redacted]",
       "written",
       "injected [redacted]",
       "edited [redacted]",
     ])
+    expect(holding(provider.requests, marker)).toEqual([])
   },
 }
 
