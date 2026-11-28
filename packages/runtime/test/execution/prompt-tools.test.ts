@@ -1103,6 +1103,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
 
         const def = contentOf("call_sub_default")
         expect(def).toContain("FINAL-SUB-TEXT")
+        expect(def).toContain('"id":"sub_ok"')
         expect(def).toContain("GOOD-TOOL-OUTPUT")
         expect(def).toContain("BAD-TOOL-FAILURE")
 
@@ -1112,6 +1113,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(noText).toContain("BAD-TOOL-FAILURE")
 
         const noTools = contentOf("call_sub_no_tools")
+        expect(noTools).not.toContain('"id":"sub_ok"')
         expect(noTools).toContain("FINAL-SUB-TEXT")
         expect(noTools).not.toContain("GOOD-TOOL-OUTPUT")
 
@@ -1159,7 +1161,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             {
               id: "c_multi",
               name: "multi_att_sub",
-              arguments: { files: ["/attachments/photo.jpg", "/attachments/fresh-report.pdf"] },
+              arguments: {
+                files: ["/attachments/photo.jpg", "/attachments/fresh-report.pdf", "/attachments/only-new.txt", ""],
+              },
             },
             {
               id: "c_single_synth",
@@ -1173,6 +1177,21 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
 
       const live = makeLayer({
         provider: outerProvider,
+        hooks: [
+          defineHook({
+            id: "describe_private",
+            hook: "before_create_message",
+            execute: async (_state, message) =>
+              message.attachments
+                ? {
+                    ...message,
+                    attachments: message.attachments.map((ref) =>
+                      ref.path === "/attachments/only-new.txt" ? { ...ref, description: "sibling only" } : ref,
+                    ),
+                  }
+                : message,
+          }),
+        ],
         models: [
           defineModel({ name: "se_model", provider: singleExistingProvider.factory, model: "se-v1" }),
           defineModel({ name: "ma_model", provider: multiProvider.factory, model: "ma-v1" }),
@@ -1208,6 +1227,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             toolDescription: "Array of attachments without init user message",
             model: "ma_model",
             prompt: "Inspect multiple.",
+            hooks: ["describe_private"],
             requiredSchema: z.object({ files: z.array(z.string()) }),
           }),
           definePrompt({
@@ -1251,11 +1271,13 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         const seInit = initUsers.find((m) => m.content === "Inspect photo")
         expect(seInit?.attachments).toEqual([existingRef])
 
-        const multiInit = initUsers.find((m) => (m.attachments?.length ?? 0) === 2)
+        const multiInit = initUsers.find((m) => (m.attachments?.length ?? 0) === 3)
         expect(multiInit?.attachments?.[0]).toEqual(existingRef)
         expect(multiInit?.attachments?.[1]).toMatchObject({ path: "/attachments/fresh-report.pdf" })
 
+        expect(multiInit?.attachments?.[2]?.description).toBe("sibling only")
         const synthInit = initUsers.find((m) => m.attachments?.[0]?.path === "/attachments/only-new.txt")
+        expect(synthInit?.attachments?.[0]?.description).toBeUndefined()
         expect(synthInit?.attachments?.[0]).toMatchObject({ path: "/attachments/only-new.txt" })
       }).pipe(Effect.provide(live))
     },

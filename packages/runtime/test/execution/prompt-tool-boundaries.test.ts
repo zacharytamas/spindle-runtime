@@ -15,6 +15,7 @@ import {
   type ToolResult,
 } from "@standardagents/spec"
 import { ConfigProvider, Duration, Effect, Fiber, Layer } from "effect"
+import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
@@ -23,7 +24,10 @@ import { MaxPromptDepth } from "../../src/execution/prompt-tool.ts"
 import type { ExecutionEvent } from "../../src/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
+import { Registry } from "../../src/registry/Registry.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
+import { ThreadNotFound } from "../../src/store/model.ts"
+import { RunStore } from "../../src/store/RunStore.ts"
 import { registryOf } from "../spindle-driver.ts"
 import { inMemory } from "../store/contract-fixtures.ts"
 
@@ -32,6 +36,8 @@ const makeLayer = (
   options: {
     readonly instanceEnv?: Readonly<Record<string, string>>
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
+    readonly observe?: (event: ExecutionEvent) => Effect.Effect<void>
+    readonly stores?: typeof inMemory
     readonly stepCap?: number
   } = {},
 ) =>
@@ -39,10 +45,11 @@ const makeLayer = (
     registryOf(project(setup)),
     Layer.provideMerge(
       supervisorLayer({
+        ...(options.observe && { observe: options.observe }),
         ...(options.toolTimeout ? { toolTimeout: options.toolTimeout } : {}),
         ...(options.stepCap !== undefined ? { stepCap: options.stepCap } : {}),
       }),
-      inMemory,
+      options.stores ?? inMemory,
     ),
     ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
   )
@@ -89,6 +96,276 @@ const stallingStreamProvider = (
 }
 
 describe("Prompt tool budgets, secrets, final check, deadlines, and missing-caller refusal (M2b-3)", () => {
+  it.effect("a cooperative stop in a nested prompt skips the outer success branch", () => {
+    const successes: string[] = []
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: "sub", name: "child", arguments: {} }] },
+      { toolCalls: [{ id: "stop", name: "halt", arguments: {} }] },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const delivery = yield* sendMessage(thread.id, "stop")
+      expect(delivery.outcome?.reason).toBe("state_stop_session")
+      expect(successes).not.toContain("sub")
+      const rows = (yield* storedMessages(thread.id)).messages
+      expect(rows.find((m) => m.tool_call_id === "sub")).toMatchObject({
+        tool_status: "error",
+        content: "Prompt tool child was stopped before it finished.",
+      })
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: ["child"], hooks: ["watch_success"] },
+          hooks: [
+            defineHook({
+              hook: "after_tool_call_success",
+              id: "watch_success",
+              execute: async (_state, call, result) => {
+                successes.push(call.id)
+                return result
+              },
+            }),
+          ],
+          prompts: [
+            definePrompt({
+              name: "child",
+              toolDescription: "run child",
+              model: "scripted",
+              prompt: "stop",
+              tools: ["halt"],
+            }),
+          ],
+          tools: {
+            halt: defineTool({
+              description: "stop",
+              execute: async (state: ThreadState) => {
+                await state.stopSession()
+                return ok("stopping")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
+  for (const target of ["child", "wrapper"])
+    it.effect(`nested persistence failure escapes a ${target} call`, () => {
+      let continued = false
+      const failures: string[] = []
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "sub", name: target, arguments: {} }] },
+        { text: "inner answer" },
+        { text: "incorrect recovery" },
+      ])
+      const stores = Layer.effect(
+        MessageStore,
+        MessageStore.use((store) =>
+          Effect.succeed({
+            ...store,
+            insertMessage: (...args: Parameters<typeof store.insertMessage>) =>
+              args[1].depth === 1
+                ? Effect.fail(
+                    target === "child"
+                      ? new ThreadNotFound({ threadId: args[0] })
+                      : new SqlError({ reason: new UnknownError({ cause: "synthetic nested insert failure" }) }),
+                  )
+                : store.insertMessage(...args),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(inMemory))
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        const delivery = yield* sendMessage(thread.id, "fail")
+        expect(delivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+        expect(continued).toBe(false)
+        expect(failures).toEqual([])
+        expect(provider.requests).toHaveLength(2)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider,
+              tools: {
+                wrapper: defineTool({
+                  description: "invoke a nested prompt",
+                  execute: async (state: ThreadState) => {
+                    try {
+                      await state.invokeTool("child", {})
+                      continued = true
+                    } catch {
+                      return ok("caught")
+                    }
+                    return ok("continued")
+                  },
+                }),
+              },
+              prompt: { tools: [target], hooks: ["watch_failure"] },
+              hooks: [
+                defineHook({
+                  hook: "after_tool_call_failure",
+                  id: "watch_failure",
+                  execute: async (_state, call, result) => {
+                    failures.push(call.id)
+                    return result
+                  },
+                }),
+              ],
+              prompts: [
+                definePrompt({ name: "child", toolDescription: "run child", model: "scripted", prompt: "answer" }),
+              ],
+            },
+            { stores },
+          ),
+        ),
+      )
+    })
+
+  it.effect("termination at the store rejects an in-flight direct prompt before the control poll", () => {
+    const entered = gate(),
+      release = gate(),
+      returned = gate()
+    let invocation: string | undefined
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: "parent", name: "wrapper", arguments: {} }] },
+      async () => {
+        entered.release()
+        await release.opened
+        return { text: "late response" }
+      },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const sent = yield* Effect.forkChild(sendMessage(thread.id, "start"))
+      yield* waitForOrSettled(entered, sent, "nested provider")
+      yield* (yield* RunStore).terminate(thread.id, { kind: "external" })
+      release.release()
+      yield* Effect.promise(() => returned.opened)
+      expect(invocation).toBe("FlowEnded")
+      expect((yield* Fiber.join(sent)).outcome?.reason).toBe("aborted")
+      const rows = (yield* storedMessages(thread.id)).messages
+      expect(rows.some((m) => m.content === "late response")).toBe(false)
+    }).pipe(
+      Effect.ensuring(Effect.sync(release.release)),
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: ["wrapper"] },
+          prompts: [definePrompt({ name: "child", toolDescription: "answer", model: "scripted", prompt: "answer" })],
+          tools: {
+            wrapper: defineTool({
+              description: "invoke child",
+              execute: async (state: ThreadState) => {
+                invocation = await attempt(() => state.invokeTool("child", {}))
+                returned.release()
+                return ok("caught")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
+  it.effect("a public declaration cannot downgrade another prompt's private default", () => {
+    const outerSecret = "private-outer-default"
+    const childSecret = "private-child-default"
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: "sub", name: "child", arguments: {} }] },
+      { text: childSecret },
+      { text: "finished" },
+    ])
+    const publicVariable = (name: string) => ({ name, type: "text" as const, required: false, description: name })
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      yield* sendMessage(thread.id, outerSecret)
+      expect(provider.requests).toHaveLength(3)
+      expect(holding(provider.requests, outerSecret)).toEqual([])
+      expect(holding(provider.requests, childSecret)).toEqual([])
+      const rows = (yield* storedMessages(thread.id)).messages
+      expect(rows.find((row) => row.tool_call_id === "sub")?.content).toBe("[redacted]")
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: ["child"], env: { OUTER: outerSecret }, variables: [publicVariable("CHILD")] },
+          prompts: [
+            definePrompt({
+              name: "child",
+              toolDescription: "run child",
+              model: "scripted",
+              prompt: childSecret,
+              env: { CHILD: childSecret },
+              variables: [publicVariable("OUTER")],
+            }),
+          ],
+        }),
+      ),
+    )
+  })
+
+  it.effect(
+    "a queued prompt that failed to load closes its synthetic call and the next prompt redacts its own default",
+    () => {
+      const sensitive = "queued-private-default"
+      let breakPrompt: () => void
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "schedule", name: "schedule", arguments: {} }] },
+        { text: "queued answer" },
+        { text: "finished" },
+      ])
+      return Effect.gen(function* () {
+        const registry = yield* Registry
+        const broken = registry.definitions.find((definition) => definition.name === "broken")
+        if (!broken) throw new Error("missing fixture")
+        breakPrompt = () => {
+          Reflect.deleteProperty(broken, "value")
+        }
+        const thread = yield* createThread("assistant")
+        expect((yield* sendMessage(thread.id, "go")).outcome?.reason).toBe("stop_on_response")
+        const rows = (yield* storedMessages(thread.id)).messages
+        expect(rows.find((m) => m.name === "broken" && m.role === "tool")).toMatchObject({
+          tool_status: "error",
+          content: expect.stringContaining("no longer defined"),
+        })
+        const queued = rows.filter((m) => m.metadata?.queued)
+        expect(queued).toHaveLength(2)
+        expect(queued[1]?.tool_calls).toContain("[redacted]")
+        expect(holding(queued, sensitive)).toEqual([])
+        expect(rows.find((m) => m.name === "private_prompt" && m.role === "tool")?.tool_status).toBe("success")
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            prompt: { tools: ["schedule"] },
+            prompts: [
+              definePrompt({ name: "broken", model: "scripted", toolDescription: "broken", prompt: "broken" }),
+              definePrompt({
+                name: "private_prompt",
+                model: "scripted",
+                toolDescription: "answer",
+                prompt: "answer",
+                env: { TOKEN: sensitive },
+              }),
+            ],
+            tools: {
+              schedule: defineTool({
+                description: "enqueue prompts",
+                execute: async (state: ThreadState) => {
+                  state.queueTool("broken", {})
+                  state.queueTool("private_prompt", { copied: sensitive })
+                  breakPrompt()
+                  return ok("scheduled")
+                },
+              }),
+            },
+          }),
+        ),
+      )
+    },
+  )
+
   it.effect("MaxPromptDepth zero refuses the first child before dispatch", () => {
     const outer = new ScriptedProvider([
       { toolCalls: [{ id: "child", name: "assistant", arguments: {} }] },
@@ -111,8 +388,205 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
     )
   })
 
+  it.effect("timeout closes exactly its own call group before the sibling or outer run settles", () => {
+    const slow = gate(),
+      startSibling = gate(),
+      sibling = gate(),
+      finishSibling = gate(),
+      finishSlow = gate()
+    const done: Array<[string, string]> = []
+    const sub = new ScriptedProvider([
+      {
+        toolCalls: [
+          { id: "completed", name: "ok", arguments: {} },
+          { id: "shared", name: "slow", arguments: {} },
+          { id: "unstarted", name: "ok", arguments: {} },
+        ],
+      },
+      { toolCalls: [{ id: "shared", name: "sibling", arguments: {} }] },
+      { text: "sibling finished" },
+    ])
+    const outer = new ScriptedProvider([
+      { toolCalls: [{ id: "outer", name: "both", arguments: {} }] },
+      { text: "finished" },
+    ])
+    const waiting = (entered: ReturnType<typeof gate>, leave: ReturnType<typeof gate>) =>
+      defineTool({
+        description: "wait",
+        execute: async () => {
+          entered.release()
+          await leave.opened
+          return ok("finished")
+        },
+      })
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const sent = yield* Effect.forkChild(sendMessage(thread.id, "go"))
+      yield* waitForOrSettled(slow, sent, "slow invocation")
+      yield* TestClock.adjust("30 millis")
+      startSibling.release()
+      yield* waitForOrSettled(sibling, sent, "sibling invocation")
+      yield* TestClock.adjust("20 millis")
+      const rows = (yield* storedMessages(thread.id)).messages
+      const results = rows.filter((m) => m.depth === 1 && m.role === "tool")
+      expect(results.map((m) => [m.tool_call_id, m.tool_status])).toEqual([
+        ["completed", "success"],
+        ["shared", "error"],
+        ["unstarted", "error"],
+      ])
+      expect(results.slice(1).every((m) => m.content?.includes("timed out"))).toBe(true)
+      expect(done).toEqual([
+        ["completed", "success"],
+        ["shared", "error"],
+        ["unstarted", "error"],
+      ])
+      finishSibling.release()
+      finishSlow.release()
+      expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
+      expect(done.slice(3)).toEqual([["shared", "success"]])
+      expect(
+        (yield* storedMessages(thread.id)).messages.filter((m) => m.depth === 1 && m.role === "tool"),
+      ).toHaveLength(4)
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          startSibling.release()
+          finishSibling.release()
+          finishSlow.release()
+        }),
+      ),
+      Effect.provide(
+        makeLayer(
+          {
+            provider: outer,
+            prompt: { tools: ["both"] },
+            models: [defineModel({ name: "worker_model", model: "worker", provider: sub.factory })],
+            prompts: [
+              definePrompt({
+                name: "worker",
+                toolDescription: "work",
+                model: "worker_model",
+                prompt: "work",
+                hooks: ["observe_done"],
+                tools: ["ok", "slow", "sibling"],
+              }),
+            ],
+            hooks: [
+              defineHook({
+                id: "observe_done",
+                hook: "tool_call_done",
+                execute: async (_state, call, result) => {
+                  done.push([call.id, result.status])
+                },
+              }),
+            ],
+            tools: {
+              ok: defineTool({ description: "ok", execute: async () => ok("completed") }),
+              slow: waiting(slow, finishSlow),
+              sibling: waiting(sibling, finishSibling),
+              both: defineTool({
+                description: "invoke siblings",
+                execute: async (state: ThreadState) => {
+                  const first = state.invokeTool("worker", {})
+                  await startSibling.opened
+                  const [, second] = await Promise.all([first, state.invokeTool("worker", {})])
+                  return second
+                },
+              }),
+            },
+          },
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) },
+        ),
+      ),
+    )
+  })
+
+  it.effect("a nested provider handle passes the prompt deadline to a write hook and an invoked tool", () => {
+    const hookEntered = gate(),
+      toolEntered = gate(),
+      release = gate()
+    let write: Promise<string> | undefined
+    let invoked: Promise<ToolResult> | undefined
+    const outer = new ScriptedProvider([
+      { toolCalls: [{ id: "child", name: "worker", arguments: {} }] },
+      { text: "finish" },
+    ])
+    const inner = stallingStreamProvider(() => {})
+    const provider = defineProvider({
+      name: "captured",
+      baseProvider: () => inner,
+      createFetch: ({ state }) => {
+        if (!state) throw new Error("missing provider state")
+        write = attempt(() => state.injectMessage({ role: "user", content: "write under deadline" }))
+        invoked = state.invokeTool("slow_tool", {})
+        return globalThis.fetch
+      },
+    })
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const sent = yield* Effect.forkChild(sendMessage(thread.id, "start"))
+      yield* waitForOrSettled(hookEntered, sent, "write hook")
+      yield* waitForOrSettled(toolEntered, sent, "invoked tool")
+      yield* TestClock.adjust("50 millis")
+      expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
+      expect(yield* Effect.promise(() => Promise.resolve(write))).toBe("HandleExpired")
+      expect(yield* Effect.promise(() => Promise.resolve(invoked))).toMatchObject({
+        status: "error",
+        error: expect.stringContaining("inherited deadline"),
+      })
+      expect((yield* storedMessages(thread.id)).messages.some((m) => m.content === "write under deadline")).toBe(false)
+    }).pipe(
+      Effect.ensuring(Effect.sync(release.release)),
+      Effect.provide(
+        makeLayer(
+          {
+            provider: outer,
+            prompt: { tools: ["worker"] },
+            prompts: [
+              definePrompt({
+                name: "worker",
+                model: "worker_model",
+                toolDescription: "answer",
+                prompt: "answer",
+                hooks: ["hold_write"],
+              }),
+            ],
+            models: [defineModel({ name: "worker_model", provider, model: "inner" })],
+            hooks: [
+              defineHook({
+                id: "hold_write",
+                hook: "before_create_message",
+                execute: async (_state, message) => {
+                  if (message.content === "write under deadline") {
+                    hookEntered.release()
+                    await release.opened
+                  }
+                  return message
+                },
+              }),
+            ],
+            tools: {
+              slow_tool: defineTool({
+                description: "wait",
+                execute: async () => {
+                  toolEntered.release()
+                  await release.opened
+                  return ok("late")
+                },
+              }),
+            },
+          },
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) },
+        ),
+      ),
+    )
+  })
+
   it.effect("concurrent direct prompt calls share the last model step", () => {
+    const observed: string[] = []
     const metadata = gate()
+    let providerState: ThreadState | undefined
+    let retained: string | undefined
     const child = new ScriptedProvider([{ text: "child answered" }], {
       getResponseMetadata: async () => {
         await metadata.opened
@@ -124,26 +598,57 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
     const live = makeLayer(
       {
         provider: outer,
-        models: [defineModel({ name: "child_model", model: "nested", provider: child.factory })],
+        models: [
+          defineModel({
+            name: "child_model",
+            model: "nested",
+            provider: defineProvider({
+              name: "worker_provider",
+              baseProvider: child.factory,
+              createFetch: ({ state }) => {
+                providerState = state
+                return globalThis.fetch
+              },
+            }),
+          }),
+        ],
         prompts: [definePrompt({ name: "worker", toolDescription: "answers", model: "child_model", prompt: "answer" })],
-        prompt: { tools: ["both"] },
+        prompt: { tools: ["both", { name: "worker", initUserMessageProperty: "note" }] },
         tools: {
           both: defineTool({
             description: "starts two prompt calls",
             execute: async (state: ThreadState) => {
-              results.push(...(await Promise.all([state.invokeTool("worker", {}), state.invokeTool("worker", {})])))
+              results.push(
+                ...(await Promise.all([
+                  state.invokeTool("worker", { note: "initial" }),
+                  state.invokeTool("worker", { note: "initial" }),
+                ])),
+              )
+              retained = await attempt(() => providerState?.getMessages())
               metadata.release()
               return ok("done")
             },
           }),
         },
       },
-      { stepCap: 2 },
+      {
+        stepCap: 2,
+        observe: (event) =>
+          Effect.sync(() => {
+            if (event.type === "message") observed.push(event.message.id)
+          }),
+      },
     )
     return Effect.gen(function* () {
       const thread = yield* createThread("assistant")
       const delivery = yield* sendMessage(thread.id, "go")
       expect(delivery.outcome).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 2 })
+      const rows = (yield* storedMessages(thread.id)).messages
+      const init = rows.filter((row) => row.depth === 1 && row.role === "user")
+      expect(init).toHaveLength(1)
+      expect(init[0]).toMatchObject({ content: "initial", attachments: null })
+      expect(observed.filter((id) => id === init[0]?.id)).toHaveLength(1)
+      expect(retained).toBe("HandleExpired")
       expect(child.requests).toHaveLength(1)
       expect(delivery.outcome?.modelCalls.at(-1)?.metadata).toEqual({ source: "worker" })
       expect(results.find((result) => result.status === "success")?.result).toBe("child answered")
@@ -766,6 +1271,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       Effect.gen(function* () {
         const directEntered = gate()
         let directSignal: AbortSignal | undefined
+        let cleanupRead = false
         const directDoneEvents: Array<ToolResult> = []
         const directStallProvider = stallingStreamProvider(
           (signal) => {
@@ -783,7 +1289,12 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             hook: "tool_call_done",
             id: "watch_abandoned_stream",
             execute: async (_state, call, result) => {
-              if (call.id === "streamed_inner_1") directDoneEvents.push(result)
+              if (call.id === "streamed_inner_1") {
+                directDoneEvents.push(result)
+                await _state.getMessages()
+                cleanupRead = true
+                await new Promise<void>(() => {})
+              }
             },
           }),
         ]
@@ -802,6 +1313,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           const outerErr = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_slow_sub")
           expect(outerErr).toMatchObject({ tool_status: "error", depth: 0 })
           expect(outerErr?.content ?? "").toMatch(/timed out/i)
+          expect(cleanupRead).toBe(true)
           expect(directDoneEvents).toHaveLength(1)
           expect(directDoneEvents[0]).toMatchObject({ status: "error" })
         }).pipe(
@@ -864,6 +1376,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           const delivery = yield* Fiber.join(sent)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
           const stored = (yield* storedMessages(thread.id)).messages
+          expect(stored.filter((m) => m.tool_call_id === "inh_inner_1").map((m) => m.content)).toEqual([
+            expect.stringMatching(/timed out/i),
+          ])
           const parentErr = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_bounded_parent")
           expect(parentErr).toMatchObject({ tool_status: "error", depth: 0 })
           expect(parentErr?.content ?? "").toMatch(/timed out/i)

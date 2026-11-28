@@ -58,6 +58,8 @@ it.live(
         "--tool-timeout",
         "hold=1",
         "--tool-timeout",
+        "secondary=2",
+        "--tool-timeout",
         "60",
         "--script",
         script,
