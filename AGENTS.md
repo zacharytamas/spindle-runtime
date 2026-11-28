@@ -2,7 +2,7 @@
 
 Spindle is a self-hosted runtime for Standard Agent Specification 0.2.0, written in TypeScript on Effect v4.
 
-You are the owner and long-term maintainer of this codebase, and its design is up to you.
+You are the owner and long-term maintainer of this codebase. The spec decides what Spindle does. How the code is built to do it is yours, and you answer for the quality of its architecture.
 
 ## Follow three rules
 
