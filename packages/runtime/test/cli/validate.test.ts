@@ -4,6 +4,7 @@ import { Command } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { PlatformLive, platformName } from "#platform"
 import { spindle } from "../../src/cli/main.ts"
+import { packageEntryNames } from "../package-entry-fixture.ts"
 import { spindle as startSpindle } from "./processes.ts"
 
 const run = (...args: ReadonlyArray<string>) =>
@@ -193,10 +194,7 @@ describe("spindle validate", () => {
       )
       const { definitions, issues } = JSON.parse(output)
       expect(issues).toEqual([])
-      expect(definitions.map((d: { qualifiedName: string }) => d.qualifiedName)).toContain(
-        "standardagent-main-directory/main_directory",
-      )
-      expect(definitions).toHaveLength(9)
+      expect(definitions.map((d: { qualifiedName: string }) => d.qualifiedName)).toEqual(packageEntryNames)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 

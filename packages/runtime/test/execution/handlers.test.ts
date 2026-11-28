@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineHook, definePrompt, defineTool, type HandlerDefinition, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
+import { TestClock } from "effect/testing"
 import { SqliteLive } from "#platform"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
 import {
@@ -10,7 +11,7 @@ import {
   handlerOf,
   handlerProject,
 } from "../../../conformance/src/scenarios/handlers/fixtures.ts"
-import { attempt, ok, project } from "../../../conformance/src/scenarios/harness.ts"
+import { attempt, gate, ok, project } from "../../../conformance/src/scenarios/harness.ts"
 import { appendMessages } from "../../scripts/store-fixtures.ts"
 import type { ExecutionOptions } from "../../src/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
@@ -614,11 +615,16 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   it.effect(
     "unawaited invokeTool inside a handler-owned queued tool settles before the next handler turn opens its delivery batch",
     () => {
+      const entered = gate()
+      const release = gate()
+      const launcherDone = gate()
+      const deliveries: Array<{ content: string | null; childMessageVisible: boolean }> = []
       const peerReceived: Array<string | null> = []
       const delayed = defineTool({
-        description: "Writes an own-role message after a short delay",
+        description: "Writes an own-role message once released",
         execute: async (state: ThreadState) => {
-          await new Promise((resolve) => setTimeout(resolve, 25))
+          entered.release()
+          await release.opened
           await state.injectMessage({ role: "assistant", content: "from-queued-tool-child" })
           return ok("done")
         },
@@ -631,8 +637,19 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           return ok("launched")
         },
       })
-      const sideA = handlerOf(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 40))
+      const done = defineHook({
+        id: "launcher_done",
+        hook: "tool_call_done",
+        execute: async (_state, call) => {
+          if (call.function.name === "queued_launcher") launcherDone.release()
+        },
+      })
+      const sideA = handlerOf(async (state, message) => {
+        const { messages } = await state.getMessages()
+        deliveries.push({
+          content: message.content,
+          childMessageVisible: messages.some((row) => row.content === "from-queued-tool-child"),
+        })
       })
       const sideB = handlerOf(async (_state, message) => {
         peerReceived.push(message.content)
@@ -641,6 +658,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         sideA: { handler: "side_a" },
         sideB: { handler: "side_b" },
         handlers: { side_a: sideA, side_b: sideB },
+        agent: { hooks: [done.id] },
+        hooks: [done],
         tools: { queued_launcher: queuedLauncher, delayed },
       })
       return Effect.gen(function* () {
@@ -648,9 +667,17 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         const supervisor = yield* ThreadSupervisor
         const rest = yield* stateAtRest(thread.id)
         rest.queueTool("queued_launcher", {})
+        yield* Effect.promise(() => entered.opened)
+        yield* Effect.promise(() => launcherDone.opened)
+        yield* TestClock.adjust("1 millis")
+        release.release()
         yield* supervisor.settled(thread.id)
+        expect(deliveries).toEqual([{ content: "follow-up", childMessageVisible: true }])
         expect(peerReceived).toEqual([])
-      }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+      }).pipe(
+        Effect.ensuring(Effect.sync(release.release)),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))),
+      )
     },
   )
 })

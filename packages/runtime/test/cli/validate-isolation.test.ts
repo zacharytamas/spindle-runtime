@@ -56,50 +56,35 @@ const errorCount = (out: ReadonlyArray<string>) => {
 }
 
 describe("spindle validate with a definition file that reaches the process", () => {
-  it.live(
-    "prints its report and exits non-zero when a definition file throws from a timer after it loads",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* project({
-          "late.js": `setTimeout(() => {\n  throw new Error("late failure")\n}, 0)\n${VALID}`,
-          "slow.js": SLOW,
-        })
-        const run = yield* validate(root)
-        expect(run.out.slice(-1)).toEqual([expect.stringMatching(SUMMARY)])
-        expect(errorCount(run.out)).toBeGreaterThan(0)
-        expect(run.exit).not.toBe(0)
-        expect(yield* ownFrames(run)).toEqual([])
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20_000,
-  )
+  for (const [fault, file, code] of [
+    ["throws from a timer after it loads", "late.js", 'setTimeout(() => { throw new Error("late failure") }, 0)'],
+    ["leaves a rejected promise unhandled", "orphan.js", 'Promise.reject(new Error("nobody listens"))'],
+  ] as const)
+    it.live(
+      `prints its report and exits 1 when a definition file ${fault}`,
+      () =>
+        Effect.gen(function* () {
+          const root = yield* project({ [file]: `${code}\n${VALID}`, "slow.js": SLOW })
+          const run = yield* validate(root)
+          expect(run.out.slice(-1)).toEqual([expect.stringMatching(SUMMARY)])
+          expect(errorCount(run.out)).toBeGreaterThan(0)
+          expect(run.exit).toBe(1)
+          expect(yield* ownFrames(run)).toEqual([])
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      20_000,
+    )
 
   it.live(
-    "prints its report and exits non-zero when a definition file leaves a rejected promise unhandled",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* project({
-          "orphan.js": `Promise.reject(new Error("nobody listens"))\n${VALID}`,
-          "slow.js": SLOW,
-        })
-        const run = yield* validate(root)
-        expect(run.out.slice(-1)).toEqual([expect.stringMatching(SUMMARY)])
-        expect(errorCount(run.out)).toBeGreaterThan(0)
-        expect(run.exit).not.toBe(0)
-        expect(yield* ownFrames(run)).toEqual([])
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20_000,
-  )
-
-  // The plan asks only that the run not end with code 0 and no report. Code 0 with a report of no errors would be the
-  // same false pass to a caller that reads the exit code, so the test asks for a non-zero code.
-  it.live(
-    "does not exit 0 when a definition file calls process.exit(0) while it loads",
+    "reports the intercepted process.exit(0) and exits 1",
     () =>
       Effect.gen(function* () {
         const root = yield* project({ "quit.js": `process.exit(0)\n${VALID}`, "slow.js": SLOW })
         const run = yield* validate(root)
-        expect({ exit: run.exit, out: run.out }).not.toEqual({ exit: 0, out: [] })
-        expect(run.exit).not.toBe(0)
+        expect(run.out.filter((line) => line.startsWith("definition_load_failed "))).toEqual([
+          expect.stringMatching(/^definition_load_failed error agents\/tools\/quit\.js .*called process\.exit\(0\)/),
+        ])
+        expect(run.out.at(-1)).toBe("1 error, 0 warnings")
+        expect(run.exit).toBe(1)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     20_000,
   )
@@ -107,17 +92,18 @@ describe("spindle validate with a definition file that reaches the process", () 
   // --load-timeout takes seconds, the format of --hook-timeout. With 0.3 seconds the run ends in about a second; the
   // default of 30 seconds would outlast the child's time limit.
   it.live(
-    "gives up on a top-level await that never settles after --load-timeout, names the file, and exits non-zero",
+    "reports the configured load timeout for a top-level await that never settles and exits 1",
     () =>
       Effect.gen(function* () {
         const root = yield* project({ "stuck.js": `await new Promise(() => {})\n${VALID}`, "fine.js": VALID })
         const run = yield* validate(root, ["--load-timeout", "0.3"])
-        expect(run.out.filter((line) => line.includes("agents/tools/stuck.js"))).toEqual([
-          expect.stringMatching(/^\S+ error agents\/tools\/stuck\.js(:\S*)? /),
+        expect(run.out.filter((line) => line.startsWith("definition_load_failed "))).toEqual([
+          expect.stringMatching(
+            /^definition_load_failed error agents\/tools\/stuck\.js .*exceeded the 0\.3 second time limit$/,
+          ),
         ])
-        expect(run.out.filter((line) => line.includes("fine.js"))).toEqual([])
-        expect(run.out.slice(-1)).toEqual([expect.stringMatching(SUMMARY)])
-        expect(run.exit).not.toBe(0)
+        expect(run.out.at(-1)).toBe("1 error, 0 warnings")
+        expect(run.exit).toBe(1)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     20_000,
   )

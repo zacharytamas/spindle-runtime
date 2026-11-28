@@ -5,7 +5,7 @@ import { SqliteLive } from "#platform"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
 import { ok, project, type Setup, stubTool } from "../../../conformance/src/scenarios/harness.ts"
 import { type DualSetup, dualProject, forceTool } from "../../../conformance/src/scenarios/sides/fixtures.ts"
-import { STOP_RULES, type StepFacts, stopReason } from "../../src/execution/stop-rules.ts"
+import { type StepFacts, stopReason } from "../../src/execution/stop-rules.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { layer as storeLayer } from "../../src/store/sqlite.ts"
@@ -24,15 +24,6 @@ const step = (extra: Partial<StepFacts> = {}): StepFacts => ({
 const finish = [{ name: "finish" }]
 
 describe("stop rules", () => {
-  it("orders the rules stopTool, stopOnResponse, maxSteps, then the runtime step cap", () => {
-    expect(STOP_RULES.map((rule) => rule.reason)).toEqual([
-      "stop_tool",
-      "stop_on_response",
-      "max_side_steps",
-      "max_total_steps",
-    ])
-  })
-
   it("stop_tool matches a step that calls the side's stopTool, and no other step", () => {
     expect(stopReason(step({ calls: [{ name: "note" }, ...finish] }), side({ stopTool: "finish" }), 100)).toBe(
       "stop_tool",
@@ -86,9 +77,9 @@ describe("stop rules", () => {
   })
 
   it("stop_tool and stop_on_response never match one step, because a response stop needs a step without calls", () => {
-    const both = side({ stopTool: "finish" })
-    expect(stopReason(step({ text: "done", calls: finish }), both, 100)).toBe("stop_tool")
-    expect(STOP_RULES[1]?.applies(step({ text: "done", calls: finish }), both, 100)).toBe(false)
+    const mixed = step({ text: "done", calls: finish })
+    expect(stopReason(mixed, side({ stopTool: "finish" }), 100)).toBe("stop_tool")
+    expect(stopReason(mixed, side(), 100)).toBeUndefined()
   })
 })
 
