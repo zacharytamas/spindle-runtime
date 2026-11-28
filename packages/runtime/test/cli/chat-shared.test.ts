@@ -20,7 +20,7 @@ import {
   statusOf,
   threadOf,
 } from "./chat-process.ts"
-import { exists, lines, probe, project, query, setup, spawn, touch, until } from "./processes.ts"
+import { exists, lines, probe, queueFixtureArgs as project, query, setup, spawn, touch, until } from "./processes.ts"
 
 // A chat shares its thread with other processes, its database with other writers, and its output with whatever
 // reads it. Each test below makes one of them misbehave while the chat is at a known point.

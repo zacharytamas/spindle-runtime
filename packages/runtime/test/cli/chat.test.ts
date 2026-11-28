@@ -19,7 +19,7 @@ import {
   statusOf,
   threadOf,
 } from "./chat-process.ts"
-import { exists, probe, project, query, setup, spawn, stored, touch, until } from "./processes.ts"
+import { exists, probe, queueFixtureArgs as project, query, setup, spawn, stored, touch, until } from "./processes.ts"
 
 // Each test runs the real command and reads what it prints. docs/plans/briefs/m1-7.md names the lines (O) and the
 // failures (F) that the titles cite.

@@ -12,7 +12,7 @@ export const probe = source("../../scripts/queue-probe.ts")
 const fixture = source("../../../conformance/fixtures/queue")
 const shiftClock = source("../../../conformance/fixtures/queue/shift-clock.mjs")
 
-export const project = ["--dir", fixture]
+export const queueFixtureArgs = ["--dir", fixture]
 
 export interface Child {
   readonly pid: number

@@ -15,7 +15,7 @@ import {
   exists,
   lines,
   probe,
-  project,
+  queueFixtureArgs as project,
   setupWithPrefix,
   spawn,
   spindle,

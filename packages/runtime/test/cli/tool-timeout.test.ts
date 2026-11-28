@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
-import { project, setup, spindle, threadIn } from "./processes.ts"
+import { queueFixtureArgs as project, setup, spindle, threadIn } from "./processes.ts"
 
 it.live(
   "run, send and chat reject invalid tool limits before starting with one diagnostic and exit 1",
