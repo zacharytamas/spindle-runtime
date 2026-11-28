@@ -1,9 +1,29 @@
 import { defineHook } from "@standardagents/spec"
 import { expect, it } from "vitest"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { runTurn } from "../../../conformance/src/scenarios/harness.ts"
+import { history, runTurn } from "../../../conformance/src/scenarios/harness.ts"
 import { isRequestHistory } from "../../src/execution/llm-history.ts"
 import { spindleDriver } from "../spindle-driver.ts"
+
+it.each(["messages", "attachments"] as const)("discards filter_messages edits with sparse %s", async (sparse) => {
+  const provider = new ScriptedProvider([{ text: "done" }])
+  const filter = defineHook({
+    id: "sparse",
+    hook: "filter_messages",
+    execute: async (_state, messages) => {
+      const edited = messages.map((message) => ({ ...message, content: "edited" }))
+      if (sparse === "messages") {
+        edited.length += 1
+      } else {
+        for (const message of edited) message.attachments = new Array(1)
+      }
+      return edited
+    },
+  })
+  const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: ["sparse"] } }, "go")
+  expect(outcome?.reason).toBe("stop_on_response")
+  expect(history(provider.requests[0])).toEqual([{ role: "user", content: "go" }])
+})
 
 it("dispatches the request when a hidden tool call has a malformed name", async () => {
   const provider = new ScriptedProvider([{ text: "done" }])

@@ -1,5 +1,5 @@
 import { Data, Effect, type Path } from "effect"
-import { describeCause } from "../untrusted.ts"
+import { describeCause, everyIndex } from "../untrusted.ts"
 import { type Definition, type Issue, issue } from "./definition.ts"
 
 export type ImportFile = (
@@ -57,7 +57,7 @@ export const loadFailure = (cause: unknown, file: string, path: string, prefix: 
   const lines = describeCause(cause)
     .split("\n")
     .map((line) => FIELD_LINE.exec(line))
-  const issues = lines.every((match) => match !== null)
+  const issues = everyIndex(lines, (match) => match !== null)
     ? lines.map(([, field, message]) =>
         issue("definition_load_failed", file, [path, field].filter(Boolean).join("."), prefix + message),
       )

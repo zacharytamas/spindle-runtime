@@ -8,3 +8,28 @@ export const describeCause = (cause: unknown, fallback = "The thrown value canno
     return fallback
   }
 }
+
+// every and some skip the holes of a sparse array, so a check on an array that user code returned could pass with an
+// element missing. These visit each index, and a hole reaches the check as undefined.
+export function everyIndex<A, B extends A>(
+  list: Array<A>,
+  check: (value: A, index: number) => value is B,
+): list is Array<B>
+export function everyIndex<A, B extends A>(
+  list: ReadonlyArray<A>,
+  check: (value: A, index: number) => value is B,
+): list is ReadonlyArray<B>
+export function everyIndex<A>(list: ReadonlyArray<A>, check: (value: A, index: number) => boolean): boolean
+export function everyIndex<A>(list: ReadonlyArray<A>, check: (value: A, index: number) => boolean): boolean {
+  for (let i = 0; i < list.length; i++) {
+    if (!check(list[i] as A, i)) return false
+  }
+  return true
+}
+
+export const someIndex = <A>(list: ReadonlyArray<A>, check: (value: A, index: number) => boolean): boolean => {
+  for (let i = 0; i < list.length; i++) {
+    if (check(list[i] as A, i)) return true
+  }
+  return false
+}

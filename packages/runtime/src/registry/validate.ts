@@ -1,5 +1,5 @@
 import { Effect, Predicate } from "effect"
-import { describeCause } from "../untrusted.ts"
+import { describeCause, everyIndex } from "../untrusted.ts"
 import { checks, type Edge, site } from "./check-definition.ts"
 import { type Definition, type Issue, issue, KINDS, type Kind } from "./definition.ts"
 import { Registry } from "./Registry.ts"
@@ -33,19 +33,15 @@ const keysOf = (value: Record<string, unknown>) => {
   return keys
 }
 
-// Array.from reads a missing element as undefined, where every() would skip it.
 const sameValue = (a: unknown, b: unknown): boolean => {
   if (Array.isArray(a) || Array.isArray(b))
     return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      Array.from(a, (item, i) => sameValue(item, b[i])).every(Boolean)
+      Array.isArray(a) && Array.isArray(b) && a.length === b.length && everyIndex(a, (item, i) => sameValue(item, b[i]))
     )
   if (Predicate.isObject(a) && Predicate.isObject(b)) {
     const keys = keysOf(a)
     const other = keysOf(b)
-    return keys.length === other.length && keys.every((key) => other.includes(key) && sameValue(a[key], b[key]))
+    return keys.length === other.length && everyIndex(keys, (key) => other.includes(key) && sameValue(a[key], b[key]))
   }
   return Object.is(a, b)
 }
