@@ -1064,37 +1064,67 @@ describe("Typed thread values, setEnv, and secret classification", () => {
     })
   })
 
-  it("a nested-only tool declaring a variable as text does not downgrade an agent default for later tools", async () => {
+  it("a nested-only tool declaring a variable as text keeps its own text classification without downgrading later tools", async () => {
     const defaultVal = "agent-default-token-1234"
+    let nestedRead: string | undefined
     const tools = {
       nested_text: defineTool({
-        description: "Declares SHARED as text",
+        description: "Declares SHARED as text and reads it",
         variables: [{ name: "SHARED", type: "text", required: false, description: "Public in nested only" }],
-        execute: async () => ok("nested"),
+        execute: async (state: ThreadState) => {
+          nestedRead = await state.env("SHARED")
+          return ok(`nested=${nestedRead}`)
+        },
       }),
       outer: defineTool({
         description: "Invokes nested_text then reads SHARED without declaring it",
         execute: async (state: ThreadState) => {
-          await state.invokeTool("nested_text", {})
+          const nested = await state.invokeTool("nested_text", {})
+          const nestedOut = nested.status === "success" ? nested.result : ""
           const val = await state.env("SHARED")
-          return ok(`val=${val}`)
+          return ok(`${nestedOut};outer=${val}`)
         },
       }),
     }
-    const provider = new ScriptedProvider([{ toolCalls: [{ name: "outer", arguments: {} }] }, { text: "done" }])
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ name: "nested_text", arguments: {} }] },
+      { text: "first" },
+      { toolCalls: [{ name: "outer", arguments: {} }] },
+      { text: "done" },
+    ])
     await using(
       spindleDriver,
       {
         provider,
         agent: { env: { SHARED: defaultVal } },
-        prompt: { tools: ["outer"] },
+        prompt: {
+          prompt: `Public prompt mentions ${defaultVal}.`,
+          tools: ["outer"],
+        },
         tools,
       },
       async (session, thread) => {
-        const outcome = await session.send(thread, "go")
-        expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        const result = firstToolResult(await session.messages(thread))
-        expect(result?.content).toBe("val=[redacted]")
+        const rest = await session.state(thread)
+        const directNested = await rest.invokeTool("nested_text", {})
+        expect(directNested).toMatchObject({ status: "success", result: `nested=${defaultVal}` })
+        expect(nestedRead).toBe(defaultVal)
+
+        const provider2 = new ScriptedProvider([{ toolCalls: [{ name: "outer", arguments: {} }] }, { text: "done" }])
+        await using(
+          spindleDriver,
+          {
+            provider: provider2,
+            agent: { env: { SHARED: defaultVal } },
+            prompt: { tools: ["outer"] },
+            tools,
+          },
+          async (session2, thread2) => {
+            const outcome = await session2.send(thread2, "go")
+            expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+            const result = firstToolResult(await session2.messages(thread2))
+            expect(result?.content).toBe("nested=[redacted];outer=[redacted]")
+          },
+        )
       },
     )
   })

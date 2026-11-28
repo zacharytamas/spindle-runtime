@@ -25,9 +25,10 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
     scope: yield* Effect.scope,
     toolTimeout: options.toolTimeout,
     turn,
-    stateFor: (tool, entry, callback, writeCall) =>
+    stateFor: (tool, entry, callback, writeCall, secrets = thread.secrets) =>
       makeThreadState({
         ...thread,
+        secrets,
         execution,
         hooks,
         scope: scopeFor(turn, entry),

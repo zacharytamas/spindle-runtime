@@ -37,6 +37,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     entry: PromptToolConfig | undefined,
     callback: Callback,
     writeCall: WriteContext["call"],
+    secrets?: Secrets,
   ) => ThreadState
 }
 
@@ -114,6 +115,7 @@ export const learnToolVariables = Effect.fnUntraced(function* (
   }
   const local: Secrets = { ...secrets, declaredText }
   for (const variable of variables) yield* learnVariable(scope, variable.name, local)
+  return local
 })
 
 const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>, scope: EnvScope, secrets: Secrets) {
@@ -137,15 +139,18 @@ export const executeTool = Effect.fn("executeTool")(function* (
   const name = tool.qualifiedName
   const scope = scopeFor(context.turn, entry)
   const setup = yield* Effect.result(
-    learnToolVariables(scope, tool, context.secrets).pipe(
-      Effect.andThen(missingVariable(tool, scope, context.secrets)),
-    ),
+    Effect.gen(function* () {
+      const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
+      const missing = yield* missingVariable(tool, scope, localSecrets)
+      return { localSecrets, missing }
+    }),
   )
   if (Result.isFailure(setup)) {
     if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") return undefined
     return failed(setup.failure.message)
   }
-  if (setup.success) return failed(setup.success)
+  if (setup.success.missing) return failed(setup.success.missing)
+  const localSecrets = setup.success.localSecrets
   const schema = tool.value.args ?? null
   let args: unknown
   if (schema !== null) {
@@ -167,7 +172,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     args = parsed.success.data
   }
   const callback = new Callback()
-  const state = context.stateFor(tool, entry, callback, writeCall)
+  const state = context.stateFor(tool, entry, callback, writeCall, localSecrets)
   const work = Effect.tryPromise({
     try: () =>
       context.execution.call(callback, `tool ${name}`, () => {
