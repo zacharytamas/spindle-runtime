@@ -94,8 +94,10 @@ const receive = Effect.fnUntraced(function* (scope: ToolScope<HandlerSideValue>,
       continue
     }
     if (forced) return
-    if (entry.kind === "tool") yield* runQueuedTool(scope, thread, entry)
-    else yield* deliverQueued(thread, entry)
+    if (entry.kind === "tool") {
+      yield* runQueuedTool(scope, thread, entry)
+      yield* thread.run.settledCallbacks
+    } else yield* deliverQueued(thread, entry)
   }
 })
 

@@ -610,4 +610,47 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       expect(received).toEqual([null, "second-prompt-turn"])
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
   })
+
+  it.effect(
+    "unawaited invokeTool inside a handler-owned queued tool settles before the next handler turn opens its delivery batch",
+    () => {
+      const peerReceived: Array<string | null> = []
+      const delayed = defineTool({
+        description: "Writes an own-role message after a short delay",
+        execute: async (state: ThreadState) => {
+          await new Promise((resolve) => setTimeout(resolve, 25))
+          await state.injectMessage({ role: "assistant", content: "from-queued-tool-child" })
+          return ok("done")
+        },
+      })
+      const queuedLauncher = defineTool({
+        description: "Starts an unawaited nested tool and queues a follow-up inbound message",
+        execute: async (state: ThreadState) => {
+          void state.invokeTool("delayed", {})
+          state.queueMessage({ role: "user", content: "follow-up" })
+          return ok("launched")
+        },
+      })
+      const sideA = handlerOf(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+      })
+      const sideB = handlerOf(async (_state, message) => {
+        peerReceived.push(message.content)
+      })
+      const setup = handlerProject({
+        sideA: { handler: "side_a" },
+        sideB: { handler: "side_b" },
+        handlers: { side_a: sideA, side_b: sideB },
+        tools: { queued_launcher: queuedLauncher, delayed },
+      })
+      return Effect.gen(function* () {
+        const thread = yield* createThread("relay")
+        const supervisor = yield* ThreadSupervisor
+        const rest = yield* stateAtRest(thread.id)
+        rest.queueTool("queued_launcher", {})
+        yield* supervisor.settled(thread.id)
+        expect(peerReceived).toEqual([])
+      }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    },
+  )
 })

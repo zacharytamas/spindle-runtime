@@ -353,10 +353,16 @@ const afterStep = Effect.fnUntraced(function* (
 ) {
   const { run, sides } = thread
   const stepCap = options.stepCap ?? 1000
-  const forced = run.turns.takeTarget()
   const { calls, results, response } = step
   const progress = { text: response.content, calls, sideSteps, totalSteps: run.steps }
-  const reason = forced === undefined ? stopReason(progress, side.turn.config, stepCap) : "force_turn"
+  const natural = stopReason(progress, side.turn.config, stepCap)
+  if (natural === undefined && run.turns.pending === undefined) return undefined
+  if (sides[otherSide(side.turn.side)].kind === "handler") {
+    yield* run.settledCallbacks
+    if (run.stopAtBoundary()) return run.abortEnd
+  }
+  const forced = run.turns.takeTarget()
+  const reason = forced === undefined ? natural : "force_turn"
   if (reason === undefined) return undefined
   if (reason === "max_total_steps") return idle(reason)
   const sessionEnd = yield* run.completeTurn(
@@ -391,8 +397,6 @@ const promptTurn = Effect.fnUntraced(function* (
     if (steps === 0 && !handoff && !prompted) return idle("awaiting_human", true)
     const step = yield* promptStep(side, thread, options.retries ?? 2)
     if (!step || run.stopAtBoundary()) return run.abortEnd
-    yield* run.settledCallbacks
-    if (run.stopAtBoundary()) return run.abortEnd
     const boundary = yield* afterStep(side, thread, step, ++steps, options)
     if (boundary) return boundary
     yield* record("stop", "continue")
