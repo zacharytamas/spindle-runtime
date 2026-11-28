@@ -142,7 +142,7 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
   })
 
 interface StateContext {
-  readonly promptCallback?: Callback
+  readonly promptCallback?: Callback | undefined
   readonly thread: Thread
   readonly services: Context.Context<Registry | Stores>
   readonly callback?: Callback
@@ -321,7 +321,7 @@ function messageMethods(
     hooks: {
       ...state.hooks,
       get deadlineNanos() {
-        return (state.call ?? state.callback)?.deadlineNanos
+        return (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
       },
     },
     secrets: state.secrets,
@@ -330,7 +330,8 @@ function messageMethods(
     history: state.execution?.history,
     origin,
   }
-  const writeFailure = (error: HookFailed) => Effect.fail(state.callback?.pastDeadline ? new HandleExpired() : error)
+  const writeFailure = (error: HookFailed) =>
+    Effect.fail(state.callback?.pastDeadline || state.promptCallback?.pastDeadline ? new HandleExpired() : error)
   return {
     getMessages: messageQuery(messageStore, threadId, run),
     getMessage: (id) =>
@@ -486,7 +487,7 @@ function toolMethods(
       if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
       if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
       check()
-      const deadlineNanos = (state.call ?? state.callback)?.deadlineNanos
+      const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
       const writeCall = state.call ?? state.writeCall
       if (!state.execution)
         return runPromise(
@@ -516,6 +517,7 @@ function toolMethods(
         )
         return !entered && owner.stopAtBoundary() ? notRun : result
       } catch (error) {
+        if (owner.promptFailure) throw owner.promptFailure
         if (entered) throw error
         return owner.signal.aborted || owner.stopAtBoundary()
           ? notRun
@@ -649,7 +651,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.
     terminate: async () => {
       if (state.call?.pastDeadline) throw new HookExpired({ hook: state.call.hook, position: state.call.position })
-      if (state.callback?.pastDeadline) throw new HandleExpired()
+      if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline) throw new HandleExpired()
       terminated = await runPromise(state.control.terminate(origin))
     },
     // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.

@@ -111,6 +111,7 @@ const redactField = (
 }
 
 interface WritePolicy {
+  readonly onStored?: ((seq: number) => void) | undefined
   readonly fields?: ReadonlyArray<(typeof FIELDS)[number]>
   readonly keepErrorCode?: boolean
   readonly finish?: (message: Message) => Message
@@ -202,12 +203,13 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     }),
   )
   const seq = policy.dequeue
-  const inserted = yield* seq === undefined
-    ? storeMessage
-    : storeMessage.pipe(
-        Effect.tap(() => Effect.sync(() => write.hooks.execution?.recordTaken(seq))),
+  const onStored = seq === undefined ? policy.onStored : () => write.hooks.execution?.recordTaken(seq)
+  const inserted = yield* onStored
+    ? storeMessage.pipe(
+        Effect.tap((row) => Effect.sync(() => onStored(row.seq))),
         Effect.uninterruptible,
       )
+    : storeMessage
   return yield* after(inserted)
 })
 

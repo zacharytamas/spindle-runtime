@@ -4,6 +4,7 @@ import { Registry } from "../registry/Registry.ts"
 import { MessageStore } from "../store/MessageStore.ts"
 import type { NewMessage, Queued } from "../store/model.ts"
 import { RunStore } from "../store/RunStore.ts"
+import { learnDefaults } from "./env.ts"
 import { commitMessage } from "./messages.ts"
 import { mapStrings } from "./redact.ts"
 import type { SideScope, ThreadScope, ToolScope } from "./step.ts"
@@ -29,13 +30,27 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     const { turn, toolContext, write } = side
     const { record, observe, redact } = thread
     const candidates = registry.definitions.filter((candidate) => candidate.qualifiedName === entry.toolName)
-    const definition = candidates.find(isFunctionTool) ?? candidates.find((candidate) => candidate.kind === "prompt")
+    const definition =
+      candidates.find(isFunctionTool) ??
+      candidates.find((candidate) => candidate.kind === "prompt" && Object.hasOwn(candidate, "value"))
     const tool =
       definition?.kind === "prompt" ? (definition as Callable) : isFunctionTool(definition) ? definition : undefined
     const exposed =
       turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
     const name = exposed?.name ?? definition?.name ?? entry.toolName
-    if (tool) yield* learnToolVariables(scopeFor(turn, exposed?.entry), tool, thread.secrets)
+    if (tool) {
+      const scope = scopeFor(turn, exposed?.entry)
+      if (isFunctionTool(tool)) yield* learnToolVariables(scope, tool, thread.secrets)
+      else {
+        const local = yield* learnToolVariables({ ...scope, prompt: tool.value.env }, tool, {
+          ...thread.secrets,
+          declaredText: new Set(),
+        })
+        learnDefaults(local, tool.value.env)
+        learnDefaults(local, scope.toolEntry)
+        learnDefaults(local, scope.agent)
+      }
+    }
     const argumentsText = JSON.stringify(mapStrings(entry.args, redact, redact))
     const call: ToolCall = {
       id: `queued-${crypto.randomUUID()}`,

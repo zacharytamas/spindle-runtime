@@ -6,7 +6,7 @@ import type {
   ThreadState,
   ToolResult,
 } from "@standardagents/spec"
-import { Context, Data, Duration, Effect, Predicate, Schema } from "effect"
+import { Clock, Context, Data, Duration, Effect, Predicate, Schema } from "effect"
 import type { Definition } from "../registry/definition.ts"
 import { parseJson, toJson } from "../store/json.ts"
 import { isAttachmentRef } from "../store/schema.ts"
@@ -259,6 +259,7 @@ export interface HookSet {
 // the loop, a tool, or a caller at rest makes has depth 0, and a hook called for a write of depth d has depth d + 1,
 // which its own writes carry.
 export interface HookCall extends Callback {
+  readonly cleanup?: boolean
   readonly hook: string
   readonly position: Position
   readonly depth: number
@@ -360,11 +361,20 @@ const invoke = Effect.fnUntraced(function* (
     try: () => (scope.execution ? scope.execution.call(call, `hook ${hook.id}`, execute) : call.invoke(execute)),
     catch: () => "threw an error",
   })
-  const result = yield* Effect.result(call.within(work, timeout, () => timeoutProblem(call, scope, timeout)))
+  // After the prompt deadline the runtime still delivers completion. Only ready work
+  // may finish in this notification. A suspended observer cannot hold the run open.
+  const bounded = call.cleanup
+    ? Effect.raceFirst(
+        work,
+        Effect.andThen(Effect.yieldNow, Effect.fail("did not settle during timeout cleanup")),
+      ).pipe(Effect.ensuring(Effect.sync(() => call.expire())))
+    : call.within(work, timeout, () => timeoutProblem(call, scope, timeout))
+  const result = yield* Effect.result(bounded)
   return result._tag === "Failure" ? { problem: result.failure } : { value: result.success }
 })
 
 interface HookOptions<V> {
+  cleanup?: boolean
   copyInitial?: (value: V) => V
   depth?: number
   check?: (next: V, current: V, hook: string) => Effect.Effect<string | undefined>
@@ -394,7 +404,12 @@ const pipeline = <V, E = never>(
     const transform = typeof contract === "string" ? undefined : contract
     let current = initial
     for (const hook of hooks) {
+      const cleanup =
+        options.cleanup === true &&
+        scope.deadlineNanos !== undefined &&
+        (yield* Clock.monotonicTimeNanos) >= scope.deadlineNanos
       const call = Object.assign(new Callback(scope.deadlineNanos), {
+        cleanup,
         hook: hook.id,
         position,
         depth: (options.depth ?? 0) + 1,
@@ -442,7 +457,7 @@ export const observeHooks = <K extends keyof ObserverArgs>(
   scope: HookScope,
   position: K,
   args: ObserverArgs[K],
-  options: Pick<HookOptions<void>, "depth"> = {},
+  options: Pick<HookOptions<void>, "depth" | "cleanup"> = {},
 ) => pipeline(scope, position, observers[position], args, undefined, options)
 
 export const transformHooks = <K extends Exclude<keyof Values, "before_update_message">>(

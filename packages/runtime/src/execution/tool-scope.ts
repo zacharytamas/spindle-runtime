@@ -24,7 +24,16 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
     deadlineNanos: nested?.deadlineNanos,
     execution: thread.run,
     set,
-    stateFor: (hook, call) => makeThreadState({ ...thread, execution, hooks, scope, from: hook.definition, call }),
+    stateFor: (hook, call) =>
+      makeThreadState({
+        ...thread,
+        ...(call.cleanup && { promptCallback: undefined }),
+        execution,
+        hooks,
+        scope,
+        from: hook.definition,
+        call,
+      }),
   }
   const toolContext: ToolContext<T> = {
     execution: thread.run,

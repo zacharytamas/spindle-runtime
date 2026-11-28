@@ -10,14 +10,14 @@ import { Data, Duration, Effect, Predicate, Result, type Scope } from "effect"
 import type { Definition } from "../registry/definition.ts"
 import type { Registry } from "../registry/Registry.ts"
 import { toJson } from "../store/json.ts"
-import type { NewMessage } from "../store/model.ts"
+import type { KeyNotWellFormed, NewMessage } from "../store/model.ts"
 import { isAttachmentRef } from "../store/schema.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { type EnvScope, learnVariable, lookupEnv, type Secrets } from "./env.ts"
-import type { WriteContext } from "./messages.ts"
+import type { commitMessage, WriteContext } from "./messages.ts"
 import { isPlain } from "./redact.ts"
 import {
   type AutomatedSide,
@@ -38,6 +38,8 @@ export interface ToolCall {
   readonly problem: string | undefined
 }
 
+export type PromptError = Effect.Error<ReturnType<typeof commitMessage>> | ResultUnreadable | KeyNotWellFormed
+
 export type ToolEnvironment = AutomatedSide | { readonly kind: "agent"; readonly agent: AutomatedSide["agent"] }
 export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly callerMessage?: Message | undefined
@@ -48,7 +50,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     args: Record<string, unknown>,
     caller: Message,
     deadline?: bigint,
-  ) => Effect.Effect<ToolOutcome, never, Registry | Stores>
+  ) => Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>
   readonly secrets: Secrets
   readonly deadlineNanos?: bigint | undefined
   readonly scope: Scope.Scope
@@ -167,6 +169,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
       return toolFailure("A prompt tool requires an object of arguments")
     const encoded = toJson(input)
     if (typeof encoded !== "string") return toolFailure("Prompt arguments must be plain JSON data")
+    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
     onExecute?.()
     return yield* context.runPrompt(tool, entry, JSON.parse(encoded), context.callerMessage, context.deadlineNanos)
   }

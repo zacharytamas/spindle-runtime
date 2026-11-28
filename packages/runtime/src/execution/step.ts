@@ -16,7 +16,7 @@ import { type HandlerCall, HandlerDeliveries, handlerTurn } from "./handler.ts"
 import { type History, makeHistory } from "./history.ts"
 import { agentHooks } from "./hooks.ts"
 import type { WriteContext } from "./messages.ts"
-import { learnPromptSecrets, prepareSide, promptRunner, promptStep } from "./prompt-tool.ts"
+import { learnPromptSecrets, prepareSide, promptRunner, promptSecrets, promptStep } from "./prompt-tool.ts"
 import { mapStrings, redactor } from "./redact.ts"
 import { stopToolOutcome } from "./response.ts"
 import { stopReason } from "./stop-rules.ts"
@@ -278,11 +278,12 @@ const takeTurn = Effect.fnUntraced(function* (
     const side = yield* prepareHandler(thread, active, options)
     return yield* handlerTurn(side, thread, reason === "force_turn", options.turnCap ?? 1000)
   }
-  const side = thread.run.turns.scopes.get(active) ?? (yield* prepareSide(thread, active, options))
+  const scoped = { ...thread, secrets: promptSecrets(active, thread.secrets) }
+  const side = thread.run.turns.scopes.get(active) ?? (yield* prepareSide(scoped, active, options))
   thread.run.turns.scopes.set(active, side)
   const peer = thread.sides[otherSide(active.side)]
   thread.deliveries.begin(peer.kind === "handler" ? active.role : undefined)
-  const boundary = yield* promptTurn(side, thread, options, reason !== "queue")
+  const boundary = yield* promptTurn(side, scoped, options, reason !== "queue")
   thread.deliveries.finish(peer, "next" in boundary)
   return boundary
 })
