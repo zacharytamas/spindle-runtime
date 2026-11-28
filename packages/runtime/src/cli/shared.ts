@@ -2,7 +2,7 @@ import type { Message, ProviderRequest, ProviderToolCallPart } from "@standardag
 import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
-import { newSecrets } from "../execution/env.ts"
+import { loadThreadSecrets, newSecrets, type Secrets } from "../execution/env.ts"
 import { redactor } from "../execution/redact.ts"
 import { type ExecutionEvent, prepareSides } from "../execution/step.ts"
 import { layer as supervisorLayer } from "../execution/ThreadSupervisor.ts"
@@ -188,33 +188,41 @@ export const isModelMessage = (message: Message, initialModelRole: Message["role
 export const withProject = <A, E, R>(
   dir: string,
   db: string,
-  target: { agent: string; resume?: boolean } | { thread: string },
+  target: { agent: string; resume?: string | undefined } | { thread: string },
   script: Option.Option<string>,
   toolTimeouts: ReadonlyArray<string>,
   loadTimeout: number,
   secrets: Set<string>,
-  body: (role: Message["role"], filename: string) => Effect.Effect<A, E, R>,
+  body: (role: Message["role"], filename: string, known: Secrets) => Effect.Effect<A, E, R>,
   observer?: (role: Message["role"]) => (event: ExecutionEvent) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
     const root = path.resolve(dir)
     const filename = db === ":memory:" ? db : path.resolve(db)
+    if ("agent" in target && target.resume !== undefined && filename === ":memory:")
+      return yield* fail("--thread needs --db")
     let database = openDatabase(filename)
-    let agent: string
-    if ("agent" in target) agent = target.agent
-    else {
+    const threadId = "agent" in target ? target.resume : target.thread
+    let known = newSecrets(secrets)
+    const prepareDatabase = Effect.gen(function* () {
+      if (threadId === undefined) return
       const stores = yield* Layer.build(database)
       database = Layer.succeedContext(stores)
-      agent = (yield* ThreadStore.use((store) => store.getThread(target.thread)).pipe(
-        Effect.provide(stores),
-        Effect.catchTag("ThreadNotFound", () => fail(`no thread ${target.thread} in ${filename}`)),
-      )).agentId
-    }
+      known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(stores))
+    })
+    if (!("agent" in target)) yield* prepareDatabase
+    const agent =
+      "agent" in target
+        ? target.agent
+        : (yield* ThreadStore.use((store) => store.getThread(target.thread)).pipe(
+            Effect.provide(database),
+            Effect.catchTag("ThreadNotFound", () => fail(`no thread ${target.thread} in ${filename}`)),
+          )).agentId
     return yield* Effect.gen(function* () {
       const definition = yield* lookup("agent", agent, undefined)
-      if (definition) yield* Effect.ignore(prepareSides(definition, newSecrets(secrets)))
-      if ("agent" in target && target.resume && filename === ":memory:") return yield* fail("--thread needs --db")
+      if (definition) yield* Effect.ignore(prepareSides(definition, known))
+      if ("agent" in target) yield* prepareDatabase
       const { issues } = yield* validate
       const errors = issues.filter((issue) => issue.severity === "error")
       for (const issue of errors)
@@ -230,6 +238,6 @@ export const withProject = <A, E, R>(
         ...(observer && { observe: observer(role) }),
         ...(provider ? { provider } : {}),
       })
-      return yield* body(role, filename).pipe(Effect.provide(Layer.provideMerge(supervisor, database)))
+      return yield* body(role, filename, known).pipe(Effect.provide(Layer.provideMerge(supervisor, database)))
     }).pipe(Effect.provide(commandRegistry(root, loadTimeout)))
   }).pipe(Effect.scoped)

@@ -5,7 +5,7 @@ import type { NewMessage } from "../store/model.ts"
 import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
-import { type EnvScope, learnVariable, resolveEnv, type Secrets } from "./env.ts"
+import { type EnvScope, learnVariable, lookupEnv, type Secrets } from "./env.ts"
 import type { WriteContext } from "./messages.ts"
 import { isPlain } from "./redact.ts"
 import {
@@ -37,6 +37,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     entry: PromptToolConfig | undefined,
     callback: Callback,
     writeCall: WriteContext["call"],
+    secrets?: Secrets,
   ) => ThreadState
 }
 
@@ -106,19 +107,22 @@ export const learnToolVariables = Effect.fnUntraced(function* (
   tool: Loaded<FunctionTool>,
   secrets: Secrets,
 ) {
-  for (const variable of tool.value.variables ?? []) {
-    if (variable.type === "secret") secrets.names.add(variable.name)
-    yield* learnVariable(scope, variable.name, secrets)
+  const variables = tool.value.variables ?? []
+  const declaredText = new Set(secrets.declaredText)
+  for (const { type, name } of variables) {
+    if (type === "secret") secrets.names.add(name)
+    else declaredText.add(name)
   }
+  const local: Secrets = { ...secrets, declaredText }
+  for (const variable of variables) yield* learnVariable(scope, variable.name, local)
+  return local
 })
 
-const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>, scope: EnvScope) {
+const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>, scope: EnvScope, secrets: Secrets) {
   for (const variable of tool.value.variables ?? []) {
     if (!variable.required) continue
-    const value = yield* Effect.result(resolveEnv(scope, variable.name))
-    if (Result.isFailure(value)) return value.failure.message
-    if (value.success === undefined)
-      return `Tool ${tool.qualifiedName} requires variable ${variable.name}, which has no value`
+    const value = yield* lookupEnv(scope, variable.name, secrets)
+    if (value === undefined) return `Tool ${tool.qualifiedName} requires variable ${variable.name}, which has no value`
   }
 })
 
@@ -134,9 +138,19 @@ export const executeTool = Effect.fn("executeTool")(function* (
 ) {
   const name = tool.qualifiedName
   const scope = scopeFor(context.turn, entry)
-  yield* learnToolVariables(scope, tool, context.secrets)
-  const missing = yield* missingVariable(tool, scope)
-  if (missing) return failed(missing)
+  const setup = yield* Effect.result(
+    Effect.gen(function* () {
+      const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
+      const missing = yield* missingVariable(tool, scope, localSecrets)
+      return { localSecrets, missing }
+    }),
+  )
+  if (Result.isFailure(setup)) {
+    if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") return undefined
+    return failed(setup.failure.message)
+  }
+  if (setup.success.missing) return failed(setup.success.missing)
+  const localSecrets = setup.success.localSecrets
   const schema = tool.value.args ?? null
   let args: unknown
   if (schema !== null) {
@@ -158,7 +172,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     args = parsed.success.data
   }
   const callback = new Callback()
-  const state = context.stateFor(tool, entry, callback, writeCall)
+  const state = context.stateFor(tool, entry, callback, writeCall, localSecrets)
   const work = Effect.tryPromise({
     try: () =>
       context.execution.call(callback, `tool ${name}`, () => {
@@ -261,11 +275,6 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
     context.turn.kind === "prompt"
       ? [...context.turn.tools.values()].find((exposed) => exposed.tool === target)?.entry
       : undefined
-  const env = scopeFor(context.turn, entry)
-  for (const variable of target.value.variables ?? []) {
-    if (variable.type === "secret") context.secrets.names.add(variable.name)
-    yield* learnVariable(env, variable.name, context.secrets)
-  }
   return (yield* executeTool(context, target, entry, input, onExecute, writeCall)) ?? notRun
 })
 

@@ -200,6 +200,36 @@ describe("ThreadState", () => {
     })
   })
 
+  it("redacts both the supplied secret and its stored Unicode spelling after setEnv", async () => {
+    await using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, thread) => {
+      const state = await session.state(thread)
+      const supplied = "credential-\ud800-value"
+      await state.setEnv("TOKEN", supplied)
+      const stored = await state.env("TOKEN")
+      expect(stored).toBe("credential-\ufffd-value")
+      const message = await state.injectMessage({ role: "user", content: `${supplied} and ${stored}` })
+      expect(message.content).toBe("[redacted] and [redacted]")
+    })
+  })
+
+  it("keeps a direct tool's secret declaration within its execution", async () => {
+    const inspect = defineTool({
+      description: "Read the effective type inside a direct call",
+      variables: [{ name: "LABEL", type: "secret", required: true, description: "Private to this tool" }],
+      execute: async (state: ThreadState) => ok(await state.envType("LABEL")),
+    })
+    await using(
+      spindleDriver,
+      { provider: new ScriptedProvider([]), prompt: { tools: [] }, tools: { inspect } },
+      async (session, thread) => {
+        const rest = await session.state(thread)
+        await rest.setEnv("LABEL", "public-label", { type: "text" })
+        expect(await rest.invokeTool("inspect", {})).toMatchObject({ status: "success", result: "secret" })
+        expect(await rest.envType("LABEL")).toBe("text")
+      },
+    )
+  })
+
   it("lists no definition names when the registry is empty", async () => {
     const session = await spindleDriver.load({ agents: [], prompts: [], models: [] })
     try {

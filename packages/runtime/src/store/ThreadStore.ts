@@ -1,12 +1,32 @@
 import { Context, Effect } from "effect"
 import { authorize, type Database, json, nowMicros, requireThread, unyielding } from "./database.ts"
-import { KeyNotWellFormed, type NewThread, type WriteOrigin } from "./model.ts"
-import { stored, type ThreadRow, threadColumns, toThread } from "./schema.ts"
+import { KeyNotWellFormed, type NewThread, type ThreadEnv, type WriteOrigin } from "./model.ts"
+import {
+  stored,
+  type ThreadEnvRow,
+  type ThreadRow,
+  threadColumns,
+  threadEnvColumns,
+  toThread,
+  toThreadEnv,
+} from "./schema.ts"
 
 // A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
 const loneSurrogate = /[\uD800-\uDFFF]/u
 
 export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
+  const readEnv = <A, E>(threadId: string, origin: WriteOrigin | undefined, read: Effect.Effect<A, E>) =>
+    origin === undefined
+      ? read
+      : sql.withTransaction(
+          Effect.gen(function* () {
+            const refusal = authorize(threadId, yield* selectRun(threadId), origin)
+            // A terminated thread remains readable at rest. Expired handles and displaced flows cannot read through it.
+            if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
+            return yield* read
+          }),
+        )
+
   return {
     transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => unyielding(sql.withTransaction(effect)),
 
@@ -31,6 +51,49 @@ export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
     getThread: Effect.fn("ThreadStore.getThread")(function* (threadId: string) {
       return toThread(yield* requireThread(threadId, yield* threadRows<ThreadRow>(threadId, threadColumns)))
     }, unyielding),
+
+    getEnv: Effect.fn("ThreadStore.getEnv")(function* (threadId: string, name: string, origin?: WriteOrigin) {
+      if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
+      const [row] = yield* readEnv(
+        threadId,
+        origin,
+        sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env
+        WHERE thread_id = ${threadId} AND name = ${name}`,
+      )
+      return row && toThreadEnv(row)
+    }, unyielding),
+
+    listEnv: Effect.fn("ThreadStore.listEnv")(function* (threadId: string, origin?: WriteOrigin) {
+      const rows = yield* readEnv(
+        threadId,
+        origin,
+        sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env
+        WHERE thread_id = ${threadId} ORDER BY name`,
+      )
+      return rows.map(toThreadEnv)
+    }, unyielding),
+
+    setEnv: Effect.fn("ThreadStore.setEnv")(
+      function* (
+        threadId: string,
+        name: string,
+        input: string,
+        type: ThreadEnv["type"] | undefined,
+        origin: WriteOrigin,
+      ) {
+        if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
+        const refusal = authorize(threadId, yield* selectRun(threadId), origin)
+        if (refusal) return yield* refusal
+        const value = stored(input)
+        const rows = yield* sql<Pick<ThreadEnv, "type">>`
+          INSERT INTO thread_env (thread_id, name, value, type) VALUES (${threadId}, ${name}, ${value}, ${type ?? "secret"})
+          ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = coalesce(${type ?? null}, thread_env.type)
+          RETURNING type`
+        return { name, value, type: (yield* requireThread(threadId, rows)).type }
+      },
+      sql.withTransaction,
+      unyielding,
+    ),
 
     getValue: Effect.fn("ThreadStore.getValue")(function* (threadId: string, key: string) {
       if (loneSurrogate.test(key)) return yield* new KeyNotWellFormed({ key })

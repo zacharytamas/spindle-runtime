@@ -1,43 +1,64 @@
-import { Config, Effect, Option } from "effect"
+import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
+import { Config, type Context, Effect, Option } from "effect"
+import type { ThreadEnv, WriteOrigin } from "../store/model.ts"
+import { ThreadStore } from "../store/ThreadStore.ts"
 import { SetupError } from "./turn.ts"
 
 export type EnvRecord = Readonly<Record<string, string>> | undefined
 
-// The thread and user levels of Threads section 2.3 arrive with setEnv (M2) and users (later), so a lookup
-// here walks agent, then the prompt's tool entry and the prompt, then the runtime instance.
 export interface EnvScope {
   readonly agent: EnvRecord
   readonly toolEntry: EnvRecord
   readonly prompt: EnvRecord
 }
 
-export interface Resolved {
-  readonly value: string
-  // Threads section 2.3 makes a source other than the thread secret by default. A definition default is text
-  // that the developer wrote, so its declaration classifies it. The instance environment belongs to the operator,
-  // and nothing in a definition can vouch for it, so its every value is secret.
-  readonly fromInstance: boolean
-}
-
-// What an execution knows to be secret. A variable that a declaration or the provider config marks secret is
-// secret whatever source its value comes from. Every value a tool reads is redacted, and the system prompt may
-// hold none of the values in barred, which are the ones a secret name or the instance environment supplied.
 export interface Secrets {
   readonly names: Set<string>
+  readonly declaredText: Set<string>
   readonly values: Set<string>
-  readonly barred: Set<string>
+  readonly threadEnv: (
+    name: string,
+    origin?: WriteOrigin,
+  ) => ReturnType<Context.Service.Shape<typeof ThreadStore>["getEnv"]>
 }
 
 export const newSecrets = (values: Set<string> = new Set()): Secrets => ({
   names: new Set(),
+  declaredText: new Set(),
   values,
-  barred: new Set(),
+  threadEnv: () => Effect.undefined,
 })
 
-export const addSecret = (secrets: Secrets, value: string) => {
-  secrets.values.add(value)
-  secrets.barred.add(value)
+export const registerVariables = (secrets: Secrets, variables: ReadonlyArray<VariableDefinition>) => {
+  for (const { type, name } of variables) (type === "secret" ? secrets.names : secrets.declaredText).add(name)
 }
+
+const threadType = (secrets: Secrets, row: ThreadEnv): EnvValueType =>
+  secrets.names.has(row.name) ? "secret" : row.type
+
+export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value) => {
+  const type = threadType(secrets, row)
+  if (type === "secret") {
+    secrets.values.add(row.value)
+    // User code can still echo its original string after SQLite normalizes a lone surrogate.
+    if (original !== row.value) secrets.values.add(original)
+  }
+  return type
+}
+
+// Read current rows for each lookup so a retained handle also sees writes from another connection.
+export const loadThreadSecrets = Effect.fnUntraced(function* (
+  threadId: string,
+  secrets: Secrets,
+  origin?: WriteOrigin,
+) {
+  const store = yield* ThreadStore
+  for (const row of yield* store.listEnv(threadId, origin)) learnRow(secrets, row)
+  return {
+    ...secrets,
+    threadEnv: (name: string, handle: WriteOrigin | undefined = origin) => store.getEnv(threadId, name, handle),
+  } satisfies Secrets
+})
 
 const own = (record: EnvRecord, name: string) =>
   record !== undefined && Object.hasOwn(record, name) && typeof record[name] === "string" ? record[name] : undefined
@@ -48,19 +69,43 @@ export const instanceEnv = (name: string) =>
     Effect.mapError(() => new SetupError({ message: `Instance environment read failed for ${name}` })),
   )
 
-export const lookupEnv = (scope: EnvScope, name: string): Effect.Effect<Resolved | undefined, SetupError> => {
-  const declared = own(scope.agent, name) ?? own(scope.toolEntry, name) ?? own(scope.prompt, name)
-  if (declared !== undefined) return Effect.succeed({ value: declared, fromInstance: false })
-  return Effect.map(instanceEnv(name), (value) => (value === undefined ? undefined : { value, fromInstance: true }))
+const defaultValue = (scope: EnvScope, name: string) =>
+  own(scope.agent, name) ?? own(scope.toolEntry, name) ?? own(scope.prompt, name)
+
+function secretDefault(secrets: Secrets, name: string) {
+  return secrets.names.has(name) || !secrets.declaredText.has(name)
 }
 
-export const resolveEnv = (scope: EnvScope, name: string): Effect.Effect<string | undefined, SetupError> =>
-  Effect.map(lookupEnv(scope, name), (found) => found?.value)
+export function learnDefaults(secrets: Secrets, defaults: EnvRecord) {
+  for (const [name, value] of Object.entries(defaults ?? {})) {
+    if (secretDefault(secrets, name)) secrets.values.add(value)
+  }
+}
 
-// A definition may hide an instance value. Both remain secret when user code writes them.
+export const lookupEnv = Effect.fnUntraced(function* (
+  scope: EnvScope,
+  name: string,
+  secrets: Secrets,
+  origin?: WriteOrigin,
+) {
+  const row = yield* secrets.threadEnv(name, origin)
+  if (row) return { value: row.value, secret: threadType(secrets, row) === "secret", fromInstance: false }
+  const value = defaultValue(scope, name)
+  if (value !== undefined) return { value, secret: secretDefault(secrets, name), fromInstance: false }
+  const instance = yield* instanceEnv(name)
+  return instance === undefined ? undefined : { value: instance, secret: true, fromInstance: true }
+})
+
+// A definition or a thread row can hide an instance credential. Keep each classified value.
 export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name: string, secrets: Secrets) {
-  const found = yield* Effect.orElseSucceed(lookupEnv(scope, name), () => undefined)
-  if (found && (found.fromInstance || secrets.names.has(name))) addSecret(secrets, found.value)
+  const row = yield* secrets.threadEnv(name)
+  if (row) learnRow(secrets, row)
+  if (secretDefault(secrets, name)) {
+    for (const defaults of [scope.agent, scope.toolEntry, scope.prompt]) {
+      const value = own(defaults, name)
+      if (value !== undefined) secrets.values.add(value)
+    }
+  }
   const instance = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
-  if (instance !== undefined) addSecret(secrets, instance)
+  if (instance !== undefined) secrets.values.add(instance)
 })

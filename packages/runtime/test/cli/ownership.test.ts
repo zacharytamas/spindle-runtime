@@ -7,7 +7,7 @@ import {
   exists,
   lines,
   probe,
-  project,
+  queueFixtureArgs as project,
   query,
   setup,
   spawn,

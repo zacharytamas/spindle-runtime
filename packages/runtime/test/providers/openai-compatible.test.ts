@@ -527,7 +527,10 @@ describe("provider config slots", () => {
       expect(sent[0]?.headers.get("x-account")).toBe("acct-9")
       expect(sent[0]?.headers.get("x-beta")).toBe("on")
       expect(sent[0]?.headers.has("x-unset")).toBe(false)
-      expect([[...secrets.names], [...secrets.values]]).toEqual([["LANE_API_KEY"], ["lane-key"]])
+      expect([[...secrets.names], [...secrets.values]]).toEqual([
+        ["LANE_API_KEY", "LANE_ACCOUNT", "LANE_UNSET"],
+        ["lane-key", "acct-9"],
+      ])
     }),
   )
 

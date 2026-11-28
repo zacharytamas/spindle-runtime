@@ -3,11 +3,16 @@ import { Clock, ConfigProvider, Console, Effect, Exit, Fiber, FileSystem, Layer,
 import { Command } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
 import { Interrupts, PlatformLive, SqliteLive } from "#platform"
-import { gate } from "../../../conformance/src/scenarios/harness.ts"
+import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
+import { gate, project } from "../../../conformance/src/scenarios/harness.ts"
 import { spindle } from "../../src/cli/main.ts"
+import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
+import { stateAtRest } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { layer as sqliteStore } from "../../src/store/sqlite.ts"
+import { registryOf } from "../spindle-driver.ts"
+import { storeAt } from "../store/contract-fixtures.ts"
 import { until } from "./processes.ts"
 
 const invoke = (
@@ -270,21 +275,21 @@ describe("spindle run", () => {
     Effect.gen(function* () {
       const { exit, out, err } = yield* run(
         ["creation_secret", "-m", "hi", "--script", "@text-reply.json"],
-        { SPINDLE_CREATION_SECRET: "Hello!" },
+        { SPINDLE_CREATION_SECRET: "How can I help?" },
         "hooks",
       )
       expect(Exit.isSuccess(exit)).toBe(true)
-      expect(out).toEqual(["[redacted] How can I help?"])
-      expect(err.join("\n")).not.toContain("Hello!")
+      expect(out).toEqual(["Hello! [redacted]"])
+      expect(err.join("\n")).not.toContain("How can I help?")
     }),
   )
 
-  it.effect("redacts the endpoint key and a three-character token from every printed line and the database", () =>
+  it.effect("redacts the endpoint key and an eight-code-point token from every printed line and the database", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" }), "run.db")
-      const secrets = { SPINDLE_TEST_API_KEY: "sk-test-9876543210", SHORT_TOKEN: "Q7z" }
+      const secrets = { SPINDLE_TEST_API_KEY: "sk-test-9876543210", SHORT_TOKEN: "Q7z9K2mP" }
       const { exit, out, err } = yield* run(
         ["leaky", "-m", "hi", "--script", "@reveal.json", "--trace", "--dump-requests", "--db", db],
         secrets,
@@ -329,21 +334,75 @@ describe("spindle run", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
-  it.effect("redacts a three-character common word from every line it prints, the summary line included", () =>
+  it.effect("redacts an eight-code-point secret from every line it prints, the summary line included", () =>
     Effect.gen(function* () {
-      const secrets = { SPINDLE_TEST_API_KEY: "sk-test-1357913579", SHORT_TOKEN: "top" }
+      const secrets = { SPINDLE_TEST_API_KEY: "sk-test-1357913579", SHORT_TOKEN: "response" }
       const { exit, out, err } = yield* run(
         ["leaky", "-m", "hi", "--script", "@reveal.json", "--trace", "--dump-requests"],
         secrets,
       )
       expect(Exit.isSuccess(exit)).toBe(true)
-      expect(err).toEqual([
-        expect.stringMatching(/^spindle: idle \(s\[redacted\]_on_response\) after 2 steps, thread /),
-      ])
+      expect(err).toEqual([expect.stringMatching(/^spindle: idle \(stop_on_\[redacted\]\) after 2 steps, thread /)])
       expect(out).toContain("[tool result] reveal success: key [redacted] token [redacted]")
       for (const line of [...out, ...err])
         for (const secret of Object.values(secrets)) expect(line).not.toContain(secret)
     }),
+  )
+
+  it.effect("rule 21: does not substring-redact a secret shorter than 8 code points from printed output", () =>
+    Effect.gen(function* () {
+      const { exit, out, err } = yield* run(["leaky", "-m", "hi", "--script", "@reveal.json", "--trace"], {
+        SPINDLE_TEST_API_KEY: "sk-test-1357913579",
+        SHORT_TOKEN: "top",
+      })
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(err).toEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /)])
+      expect(out).toContain("[tool result] reveal success: key [redacted] token top")
+      expect([...out, ...err].join("\n")).not.toContain("sk-test-1357913579")
+    }),
+  )
+
+  it.effect("rule 17: loads thread_env secrets from SQLite before printing during spindle send", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-cli-env-" })
+      const db = path.join(dir, "run.db")
+      const token = "thread-cli-secret-9988"
+
+      const first = yield* run(["assistant", "-m", "hi", "--script", "@text-reply.json", "--db", db])
+      expect(Exit.isSuccess(first.exit)).toBe(true)
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      expect(threadId).not.toBe("")
+
+      // Persist an undeclared secret directly into thread_env on disk, then close the connection.
+      yield* Effect.gen(function* () {
+        const state = yield* stateAtRest(threadId)
+        yield* Effect.promise(() => state.setEnv("THREAD_ONLY_SECRET", token))
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            registryOf(project({ provider: new ScriptedProvider([]) })),
+            Layer.provideMerge(supervisorLayer(), storeAt(db)),
+          ),
+        ),
+      )
+
+      // 1. A setup error before step 1 (missing script path containing the secret) must already redact it.
+      const missingScript = path.join(dir, `${token}.json`)
+      const preStep = yield* invoke("send", [threadId, "-m", "hi", "--script", missingScript, "--db", db])
+      expect(Exit.isFailure(preStep.exit)).toBe(true)
+      expect(preStep.err.join("\n")).toContain("[redacted].json")
+      expect([...preStep.out, ...preStep.err].join("\n")).not.toContain(token)
+
+      // 2. A printed reply echoing the persisted thread_env secret must redact it on stdout.
+      const echoScript = path.join(dir, "echo.json")
+      yield* fs.writeFileString(echoScript, JSON.stringify({ responses: [{ text: `reply ${token}` }] }))
+      const sent = yield* invoke("send", [threadId, "-m", "again", "--script", echoScript, "--db", db])
+      expect(Exit.isSuccess(sent.exit)).toBe(true)
+      expect(sent.out).toEqual(["reply [redacted]"])
+      expect([...sent.out, ...sent.err].join("\n")).not.toContain(token)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("fails before any request when a prompt declares the endpoint key as a text variable", () =>

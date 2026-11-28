@@ -19,7 +19,7 @@ import {
   statusOf,
   threadOf,
 } from "./chat-process.ts"
-import { exists, probe, project, query, setup, spawn, stored, touch, until } from "./processes.ts"
+import { exists, probe, queueFixtureArgs as project, query, setup, spawn, stored, touch, until } from "./processes.ts"
 
 // Each test runs the real command and reads what it prints. docs/plans/briefs/m1-7.md names the lines (O) and the
 // failures (F) that the titles cite.
@@ -399,6 +399,38 @@ describe("spindle chat", () => {
         expect(session.out()).toBe("")
         expect(linesOf(session.err())).toEqual(["spindle: No agent named nobody is defined"])
         expect(yield* threadsIn(db)).toEqual([])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
+    "redacts persisted thread secrets from setup errors when resuming chat",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const made = yield* spindleWith(gate, ["run", "assistant", "-m", "setup", "--dir", queue, "--db", db])
+        expect(yield* made.exit).toBe(0)
+        const thread = yield* threadOf(made)
+        const token = "chat-setup-token"
+        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'TOKEN', ?, 'secret')", [
+          thread,
+          token,
+        ])
+        const session = yield* chat(gate, [
+          "assistant",
+          "--dir",
+          queue,
+          "--db",
+          db,
+          "--thread",
+          thread,
+          "--script",
+          at(token),
+        ])
+        yield* session.end
+        expect(yield* session.exit).toBe(1)
+        expect(session.err()).toContain(at("[redacted]"))
+        expect(session.err()).not.toContain(token)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )

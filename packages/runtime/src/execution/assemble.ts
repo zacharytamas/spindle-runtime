@@ -12,10 +12,11 @@ import { Effect, Equal, Predicate, Scheduler } from "effect"
 import type { Definition } from "../registry/definition.ts"
 import { parseJson } from "../store/json.ts"
 import { someIndex } from "../untrusted.ts"
-import { type EnvScope, lookupEnv, resolveEnv, type Secrets } from "./env.ts"
+import { type EnvScope, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
 import { countHooks, type HookScope, transformHooks } from "./hooks.ts"
 import { fromLLMMessage, toLLMMessage } from "./llm-history.ts"
+import { hasEligibleSecret } from "./redact.ts"
 import type { SideScope, ThreadScope } from "./step.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "./turn.ts"
 
@@ -28,20 +29,24 @@ export const promptScope = (turn: PromptSideValue): EnvScope => ({
 // Prompts section 2.4: only the prompt field of an included prompt is inserted, so every env part resolves
 // against the variables and env of the prompt being rendered, never those of the included one. Prompts section
 // 2.1: a system prompt holds no secret. An env part may name only a variable that the rendered prompt declares as
-// text, that nothing marks secret, and that a definition supplies, and the finished text may hold no barred value.
+// text and whose resolved value is public.
 const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: PromptSideValue, secrets: Secrets) {
   const root = turn.prompt
   const variables = root.value.variables ?? []
   const scope = promptScope(turn)
   for (const variable of variables)
-    if (variable.required && (yield* resolveEnv(scope, variable.name)) === undefined)
+    if (variable.required && (yield* lookupEnv(scope, variable.name, secrets)) === undefined)
       return yield* new SetupError({
         message: `Prompt ${root.qualifiedName} requires variable ${variable.name}, which has no value`,
       })
   const render = (
     prompt: Loaded<PromptDefinition>,
     trail: ReadonlyArray<Definition>,
-  ): Effect.Effect<string, SetupError, import("../registry/Registry.ts").Registry> =>
+  ): Effect.Effect<
+    string,
+    SetupError | Effect.Error<ReturnType<typeof lookupEnv>>,
+    import("../registry/Registry.ts").Registry
+  > =>
     Effect.gen(function* () {
       if (typeof prompt.value.prompt === "string") return prompt.value.prompt
       let text = ""
@@ -68,10 +73,14 @@ const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: Prom
             return yield* new SetupError({
               message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, which a declaration or the provider config marks secret. A system prompt never holds a secret.`,
             })
-          const found = yield* lookupEnv(scope, part.property)
+          const found = yield* lookupEnv(scope, part.property, secrets)
           if (found?.fromInstance === true)
             return yield* new SetupError({
               message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, whose value comes from the runtime instance environment. Spindle treats every instance value as secret, and a system prompt never holds a secret.`,
+            })
+          if (found?.secret)
+            return yield* new SetupError({
+              message: `Prompt ${root.qualifiedName} interpolates secret thread variable ${part.property}`,
             })
           text += found?.value ?? ""
         }
@@ -81,8 +90,7 @@ const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: Prom
   return yield* render(root, [root])
 })
 
-const holdsSecret = (text: string, secrets: Secrets) =>
-  someIndex([...secrets.barred], (secret) => secret !== "" && text.includes(secret))
+const holdsSecret = (text: string, secrets: Secrets) => hasEligibleSecret(text, secrets.values)
 
 // Runs on the finished system prompt, after after_system_message, so that a hook cannot put a secret into it either.
 const checkSystemPrompt = (turn: PromptSideValue, text: string, secrets: Secrets) =>

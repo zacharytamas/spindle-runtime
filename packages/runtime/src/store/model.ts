@@ -1,4 +1,4 @@
-import type { Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
+import type { EnvValueType, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
 import { Data } from "effect"
 
 export interface Thread {
@@ -9,6 +9,12 @@ export interface Thread {
   readonly createdAt: number
   readonly terminated: number | null
   readonly status: ThreadStatus
+}
+
+export interface ThreadEnv {
+  readonly name: string
+  readonly value: string
+  readonly type: EnvValueType
 }
 
 export interface NewThread {

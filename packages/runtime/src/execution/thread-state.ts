@@ -29,11 +29,11 @@ import { ThreadStore } from "../store/ThreadStore.ts"
 import { someIndex } from "../untrusted.ts"
 import type { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
-import { addSecret, type EnvScope, instanceEnv, lookupEnv, type Secrets } from "./env.ts"
+import { type EnvScope, instanceEnv, learnRow, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
 import { type HookCall, HookExpired, type HookScope } from "./hooks.ts"
 import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "./messages.ts"
-import { isPlain, mapStrings, redactor } from "./redact.ts"
+import { isPlain, mapStrings, redactor, secretPatterns } from "./redact.ts"
 import type { InvalidOption } from "./ThreadSupervisor.ts"
 import {
   describe,
@@ -394,32 +394,44 @@ function definitions(state: StateContext, { run, check }: Bridge) {
   }
 }
 
-function environment(state: StateContext, { run }: Bridge): Pick<ThreadState, "env" | "instanceEnv" | "envType"> {
-  const remember = (value: string, barred: boolean) => {
-    if (barred) addSecret(state.secrets, value)
-    else state.secrets.values.add(value)
-    return value
-  }
+function environment(
+  state: StateContext,
+  { run, origin }: Bridge,
+): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> {
+  const { secrets } = state
+  const store = Context.get(state.services, ThreadStore)
   return {
-    env: (name) => {
+    env: async (name) => {
       if (typeof name !== "string") return invalid("env takes a string name")
-      return run(
-        Effect.map(
-          lookupEnv(state.scope, name),
-          (found) => found && remember(found.value, found.fromInstance || state.secrets.names.has(name)),
-        ),
-      ).then((value) => {
-        if (value === undefined) throw new Error(`Environment variable ${name} has no value`)
-        return value
-      })
+      const found = await run(lookupEnv(state.scope, name, secrets, origin))
+      if (found === undefined) throw new Error(`Environment variable ${name} has no value`)
+      if (found.secret) secrets.values.add(found.value)
+      return found.value
     },
-    instanceEnv: (name) =>
-      typeof name !== "string"
-        ? invalid("instanceEnv takes a string name")
-        : run(Effect.map(instanceEnv(name), (value) => value && remember(value, true))),
-    // Threads section 2.3: a value from any source but the thread is secret, and thread values arrive with setEnv.
-    envType: (name) =>
-      typeof name !== "string" ? invalid("envType takes a string name") : run(Effect.succeed("secret" as const)),
+    instanceEnv: async (name) => {
+      if (typeof name !== "string") return invalid("instanceEnv takes a string name")
+      const value = await run(instanceEnv(name))
+      if (value !== undefined) secrets.values.add(value)
+      return value
+    },
+    envType: async (name) => {
+      if (typeof name !== "string") return invalid("envType takes a string name")
+      const row = await run(store.getEnv(state.thread.id, name, origin))
+      return row ? learnRow(secrets, row) : "secret"
+    },
+    setEnv: async (name, value, options) => {
+      if (typeof name !== "string" || !name.length) return invalid("setEnv takes a non-empty string name")
+      if (typeof value !== "string") return invalid("setEnv takes a string value")
+      if (options !== undefined && !Predicate.isObject(options)) return invalid("setEnv takes an options object")
+      const type = options?.type
+      if (type !== undefined && type !== "text" && type !== "secret")
+        return invalid("setEnv type must be text or secret")
+      await run(
+        Effect.map(store.setEnv(state.thread.id, name, value, type, origin), (row) => {
+          learnRow(secrets, row, value)
+        }),
+      )
+    },
   }
 }
 
@@ -444,10 +456,11 @@ function toolMethods(
           const encoded = toJson(given)
           if (typeof encoded !== "string") return yield* new ValueNotJson({ field: "queued arguments", ...encoded })
           const plain = JSON.parse(encoded)
-          if (state.secrets.values.size) {
+          const patterns = secretPatterns(state.secrets.values)
+          if (patterns.length) {
             let found = false
             const check = (text: string) => {
-              for (const secret of state.secrets.values) if (secret && text.includes(secret)) found = true
+              if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
               return text
             }
             mapStrings(plain, check, check)
@@ -511,7 +524,6 @@ function unavailableMethods(check: () => void) {
   return {
     notifyParent: unavailableAsync("notifyParent", "M3, because this thread has no parent"),
 
-    setEnv: unavailableAsync("setEnv", "M2"),
     scheduleEffect: unavailableAsync("scheduleEffect", "M4"),
     getScheduledEffects: unavailableAsync("getScheduledEffects", "M4"),
     removeScheduledEffect: unavailableAsync("removeScheduledEffect", "M4"),

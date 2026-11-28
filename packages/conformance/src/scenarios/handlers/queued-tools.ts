@@ -64,7 +64,7 @@ export const HD13: Scenario = {
             toolSnapshots.push(executionSnapshot(state))
             if (args.fail) return { status: "error" as const, error: "expected tool failure" }
             const value = await state.env("HANDLER_AGENT_ENV")
-            expect(value).toBe(`side-${handlerSide}`)
+            expect(value).toBe(`handler-side-${handlerSide}`)
             return ok(`val=${value}`)
           },
         }),
@@ -83,7 +83,7 @@ export const HD13: Scenario = {
           tools,
           hooks,
           agent: {
-            env: { HANDLER_AGENT_ENV: `side-${handlerSide}` },
+            env: { HANDLER_AGENT_ENV: `handler-side-${handlerSide}` },
             hooks: ["t_started", "t_success", "t_failure", "t_before_store", "t_done"],
           },
         },

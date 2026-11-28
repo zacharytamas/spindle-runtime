@@ -5,7 +5,7 @@ import { FlowEnded } from "../store/model.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
 import type { End, Execution } from "./Execution.ts"
-import { newSecrets } from "./env.ts"
+import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { makeHistory } from "./history.ts"
 import { agentHooks } from "./hooks.ts"
 import { CLOSING } from "./run-status.ts"
@@ -30,8 +30,17 @@ export function directExecution(call: DirectCall) {
       const agent = yield* loadAgent(thread.agentId)
       run.directSide = agent.value.sideA.human ? "b" : "a"
       const services = yield* Effect.context<Registry | Stores>()
-      const secrets = call.secrets ?? newSecrets(options.secrets)
+      const secrets = yield* loadThreadSecrets(threadId, newSecrets(call.secrets?.values ?? options.secrets), {
+        kind: "flow",
+        flowId: run.flowId,
+      })
       if (call.secrets && options.secrets) for (const value of options.secrets) secrets.values.add(value)
+      const syncSecrets =
+        call.secrets && options.secrets && call.secrets.values !== options.secrets
+          ? Effect.sync(() => {
+              for (const value of secrets.values) options.secrets?.add(value)
+            })
+          : Effect.void
       const base = {
         thread,
         control,
@@ -41,20 +50,22 @@ export function directExecution(call: DirectCall) {
         context: {},
         secrets,
       }
-      yield* Effect.ignore(prepareSides(agent, base.secrets))
-      const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
-      result = yield* invokeTool(
-        toolContext,
-        call.from,
-        undefined,
-        call.name,
-        call.args,
-        () => {
-          entered = true
-        },
-        call.writeCall,
-      )
-      return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
+      return yield* Effect.gen(function* () {
+        yield* Effect.ignore(prepareSides(agent, base.secrets))
+        const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
+        result = yield* invokeTool(
+          toolContext,
+          call.from,
+          undefined,
+          call.name,
+          call.args,
+          () => {
+            entered = true
+          },
+          call.writeCall,
+        )
+        return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
+      }).pipe(Effect.ensuring(syncSecrets))
     })
     const report = (end: End) =>
       Effect.succeed({

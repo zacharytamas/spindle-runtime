@@ -1,17 +1,40 @@
+import { someIndex } from "../untrusted.ts"
+
 const REDACTED = "[redacted]"
 
-// Threads section 2.3: secret values are redacted from tool output and logs. Text that a tool or a hook wrote loses
-// each secret wherever it appears, property names of JSON text included. Serialized text holds a value in its
-// JSON-escaped form too, and a longer secret goes first so that a shorter one inside it cannot split it.
-export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {
-  let redacted = text
-  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-    if (secret === "") continue
-    redacted = redacted.replaceAll(secret, REDACTED)
-    const escaped = JSON.stringify(secret).slice(1, -1)
-    if (escaped !== secret) redacted = redacted.replaceAll(escaped, REDACTED)
+const eligible = (secret: string) => secret.trim() !== "" && [...secret].length >= 8
+
+// Preserve tab, LF and non-ASCII controls. Remove DEL and the bidirectional formatting characters.
+const sanitize = (value: string) => {
+  let clean = ""
+  for (const ch of value.replace(/\r\n?/g, "\n")) {
+    if ((ch < " " && ch !== "\t" && ch !== "\n") || /[\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(ch)) continue
+    clean += ch
   }
-  return redacted
+  return clean
+}
+
+export const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => {
+  const patterns = new Set<string>()
+  for (const secret of secrets) {
+    if (!eligible(secret)) continue
+    patterns.add(secret)
+    patterns.add(JSON.stringify(secret).slice(1, -1))
+    const sanitized = sanitize(secret)
+    if (sanitized !== secret && eligible(sanitized)) {
+      patterns.add(sanitized)
+      patterns.add(JSON.stringify(sanitized).slice(1, -1))
+    }
+  }
+  return [...patterns].sort((a, b) => b.length - a.length)
+}
+
+export const hasEligibleSecret = (text: string, secrets: ReadonlySet<string>) =>
+  someIndex(secretPatterns(secrets), (pattern) => text.includes(pattern))
+
+export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {
+  for (const pattern of secretPatterns(secrets)) text = text.replaceAll(pattern, REDACTED)
+  return text
 }
 
 export const isPlain = (value: object) => {
