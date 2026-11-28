@@ -1,5 +1,6 @@
 import type {
   AttachmentRef,
+  ContentPart,
   Message,
   PromptDefinition,
   ProviderAssistantMessage,
@@ -16,7 +17,7 @@ import { type EnvScope, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
 import { countHooks, type HookScope, transformHooks } from "./hooks.ts"
 import { fromLLMMessage, toLLMMessage } from "./llm-history.ts"
-import { hasEligibleSecret } from "./redact.ts"
+import { mapStrings, redactor, sanitize } from "./redact.ts"
 import type { SideScope, ThreadScope } from "./step.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "./turn.ts"
 
@@ -26,11 +27,25 @@ export const promptScope = (turn: PromptSideValue): EnvScope => ({
   prompt: turn.prompt.value.env,
 })
 
-// Prompts section 2.4: only the prompt field of an included prompt is inserted, so every env part resolves
-// against the variables and env of the prompt being rendered, never those of the included one. Prompts section
-// 2.1: a system prompt holds no secret. An env part may name only a variable that the rendered prompt declares as
-// text and whose resolved value is public.
-const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: PromptSideValue, secrets: Secrets) {
+export const validatedArguments = Effect.fnUntraced(function* (
+  prompt: Loaded<PromptDefinition>,
+  args: Readonly<Record<string, unknown>>,
+) {
+  const schema = prompt.value.requiredSchema
+  if (!schema) return undefined
+  const invalid = () =>
+    new SetupError({ message: `Arguments for prompt ${prompt.qualifiedName} do not match its requiredSchema` })
+  const result = yield* Effect.tryPromise({ try: () => schema.safeParseAsync(structuredClone(args)), catch: invalid })
+  if (!result.success) return yield* invalid()
+  return result.data as Record<string, unknown>
+})
+
+const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
+  turn: PromptSideValue,
+  secrets: Secrets,
+  args: Readonly<Record<string, unknown>>,
+) {
+  const validated = yield* validatedArguments(turn.prompt, args)
   const root = turn.prompt
   const variables = root.value.variables ?? []
   const scope = promptScope(turn)
@@ -65,13 +80,29 @@ const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: Prom
           text += yield* render(included, [...trail, included])
         } else {
           const variable = variables.find((candidate) => candidate.name === part.property)
-          if (variable === undefined || variable.type !== "text")
-            return yield* new SetupError({
-              message: `Prompt ${root.qualifiedName} interpolates ${part.property}, which it does not declare as a text variable. A system prompt holds only declared text variables, never a secret.`,
-            })
           if (secrets.names.has(part.property))
             return yield* new SetupError({
               message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, which a declaration or the provider config marks secret. A system prompt never holds a secret.`,
+            })
+          if (validated && Object.hasOwn(validated, part.property)) {
+            const value = validated[part.property]
+            if (value !== undefined) {
+              text += sanitize(redactor(secrets.values)(typeof value === "string" ? value : JSON.stringify(value)))
+              continue
+            }
+            if (!variable) continue
+          }
+          if (
+            validated &&
+            !variable &&
+            root.value.requiredSchema &&
+            "shape" in root.value.requiredSchema &&
+            Object.hasOwn(root.value.requiredSchema.shape as object, part.property)
+          )
+            continue
+          if (variable === undefined || variable.type !== "text")
+            return yield* new SetupError({
+              message: `Prompt ${root.qualifiedName} interpolates ${part.property}, which it does not declare as a text variable. A system prompt holds only declared text variables, never a secret.`,
             })
           const found = yield* lookupEnv(scope, part.property, secrets)
           if (found?.fromInstance === true)
@@ -90,29 +121,92 @@ const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: Prom
   return yield* render(root, [root])
 })
 
-const holdsSecret = (text: string, secrets: Secrets) => hasEligibleSecret(text, secrets.values)
+function toolGroupDefect(messages: ReadonlyArray<ProviderMessage>) {
+  const ids = new Set<string>()
+  const answered = new Set<string>()
+  for (const message of messages) {
+    if (message.role === "tool") {
+      if (!ids.has(message.toolCallId)) return "orphan or mismatched tool result"
+      if (answered.has(message.toolCallId)) return "duplicate tool result"
+      answered.add(message.toolCallId)
+      continue
+    }
+    if (answered.size !== ids.size) return "missing tool result before the next message"
+    answered.clear()
+    ids.clear()
+    if (message.role === "assistant") {
+      for (const call of message.toolCalls ?? []) {
+        if (!call.id) return "empty tool call id"
+        if (ids.has(call.id)) return "duplicate tool call id"
+        ids.add(call.id)
+      }
+    }
+  }
+  return answered.size !== ids.size ? "missing tool result at end of history" : undefined
+}
 
-// Runs on the finished system prompt, after after_system_message, so that a hook cannot put a secret into it either.
-const checkSystemPrompt = (turn: PromptSideValue, text: string, secrets: Secrets) =>
-  holdsSecret(text, secrets)
-    ? Effect.fail(
-        new SetupError({
-          message: `The system prompt that prompt ${turn.prompt.qualifiedName} renders holds a secret value. A system prompt never holds a secret.`,
-        }),
-      )
-    : Effect.void
-
-// Runs after the last request hook, so that a system message that filter_messages or prefilter_llm_history adds is
-// held to the rule of the system prompt.
-const checkSystemMessages = (messages: ReadonlyArray<ProviderMessage>, secrets: Secrets) =>
-  someIndex(messages, (message) => message.role === "system" && holdsSecret(message.content, secrets))
-    ? Effect.fail(
-        new SetupError({
-          message:
-            "A system message in the request to the model holds a secret value. A system message never holds a secret.",
-        }),
-      )
-    : Effect.void
+function redactMessages(messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] {
+  const part = (value: ContentPart): ContentPart => {
+    if (value.type === "text") return { ...value, text: redact(value.text) }
+    if (value.type === "image_url")
+      return { ...value, image_url: { ...value.image_url, url: redact(value.image_url.url) } }
+    const comma = value.data.startsWith("data:") ? value.data.indexOf(",") : -1
+    return {
+      ...value,
+      data: comma < 0 ? value.data : redact(value.data.slice(0, comma)) + value.data.slice(comma),
+      mediaType: redact(value.mediaType),
+      ...(value.type === "file" && value.filename !== undefined ? { filename: redact(value.filename) } : {}),
+    }
+  }
+  function redactMessage(message: ProviderMessage): ProviderMessage {
+    switch (message.role) {
+      case "system":
+        return { ...message, content: redact(message.content) }
+      case "user":
+        return {
+          ...message,
+          content: typeof message.content === "string" ? redact(message.content) : message.content.map(part),
+        }
+      case "tool": {
+        const content = message.content
+        return {
+          ...message,
+          content:
+            typeof content === "string"
+              ? redact(content)
+              : Array.isArray(content)
+                ? content.map(part)
+                : content.type === "text"
+                  ? { ...content, text: redact(content.text) }
+                  : { ...content, error: redact(content.error) },
+        }
+      }
+      case "assistant":
+        return {
+          ...message,
+          ...(typeof message.content === "string" ? { content: redact(message.content) } : {}),
+          ...(typeof message.reasoning === "string" ? { reasoning: redact(message.reasoning) } : {}),
+          ...(message.reasoningDetails
+            ? {
+                reasoningDetails: message.reasoningDetails.map((d) =>
+                  d.type !== "encrypted" && d.text !== undefined ? { ...d, text: redact(d.text) } : d,
+                ),
+              }
+            : {}),
+          ...(message.toolCalls
+            ? {
+                toolCalls: message.toolCalls.map((call) => ({
+                  ...call,
+                  arguments: mapStrings(call.arguments, redact, redact),
+                  ...(call.extraContent ? { extraContent: mapStrings(call.extraContent, redact, redact) } : {}),
+                })),
+              }
+            : {}),
+        }
+    }
+  }
+  return messages.map(redactMessage)
+}
 
 export interface HistoryView {
   readonly side: Side
@@ -191,6 +285,7 @@ interface RequestRow {
   readonly message: Message
   readonly seq?: number
   readonly callerSeq?: number | null
+  readonly filtered?: boolean
 }
 
 const requestOrder = (
@@ -199,9 +294,21 @@ const requestOrder = (
 ) => {
   const bySeq = new Map<number, number>()
   const holder = new Map<string, number>()
+  // Repair the stored order only across an uninterrupted span of original rows.
+  // Synthetic or reordered hook output must reach the final group check in the order supplied.
+  const span: number[] = []
+  let start = 0
+  let previous: number | undefined
+  for (const [index, row] of history.entries()) {
+    if (previous === undefined || row.seq === undefined || row.seq <= previous) start = index
+    span.push(start)
+    previous = row.seq
+  }
   const holderOf = ({ message, seq, callerSeq }: RequestRow, index: number) => {
-    if (message.role === "tool")
-      return callerSeq != null ? bySeq.get(callerSeq) : holder.get(message.tool_call_id ?? "")
+    if (message.role === "tool") {
+      const at = callerSeq != null ? bySeq.get(callerSeq) : holder.get(message.tool_call_id ?? "")
+      return at !== undefined && span[index] === span[at] ? at : undefined
+    }
     if (seq !== undefined) bySeq.set(seq, index)
     for (const call of callsAt(index)) holder.set(call.id, index)
     return undefined
@@ -264,12 +371,17 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
     return NO_CALLS
   })
   const callsAt = (index: number) => hiddenIds.get(index) ?? parsed[index] ?? NO_CALLS
-  const visitResult = ({ message, callerSeq }: RequestRow) => {
+  const visitResult = ({ message, callerSeq, filtered }: RequestRow) => {
+    const holderCalls = callerSeq == null ? undefined : shownBySeq.get(callerSeq)
     const visible =
       callerSeq == null
         ? shownCalls.get(message.tool_call_id ?? "")
-        : someIndex(shownBySeq.get(callerSeq) ?? [], (call) => call.id === message.tool_call_id)
-    if (!visible) return
+        : someIndex(holderCalls ?? [], (call) => call.id === message.tool_call_id)
+    if (
+      !visible &&
+      !(filtered && (callerSeq == null ? !shownCalls.has(message.tool_call_id ?? "") : holderCalls?.length !== 0))
+    )
+      return
     const text = textOf(message, "")
     messages.push({
       role: "tool",
@@ -281,7 +393,7 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
   const visitOwn = ({ message, seq }: RequestRow, index: number, past: boolean) => {
     const calls = parsed[index] ?? NO_CALLS
     const showCalls = calls.length > 0
-    if (seq !== undefined && showCalls) shownBySeq.set(seq, calls)
+    if (seq !== undefined && (calls.length || (past && !view.includePastTools))) shownBySeq.set(seq, calls)
     if (needsIds) for (const call of callsAt(index)) shownCalls.set(call.id, showCalls)
     const content = !past || view.includeChat ? textOf(message, null) : null
     if (past && !showCalls && (content ?? "") === "") return
@@ -305,6 +417,7 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
       case own:
         return visitOwn(row, index, past)
       case other: {
+        if (seq !== undefined) shownBySeq.set(seq, NO_CALLS)
         for (const call of callsAt(index)) shownCalls.set(call.id, false)
         const content = textOf(message, "")
         if (showChat && visibleToPeer(message)) messages.push({ role: "user", content })
@@ -395,7 +508,7 @@ const requestHistory = Effect.fnUntraced(
         }
         row = stored
       }
-      return row ? { message, seq: row.seq, callerSeq: row.callerSeq } : { message }
+      return row ? { message, seq: row.seq, callerSeq: row.callerSeq, filtered: true } : { message, filtered: true }
     })
     return { rows: mapped, total }
   },
@@ -404,13 +517,12 @@ const requestHistory = Effect.fnUntraced(
 
 export const assembleRequest = Effect.fnUntraced(function* (
   { turn, view, write: { hooks } }: SideScope,
-  { history, secrets, run, record, observe }: ThreadScope,
+  { history, secrets, run, record, observe, thread }: ThreadScope,
 ) {
   // Runtime section 4 orders the seven steps of an assembly.
-  const rendered = yield* renderSystemPrompt(turn, secrets)
+  const rendered = yield* renderSystemPrompt(turn, secrets, thread.arguments)
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
-  yield* checkSystemPrompt(turn, system, secrets)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
   const { rows: historyRows, total } = yield* requestHistory(history, view, hooks)
   yield* record("assemble", `snapshot, ${total} messages`)
@@ -424,13 +536,14 @@ export const assembleRequest = Effect.fnUntraced(function* (
   // Messages section 1.3: a prompt that sets reasoning.include to false sends no reasoning, whatever a hook
   // put back.
   const messages = view.includeReasoning ? prefiltered : prefiltered.map(withoutReasoning)
-  yield* checkSystemMessages(messages, secrets)
   yield* record("assemble", `prefilter_llm_history, ${countHooks(hooks, "prefilter_llm_history")} hooks`)
   const beforeRequest = run.stopAtBoundary()
   if (beforeRequest) return undefined
-  yield* checkSystemPrompt(turn, system, secrets)
   const request = buildRequest(turn, system, messages, run.signal)
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
+  const defect = toolGroupDefect(request.messages)
+  if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
+  if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))
   yield* observe({ type: "request", request })
   return request
 })

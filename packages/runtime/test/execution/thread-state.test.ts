@@ -314,7 +314,7 @@ describe("ThreadState", () => {
   it.effect(
     "classifies prompt and tool-entry values using secret names from either side before the first request",
     () => {
-      const providerA = new ScriptedProvider([])
+      const providerA = new ScriptedProvider([{ text: "done" }])
       const providerB = new ScriptedProvider([])
       Object.assign(providerB.factory, { configSlots: { apiKey: { type: "secret", defaultEnv: "MODEL_KEY" } } })
       const setup = dualProject({
@@ -336,8 +336,8 @@ describe("ThreadState", () => {
         const { outcome } = yield* sendMessage(id, "go", { secrets, retries: 0 })
         expect(secrets.has("prompt-marker")).toBe(true)
         expect(secrets.has("entry-marker")).toBe(true)
-        expect(outcome?.error?.message).toContain("holds a secret value")
-        expect(providerA.requests).toHaveLength(0)
+        expect(providerA.requests[0]?.messages[0]).toEqual({ role: "system", content: "System text with [redacted]" })
+        expect(outcome?.error?.message).not.toContain("prompt-marker")
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     },
   )

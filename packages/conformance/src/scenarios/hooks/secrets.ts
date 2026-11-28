@@ -6,7 +6,7 @@ import { holding, ok, type Scenario, using } from "../harness.ts"
 import { hookIds, noop } from "./fixtures.ts"
 
 export const H22: Scenario = {
-  name: "H22 redacts the text a hook writes into the thread and fails a run whose system prompt a hook gives a secret",
+  name: "H22 redacts the text a hook writes into the thread and redacts a secret a hook adds to the system prompt",
   requirements: ["d263e879", "287f2aef"],
   run: async (driver) => {
     const marker = "HOOK-SECRET-51c"
@@ -87,19 +87,19 @@ export const H22: Scenario = {
       id: "leak_system",
       execute: async (state, system) => `${system} ${await state.env("MARK")}`,
     })
-    const never = new ScriptedProvider([{ text: "never" }])
+    const masked = new ScriptedProvider([{ text: "done" }])
     await using(
       driver,
-      { provider: never, hooks: [leak], prompt: { variables, hooks: ["leak_system"] } },
+      { provider: masked, hooks: [leak], prompt: { variables, hooks: ["leak_system"] } },
       async (session, thread) => {
         const outcome = await session.send(thread, "go")
-        expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
-        expect(outcome.error?.message).toMatch(/holds a secret value/)
+        expect(outcome.reason).toBe("stop_on_response")
         expect(JSON.stringify(outcome)).not.toContain(marker)
       },
       { instanceEnv: { MARK: marker } },
     )
-    expect(never.requests).toHaveLength(0)
+    expect(masked.requests[0]?.messages[0]?.content).toEqual(expect.stringContaining("[redacted]"))
+    expect(JSON.stringify(masked.requests)).not.toContain(marker)
   },
 }
 
@@ -241,15 +241,8 @@ export const H22d: Scenario = {
       { provider, tools: noop, hooks: [hook], prompt: { prompt: marker, hooks: [hook.id] } },
       async (session, thread) => {
         const outcome = await session.send(thread, "go")
-        expect(provider.requests).toHaveLength(0)
-        expect(outcome).toMatchObject({
-          status: "failed",
-          reason: "fatal_error",
-          error: {
-            message:
-              "The system prompt that prompt assistant renders holds a secret value. A system prompt never holds a secret.",
-          },
-        })
+        expect(outcome.reason).toBe("stop_on_response")
+        expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "[redacted]" })
       },
       { instanceEnv: { LATE: marker } },
     )

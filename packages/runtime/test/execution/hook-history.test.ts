@@ -49,14 +49,17 @@ it("keeps shared call metadata shared inside a prefilter and isolates its failed
     id: "calls",
     execute: async (_state, messages) => [
       ...messages,
-      ...["a", "b"].map((id) => ({
-        id,
-        role: "assistant" as const,
-        content: null,
-        created_at: 0,
-        tool_calls: JSON.stringify([{ id, function: { name: "call", arguments: "{}" } }]),
-        metadata: { tool_call_extra: { [id]: shared } },
-      })),
+      ...["a", "b"].flatMap((id) => [
+        {
+          id,
+          role: "assistant" as const,
+          content: null,
+          created_at: 0,
+          tool_calls: JSON.stringify([{ id, function: { name: "call", arguments: "{}" } }]),
+          metadata: { tool_call_extra: { [id]: shared } },
+        },
+        { id: `${id}-result`, role: "tool" as const, content: "ok", created_at: 0, name: "call", tool_call_id: id },
+      ]),
     ],
   })
   const seen: string[] = []
@@ -79,6 +82,31 @@ it("keeps shared call metadata shared inside a prefilter and isolates its failed
     ),
   ).toEqual(["original", "original"])
 })
+
+for (const defect of ["orphan", "split"] as const) {
+  it(`rejects filter_messages history with a pairing defect (${defect})`, async () => {
+    const provider = new ScriptedProvider([{ text: "unexpected" }])
+    const filter = defineHook({
+      id: "break_group",
+      hook: "filter_messages",
+      execute: async (_state, messages) => {
+        const result = { id: "result", role: "tool" as const, tool_call_id: "call", content: "ok", created_at: 0 }
+        if (defect === "orphan") return [...messages, result]
+        const holder = {
+          id: "holder",
+          role: "assistant" as const,
+          content: null,
+          created_at: 0,
+          tool_calls: JSON.stringify([{ id: "call", function: { name: "tool", arguments: "{}" } }]),
+        }
+        return [...messages, holder, { id: "split", role: "user" as const, content: "between", created_at: 0 }, result]
+      },
+    })
+    const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: [filter.id] } }, "go")
+    expect(outcome?.reason).toBe("fatal_error")
+    expect(provider.requests).toHaveLength(0)
+  })
+}
 
 it("rejects prefilter history with invalid JSON in a tool call's arguments", () => {
   const call = { id: "one", function: { name: "echo", arguments: "{" } }

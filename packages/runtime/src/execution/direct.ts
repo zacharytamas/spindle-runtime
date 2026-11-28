@@ -54,7 +54,7 @@ export function directExecution(call: DirectCall) {
         yield* Effect.ignore(prepareSides(agent, base.secrets))
         const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
         result = yield* invokeTool(
-          toolContext,
+          { ...toolContext, deadlineNanos: call.deadlineNanos },
           call.from,
           undefined,
           call.name,

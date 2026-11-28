@@ -651,9 +651,9 @@ export const S26c: Scenario = {
     expect(received).toEqual({ label: `${marker} of parts` })
     expect(history(echoing.requests[1]).find((m) => m.role === "assistant")).toEqual({
       role: "assistant",
-      content: `the ${marker} is 4`,
-      reasoning: `it said ${marker}`,
-      toolCalls: [{ id: "e1", name: "check", arguments: { label: `${marker} of parts` } }],
+      content: `the [redacted] is 4`,
+      reasoning: `it said [redacted]`,
+      toolCalls: [{ id: "e1", name: "check", arguments: { label: `[redacted] of parts` } }],
     })
   },
 }

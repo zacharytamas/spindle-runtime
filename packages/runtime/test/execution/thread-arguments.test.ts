@@ -757,7 +757,10 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           const delivery = yield* sendMessage(thread.id, "go", {
             observe: (event) =>
               Effect.sync(() => {
-                if (event.type === "request") lateObserved.push(structuredClone(event.request))
+                if (event.type === "request") {
+                  const { signal, ...data } = event.request
+                  lateObserved.push({ ...structuredClone(data), ...(signal && { signal }) })
+                }
               }),
           })
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })

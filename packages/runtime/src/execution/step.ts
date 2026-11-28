@@ -2,6 +2,7 @@ import type { LLMProviderInterface, Message, ProviderRequest, ToolResult } from 
 import { type Context, Effect, Fiber, Result } from "effect"
 import { providerFor, resolveConfig } from "../providers/config.ts"
 import { Registry } from "../registry/Registry.ts"
+import { toJson } from "../store/json.ts"
 import { MessageStore } from "../store/MessageStore.ts"
 import type { Queued, Thread } from "../store/model.ts"
 import { RunStore } from "../store/RunStore.ts"
@@ -170,7 +171,9 @@ function stepLog(threadId: string, run: Execution, secrets: Secrets, options: Ex
   // A log keeps no secret in its keys either, and data that cannot be walked is left out.
   const redactLog = (data: Record<string, unknown>) => {
     try {
-      const plain: Record<string, unknown> = JSON.parse(JSON.stringify(data))
+      const encoded = toJson(data)
+      if (typeof encoded !== "string") return null
+      const plain: Record<string, unknown> = JSON.parse(encoded)
       return mapStrings(plain, redact, redact)
     } catch {
       return null

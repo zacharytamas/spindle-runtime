@@ -28,6 +28,7 @@ export interface ToolCall {
 export type ToolEnvironment = AutomatedSide | { readonly kind: "agent"; readonly agent: AutomatedSide["agent"] }
 export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly secrets: Secrets
+  readonly deadlineNanos?: bigint | undefined
   readonly scope: Scope.Scope
   readonly toolTimeout: ((qualifiedName: string) => Duration.Duration | undefined) | undefined
   readonly execution: Execution
@@ -152,17 +153,28 @@ export const executeTool = Effect.fn("executeTool")(function* (
   if (setup.success.missing) return failed(setup.success.missing)
   const localSecrets = setup.success.localSecrets
   const schema = tool.value.args ?? null
+  const timeout = context.toolTimeout?.(name)
+  const timeoutMessage = () =>
+    timeout === undefined
+      ? `Tool ${name} timed out at its inherited deadline`
+      : `Tool ${name} timed out after ${Duration.format(timeout)}`
+  let deadline = context.deadlineNanos
   let args: unknown
   if (schema !== null) {
     const validate = () => schema.safeParseAsync(input)
     // Interrupting a nested invocation can return notRun while its user-supplied validator is still running.
+    const validator = new Callback(deadline)
+    const parsing = Effect.tryPromise({
+      try: () => (onExecute ? context.execution.call(validator, `tool ${name}`, validate) : validate()),
+      catch: (cause) => `Validating the arguments of ${name} threw: ${describe(cause)}`,
+    })
     const parsed = yield* Effect.result(
-      Effect.tryPromise({
-        try: () => (onExecute ? context.execution.call(new Callback(), `tool ${name}`, validate) : validate()),
-        catch: describe,
-      }),
+      timeout === undefined && deadline === undefined
+        ? parsing
+        : validator.within(parsing, timeout ?? Duration.infinity, timeoutMessage, context.scope),
     )
-    if (Result.isFailure(parsed)) return failed(`Validating the arguments of ${name} threw: ${parsed.failure}`)
+    deadline = validator.deadlineNanos
+    if (Result.isFailure(parsed)) return failed(parsed.failure)
     if (!parsed.success.success) {
       const issues = parsed.success.error.issues
         .map((issue) => `${issue.path.length === 0 ? "(arguments)" : issue.path.join(".")}: ${issue.message}`)
@@ -171,7 +183,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     }
     args = parsed.success.data
   }
-  const callback = new Callback()
+  const callback = new Callback(deadline)
   const state = context.stateFor(tool, entry, callback, writeCall, localSecrets)
   const work = Effect.tryPromise({
     try: () =>
@@ -182,15 +194,15 @@ export const executeTool = Effect.fn("executeTool")(function* (
       }),
     catch: (cause) => `Tool ${name} threw: ${describe(cause)}`,
   })
-  const timeout = context.toolTimeout?.(name)
   const bounded =
-    timeout === undefined
+    timeout === undefined && context.deadlineNanos === undefined
       ? work
-      : callback.within(work, timeout, () => `Tool ${name} timed out after ${Duration.format(timeout)}`, context.scope)
+      : callback.within(work, timeout ?? Duration.infinity, timeoutMessage, context.scope)
   const returned = yield* Effect.result(bounded)
   if (Result.isFailure(returned)) return failed(returned.failure)
   if (returned.success === skipped) return undefined
   const read = yield* Effect.result(Effect.try({ try: () => readResult(returned.success), catch: describe }))
+  if (callback.pastDeadline) return failed(timeoutMessage())
   if (Result.isFailure(read)) return failed(`Reading the result of tool ${name} threw: ${read.failure}`)
   const result = read.success
   if (result === undefined)
@@ -278,10 +290,16 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   return (yield* executeTool(context, target, entry, input, onExecute, writeCall)) ?? notRun
 })
 
-export const redactAttachment = (item: Record<string, unknown>, redact: (text: string) => string) => ({
-  ...item,
-  ...(typeof item.name === "string" ? { name: redact(item.name) } : {}),
-  ...(typeof item.description === "string" ? { description: redact(item.description) } : {}),
+export const redactAttachment = (item: AttachmentRef, redact: (text: string) => string): AttachmentRef => ({
+  type: item.type,
+  id: item.id,
+  path: item.path,
+  name: typeof item.name === "string" ? redact(item.name) : item.name,
+  mimeType: item.mimeType,
+  size: item.size,
+  ...(item.width === undefined ? {} : { width: item.width }),
+  ...(item.height === undefined ? {} : { height: item.height }),
+  ...(item.description === undefined ? {} : { description: redact(item.description) }),
 })
 
 const contentOf = (result: ToolResult) =>
@@ -335,7 +353,7 @@ export const checkedResult = (result: ToolResult): ToolResult => {
 // createMessage redacts the message after Spindle adds its notes, so a secret that is a word of a note is removed too.
 export const storedResult = (turn: AutomatedSide, call: ToolCall, result: ToolResult): NewMessage => {
   const attachments: ReadonlyArray<unknown> = result.attachments ?? []
-  const refs = attachments.filter(isAttachmentRef).map((item) => ({ ...item }))
+  const refs = attachments.filter(isAttachmentRef).map((item) => redactAttachment(item, (text) => text))
   const fresh = attachments.filter(isNewAttachment)
   const odd = attachments.length - refs.length - fresh.length
   const dropped = [

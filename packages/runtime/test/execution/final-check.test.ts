@@ -167,7 +167,10 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         const delivery = yield* sendMessage(thread.id, "go", {
           observe: (event: ExecutionEvent) =>
             Effect.sync(() => {
-              if (event.type === "request") observed.push(structuredClone(event.request))
+              if (event.type === "request") {
+                const { signal, ...data } = event.request
+                observed.push({ ...structuredClone(data), ...(signal && { signal }) })
+              }
             }),
         })
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
@@ -302,7 +305,10 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             const delivery = yield* sendMessage(thread.id, `user mentions ${lateSecret}`, {
               observe: (event) =>
                 Effect.sync(() => {
-                  if (event.type === "request") observed.push(structuredClone(event.request))
+                  if (event.type === "request") {
+                    const { signal, ...data } = event.request
+                    observed.push({ ...structuredClone(data), ...(signal && { signal }) })
+                  }
                 }),
             })
             expect(delivery.outcome, position).toMatchObject({
@@ -376,7 +382,10 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         const delivery = yield* sendMessage(thread.id, `human ${secret}`, {
           observe: (event) =>
             Effect.sync(() => {
-              if (event.type === "request") observed.push(structuredClone(event.request))
+              if (event.type === "request") {
+                const { signal, ...data } = event.request
+                observed.push({ ...structuredClone(data), ...(signal && { signal }) })
+              }
             }),
         })
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })

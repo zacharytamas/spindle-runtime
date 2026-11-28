@@ -1,4 +1,4 @@
-import type { Message, MessageUpdates } from "@standardagents/spec"
+import type { AttachmentRef, Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { nowMicros } from "../store/database.ts"
 import { MessageStore } from "../store/MessageStore.ts"
@@ -106,7 +106,9 @@ const redactField = (
   if (field === "metadata") return Predicate.isObject(value) ? redactMetadata(value, redact, result) : value
   if (field === "attachments")
     return Array.isArray(value)
-      ? value.map((item) => (Predicate.isObject(item) ? redactAttachment(item, redact) : item))
+      ? value.map((item) =>
+          Predicate.isObject(item) ? redactAttachment(item as unknown as AttachmentRef, redact) : item,
+        )
       : value
   return typeof value === "string" ? redact(value) : value
 }
@@ -143,7 +145,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const hooked = yield* before(write.hooks, "before_create_message", [], original, { depth, check })
   const replacements: Record<string, unknown> = {}
   for (const field of FIELDS)
-    if (policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
+    if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
   const redacted = { ...hooked, ...replacements }
   const message = policy.finish ? policy.finish(redacted) : redacted
