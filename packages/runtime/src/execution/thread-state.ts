@@ -33,7 +33,7 @@ import { type EnvScope, instanceEnv, learnRow, lookupEnv, type Secrets } from ".
 import { copyMessage, type History } from "./history.ts"
 import { type HookCall, HookExpired, type HookScope } from "./hooks.ts"
 import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "./messages.ts"
-import { isPlain, mapStrings, redactor } from "./redact.ts"
+import { isPlain, mapStrings, redactor, secretPatterns } from "./redact.ts"
 import type { InvalidOption } from "./ThreadSupervisor.ts"
 import {
   describe,
@@ -456,10 +456,11 @@ function toolMethods(
           const encoded = toJson(given)
           if (typeof encoded !== "string") return yield* new ValueNotJson({ field: "queued arguments", ...encoded })
           const plain = JSON.parse(encoded)
-          if (state.secrets.values.size) {
+          const patterns = secretPatterns(state.secrets.values)
+          if (patterns.length) {
             let found = false
             const check = (text: string) => {
-              for (const secret of state.secrets.values) if (secret && text.includes(secret)) found = true
+              if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
               return text
             }
             mapStrings(plain, check, check)

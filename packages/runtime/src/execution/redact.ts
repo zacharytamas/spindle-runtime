@@ -1,3 +1,5 @@
+import { someIndex } from "../untrusted.ts"
+
 const REDACTED = "[redacted]"
 
 const eligible = (secret: string) => secret.trim() !== "" && [...secret].length >= 8
@@ -12,16 +14,26 @@ const sanitize = (value: string) => {
   return clean
 }
 
-export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {
+export const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => {
   const patterns = new Set<string>()
   for (const secret of secrets) {
     if (!eligible(secret)) continue
     patterns.add(secret)
     patterns.add(JSON.stringify(secret).slice(1, -1))
     const sanitized = sanitize(secret)
-    if (sanitized !== secret && eligible(sanitized)) patterns.add(sanitized)
+    if (sanitized !== secret && eligible(sanitized)) {
+      patterns.add(sanitized)
+      patterns.add(JSON.stringify(sanitized).slice(1, -1))
+    }
   }
-  for (const pattern of [...patterns].sort((a, b) => b.length - a.length)) text = text.replaceAll(pattern, REDACTED)
+  return [...patterns].sort((a, b) => b.length - a.length)
+}
+
+export const hasEligibleSecret = (text: string, secrets: ReadonlySet<string>) =>
+  someIndex(secretPatterns(secrets), (pattern) => text.includes(pattern))
+
+export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {
+  for (const pattern of secretPatterns(secrets)) text = text.replaceAll(pattern, REDACTED)
   return text
 }
 

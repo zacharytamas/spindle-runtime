@@ -48,7 +48,9 @@ describe("redactor", () => {
     const clean = redactor(new Set([bidi, crlf, ctrl, collapsesShort, collapsesBlank]))
 
     expect(clean(`raw=${bidi} san=password123`)).toBe("raw=[redacted] san=[redacted]")
-    expect(clean(`raw=${crlf} san=line1\nline2`)).toBe("raw=[redacted] san=[redacted]")
+    expect(clean(`raw=${crlf} san=line1\nline2 json=${JSON.stringify("line1\nline2")}`)).toBe(
+      'raw=[redacted] san=[redacted] json="[redacted]"',
+    )
     expect(clean(`raw=${ctrl} san=secret999`)).toBe("raw=[redacted] san=[redacted]")
 
     // The literal stored secret IS redacted, while its too-short or whitespace-only sanitized spelling is NOT.

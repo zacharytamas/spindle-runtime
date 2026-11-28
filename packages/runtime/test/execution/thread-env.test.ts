@@ -1014,4 +1014,88 @@ describe("Typed thread values, setEnv, and secret classification", () => {
     )
     expect(undeclaredProvider.requests).toHaveLength(0)
   })
+
+  it("holdsSecret and queueTool honor the 8-code-point non-whitespace floor and sanitized spellings", async () => {
+    const bidiSecret = "pass\u202Eword123"
+    const errors: Array<string> = []
+    const tools = {
+      noop: defineTool({
+        description: "No-op tool",
+        execute: async () => ok("ok"),
+      }),
+      driver: defineTool({
+        description: "Tests queueTool against short default-secret and sanitized secret values",
+        execute: async (state: ThreadState) => {
+          // Short default-secret ("open") and whitespace-only ("        ") must NOT trip queueTool.
+          await state.queueTool("noop", { status: "open", pad: "        " })
+          // Sanitized spelling of eligible BiDi secret MUST trip SecretInArguments.
+          try {
+            await state.queueTool("noop", { leak: "password123" })
+          } catch (error) {
+            errors.push((error as { _tag?: string })._tag ?? String(error))
+          }
+          return ok("done")
+        },
+      }),
+    }
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "driver", arguments: {} }] }, { text: "all good" }])
+    await using(
+      spindleDriver,
+      {
+        provider,
+        tools,
+        prompt: {
+          prompt: "The gate is open and indented        here.",
+        } as Partial<PromptDefinition>,
+      },
+      async (session, thread) => {
+        const rest = await session.state(thread)
+        await rest.setEnv("GATE", "open") // default 'secret', < 8 code points
+        await rest.setEnv("PAD", "        ") // default 'secret', whitespace-only
+        await rest.setEnv("BIDI", bidiSecret) // default 'secret', >= 8 code points
+        const outcome = await session.send(thread, "go")
+        expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+      },
+    )
+    expect(errors).toEqual(["SecretInArguments"])
+    expect(provider.requests[0]?.messages[0]).toEqual({
+      role: "system",
+      content: "The gate is open and indented        here.",
+    })
+  })
+
+  it("a nested-only tool declaring a variable as text does not downgrade an agent default for later tools", async () => {
+    const defaultVal = "agent-default-token-1234"
+    const tools = {
+      nested_text: defineTool({
+        description: "Declares SHARED as text",
+        variables: [{ name: "SHARED", type: "text", required: false, description: "Public in nested only" }],
+        execute: async () => ok("nested"),
+      }),
+      outer: defineTool({
+        description: "Invokes nested_text then reads SHARED without declaring it",
+        execute: async (state: ThreadState) => {
+          await state.invokeTool("nested_text", {})
+          const val = await state.env("SHARED")
+          return ok(`val=${val}`)
+        },
+      }),
+    }
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "outer", arguments: {} }] }, { text: "done" }])
+    await using(
+      spindleDriver,
+      {
+        provider,
+        agent: { env: { SHARED: defaultVal } },
+        prompt: { tools: ["outer"] },
+        tools,
+      },
+      async (session, thread) => {
+        const outcome = await session.send(thread, "go")
+        expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+        const result = firstToolResult(await session.messages(thread))
+        expect(result?.content).toBe("val=[redacted]")
+      },
+    )
+  })
 })

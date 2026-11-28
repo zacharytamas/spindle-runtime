@@ -200,14 +200,18 @@ export const withProject = <A, E, R>(
     const path = yield* Path.Path
     const root = path.resolve(dir)
     const filename = db === ":memory:" ? db : path.resolve(db)
+    if ("agent" in target && target.resume !== undefined && filename === ":memory:")
+      return yield* fail("--thread needs --db")
     let database = openDatabase(filename)
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
-    if (threadId !== undefined) {
+    const prepareDatabase = Effect.gen(function* () {
+      if (threadId === undefined) return
       const stores = yield* Layer.build(database)
       database = Layer.succeedContext(stores)
       known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(stores))
-    }
+    })
+    if (!("agent" in target)) yield* prepareDatabase
     const agent =
       "agent" in target
         ? target.agent
@@ -218,8 +222,7 @@ export const withProject = <A, E, R>(
     return yield* Effect.gen(function* () {
       const definition = yield* lookup("agent", agent, undefined)
       if (definition) yield* Effect.ignore(prepareSides(definition, known))
-      if ("agent" in target && target.resume !== undefined && filename === ":memory:")
-        return yield* fail("--thread needs --db")
+      if ("agent" in target) yield* prepareDatabase
       const { issues } = yield* validate
       const errors = issues.filter((issue) => issue.severity === "error")
       for (const issue of errors)

@@ -16,6 +16,7 @@ import { type EnvScope, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
 import { countHooks, type HookScope, transformHooks } from "./hooks.ts"
 import { fromLLMMessage, toLLMMessage } from "./llm-history.ts"
+import { hasEligibleSecret } from "./redact.ts"
 import type { SideScope, ThreadScope } from "./step.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "./turn.ts"
 
@@ -89,8 +90,7 @@ const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (turn: Prom
   return yield* render(root, [root])
 })
 
-const holdsSecret = (text: string, secrets: Secrets) =>
-  someIndex([...secrets.values], (secret) => secret !== "" && text.includes(secret))
+const holdsSecret = (text: string, secrets: Secrets) => hasEligibleSecret(text, secrets.values)
 
 // Runs on the finished system prompt, after after_system_message, so that a hook cannot put a secret into it either.
 const checkSystemPrompt = (turn: PromptSideValue, text: string, secrets: Secrets) =>
