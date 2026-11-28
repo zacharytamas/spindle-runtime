@@ -5,7 +5,6 @@ import type {
   PromptDefinition,
   ProviderAssistantMessage,
   ProviderMessage,
-  ProviderReasoningDetail,
   ProviderRequest,
   ProviderToolCallPart,
 } from "@standardagents/spec"
@@ -17,7 +16,7 @@ import { someIndex } from "../untrusted.ts"
 import { type EnvScope, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
 import { countHooks, type HookScope, transformHooks } from "./hooks.ts"
-import { fromLLMMessage, toLLMMessage } from "./llm-history.ts"
+import { fromLLMMessage, isDetail, projectDetail, projectPart, toLLMMessage } from "./llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "./redact.ts"
 import type { SideScope, ThreadScope } from "./step.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "./turn.ts"
@@ -50,7 +49,7 @@ export const validatedArguments = Effect.fnUntraced(function* (
 
 function declaresArgument(schema: unknown, property: string): boolean {
   if (schema instanceof ZodObject) return Object.hasOwn(schema.shape, property)
-  if (schema instanceof ZodPipe) return declaresArgument(schema.in, property)
+  if (schema instanceof ZodPipe) return declaresArgument(schema.out, property)
   return schema instanceof ZodUnion && someIndex(schema.options, (branch) => declaresArgument(branch, property))
 }
 
@@ -167,18 +166,7 @@ function toolGroupDefect(messages: ReadonlyArray<ProviderMessage>) {
 }
 
 function redactMessages(messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] {
-  const part = (value: ContentPart): ContentPart => {
-    if (value.type === "text") return { ...value, text: redact(value.text) }
-    if (value.type === "image_url")
-      return { ...value, image_url: { ...value.image_url, url: redact(value.image_url.url) } }
-    const comma = /^data:/i.test(value.data) ? value.data.indexOf(",") : -1
-    return {
-      ...value,
-      data: comma < 0 ? value.data : redact(value.data.slice(0, comma)) + value.data.slice(comma),
-      mediaType: redact(value.mediaType),
-      ...(value.type === "file" && value.filename !== undefined ? { filename: redact(value.filename) } : {}),
-    }
-  }
+  const part = (value: ContentPart) => projectPart(value, redact)
   function redactMessage(message: ProviderMessage): ProviderMessage {
     switch (message.role) {
       case "system":
@@ -209,9 +197,7 @@ function redactMessages(messages: ProviderMessage[], redact: (text: string) => s
           ...(typeof message.reasoning === "string" ? { reasoning: redact(message.reasoning) } : {}),
           ...(message.reasoningDetails
             ? {
-                reasoningDetails: message.reasoningDetails.map((d) =>
-                  d.type !== "encrypted" && d.text !== undefined ? { ...d, text: redact(d.text) } : d,
-                ),
+                reasoningDetails: message.reasoningDetails.map((detail) => projectDetail(detail, redact)),
               }
             : {}),
           ...(message.toolCalls
@@ -303,7 +289,7 @@ const reasoningOf = (message: Message, view: HistoryView): Partial<ProviderAssis
       : parseJson(message.reasoning_details)
   return {
     ...(message.reasoning_content == null ? {} : { reasoning: message.reasoning_content }),
-    ...(Array.isArray(details) ? { reasoningDetails: details as Array<ProviderReasoningDetail> } : {}),
+    ...(Array.isArray(details) ? { reasoningDetails: details.filter(isDetail).map((d) => projectDetail(d)) } : {}),
   }
 }
 
@@ -448,8 +434,10 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
       case own:
         return visitOwn(row, index, past)
       case other: {
-        if (seq !== undefined) shownBySeq.set(seq, NO_CALLS)
-        for (const call of callsAt(index)) shownCalls.set(call.id, false)
+        if (seq !== undefined) {
+          shownBySeq.set(seq, NO_CALLS)
+          for (const call of callsAt(index)) shownCalls.set(call.id, false)
+        }
         const content = textOf(message, "")
         if (showChat && visibleToPeer(message)) messages.push({ role: "user", content })
       }
@@ -540,12 +528,13 @@ const requestHistory = Effect.fnUntraced(
         }
         row = stored
       }
+      if (row && row.message.role !== message.role) {
+        // Changing perspective cannot promote a stored peer call into an own-side call.
+        const promoted = message.role === roleOf(view.side) && row.message.tool_calls != null
+        return { message: promoted ? { ...message, tool_calls: null } : message, filtered: true }
+      }
       if (row && message.role === "tool") {
-        if (
-          row.message.role !== "tool" ||
-          row.message.tool_call_id !== message.tool_call_id ||
-          retainedResults.has(row.seq)
-        )
+        if (row.message.tool_call_id !== message.tool_call_id || retainedResults.has(row.seq))
           return { message, filtered: true }
         retainedResults.add(row.seq)
       }

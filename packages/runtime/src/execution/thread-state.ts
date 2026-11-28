@@ -115,8 +115,7 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
     if (typeof input.content !== "string") return yield* refuse("takes content that is a string")
     if (input.silent !== undefined && typeof input.silent !== "boolean")
       return yield* refuse("takes silent as a boolean")
-    if (input.metadata !== undefined && !Predicate.isObject(input.metadata))
-      return yield* refuse("takes metadata as an object")
+    if (input.metadata !== undefined && !isRecord(input.metadata)) return yield* refuse("takes metadata as an object")
     const attachments: ReadonlyArray<unknown> = input.attachments === undefined ? [] : input.attachments
     if (!Array.isArray(attachments)) return yield* refuse("takes attachments as an array")
     const redact = redactor(secrets.values)

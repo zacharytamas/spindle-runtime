@@ -262,6 +262,17 @@ describe("ThreadState", () => {
       await expect(Reflect.apply(state.queueMessage, state, [{ role: "system", content: "go" }])).rejects.toMatchObject(
         { _tag: "QueueRefused" },
       )
+      for (const metadata of [
+        new Date(0),
+        new Map(),
+        new (class {
+          label = "sample"
+        })(),
+      ]) {
+        await expect(
+          Reflect.apply(state.queueMessage, state, [{ role: "user", content: "go", metadata }]),
+        ).rejects.toMatchObject({ _tag: "QueueRefused" })
+      }
       expect(() => Reflect.apply(state.queueTool, state, ["noop", null])).toThrow(
         expect.objectContaining({ _tag: "InvalidArguments" }),
       )

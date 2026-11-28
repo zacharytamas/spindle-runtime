@@ -138,3 +138,44 @@ it("omits non-JSON tool metadata from a provider call", async () => {
     { id: "one", name: "sample", arguments: {} },
   ])
 })
+
+it("projects content parts and reasoning details onto their provider types without configured secrets", async () => {
+  const filter = defineHook({
+    hook: "prefilter_llm_history",
+    id: "project",
+    execute: async (_state, messages) => [
+      ...messages,
+      {
+        role: "user",
+        content: [
+          {
+            type: "image_url",
+            annotation: "local",
+            image_url: { url: "https://example.org/image", detail: "auto", annotation: "local" },
+          },
+          { type: "image", data: "AA==", mediaType: "image/png", annotation: "local" },
+          { type: "file", data: "AA==", mediaType: "application/pdf", filename: "sample.pdf", annotation: "local" },
+        ],
+      },
+      {
+        role: "assistant",
+        content: "reply",
+        reasoning_details: [{ type: "text", id: "r1", data: "signature", annotation: "local" }],
+      },
+    ],
+  })
+  const provider = new ScriptedProvider([{ text: "done" }])
+  const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: [filter.id] } }, "go")
+  expect(outcome?.reason).toBe("stop_on_response")
+  expect(provider.requests[0]?.messages.slice(-2)).toEqual([
+    {
+      role: "user",
+      content: [
+        { type: "image_url", image_url: { url: "https://example.org/image", detail: "auto" } },
+        { type: "image", data: "AA==", mediaType: "image/png" },
+        { type: "file", data: "AA==", mediaType: "application/pdf", filename: "sample.pdf" },
+      ],
+    },
+    { role: "assistant", content: "reply", reasoningDetails: [{ type: "text", id: "r1", data: "signature" }] },
+  ])
+})

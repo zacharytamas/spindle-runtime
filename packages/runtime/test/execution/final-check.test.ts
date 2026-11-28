@@ -15,6 +15,7 @@ import type { ExecutionEvent } from "../../src/execution/step.ts"
 import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
+import { external } from "../../src/store/model.ts"
 import { registryOf } from "../spindle-driver.ts"
 import { inMemory } from "../store/contract-fixtures.ts"
 
@@ -59,8 +60,12 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               {
                 role: "user",
                 content: [
-                  { type: "text", text: `part-text=${s} short=${sh}` },
-                  { type: "image_url", image_url: { url: `https://example.com/${s}/img.png?k=${sh}`, detail: "high" } },
+                  { type: "text", text: `part-text=${s} short=${sh}`, annotation: "local" },
+                  { type: "file", mediaType: "text/plain", data: `DATA:text/plain;name=${s}` },
+                  {
+                    type: "image_url",
+                    image_url: { url: `https://example.com/${s}/img.png?k=${sh}`, detail: "high", annotation: "local" },
+                  },
                   {
                     type: "image",
                     data: `DaTa:image/png;name=${s};base64,${s}`,
@@ -82,7 +87,14 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                 reasoning_details: [
                   { type: "text", text: `detail-text=${s} short=${sh}` },
                   { type: "summary", text: `detail-summary=${s} short=${sh}` },
-                  { type: "encrypted", data: `enc-opaque-${s}` },
+                  {
+                    type: "encrypted",
+                    data: `enc-opaque-${s}`,
+                    text: s,
+                    id: "rs-1",
+                    format: "v1",
+                    annotation: "local",
+                  },
                 ],
                 tool_calls: [
                   {
@@ -199,6 +211,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             role: "user",
             content: [
               { type: "text", text: `part-text=[redacted] short=${shortSecret}` },
+              { type: "file", mediaType: "text/plain", data: "DATA:text/plain;name=[redacted]" },
               {
                 type: "image_url",
                 image_url: { url: `https://example.com/[redacted]/img.png?k=${shortSecret}`, detail: "high" },
@@ -224,7 +237,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             reasoningDetails: [
               { type: "text", text: `detail-text=[redacted] short=${shortSecret}` },
               { type: "summary", text: `detail-summary=[redacted] short=${shortSecret}` },
-              { type: "encrypted", data: `enc-opaque-${secret}` },
+              { type: "encrypted", data: `enc-opaque-${secret}`, text: "[redacted]", id: "rs-1", format: "v1" },
             ],
             toolCalls: [
               {
@@ -264,6 +277,92 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         }
       }).pipe(Effect.provide(live))
     },
+  )
+
+  it.effect("keeps only declared fields of valid reasoning details from matching history", () => {
+    const provider = new ScriptedProvider([{ text: "done" }])
+    const filter = defineHook({
+      id: "history_details",
+      hook: "filter_messages",
+      execute: async (_state, messages) => [
+        ...messages,
+        {
+          id: "earlier",
+          role: "assistant",
+          content: "earlier",
+          created_at: 0,
+          metadata: { reasoning_source: { definition: "scripted", model: "scripted-model-v1" } },
+          reasoning_details: JSON.stringify([
+            null,
+            { type: "text", text: 1 },
+            { type: "summary", text: "kept", data: "signature", annotation: "local" },
+          ]),
+        },
+      ],
+    })
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(provider.requests[0]?.messages.at(-1)).toEqual({
+        role: "assistant",
+        content: "earlier",
+        reasoningDetails: [{ type: "summary", text: "kept", data: "signature" }],
+      })
+    }).pipe(Effect.provide(makeLayer({ provider, hooks: [filter], prompt: { hooks: [filter.id] } })))
+  })
+
+  it.effect("refuses a retained result when a filter changes its stored caller's perspective", () =>
+    Effect.gen(function* () {
+      for (const role of ["user", "assistant"] as const) {
+        for (const linked of [true, false]) {
+          const provider = new ScriptedProvider([{ text: "unexpected" }])
+          const filter = defineHook({
+            id: "edit_role",
+            hook: "filter_messages",
+            execute: async (_state, messages) =>
+              messages.map((m) => (m.id === "caller" ? { ...m, role: role === "user" ? "assistant" : "user" } : m)),
+          })
+          yield* Effect.gen(function* () {
+            const thread = yield* createThread("assistant")
+            const store = yield* MessageStore
+            const caller = yield* store.insertMessage(
+              thread.id,
+              {
+                id: "caller",
+                created_at: 1,
+                role,
+                tool_calls: JSON.stringify([{ id: "one", function: { name: "sample", arguments: "{}" } }]),
+              },
+              external,
+            )
+            yield* store.insertMessage(
+              thread.id,
+              {
+                id: "result",
+                created_at: 2,
+                role: "tool",
+                tool_call_id: "one",
+                content: "done",
+              },
+              external,
+              linked ? { callerSeq: caller.seq } : {},
+            )
+            const { outcome } = yield* sendMessage(thread.id, "go")
+            expect(outcome?.error?.message).toContain("orphan or mismatched tool result")
+            expect(provider.requests).toHaveLength(0)
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider,
+                hooks: [filter],
+                prompt: { hooks: [filter.id], includeChat: true, includePastTools: true },
+              }),
+            ),
+          )
+        }
+      }
+    }),
   )
 
   it.effect(

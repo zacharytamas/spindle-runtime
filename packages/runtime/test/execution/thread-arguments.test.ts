@@ -635,10 +635,10 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
       }),
   )
 
-  it.effect("reads omitted optional fields through transformed and union object schemas", () =>
+  it.effect("reads declared optional output fields in programmatic pipe and union schemas", () =>
     Effect.gen(function* () {
       const object = z.object({ opt: z.string().optional() })
-      for (const schema of [object.transform((value) => value), z.union([object, z.object({ other: z.string() })])]) {
+      for (const schema of [z.looseObject({}).pipe(object), z.union([object, z.object({ other: z.string() })])]) {
         const provider = new ScriptedProvider([{ text: "done" }])
         yield* Effect.gen(function* () {
           const thread = yield* createThread("assistant")
@@ -659,6 +659,28 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
       }
     }),
   )
+
+  it.effect("requires opaque programmatic transforms to return the interpolated field", () => {
+    const provider = new ScriptedProvider([])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.error?.message).toContain("interpolates raw")
+      expect(provider.requests).toHaveLength(0)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: {
+            requiredSchema: z
+              .object({ raw: z.string().optional() })
+              .transform(() => ({ out: "ok" })) as unknown as ToolArgs,
+            prompt: [{ type: "env", property: "raw" }],
+          },
+        }),
+      ),
+    )
+  })
 
   it.effect("rejects invalid transform outputs before dispatch", () =>
     Effect.gen(function* () {
