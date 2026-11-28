@@ -20,7 +20,12 @@ export class Callback {
     return this.#expired || this.#overdue?.() === true
   }
 
-  within<A, E>(effect: Effect.Effect<A, E>, timeout: Duration.Duration, onTimeout: () => E, toolScope?: Scope.Scope) {
+  within<A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+    timeout: Duration.Duration,
+    onTimeout: () => E,
+    toolScope?: Scope.Scope,
+  ) {
     const bounded = Effect.gen({ self: this }, function* () {
       const clock = yield* Clock.Clock
       const start = yield* clock.monotonicTimeNanos

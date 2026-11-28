@@ -539,9 +539,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:0496b9da": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > prompt.tools exposes prompt definitions with toolDescription, requiredSchema JSON Schema + .describe(), empty schema when omitted, and rejects duplicate offered names"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:fc8c359f": {
@@ -2090,10 +2092,12 @@
 		"reason": ""
 	},
 	"specification:prompts:23ec065b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
-		"reason": "requiredSchema applies when the prompt is called as a tool, which M2b adds."
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > requiredSchema validates inputs across model calls, invokeTool, and queueTool drain without calling the inner provider"
+		],
+		"reason": ""
 	},
 	"specification:prompts:59cc8ad5": {
 		"status": "partial",
@@ -2179,15 +2183,19 @@
 		"reason": ""
 	},
 	"specification:prompts:bf53f925": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig serialization options (includeTextResponse, includeToolCalls, includeErrors) control the single serialized result string and do not affect regular function tools"
+		],
 		"reason": ""
 	},
 	"specification:prompts:949d0585": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig initUserMessageProperty and initAttachmentsProperty support single path and array of paths, reusing existing AttachmentRef metadata or synthesizing a path reference"
+		],
 		"reason": ""
 	},
 	"specification:prompts:9e236144": {
@@ -2247,22 +2255,28 @@
 		"reason": ""
 	},
 	"specification:prompts:64c83f9a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
-		"reason": "These apply to the requiredSchema of a prompt called as a tool, which M2b adds."
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > requiredSchema validates inputs across model calls, invokeTool, and queueTool drain without calling the inner provider"
+		],
+		"reason": ""
 	},
 	"specification:prompts:551cdfc5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
-		"reason": "These apply to the requiredSchema of a prompt called as a tool, which M2b adds."
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > prompt.tools exposes prompt definitions with toolDescription, requiredSchema JSON Schema + .describe(), empty schema when omitted, and rejects duplicate offered names"
+		],
+		"reason": ""
 	},
 	"specification:prompts:8ccbefff": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
-		"reason": "These apply to the requiredSchema of a prompt called as a tool, which M2b adds."
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > prompt.tools exposes prompt definitions with toolDescription, requiredSchema JSON Schema + .describe(), empty schema when omitted, and rejects duplicate offered names"
+		],
+		"reason": ""
 	},
 	"specification:prompts:61b7d2b3": {
 		"status": "covered",
@@ -5544,13 +5558,14 @@
 		"reason": ""
 	},
 	"specification:threads/messages:e551bf33": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M2b",
 		"tests": [
 			"packages/runtime/test/store/messages.test.ts > ThreadStore > messages > appendMessages stores tool results with their name, call id, and status",
-			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages with maxDepth omits deeper messages"
+			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages with maxDepth omits deeper messages",
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > durable parentage uses renamed final caller ID, tracks multi-level depth and promptPath, enforces maxDepth, blocks open-caller deletion, locks nested parent_id/depth against hook tampering, and preserves nested messages after post-completion caller deletion"
 		],
-		"reason": "The store defaults depth to 0 and preserves an explicit depth. M2b must set it when a sub-prompt produces a message."
+		"reason": ""
 	},
 	"specification:agents:65d917e9": {
 		"status": "covered",
@@ -6757,13 +6772,14 @@
 		"reason": ""
 	},
 	"specification:threads/messages:e9cab494": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M2b",
 		"tests": [
 			"packages/runtime/test/store/messages.test.ts > ThreadStore > messages > appendMessages returns the stored records and getMessage reads each one back",
-			"packages/runtime/test/store/messages.test.ts > ThreadStore > text > every text column reads back exactly as written, including a NUL character"
+			"packages/runtime/test/store/messages.test.ts > ThreadStore > text > every text column reads back exactly as written, including a NUL character",
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > durable parentage uses renamed final caller ID, tracks multi-level depth and promptPath, enforces maxDepth, blocks open-caller deletion, locks nested parent_id/depth against hook tampering, and preserves nested messages after post-completion caller deletion"
 		],
-		"reason": "The store keeps parent_id on every message and returns null when nothing sets it. M2b owes the sub-prompt messages that name a parent."
+		"reason": ""
 	},
 	"specification:agents:4029d475": {
 		"status": "covered",
@@ -7020,6 +7036,54 @@
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > handlers > HD02 (rules 1, 2, 4, 5, 21, 22, 32) runs prompt x handler and handler x prompt delivering every prompt-role message including tool_calls and excluding role: tool",
 			"packages/runtime/test/conformance.test.ts > handlers > HD04 (rules 19, 20, §3) serializes queued messages without concurrent invocation and isolates a hung handler from other threads"
+		],
+		"reason": ""
+	},
+	"specification:prompts:acb15c66": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig serialization options (includeTextResponse, includeToolCalls, includeErrors) control the single serialized result string and do not affect regular function tools"
+		],
+		"reason": ""
+	},
+	"specification:prompts:148ba7a4": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig serialization options (includeTextResponse, includeToolCalls, includeErrors) control the single serialized result string and do not affect regular function tools"
+		],
+		"reason": ""
+	},
+	"specification:prompts:65eb92ad": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig serialization options (includeTextResponse, includeToolCalls, includeErrors) control the single serialized result string and do not affect regular function tools"
+		],
+		"reason": ""
+	},
+	"specification:prompts:b93f48b2": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig serialization options (includeTextResponse, includeToolCalls, includeErrors) control the single serialized result string and do not affect regular function tools"
+		],
+		"reason": ""
+	},
+	"specification:prompts:10497f3c": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig initUserMessageProperty and initAttachmentsProperty support single path and array of paths, reusing existing AttachmentRef metadata or synthesizing a path reference"
+		],
+		"reason": ""
+	},
+	"specification:threads/execution-state:5fbab8e1": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > durable parentage uses renamed final caller ID, tracks multi-level depth and promptPath, enforces maxDepth, blocks open-caller deletion, locks nested parent_id/depth against hook tampering, and preserves nested messages after post-completion caller deletion"
 		],
 		"reason": ""
 	}

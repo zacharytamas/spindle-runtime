@@ -985,8 +985,16 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
 
       const outerStep2History = history(outerProvider.requests[1])
       expect(outerStep2History.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant", "tool", "tool"])
-      expect(JSON.stringify(outerStep2History)).not.toContain("isolated-task")
-      expect(JSON.stringify(outerStep2History)).not.toContain("chat-aware-task")
+      expect(outerStep2History.filter((m) => m.role === "user").map((m) => m.content)).toEqual([
+        "turn-1-user",
+        "turn-2-user",
+      ])
+      expect(outerStep2History[3]).toMatchObject({
+        toolCalls: [
+          { id: "c_iso", name: "isolated_sub", arguments: { task: "isolated-task" } },
+          { id: "c_chat", name: "chat_aware_sub", arguments: { task: "chat-aware-task" } },
+        ],
+      })
 
       expect(hookTrace.filter((entry) => entry.startsWith("outer:ISOLA"))).toHaveLength(0)
       expect(hookTrace.filter((entry) => entry.startsWith("inner:OUTER"))).toHaveLength(0)

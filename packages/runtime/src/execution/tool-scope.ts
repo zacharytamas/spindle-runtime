@@ -1,10 +1,14 @@
 import { Effect } from "effect"
 import type { HookScope, HookSet } from "./hooks.ts"
+import type { WriteContext } from "./messages.ts"
 import type { ExecutionOptions, ThreadScope } from "./step.ts"
 import { makeThreadState } from "./thread-state.ts"
 import { scopeFor, type ToolContext, type ToolEnvironment } from "./tools.ts"
 
-type Shared = Pick<ThreadScope, "thread" | "control" | "run" | "services" | "history" | "context" | "secrets">
+type Shared = Pick<
+  ThreadScope,
+  "thread" | "control" | "run" | "services" | "history" | "context" | "secrets" | "durableHistory" | "promptCallback"
+>
 
 // A hook and the tools it invokes share their environment and flow, but each callback owns its own lifetime.
 export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironment>(
@@ -12,24 +16,28 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
   turn: T,
   set: HookSet,
   options: ExecutionOptions,
+  nested?: Pick<ToolContext, "runPrompt" | "deadlineNanos" | "promptPath">,
+  parent?: WriteContext["parent"],
 ) {
   const scope = scopeFor(turn, undefined)
   const hooks: HookScope = {
+    deadlineNanos: nested?.deadlineNanos,
     execution: thread.run,
     set,
     stateFor: (hook, call) => makeThreadState({ ...thread, execution, hooks, scope, from: hook.definition, call }),
   }
   const toolContext: ToolContext<T> = {
     execution: thread.run,
+    ...nested,
     secrets: thread.secrets,
     scope: yield* Effect.scope,
     toolTimeout: options.toolTimeout,
     turn,
-    stateFor: (tool, entry, callback, writeCall, secrets = thread.secrets) =>
+    stateFor: (tool, entry, callback, writeCall, secrets = thread.secrets, callerMessage) =>
       makeThreadState({
         ...thread,
         secrets,
-        execution,
+        execution: { ...execution, toolContext: { ...toolContext, callerMessage } },
         hooks,
         scope: scopeFor(turn, entry),
         from: tool,
@@ -38,6 +46,12 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
         writeCall,
       }),
   }
-  const execution = { history: thread.history, run: thread.run, toolContext }
+  const execution = {
+    parent,
+    durableHistory: thread.durableHistory,
+    history: thread.history,
+    run: thread.run,
+    toolContext,
+  }
   return { hooks, toolContext }
 })

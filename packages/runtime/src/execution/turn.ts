@@ -8,6 +8,7 @@ import type {
   PromptSide,
   PromptToolConfig,
   ProviderTool,
+  SubpromptConfig,
   ThreadState,
   ToolArgs,
   VariableDefinition,
@@ -38,10 +39,13 @@ export interface FunctionTool {
   readonly progressArgument?: string
 }
 
+export type Callable = Loaded<FunctionTool> | Loaded<PromptDefinition>
+export type ToolEntry = PromptToolConfig & SubpromptConfig
+
 export interface ExposedTool {
   readonly name: string
-  readonly tool: Loaded<FunctionTool>
-  readonly entry: PromptToolConfig | undefined
+  readonly tool: Callable
+  readonly entry: ToolEntry | undefined
   readonly definition: ProviderTool
 }
 
@@ -54,6 +58,7 @@ export interface PromptSideValue extends SideIdentity {
   readonly kind: "prompt"
   readonly agent: Loaded<AgentDefinition>
   readonly config: PromptSide
+  readonly entryEnv?: PromptToolConfig["env"]
   readonly prompt: Loaded<PromptDefinition>
   readonly model: Loaded<ModelDefinition>
   readonly tools: ReadonlyMap<string, ExposedTool>
@@ -108,6 +113,11 @@ export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   return resolution.definition as Loaded<Values[K]>
 })
 
+export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {
+  const tool = yield* lookup("tool", name, from)
+  return isFunctionTool(tool) ? tool : yield* lookup("prompt", name, from)
+})
+
 const hasBacking = (side: AgentDefinition["sideA"] | undefined) =>
   side && (side.human === true || typeof side.prompt === "string" || typeof side.handler === "string")
 
@@ -139,21 +149,19 @@ const exposedTools = Effect.fn("exposedTools")(function* (
   const tools = new Map<string, ExposedTool>()
   for (const entry of prompt.value.tools ?? []) {
     const name = typeof entry === "string" ? entry : entry.name
-    const tool = yield* lookup("tool", name, prompt)
-    if (!isFunctionTool(tool)) {
+    const tool = yield* lookupCallable(name, prompt)
+    if (!tool) {
       const other =
-        (yield* lookup("prompt", name, prompt)) !== undefined
-          ? "a prompt tool"
-          : (yield* lookup("agent", name, prompt)) !== undefined
-            ? "an agent handoff"
-            : (model.value.providerTools ?? []).includes(name)
-              ? "a provider tool"
-              : undefined
+        (yield* lookup("agent", name, prompt)) !== undefined
+          ? "an agent handoff"
+          : (model.value.providerTools ?? []).includes(name)
+            ? "a provider tool"
+            : undefined
       return yield* new SetupError({
         message:
           other === undefined
-            ? `Prompt ${prompt.qualifiedName} lists tool ${name}, which is not a defined function tool`
-            : `Prompt ${prompt.qualifiedName} lists ${name}, which is ${other}. This version of Spindle runs function tools only.`,
+            ? `Prompt ${prompt.qualifiedName} lists tool ${name}, which is not a defined tool or prompt`
+            : `Prompt ${prompt.qualifiedName} lists ${name}, which is ${other}. This version of Spindle runs function tools and prompt tools.`,
       })
     }
     if (tools.has(tool.name))
@@ -161,7 +169,7 @@ const exposedTools = Effect.fn("exposedTools")(function* (
         message: `Prompt ${prompt.qualifiedName} lists two tools named ${tool.name}`,
       })
     const parameters = yield* Effect.try({
-      try: () => parametersOf(tool.value.args ?? null),
+      try: () => parametersOf((isFunctionTool(tool) ? tool.value.args : tool.value.requiredSchema) ?? null),
       catch: (cause) =>
         new SetupError({
           message: `The arguments of tool ${tool.qualifiedName} have no JSON Schema form: ${describeCause(cause)}`,
@@ -173,7 +181,11 @@ const exposedTools = Effect.fn("exposedTools")(function* (
       entry: typeof entry === "string" ? undefined : (entry as PromptToolConfig),
       definition: {
         type: "function",
-        function: { name: tool.name, description: tool.value.description, parameters },
+        function: {
+          name: tool.name,
+          description: isFunctionTool(tool) ? tool.value.description : (tool.value.toolDescription ?? tool.name),
+          parameters,
+        },
       },
     })
   }
@@ -188,7 +200,7 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
   tools: ReadonlyMap<string, ExposedTool>,
 ) {
   if (config.stopTool === undefined) return config
-  const target = yield* lookup("tool", config.stopTool, agent)
+  const target = yield* lookupCallable(config.stopTool, agent)
   const exposed = [...tools.values()].find((tool) => tool.tool === target)
   return exposed === undefined ? config : { ...config, stopTool: exposed.name }
 })
@@ -216,6 +228,17 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* (agent: 
     return yield* new SetupError({
       message: `Agent ${agent.qualifiedName} names prompt ${config.prompt}, which is not defined`,
     })
+  return yield* preparePrompt(agent, side, config, prompt)
+})
+
+export const preparePrompt = Effect.fnUntraced(function* (
+  agent: Loaded<AgentDefinition>,
+  side: Side,
+  config: PromptSide,
+  prompt: Loaded<PromptDefinition>,
+  entryEnv?: PromptToolConfig["env"],
+) {
+  const role = roleOf(side)
   const model = yield* lookup("model", prompt.value.model, prompt)
   if (model === undefined)
     return yield* new SetupError({
@@ -230,6 +253,7 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* (agent: 
     agent,
     side,
     kind: "prompt",
+    entryEnv,
     role,
     config: yield* exposedStopTool(config, agent, tools),
     prompt,

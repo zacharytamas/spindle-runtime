@@ -1708,5 +1708,41 @@
     "section": "3. Step Cycle",
     "level": "MUST",
     "text": "For a **handler-backed** side, a turn is a single handler invocation — no context assembly, no model call, no step loop — with exactly-once, in-order delivery per thread."
+  },
+  {
+    "page": "specification:prompts",
+    "section": "3.3 Sub-Prompt Tool Configuration",
+    "level": "MUST",
+    "text": "When a prompt is used as a tool by another prompt, the caller can configure how results are returned. These options only apply to sub-prompts, not to regular function tools."
+  },
+  {
+    "page": "specification:prompts",
+    "section": "3.3 Sub-Prompt Tool Configuration",
+    "level": "MUST",
+    "text": "| `includeTextResponse` | `boolean` | `true` | Include the sub-prompt's text response in the result string |"
+  },
+  {
+    "page": "specification:prompts",
+    "section": "3.3 Sub-Prompt Tool Configuration",
+    "level": "MUST",
+    "text": "| `includeToolCalls` | `boolean` | `true` | Serialize tool calls made by the sub-prompt (and their results) into the result string |"
+  },
+  {
+    "page": "specification:prompts",
+    "section": "3.3 Sub-Prompt Tool Configuration",
+    "level": "MUST",
+    "text": "| `includeErrors` | `boolean` | `true` | Serialize any errors from the sub-prompt into the result string |"
+  },
+  {
+    "page": "specification:prompts",
+    "section": "3.3 Sub-Prompt Tool Configuration",
+    "level": "MUST",
+    "text": "| `initUserMessageProperty` | `string` | - | Use this argument property as the initial user message when invoking the sub-prompt or agent |"
+  },
+  {
+    "page": "specification:threads/execution-state",
+    "section": "2.1 Prompt Path",
+    "level": "MUST",
+    "text": "Inside a sub-prompt: `['my_prompt', 'sub_prompt']`"
   }
 ]

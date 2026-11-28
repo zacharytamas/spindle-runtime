@@ -47,6 +47,8 @@ import {
 import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "./turn.ts"
 
 interface ExecutionRecord {
+  readonly durableHistory?: History | undefined
+  readonly parent?: WriteContext["parent"]
   readonly toolContext: ToolContext
   readonly history: History
   readonly run: Execution
@@ -140,6 +142,7 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
   })
 
 interface StateContext {
+  readonly promptCallback?: Callback
   readonly thread: Thread
   readonly services: Context.Context<Registry | Stores>
   readonly callback?: Callback
@@ -205,6 +208,7 @@ const executionState = (
     },
     abortSignal: record.run.signal,
     get promptPath() {
+      if (record.toolContext.promptPath) return [...record.toolContext.promptPath]
       const active = record.run.turns.active
       return active?.kind === "prompt" ? [active.prompt.qualifiedName] : []
     },
@@ -229,7 +233,7 @@ const stateBridge = (state: StateContext) => {
   const expired = () =>
     call?.pastDeadline === true
       ? new HookExpired({ hook: call.hook, position: call.position })
-      : state.callback?.pastDeadline || (state.callback ?? call)?.finished
+      : state.promptCallback?.pastDeadline || state.callback?.pastDeadline || (state.callback ?? call)?.finished
         ? new HandleExpired()
         : owner?.ended === true
           ? new ExecutionEnded({ flowId: owner.flowId })
@@ -322,6 +326,7 @@ function messageMethods(
     },
     secrets: state.secrets,
     call: state.call ?? state.writeCall,
+    parent: state.execution?.parent,
     history: state.execution?.history,
     origin,
   }
@@ -602,7 +607,11 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     execution:
       state.execution === undefined
         ? null
-        : executionState(state.execution, readHistory(state.execution.history), check),
+        : executionState(
+            state.execution,
+            readHistory(state.execution.durableHistory ?? state.execution.history),
+            check,
+          ),
 
     ...messageMethods(state, bridge),
     ...definitions(state, bridge),

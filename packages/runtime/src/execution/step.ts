@@ -1,6 +1,5 @@
-import type { LLMProviderInterface, Message, ProviderRequest, ToolResult } from "@standardagents/spec"
+import type { LLMProviderInterface, Message, ProviderRequest } from "@standardagents/spec"
 import { type Context, Effect, Fiber, Result } from "effect"
-import { providerFor, resolveConfig } from "../providers/config.ts"
 import { Registry } from "../registry/Registry.ts"
 import { toJson } from "../store/json.ts"
 import { MessageStore } from "../store/MessageStore.ts"
@@ -8,30 +7,22 @@ import type { Queued, Thread } from "../store/model.ts"
 import { RunStore } from "../store/RunStore.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
-import { assembleRequest, type HistoryView, promptScope } from "./assemble.ts"
-import { type CallContext, callModel, type ModelCall, type ModelResponse } from "./call.ts"
+import type { HistoryView } from "./assemble.ts"
+import type { CallContext, ModelCall } from "./call.ts"
 import { drainQueue, queueRecipient } from "./drain.ts"
 import type { End, Execution } from "./Execution.ts"
-import {
-  instanceEnv,
-  learnDefaults,
-  learnVariable,
-  loadThreadSecrets,
-  newSecrets,
-  registerVariables,
-  type Secrets,
-} from "./env.ts"
+import { loadThreadSecrets, newSecrets, type Secrets } from "./env.ts"
 import { type HandlerCall, HandlerDeliveries, handlerTurn } from "./handler.ts"
 import { type History, makeHistory } from "./history.ts"
-import { agentHooks, turnHooks } from "./hooks.ts"
-import { commitMessage, type WriteContext } from "./messages.ts"
+import { agentHooks } from "./hooks.ts"
+import type { WriteContext } from "./messages.ts"
+import { learnPromptSecrets, prepareSide, promptRunner, promptStep } from "./prompt-tool.ts"
 import { mapStrings, redactor } from "./redact.ts"
-import { reasoningSource, responseCalls, responseMessage, stopToolOutcome } from "./response.ts"
+import { stopToolOutcome } from "./response.ts"
 import { stopReason } from "./stop-rules.ts"
-import { makeThreadState, type ThreadControl } from "./thread-state.ts"
-import { completeCall, streamedHooks } from "./tool-lifecycle.ts"
+import type { ThreadControl } from "./thread-state.ts"
 import { makeToolScope } from "./tool-scope.ts"
-import { runToolCall, scopeFor, type ToolContext } from "./tools.ts"
+import type { ToolContext } from "./tools.ts"
 import type { Phase, TraceEntry } from "./trace.ts"
 import {
   type AgentSides,
@@ -62,6 +53,10 @@ export interface SideScope extends ToolScope<PromptSideValue> {
 }
 
 export interface ThreadScope {
+  readonly promptCallback?: import("./callback.ts").Callback
+  readonly durableHistory?: History
+  readonly promptPath?: readonly string[]
+  readonly deadlineNanos?: bigint | undefined
   readonly deliveries: HandlerDeliveries
   readonly handlerCalls: Array<HandlerCall>
   readonly sides: AgentSides
@@ -74,7 +69,7 @@ export interface ThreadScope {
   readonly history: History
   readonly executionStartSeq: number
   readonly delivery: WriteContext
-  readonly counter: { step: number }
+  readonly counter: { step: number; inFlight: number }
   readonly modelCalls: Array<ModelCall>
   readonly pending: Array<Fiber.Fiber<void>>
   readonly redact: (text: string) => string
@@ -123,34 +118,11 @@ export interface RunOutcome {
   readonly modelCalls: ReadonlyArray<ModelCall>
 }
 
-// Before the first request, and before spindle run prints a line, the execution learns every secret value that the
-// turn can resolve: the provider config's, each value of a name marked secret, and the instance value of each
-// variable that the prompt or one of its tools declares.
-const secretScopes = (turn: PromptSideValue) => [
-  { scope: promptScope(turn), variables: turn.prompt.value.variables ?? [] },
-  ...[...turn.tools.values()].map(({ tool, entry }) => ({
-    scope: scopeFor(turn, entry),
-    variables: tool.value.variables ?? [],
-  })),
-]
-
-const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseSucceed(read, () => undefined)
-
 export const prepareSides = Effect.fn("prepareSides")(function* (agent: AgentSides["agent"], secrets: Secrets) {
   const a = yield* Effect.result(prepareSideValue(agent, "a"))
   const b = yield* Effect.result(prepareSideValue(agent, "b"))
   const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
-  const scopes = prompts.flatMap(secretScopes)
-  for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
-  for (const { variables } of scopes) registerVariables(secrets, variables)
-
-  learnDefaults(secrets, agent.value.env)
-  for (const { variables, scope } of scopes) {
-    learnDefaults(secrets, scope.prompt)
-    learnDefaults(secrets, scope.toolEntry)
-    const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
-    for (const name of names) yield* learnVariable(scope, name, secrets)
-  }
+  yield* learnPromptSecrets(prompts, secrets, agent)
   return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
 })
 
@@ -179,7 +151,7 @@ function stepLog(threadId: string, run: Execution, secrets: Secrets, options: Ex
       return null
     }
   }
-  const counter = { step: 0 }
+  const counter = { step: 0, inFlight: 0 }
 
   const record = (phase: Phase, detail: string) => {
     const entry: TraceEntry = { step: counter.step, phase, detail: redact(detail) }
@@ -215,103 +187,6 @@ function stepLog(threadId: string, run: Execution, secrets: Secrets, options: Ex
   return { record, observe, report, handlerCalls, modelCalls, pending, counter, redact }
 }
 
-const prepareSide = Effect.fnUntraced(function* (
-  thread: ThreadScope,
-  turn: PromptSideValue,
-  options: ExecutionOptions,
-) {
-  const { run, history, secrets } = thread
-  const cached = run.turns.scopes.get(turn)
-  if (cached) return cached
-  const { hooks, toolContext } = yield* makeToolScope(thread, turn, yield* turnHooks(turn), options)
-  const write = { ...thread.delivery, hooks }
-  const promptState = makeThreadState({
-    ...thread,
-    execution: { run, history, toolContext },
-    hooks,
-    scope: promptScope(turn),
-    from: turn.prompt,
-  })
-  const configured =
-    options.provider === undefined
-      ? yield* providerFor(turn.model, promptState, secrets)
-      : { lifetime: "shared" as const, provider: options.provider }
-  const provider = configured.lifetime === "shared" ? Effect.succeed(configured.provider) : configured.build
-  const scope = {
-    turn,
-    write,
-    toolContext,
-    provider,
-    view: historyView(turn, thread.executionStartSeq),
-    streamed: streamedHooks(hooks, turn),
-  } satisfies SideScope
-  run.turns.scopes.set(turn, scope)
-  return scope
-})
-
-function historyView(turn: PromptSideValue, turnStartSeq: number) {
-  const source = reasoningSource(turn)
-  const acceptsDetails = (message: Message) => {
-    const stored = message.metadata?.reasoning_source as Partial<typeof source> | null | undefined
-    return stored?.definition === source.definition && stored?.model === source.model
-  }
-  const prompt = turn.prompt.value
-  return {
-    side: turn.side,
-    turnStartSeq,
-    includeChat: prompt.includeChat === true,
-    includePastTools: prompt.includePastTools === true,
-    includeReasoning: prompt.reasoning?.include !== false,
-    acceptsDetails,
-  }
-}
-
-const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
-  const { toolContext, turn, write } = side
-  const { run, record, observe } = thread
-  const calls = responseCalls(response)
-  const { message: assistant, seq } = yield* commitMessage(write, responseMessage(turn, response, calls))
-  yield* record("persist-response", `${assistant.id}, ${calls.length} tool calls`)
-  yield* observe({ type: "message", message: assistant })
-  if (calls.length === 0) {
-    yield* record("tools", "none")
-    yield* record("persist-results", "none")
-  }
-  const results: Array<ToolResult> = []
-  for (const call of calls) {
-    // A call after a stop request never runs. It still gets a result, so that the next request is valid.
-    const skipped = run.stopAtBoundary()
-    yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
-    results.push(yield* completeCall(side, thread, seq, call, runToolCall(toolContext, call)))
-  }
-  return { calls, results }
-})
-
-const promptStep = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, retries: number) {
-  const { turn, provider, streamed } = side
-  const { run, counter, record } = thread
-  const request = yield* assembleRequest(side, thread)
-  if (!request) return undefined
-  const response = yield* callModel(
-    {
-      provider,
-      retries,
-      calls: thread.modelCalls,
-      pending: thread.pending,
-      step: counter.step,
-      stopped: () => run.stopAtBoundary() !== undefined,
-      waitForStop: run.waitForStop,
-      record: (detail: string) => record("call", detail),
-      toolChoice: turn.prompt.value.toolChoice,
-      ...(streamed && { streamed }),
-    },
-    request,
-  )
-  if (!response) return undefined
-  run.recordStep(turn.side)
-  return { response, ...(yield* storeResponse(side, thread, response)) }
-})
-
 const idle = (reason: string, continueIfQueued = false): End => ({ status: "idle", reason, continueIfQueued })
 
 // A completed prompt turn advances the durable counter. A human destination goes
@@ -319,7 +194,7 @@ const idle = (reason: string, continueIfQueued = false): End => ({ status: "idle
 const afterStep = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
-  step: NonNullable<Effect.Success<ReturnType<typeof promptStep>>>,
+  step: Exclude<Effect.Success<ReturnType<typeof promptStep>>, undefined | string>,
   sideSteps: number,
   options: ExecutionOptions,
 ) {
@@ -367,7 +242,8 @@ const promptTurn = Effect.fnUntraced(function* (
     const prompted = yield* drainQueue(side, thread)
     if (run.stopAtBoundary()) return run.abortEnd
     if (steps === 0 && !handoff && !prompted) return idle("awaiting_human", true)
-    const step = yield* promptStep(side, thread, options.retries ?? 2)
+    const step = yield* promptStep(side, thread, options)
+    if (step === "max_total_steps") return idle(step)
     if (!step || run.stopAtBoundary()) return run.abortEnd
     const boundary = yield* afterStep(side, thread, step, ++steps, options)
     if (boundary) return boundary
@@ -383,7 +259,9 @@ const prepareHandler = Effect.fnUntraced(function* (
   const cached = thread.run.turns.handlerScopes.get(turn)
   if (cached) return cached
   const write = thread.delivery
-  const { toolContext } = yield* makeToolScope(thread, turn, write.hooks.set, options)
+  const { toolContext } = yield* makeToolScope(thread, turn, write.hooks.set, options, {
+    runPrompt: promptRunner(thread, turn, options, [], yield* Effect.scope),
+  })
   const scope = { turn, write, toolContext }
   thread.run.turns.handlerScopes.set(turn, scope)
   return scope
@@ -400,7 +278,8 @@ const takeTurn = Effect.fnUntraced(function* (
     const side = yield* prepareHandler(thread, active, options)
     return yield* handlerTurn(side, thread, reason === "force_turn", options.turnCap ?? 1000)
   }
-  const side = yield* prepareSide(thread, active, options)
+  const side = thread.run.turns.scopes.get(active) ?? (yield* prepareSide(thread, active, options))
+  thread.run.turns.scopes.set(active, side)
   const peer = thread.sides[otherSide(active.side)]
   thread.deliveries.begin(peer.kind === "handler" ? active.role : undefined)
   const boundary = yield* promptTurn(side, thread, options, reason !== "queue")
@@ -488,7 +367,9 @@ export const prepareSteps = Effect.fnUntraced(function* (
       const services = yield* Effect.context<Registry | Stores>()
       const deliveries = new HandlerDeliveries()
       const history = makeHistory(threadId, {
-        onInsert: (row) => deliveries.inserted(row),
+        onInsert: (row) => {
+          if (!row.message.depth) deliveries.inserted(row)
+        },
         onUpdate: (message) => deliveries.updated(message),
         onDelete: (messageId) => deliveries.deleted(messageId),
       })

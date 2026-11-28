@@ -9,7 +9,7 @@ import { mapStrings } from "./redact.ts"
 import type { SideScope, ThreadScope, ToolScope } from "./step.ts"
 import { callStarted, completeCall, hookCall } from "./tool-lifecycle.ts"
 import { executeTool, learnToolVariables, scopeFor, type ToolCall, toolFailure } from "./tools.ts"
-import { type AgentSides, isFunctionTool, otherSide, roleOf } from "./turn.ts"
+import { type AgentSides, type Callable, isFunctionTool, otherSide, roleOf } from "./turn.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
 // references through.
@@ -28,14 +28,14 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     const registry = yield* Registry
     const { turn, toolContext, write } = side
     const { record, observe, redact } = thread
-    const definition = registry.definitions.find(
-      (candidate) => candidate.kind === "tool" && candidate.qualifiedName === entry.toolName,
-    )
-    const tool = isFunctionTool(definition) ? definition : undefined
+    const candidates = registry.definitions.filter((candidate) => candidate.qualifiedName === entry.toolName)
+    const definition = candidates.find(isFunctionTool) ?? candidates.find((candidate) => candidate.kind === "prompt")
+    const tool =
+      definition?.kind === "prompt" ? (definition as Callable) : isFunctionTool(definition) ? definition : undefined
     const exposed =
       turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
     const name = exposed?.name ?? definition?.name ?? entry.toolName
-    if (tool !== undefined) yield* learnToolVariables(scopeFor(turn, exposed?.entry), tool, thread.secrets)
+    if (tool) yield* learnToolVariables(scopeFor(turn, exposed?.entry), tool, thread.secrets)
     const argumentsText = JSON.stringify(mapStrings(entry.args, redact, redact))
     const call: ToolCall = {
       id: `queued-${crypto.randomUUID()}`,
@@ -74,7 +74,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
       call,
       tool === undefined
         ? Effect.succeed(toolFailure(call.problem ?? ""))
-        : executeTool(toolContext, tool, exposed?.entry, entry.args),
+        : executeTool({ ...toolContext, callerMessage: message }, tool, exposed?.entry, entry.args),
     )
   })
 

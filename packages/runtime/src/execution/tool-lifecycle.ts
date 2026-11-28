@@ -17,7 +17,7 @@ import {
   type ToolOutcome,
   unstorableResult,
 } from "./tools.ts"
-import type { PromptSideValue } from "./turn.ts"
+import { isFunctionTool, type PromptSideValue } from "./turn.ts"
 
 export const hookCall = (call: { readonly id: string; readonly name: string }, args: string): HookToolCall => ({
   id: call.id,
@@ -35,13 +35,17 @@ export const callStarted = (
 export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): StreamedCalls | undefined =>
   countHooks(hooks, "tool_call_started") > 0 || countHooks(hooks, "tool_call_done") > 0
     ? {
-        progressArgument: (name) => turn.tools.get(name)?.tool.value.progressArgument,
+        progressArgument: (name) => {
+          const tool = turn.tools.get(name)?.tool
+          return isFunctionTool(tool) ? tool.value.progressArgument : undefined
+        },
         started: (call, progress) => callStarted(hooks, call, progress),
         abandoned: (calls) =>
           Effect.forEach(
             calls,
             (call) =>
-              observeHooks(hooks, "tool_call_done", [
+              // A runtime notification for an abandoned call has its own hook deadline.
+              observeHooks({ ...hooks, deadlineNanos: undefined }, "tool_call_done", [
                 hookCall(call, call.argumentsText),
                 {
                   status: "error",

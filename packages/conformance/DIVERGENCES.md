@@ -217,3 +217,10 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - The Hooks introduction describes hook failures as nonfatal. Decision 4 refuses dispatch when the resulting provider history contains an incomplete or invalid tool group. The top-level execution settles with `fatal_error`.
 - Hooks section 4.1 prescribes insertion of the returned message. Decision 3 reserves `parent_id` and `depth` for the runtime. Omitted fields retain the draft values. A conflicting return is discarded on essential writes and vetoes an injection. Only declared attachment reference fields reach storage.
 - Prompts use the package's existing `{ type: "env", property }` part for validated thread arguments. Side A validates creation input when backed by a prompt with a required schema. Rendering validates the original JSON again and interpolates sanitized top-level output fields across includes. Secret names remain barred.
+
+## Prompt tools
+
+- Prompts §2 lists `ZodSchema` for `requiredSchema`. The public signature in `@standardagents/spec` 0.45.13 constrains it to `ToolArgs`, a root Zod object. Spindle validates that public shape and generates the provider signature from its input schema.
+- Spindle limits prompt nesting to eight levels by default. The outer prompt is at depth zero. A call past the configured `MaxPromptDepth` returns an error result to its caller.
+- Until M3a provides thread files, `initAttachmentsProperty` copies stored attachment references by path. An unknown path gets a file reference with that path as its ID, its basename, MIME type `application/octet-stream`, and size zero.
+- A model or queued invocation has a persisted caller, and its function tools can invoke a prompt using that caller as the parent. An invocation originating from a hook or an at-rest handle lacks this parent, even through a function tool. Spindle returns a caller diagnostic. Follow-up: define a durable caller representation for these direct invocations.

@@ -19,6 +19,7 @@ import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
 import { attempt, gate, holding, ok, project, type Setup } from "../../../conformance/src/scenarios/harness.ts"
+import { MaxPromptDepth } from "../../src/execution/prompt-tool.ts"
 import type { ExecutionEvent } from "../../src/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
@@ -88,6 +89,68 @@ const stallingStreamProvider = (
 }
 
 describe("Prompt tool budgets, secrets, final check, deadlines, and missing-caller refusal (M2b-3)", () => {
+  it.effect("MaxPromptDepth zero refuses the first child before dispatch", () => {
+    const outer = new ScriptedProvider([
+      { toolCalls: [{ id: "child", name: "assistant", arguments: {} }] },
+      { text: "outer finished" },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const delivery = yield* sendMessage(thread.id, "go")
+      expect(delivery.outcome?.reason).toBe("stop_on_response")
+      const rows = (yield* storedMessages(thread.id)).messages
+      expect(rows.find((row) => row.tool_call_id === "child")).toMatchObject({
+        depth: 0,
+        tool_status: "error",
+        content: expect.stringContaining("limit of 0"),
+      })
+      expect(rows.every((row) => row.depth === 0)).toBe(true)
+    }).pipe(
+      Effect.provide(makeLayer({ provider: outer, prompt: { tools: ["assistant"] } })),
+      Effect.provideService(MaxPromptDepth, 0),
+    )
+  })
+
+  it.effect("concurrent direct prompt calls share the last model step", () => {
+    const metadata = gate()
+    const child = new ScriptedProvider([{ text: "child answered" }], {
+      getResponseMetadata: async () => {
+        await metadata.opened
+        return { source: "worker" }
+      },
+    })
+    const outer = new ScriptedProvider([{ toolCalls: [{ id: "parallel", name: "both", arguments: {} }] }])
+    const results: ToolResult[] = []
+    const live = makeLayer(
+      {
+        provider: outer,
+        models: [defineModel({ name: "child_model", model: "nested", provider: child.factory })],
+        prompts: [definePrompt({ name: "worker", toolDescription: "answers", model: "child_model", prompt: "answer" })],
+        prompt: { tools: ["both"] },
+        tools: {
+          both: defineTool({
+            description: "starts two prompt calls",
+            execute: async (state: ThreadState) => {
+              results.push(...(await Promise.all([state.invokeTool("worker", {}), state.invokeTool("worker", {})])))
+              metadata.release()
+              return ok("done")
+            },
+          }),
+        },
+      },
+      { stepCap: 2 },
+    )
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const delivery = yield* sendMessage(thread.id, "go")
+      expect(delivery.outcome).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 2 })
+      expect(child.requests).toHaveLength(1)
+      expect(delivery.outcome?.modelCalls.at(-1)?.metadata).toEqual({ source: "worker" })
+      expect(results.find((result) => result.status === "success")?.result).toBe("child answered")
+      expect(results.find((result) => result.status === "error")?.error).toContain("step limit")
+    }).pipe(Effect.provide(live))
+  })
+
   it.effect(
     "MaxPromptDepth (default 8) bounds direct recursion, mutual recursion, and mixed function-tool invokeTool chains without crashing outer execution",
     () => {

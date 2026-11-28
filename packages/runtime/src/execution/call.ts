@@ -310,6 +310,7 @@ export interface ModelCall {
 }
 
 export interface CallContext {
+  readonly scope?: Scope.Scope
   readonly stopped: () => boolean
   readonly waitForStop: Effect.Effect<void>
   readonly step: number
@@ -368,6 +369,7 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
     const abandon = () =>
       started.length === 0 || context.streamed === undefined ? Effect.void : context.streamed.abandoned(started)
     const response = yield* streamResponse(provider, request, context.streamed, started).pipe(
+      Effect.onInterrupt(abandon),
       Effect.tapError((failure) =>
         Effect.gen(function* () {
           yield* abandon()
@@ -396,7 +398,8 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
         totalTokens: finish.usage.totalTokens,
       },
     }
-    context.pending.push(yield* Effect.forkChild(fetchMetadata(provider, summary, log)))
+    const metadata = fetchMetadata(provider, summary, log)
+    context.pending.push(yield* context.scope ? Effect.forkIn(metadata, context.scope) : Effect.forkChild(metadata))
     const rejected = violation(response, context.toolChoice)
     if (rejected === undefined) return response
     log.rejected = rejected

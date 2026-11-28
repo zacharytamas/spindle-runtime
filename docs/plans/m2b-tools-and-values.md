@@ -126,6 +126,8 @@ M2b closes when all 24 M2b ledger statements are settled (`covered`; `deferred` 
 
 ## Not in M2b
 
+- Define durable parentage for a direct prompt invocation that originates at a hook or at-rest handle. M2b-3 returns an error result when the invocation chain has no persisted caller.
+
 - `setEnv` propagation to descendant threads and the `scoped` boundary (`specification/tools.md:63` and `64`), owed by M3b, because no child thread exists before it.
 
 - At-rest encryption for `thread_env` (`specification:threads:274ed7a7`, `specification:tools:462ec47b`), deferred until an external key-management boundary exists.
