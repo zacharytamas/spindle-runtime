@@ -76,6 +76,12 @@ function secretDefault(secrets: Secrets, name: string) {
   return secrets.names.has(name) || !secrets.declaredText.has(name)
 }
 
+export function learnDefaults(secrets: Secrets, defaults: EnvRecord) {
+  for (const [name, value] of Object.entries(defaults ?? {})) {
+    if (secretDefault(secrets, name)) secrets.values.add(value)
+  }
+}
+
 export const lookupEnv = Effect.fnUntraced(function* (
   scope: EnvScope,
   name: string,

@@ -482,8 +482,11 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     return Effect.gen(function* () {
       const thread = yield* createThread("relay")
       const rest = yield* stateAtRest(thread.id)
-      rest.queueTool("echo", { note: `token=${secret}` })
+      const args = { note: `token=${secret}` }
+      expect(() => rest.queueTool("echo", args)).toThrow("queueTool arguments contain a secret")
       const supervisor = yield* ThreadSupervisor
+      // Older runtimes admitted these arguments. Draining an existing entry must still redact its caller.
+      yield* supervisor.control(thread.id).queueTool("echo", args, { kind: "external" })
       yield* supervisor.settled(thread.id)
       const { messages } = yield* (yield* MessageStore).getMessages(thread.id)
       const caller = messages.find((m) => m.tool_calls !== null)

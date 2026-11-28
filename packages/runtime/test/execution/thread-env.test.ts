@@ -3,6 +3,7 @@ import { defineProvider, defineTool, type PromptDefinition, providerEnv, type Th
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
+import { handlerOf, handlerProject } from "../../../conformance/src/scenarios/handlers/fixtures.ts"
 import {
   attempt,
   firstToolResult,
@@ -565,6 +566,49 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       )
     },
   )
+
+  it("learns undeclared definition defaults before a tool returns them and preserves declared text", async () => {
+    const content = "agent-credential prompt-credential entry-credential visible-default"
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "echo", arguments: {} }] }, { text: "done" }])
+    await using(
+      spindleDriver,
+      {
+        provider,
+        tools: { echo: defineTool({ description: "Echo defaults", execute: async () => ok(content) }) },
+        agent: { env: { AGENT: "agent-credential" } },
+        prompt: {
+          env: { PROMPT: "prompt-credential", PUBLIC: "visible-default" },
+          variables: [{ name: "PUBLIC", type: "text", required: false, description: "Public default" }],
+          tools: [{ name: "echo", env: { ENTRY: "entry-credential" } }],
+        },
+      },
+      async (session, thread) => {
+        expect(await session.send(thread, "go")).toMatchObject({ status: "idle" })
+        expect(firstToolResult(await session.messages(thread))?.content).toBe(
+          "[redacted] [redacted] [redacted] visible-default",
+        )
+      },
+    )
+  })
+
+  it("learns agent defaults for an at-rest handle on a handler-only agent", async () => {
+    const session = await spindleDriver.load(
+      handlerProject({
+        sideA: { handler: "quiet" },
+        sideB: { human: true },
+        handlers: { quiet: handlerOf(async () => {}) },
+        agent: { env: { TOKEN: "handler-credential" } },
+      }),
+    )
+    try {
+      const state = await session.state(await session.createThread("relay"))
+      expect((await state.injectMessage({ role: "user", content: "value=handler-credential" })).content).toBe(
+        "value=[redacted]",
+      )
+    } finally {
+      await session.close()
+    }
+  })
 
   it("rule 17: learnSecrets loads thread_env secrets at execution start and at-rest handle creation without user code reading env", async () => {
     const undeclaredSec = "thread-env-undeclared-7777"

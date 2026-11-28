@@ -11,7 +11,15 @@ import { assembleRequest, type HistoryView, promptScope } from "./assemble.ts"
 import { type CallContext, callModel, type ModelCall, type ModelResponse } from "./call.ts"
 import { drainQueue, queueRecipient } from "./drain.ts"
 import type { End, Execution } from "./Execution.ts"
-import { instanceEnv, learnVariable, loadThreadSecrets, newSecrets, registerVariables, type Secrets } from "./env.ts"
+import {
+  instanceEnv,
+  learnDefaults,
+  learnVariable,
+  loadThreadSecrets,
+  newSecrets,
+  registerVariables,
+  type Secrets,
+} from "./env.ts"
 import { type HandlerCall, HandlerDeliveries, handlerTurn } from "./handler.ts"
 import { type History, makeHistory } from "./history.ts"
 import { agentHooks, turnHooks } from "./hooks.ts"
@@ -135,7 +143,10 @@ export const prepareSides = Effect.fn("prepareSides")(function* (agent: AgentSid
   for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
   for (const { variables } of scopes) registerVariables(secrets, variables)
 
+  learnDefaults(secrets, agent.value.env)
   for (const { variables, scope } of scopes) {
+    learnDefaults(secrets, scope.prompt)
+    learnDefaults(secrets, scope.toolEntry)
     const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
     for (const name of names) yield* learnVariable(scope, name, secrets)
   }
