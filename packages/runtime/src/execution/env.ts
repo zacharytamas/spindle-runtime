@@ -14,6 +14,7 @@ export interface EnvScope {
 
 export interface Secrets {
   readonly names: Set<string>
+  readonly agentText: Set<string>
   readonly declaredText: Set<string>
   readonly values: Set<string>
   readonly threadEnv: (
@@ -24,6 +25,7 @@ export interface Secrets {
 
 export const newSecrets = (values: Set<string> = new Set()): Secrets => ({
   names: new Set(),
+  agentText: new Set(),
   declaredText: new Set(),
   values,
   threadEnv: () => Effect.undefined,
@@ -69,16 +71,19 @@ export const instanceEnv = (name: string) =>
     Effect.mapError(() => new SetupError({ message: `Instance environment read failed for ${name}` })),
   )
 
-const defaultValue = (scope: EnvScope, name: string) =>
-  own(scope.agent, name) ?? own(scope.toolEntry, name) ?? own(scope.prompt, name)
-
-function secretDefault(secrets: Secrets, name: string) {
-  return secrets.names.has(name) || !secrets.declaredText.has(name)
+function secretDefault(secrets: Secrets, name: string, source: keyof EnvScope) {
+  return (
+    secrets.names.has(name) || !(secrets.declaredText.has(name) || (source === "agent" && secrets.agentText.has(name)))
+  )
 }
 
-export function learnDefaults(secrets: Secrets, defaults: EnvRecord) {
-  for (const [name, value] of Object.entries(defaults ?? {})) {
-    if (secretDefault(secrets, name)) secrets.values.add(value)
+const sources = ["agent", "toolEntry", "prompt"] as const
+
+export function learnDefaults(secrets: Secrets, scope: EnvScope) {
+  for (const source of sources) {
+    for (const [name, value] of Object.entries(scope[source] ?? {})) {
+      if (secretDefault(secrets, name, source)) secrets.values.add(value)
+    }
   }
 }
 
@@ -90,8 +95,10 @@ export const lookupEnv = Effect.fnUntraced(function* (
 ) {
   const row = yield* secrets.threadEnv(name, origin)
   if (row) return { value: row.value, secret: threadType(secrets, row) === "secret", fromInstance: false }
-  const value = defaultValue(scope, name)
-  if (value !== undefined) return { value, secret: secretDefault(secrets, name), fromInstance: false }
+  for (const source of sources) {
+    const value = own(scope[source], name)
+    if (value !== undefined) return { value, secret: secretDefault(secrets, name, source), fromInstance: false }
+  }
   const instance = yield* instanceEnv(name)
   return instance === undefined ? undefined : { value: instance, secret: true, fromInstance: true }
 })
@@ -100,11 +107,9 @@ export const lookupEnv = Effect.fnUntraced(function* (
 export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name: string, secrets: Secrets) {
   const row = yield* secrets.threadEnv(name)
   if (row) learnRow(secrets, row)
-  if (secretDefault(secrets, name)) {
-    for (const defaults of [scope.agent, scope.toolEntry, scope.prompt]) {
-      const value = own(defaults, name)
-      if (value !== undefined) secrets.values.add(value)
-    }
+  for (const source of sources) {
+    const value = own(scope[source], name)
+    if (value !== undefined && secretDefault(secrets, name, source)) secrets.values.add(value)
   }
   const instance = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
   if (instance !== undefined) secrets.values.add(instance)

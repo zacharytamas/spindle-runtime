@@ -42,13 +42,12 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
       const scope = scopeFor(turn, exposed?.entry)
       if (isFunctionTool(tool)) yield* learnToolVariables(scope, tool, thread.secrets)
       else {
-        const local = yield* learnToolVariables({ ...scope, prompt: tool.value.env }, tool, {
+        const promptScope = { ...scope, prompt: tool.value.env }
+        const local = yield* learnToolVariables(promptScope, tool, {
           ...thread.secrets,
           declaredText: new Set(),
         })
-        learnDefaults(local, tool.value.env)
-        learnDefaults(local, scope.toolEntry)
-        learnDefaults(local, scope.agent)
+        learnDefaults(local, promptScope)
       }
     }
     const argumentsText = JSON.stringify(mapStrings(entry.args, redact, redact))

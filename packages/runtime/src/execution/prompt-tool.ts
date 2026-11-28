@@ -254,11 +254,9 @@ export const learnPromptSecrets = Effect.fnUntraced(function* (
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
   for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
-  if (!prompts.length) learnDefaults(secrets, agent.value.env)
+  if (!prompts.length) learnDefaults(secrets, { agent: agent.value.env, toolEntry: undefined, prompt: undefined })
   for (const { secrets: local, variables, scope } of scopes) {
-    learnDefaults(local, scope.agent)
-    learnDefaults(local, scope.prompt)
-    learnDefaults(local, scope.toolEntry)
+    learnDefaults(local, scope)
     const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
     for (const name of names) yield* learnVariable(scope, name, local)
   }

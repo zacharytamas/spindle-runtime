@@ -122,6 +122,9 @@ export const prepareSides = Effect.fn("prepareSides")(function* (agent: AgentSid
   const a = yield* Effect.result(prepareSideValue(agent, "a"))
   const b = yield* Effect.result(prepareSideValue(agent, "b"))
   const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
+  for (const turn of prompts) {
+    for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)
+  }
   yield* learnPromptSecrets(prompts, secrets, agent)
   return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
 })
@@ -337,7 +340,7 @@ const prepareAgentScope = Effect.fnUntraced(function* (
     ? (yield* Registry).definitions.find((d) => d.kind === "agent" && d.qualifiedName === name)
     : undefined
   const agent = yield* loadAgent(name, from)
-  const secrets: Secrets = { ...base.secrets, declaredText: new Set() }
+  const secrets: Secrets = { ...base.secrets, agentText: new Set(), declaredText: new Set() }
   const scoped = { ...base, secrets }
   const sides = yield* prepareSides(agent, secrets)
   const { hooks } = yield* makeToolScope(scoped, { kind: "agent", agent }, yield* agentHooks(agent), options)

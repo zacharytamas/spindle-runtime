@@ -268,6 +268,58 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
     )
   })
 
+  for (const entry of ["exposed", "invoked", "queued"] as const) {
+    it.effect(`an ${entry} prompt preserves a declared public agent default across requests`, () => {
+      const host = "https://public.example.com"
+      const childDefault = "private-child-host"
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "sub", name: entry === "exposed" ? "child" : "wrapper", arguments: {} }] },
+        { text: childDefault },
+        { text: "finished" },
+      ])
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        yield* sendMessage(thread.id, host)
+        expect(provider.requests).toHaveLength(3)
+        for (const index of [0, 2]) {
+          expect(provider.requests[index]?.messages[0]?.content).toBe(host)
+        }
+        expect(holding(provider.requests, childDefault)).toEqual([])
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            agent: { env: { HOST: host } },
+            prompt: {
+              tools: [entry === "exposed" ? "child" : "wrapper"],
+              variables: [{ name: "HOST", type: "text", required: false, description: "Public URL" }],
+              prompt: [{ type: "env", property: "HOST" }],
+            },
+            tools: {
+              wrapper: defineTool({
+                description: "run child",
+                execute: async (state: ThreadState) => {
+                  if (entry === "invoked") return state.invokeTool("child", {})
+                  state.queueTool("child", {})
+                  return ok("queued")
+                },
+              }),
+            },
+            prompts: [
+              definePrompt({
+                name: "child",
+                model: "scripted",
+                toolDescription: "run child",
+                prompt: childDefault,
+                env: { HOST: childDefault },
+              }),
+            ],
+          }),
+        ),
+      )
+    })
+  }
+
   it.effect("a public declaration cannot downgrade another prompt's private default", () => {
     const outerSecret = "private-outer-default"
     const childSecret = "private-child-default"
