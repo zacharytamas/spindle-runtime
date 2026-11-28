@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type HandlerDefinition, type ThreadState } from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool, type HandlerDefinition, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { SqliteLive } from "#platform"
@@ -517,6 +517,49 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
       expect(received).toEqual(["from-unawaited-tool"])
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+  })
+
+  it.effect("unawaited invokeTool inside a turn-ending prompt tool finishes before handler deliveries publish", () => {
+    const received: Array<string | null> = []
+    const delayed = defineTool({
+      description: "Writes a late own-role reply",
+      execute: async (state: ThreadState) => {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        await state.injectMessage({ role: "assistant", content: "from-unawaited-prompt-tool" })
+        return ok("done")
+      },
+    })
+    const launcher = defineTool({
+      description: "Starts an unawaited nested tool and ends the turn",
+      execute: async (state: ThreadState) => {
+        void state.invokeTool("delayed", {})
+        return ok("launched")
+      },
+    })
+    const receiver = handlerOf(async (_state, message) => {
+      received.push(message.content)
+    })
+    const setup = handlerProject({
+      provider: new ScriptedProvider([{ toolCalls: [{ id: "c1", name: "launcher", arguments: {} }] }]),
+      sideA: { prompt: "main", stopTool: "launcher" },
+      sideB: { handler: "receiver" },
+      prompts: [
+        definePrompt({
+          name: "main",
+          toolDescription: "Main prompt",
+          model: "scripted",
+          prompt: "Call launcher.",
+          tools: ["launcher", "delayed"],
+        }),
+      ],
+      handlers: { receiver },
+      tools: { launcher, delayed },
+    })
+    return Effect.gen(function* () {
+      const thread = yield* createThread("relay")
+      yield* sendMessage(thread.id, "go")
+      expect(received).toContain("from-unawaited-prompt-tool")
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
   })
 })

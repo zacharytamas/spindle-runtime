@@ -430,6 +430,7 @@ const advance = Effect.fnUntraced(function* (thread: ThreadScope, options: Execu
       const peer = sides[otherSide(active.side)]
       thread.deliveries.begin(peer.kind === "handler" ? active.role : undefined)
       boundary = yield* promptTurn(side, thread, options, reason !== "queue")
+      if (peer.kind === "handler") yield* run.settledCallbacks
       thread.deliveries.finish(peer, "next" in boundary)
     }
     run.turns.pending = undefined
