@@ -1,0 +1,180 @@
+import { describe, expect, it } from "@effect/vitest"
+import { defineTool, type ThreadState } from "@standardagents/spec"
+import { Effect, Layer } from "effect"
+import * as Migrator from "effect/sql/Migrator"
+import { SqlClient } from "effect/sql/SqlClient"
+import { SqliteLive } from "#platform"
+import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
+import { ok, project } from "../../../conformance/src/scenarios/harness.ts"
+import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
+import threadsMigration from "../../src/store/migrations/0001_threads.ts"
+import revisionsMigration from "../../src/store/migrations/0002_revision.ts"
+import claimsMigration from "../../src/store/migrations/0003_claims.ts"
+import admissionMigration from "../../src/store/migrations/0004_message_admission.ts"
+import resultPromptMigration from "../../src/store/migrations/0005_result_prompt.ts"
+import waitingSendersMigration from "../../src/store/migrations/0006_waiting_senders.ts"
+import sessionTurnsMigration from "../../src/store/migrations/0007_session_turns.ts"
+import handlerDeliveryMigration from "../../src/store/migrations/0008_handler_delivery.ts"
+import queueAgentMigration from "../../src/store/migrations/0009_queue_agent.ts"
+import { ThreadStore } from "../../src/store/ThreadStore.ts"
+import { registryOf } from "../spindle-driver.ts"
+import { storeAt, withDatabaseFile } from "./contract-fixtures.ts"
+
+const migrateToV9 = Migrator.make({})({
+  loader: Migrator.fromRecord({
+    "0001_threads": threadsMigration,
+    "0002_revision": revisionsMigration,
+    "0003_claims": claimsMigration,
+    "0004_message_admission": admissionMigration,
+    "0005_result_prompt": resultPromptMigration,
+    "0006_waiting_senders": waitingSendersMigration,
+    "0007_session_turns": sessionTurnsMigration,
+    "0008_handler_delivery": handlerDeliveryMigration,
+    "0009_queue_agent": queueAgentMigration,
+  }),
+})
+
+describe("thread_env store and migration 0010", () => {
+  it.effect(
+    "migration 0010 creates thread_env (STRICT, WITHOUT ROWID, type CHECK, threads FK) cleanly on upgrade from v9",
+    () =>
+      withDatabaseFile((filename) =>
+        Effect.gen(function* () {
+          const threadId = "t-upgrade-0010"
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient
+            yield* sql`PRAGMA foreign_keys = ON`
+            yield* migrateToV9
+            yield* sql`INSERT INTO threads (id, agent_id, arguments, created_at, run_since)
+              VALUES (${threadId}, 'assistant', '{}', 1000, 1000)`
+            yield* sql`INSERT INTO kv (thread_id, key, value) VALUES (${threadId}, 'existing_kv', '"kept"')`
+          }).pipe(Effect.provide(SqliteLive({ filename })))
+
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient
+            const store = yield* ThreadStore
+
+            // Existing v9 thread and kv rows remain intact.
+            expect((yield* store.getThread(threadId)).agentId).toBe("assistant")
+            expect(yield* store.getValue(threadId, "existing_kv")).toBe("kept")
+
+            // Verify table definition includes STRICT, WITHOUT ROWID, and the expected columns and PK.
+            const [table] = yield* sql<{ sql: string }>`
+              SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'thread_env'`
+            expect(table?.sql).toBeDefined()
+            expect(table?.sql).toMatch(/STRICT/i)
+            expect(table?.sql).toMatch(/WITHOUT ROWID/i)
+
+            const columns = yield* sql<{ name: string; type: string; notnull: number; pk: number }>`
+              PRAGMA table_info(thread_env)`
+            expect(columns.map((c) => [c.name, c.type, c.notnull, c.pk])).toEqual([
+              ["thread_id", "TEXT", 1, 1],
+              ["name", "TEXT", 1, 2],
+              ["value", "TEXT", 1, 0],
+              ["type", "TEXT", 1, 0],
+            ])
+
+            // Valid inserts for both 'text' and 'secret' succeed.
+            yield* sql`INSERT INTO thread_env (thread_id, name, value, type)
+              VALUES (${threadId}, 'MODE', 'staging', 'text'), (${threadId}, 'TOKEN', 'sec-value-1234', 'secret')`
+
+            // CHECK constraint rejects types other than 'text' and 'secret'.
+            for (const badType of ["plain", "SECRET", "TEXT", ""]) {
+              const checkError = yield* Effect.flip(
+                sql`INSERT INTO thread_env (thread_id, name, value, type)
+                  VALUES (${threadId}, ${`BAD_${badType}`}, 'v', ${badType})`,
+              )
+              expect(checkError._tag).toBe("SqlError")
+            }
+
+            // Foreign key rejects a thread_id that does not exist in threads(id).
+            const fkError = yield* Effect.flip(
+              sql`INSERT INTO thread_env (thread_id, name, value, type)
+                VALUES ('missing-thread', 'TOKEN', 'v', 'secret')`,
+            )
+            expect(fkError._tag).toBe("SqlError")
+          }).pipe(Effect.provide(storeAt(filename)))
+        }),
+      ),
+  )
+
+  it.effect(
+    "rules 1, 8, 21: thread_env persists across database reopen with NUL bytes, surrogate normalization, and kv isolation",
+    () =>
+      withDatabaseFile((filename) =>
+        Effect.gen(function* () {
+          const nulValue = "before\u0000middle\u0000after"
+          const bomNulValue = "\uFEFFleading\u0000bom"
+          const loneSurrogateValue = "head\uD800mid\uDC00tail"
+          const emojiValue = "emoji-\uD83D\uDE00-ok"
+          const runtimeFor = (provider: ScriptedProvider, tools: Record<string, ReturnType<typeof defineTool>> = {}) =>
+            Layer.merge(
+              registryOf(project({ provider, tools })),
+              Layer.provideMerge(supervisorLayer(), storeAt(filename)),
+            )
+
+          // Session 1: write thread_env rows and a same-named kv entry, then close the DB layer.
+          const threadId = yield* Effect.gen(function* () {
+            const thread = yield* createThread("assistant")
+            const state = yield* stateAtRest(thread.id)
+            yield* Effect.promise(async () => {
+              await state.setValue("SHARED", "from-kv")
+              await state.setEnv("SHARED", "from-thread-env", { type: "text" })
+              await state.setEnv("PERSISTED_SECRET", "persisted-secret-8899")
+              await state.setEnv("NUL_VAL", nulValue, { type: "text" })
+              await state.setEnv("BOM_NUL", bomNulValue, { type: "text" })
+              await state.setEnv("LONE_SURR", loneSurrogateValue, { type: "text" })
+              await state.setEnv("EMOJI_VAL", emojiValue, { type: "text" })
+            })
+            return thread.id
+          }).pipe(Effect.provide(runtimeFor(new ScriptedProvider([]))))
+
+          // Session 2 (fresh SQLite connection / simulated restart): verify rows, types, bytes, and kv separation.
+          let fromTool: Record<string, unknown> = {}
+          const probe = defineTool({
+            description: "Read persisted thread_env and kv after reopen",
+            execute: async (state: ThreadState) => {
+              fromTool = {
+                sharedEnv: await state.env("SHARED"),
+                sharedEnvType: await state.envType("SHARED"),
+                sharedKv: await state.getValue("SHARED"),
+                secret: await state.env("PERSISTED_SECRET"),
+                secretType: await state.envType("PERSISTED_SECRET"),
+                nul: await state.env("NUL_VAL"),
+                bomNul: await state.env("BOM_NUL"),
+                loneSurr: await state.env("LONE_SURR"),
+                emoji: await state.env("EMOJI_VAL"),
+              }
+              return ok("probed")
+            },
+          })
+          const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
+          yield* Effect.gen(function* () {
+            const rest = yield* stateAtRest(threadId)
+            expect(yield* Effect.promise(() => rest.env("NUL_VAL"))).toBe(nulValue)
+            expect(yield* Effect.promise(() => rest.env("BOM_NUL"))).toBe(bomNulValue)
+            expect(yield* Effect.promise(() => rest.env("LONE_SURR"))).toBe("head\uFFFDmid\uFFFDtail")
+            expect(yield* Effect.promise(() => rest.env("EMOJI_VAL"))).toBe(emojiValue)
+            expect(yield* Effect.promise(() => rest.envType("SHARED"))).toBe("text")
+            expect(yield* Effect.promise(() => rest.envType("PERSISTED_SECRET"))).toBe("secret")
+            expect(yield* Effect.promise(() => rest.getValue("SHARED"))).toBe("from-kv")
+
+            yield* sendMessage(threadId, "check after restart")
+          }).pipe(Effect.provide(runtimeFor(provider, { probe })))
+
+          expect(fromTool).toEqual({
+            sharedEnv: "from-thread-env",
+            sharedEnvType: "text",
+            sharedKv: "from-kv",
+            secret: "persisted-secret-8899",
+            secretType: "secret",
+            nul: nulValue,
+            bomNul: bomNulValue,
+            loneSurr: "head\uFFFDmid\uFFFDtail",
+            emoji: emojiValue,
+          })
+        }),
+      ),
+  )
+})

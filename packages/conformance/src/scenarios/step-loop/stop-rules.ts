@@ -96,12 +96,12 @@ export const S18b: Scenario = {
   name: "S18b reads the stop property before redaction, so a secret inside the property name cannot hide it",
   requirements: ["e70c9393"],
   run: async (driver) => {
-    const stopWith = async (summary: string) => {
+    const stopWith = async (final_summary: string) => {
       const tools = {
         finish: defineTool({
           description: "Finish",
-          variables: [{ name: "MARK", type: "secret", required: true, description: "A short secret" }],
-          execute: async () => ok(JSON.stringify({ summary, count: 2 })),
+          variables: [{ name: "MARK", type: "secret", required: true, description: "An 8-code-point secret" }],
+          execute: async () => ok(JSON.stringify({ final_summary, count: 2 })),
         }),
       }
       const provider = new ScriptedProvider([{ toolCalls: [{ id: "c_finish", name: "finish", arguments: {} }] }])
@@ -109,19 +109,19 @@ export const S18b: Scenario = {
       let stored: Message | undefined
       await using(
         driver,
-        { provider, tools, side: { stopTool: "finish", stopToolResponseProperty: "summary" } },
+        { provider, tools, side: { stopTool: "finish", stopToolResponseProperty: "final_summary" } },
         async (session, thread) => {
           outcome = await session.send(thread, "go")
           stored = firstToolResult(await session.messages(thread))
         },
-        { instanceEnv: { MARK: "sum" } },
+        { instanceEnv: { MARK: "final_su" } },
       )
       return { value: outcome?.stopTool?.value, content: stored?.content }
     }
-    expect(await stopWith("valid")).toEqual({ value: "valid", content: '{"[redacted]mary":"valid","count":2}' })
-    expect(await stopWith("the sum is 4")).toEqual({
+    expect(await stopWith("valid")).toEqual({ value: "valid", content: '{"[redacted]mmary":"valid","count":2}' })
+    expect(await stopWith("the final_su is 4")).toEqual({
       value: "the [redacted] is 4",
-      content: '{"[redacted]mary":"the [redacted] is 4","count":2}',
+      content: '{"[redacted]mmary":"the [redacted] is 4","count":2}',
     })
   },
 }

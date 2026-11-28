@@ -406,7 +406,7 @@ export const S26h: Scenario = {
     const tools = {
       fresh: defineTool({
         description: "Returns a new file",
-        variables: [{ name: "MARK", type: "secret", required: true, description: "A secret that is a common word" }],
+        variables: [{ name: "MARK", type: "secret", required: true, description: "A secret phrase in Spindle's note" }],
         execute: async () => ({
           status: "success" as const,
           result: "ok",
@@ -423,12 +423,12 @@ export const S26h: Scenario = {
         const result = firstToolResult(await session.messages(thread))
         expect([result?.tool_status, result?.content]).toEqual([
           "error",
-          "ok\n\n[redacted] dropped the new file a.txt, because this version cannot store a new file. The thread file system arrives in M3.",
+          "ok\n\n[redacted] the new file a.txt, because this version cannot store a new file. The thread file system arrives in M3.",
         ])
       },
-      { instanceEnv: { MARK: "Spindle" } },
+      { instanceEnv: { MARK: "Spindle dropped" } },
     )
-    expect(holding(provider.requests, "Spindle")).toEqual([])
+    expect(holding(provider.requests, "Spindle dropped")).toEqual([])
   },
 }
 
@@ -501,30 +501,41 @@ export const S26i: Scenario = {
 }
 
 export const S26b: Scenario = {
-  name: "S26b redacts a secret of any length from stored tool results, later requests, and run errors",
+  name: "S26b redacts secrets of at least 8 non-whitespace code points and skips shorter ones from stored results, requests, and errors",
   requirements: ["287f2aef"],
   run: async (driver) => {
-    const instance = { SHORT_TOKEN: "Q7z", QUOTED_TOKEN: 'a"b\\c' }
+    const instance = {
+      FLOOR_TOKEN: "Q7z9K2mP",
+      QUOTED_TOKEN: 'tok"en\\99',
+      SHORT_TOKEN: "Q7z",
+      BLANK_TOKEN: "        ",
+    }
     const tools = {
       reveal: defineTool({
         description: "Returns its tokens",
         variables: [
-          { name: "SHORT_TOKEN", type: "secret", required: true, description: "A short token" },
+          { name: "FLOOR_TOKEN", type: "secret", required: true, description: "An 8-code-point token" },
           { name: "QUOTED_TOKEN", type: "secret", required: true, description: "A token with JSON escapes" },
+          { name: "SHORT_TOKEN", type: "secret", required: true, description: "A 3-code-point token below floor" },
+          { name: "BLANK_TOKEN", type: "secret", required: true, description: "An 8-space whitespace-only token" },
         ],
         execute: async (state: ThreadState) => ({
           status: "error",
-          error: `short ${await state.env("SHORT_TOKEN")}`,
+          error: `floor ${await state.env("FLOOR_TOKEN")} short ${await state.env("SHORT_TOKEN")} blank[${await state.env("BLANK_TOKEN")}]`,
           error_code: "denied",
-          error_data: { quoted: await state.env("QUOTED_TOKEN"), nested: ["Q7z"], count: 7 },
+          error_data: {
+            quoted: await state.env("QUOTED_TOKEN"),
+            nested: ["Q7z9K2mP", "Q7z"],
+            count: 7,
+          },
         }),
       }),
       attach: defineTool({
         description: "Returns a new file named after its token",
-        variables: [{ name: "SHORT_TOKEN", type: "secret", required: true, description: "A short token" }],
+        variables: [{ name: "FLOOR_TOKEN", type: "secret", required: true, description: "An 8-code-point token" }],
         execute: async (state: ThreadState) => ({
           status: "success",
-          attachments: [{ name: `report ${await state.env("SHORT_TOKEN")}.txt`, mimeType: "text/plain", data: "YQ==" }],
+          attachments: [{ name: `report ${await state.env("FLOOR_TOKEN")}.txt`, mimeType: "text/plain", data: "YQ==" }],
         }),
       }),
     }
@@ -535,32 +546,36 @@ export const S26b: Scenario = {
           { name: "attach", arguments: {} },
         ],
       },
-      { reject: new ProviderError('upstream echoed Q7z and a"b\\c', "invalid_request") },
+      { reject: new ProviderError('upstream echoed Q7z9K2mP and tok"en\\99 and Q7z', "invalid_request") },
     ])
     await using(
       driver,
       { provider, tools },
       async (session, thread) => {
         const outcome = await session.send(thread, "go")
-        expect(outcome.error?.message).toBe("upstream echoed [redacted] and [redacted]")
+        expect(outcome.error?.message).toBe("upstream echoed [redacted] and [redacted] and Q7z")
         const stored = await session.messages(thread)
         const result = firstToolResult(stored)
         expect([result?.content, result?.metadata]).toEqual([
-          "short [redacted]",
-          { error_code: "denied", error_data: { quoted: "[redacted]", nested: ["[redacted]"], count: 7 } },
+          "floor [redacted] short Q7z blank[        ]",
+          { error_code: "denied", error_data: { quoted: "[redacted]", nested: ["[redacted]", "Q7z"], count: 7 } },
         ])
-        for (const secret of Object.values(instance))
+        for (const secret of [instance.FLOOR_TOKEN, instance.QUOTED_TOKEN])
           expect(holding([stored, provider.requests, outcome], secret)).toEqual([])
       },
       { instanceEnv: instance },
     )
     const tiny = {
       status: defineTool({
-        description: "Returns a one-character secret in its data",
-        variables: [{ name: "ONE_CHAR", type: "secret", required: true, description: "A one-character token" }],
+        description: "Returns a one-character secret and a 7-character secret in its data",
+        variables: [
+          { name: "ONE_CHAR", type: "secret", required: true, description: "A one-character token" },
+          { name: "SEVEN_CHAR", type: "secret", required: true, description: "A 7-character token" },
+        ],
         execute: async (state: ThreadState) => {
-          const token = await state.env("ONE_CHAR")
-          return { status: "error" as const, error: "rejected", error_data: { [`key ${token}`]: "kept" } }
+          const one = await state.env("ONE_CHAR")
+          const seven = await state.env("SEVEN_CHAR")
+          return { status: "error" as const, error: `rejected ${seven}`, error_data: { [`key ${one}`]: "kept" } }
         },
       }),
     }
@@ -573,11 +588,11 @@ export const S26b: Scenario = {
         const result = firstToolResult(await session.messages(thread))
         expect([result?.tool_status, result?.content, result?.metadata]).toEqual([
           "error",
-          "r[redacted]j[redacted]ct[redacted]d",
-          { error_data: { "k[redacted]y [redacted]": "k[redacted]pt" } },
+          "rejected 1234567",
+          { error_data: { "key e": "kept" } },
         ])
       },
-      { instanceEnv: { ONE_CHAR: "e" } },
+      { instanceEnv: { ONE_CHAR: "e", SEVEN_CHAR: "1234567" } },
     )
   },
 }
@@ -586,11 +601,12 @@ export const S26c: Scenario = {
   name: "S26c stores the model's reply as returned and runs the tool with the arguments it stored",
   requirements: [],
   run: async (driver) => {
+    const marker = "secret-sum-88"
     let received: unknown
     const tools = {
       check: defineTool({
         description: "Records its arguments",
-        variables: [{ name: "SHORT_TOKEN", type: "secret", required: true, description: "A short token" }],
+        variables: [{ name: "SECRET_TOKEN", type: "secret", required: true, description: "A secret token" }],
         args: z.object({ label: z.string() }),
         execute: async (_state, args) => {
           received = args
@@ -600,9 +616,9 @@ export const S26c: Scenario = {
     }
     const echoing = new ScriptedProvider([
       {
-        text: "the sum is 4",
-        reasoning: "it said sum",
-        toolCalls: [{ id: "e1", name: "check", arguments: { label: "sum of parts" } }],
+        text: `the ${marker} is 4`,
+        reasoning: `it said ${marker}`,
+        toolCalls: [{ id: "e1", name: "check", arguments: { label: `${marker} of parts` } }],
       },
       { text: "done" },
     ])
@@ -613,19 +629,19 @@ export const S26c: Scenario = {
         await session.send(thread, "go")
         const model = (await session.messages(thread)).find((m) => m.role === "assistant")
         expect([model?.content, model?.reasoning_content, callsOf(model)]).toEqual([
-          "the sum is 4",
-          "it said sum",
-          [{ id: "e1", type: "function", function: { name: "check", arguments: '{"label":"sum of parts"}' } }],
+          `the ${marker} is 4`,
+          `it said ${marker}`,
+          [{ id: "e1", type: "function", function: { name: "check", arguments: `{"label":"${marker} of parts"}` } }],
         ])
       },
-      { instanceEnv: { SHORT_TOKEN: "sum" } },
+      { instanceEnv: { SECRET_TOKEN: marker } },
     )
-    expect(received).toEqual({ label: "sum of parts" })
+    expect(received).toEqual({ label: `${marker} of parts` })
     expect(history(echoing.requests[1]).find((m) => m.role === "assistant")).toEqual({
       role: "assistant",
-      content: "the sum is 4",
-      reasoning: "it said sum",
-      toolCalls: [{ id: "e1", name: "check", arguments: { label: "sum of parts" } }],
+      content: `the ${marker} is 4`,
+      reasoning: `it said ${marker}`,
+      toolCalls: [{ id: "e1", name: "check", arguments: { label: `${marker} of parts` } }],
     })
   },
 }
