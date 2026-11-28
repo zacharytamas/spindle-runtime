@@ -4,6 +4,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import { Interrupts, openChatTerminal } from "#platform"
 import { toolCallsOf } from "../execution/assemble.ts"
 import type { Execution } from "../execution/Execution.ts"
+import { learnRow, type Secrets } from "../execution/env.ts"
 import type { ExecutionEvent, RunOutcome } from "../execution/step.ts"
 import { type Delivery, ThreadSupervisor, type WaitingHolder } from "../execution/ThreadSupervisor.ts"
 import { formatTraceEntry } from "../execution/trace.ts"
@@ -134,6 +135,7 @@ type Phase =
   | { kind: "running" | "waiting" | "stopping" | "closing"; turn: Turn; admitted: boolean }
 
 interface Conversation {
+  readonly known: Secrets
   readonly id: string
   readonly cursor: number
   readonly role: Message["role"]
@@ -157,7 +159,11 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     const write = (text: string) => terminal.write(chat.clean(text))
     let cursor = chat.cursor
     const flush = Effect.gen(function* () {
-      for (const row of yield* messageStore.messagesAfter(chat.id, cursor)) {
+      const rows = yield* messageStore.messagesAfter(chat.id, cursor)
+      if (rows.length) {
+        for (const row of yield* threadStore.listEnv(chat.id)) learnRow(chat.known, row)
+      }
+      for (const row of rows) {
         const sent = row.admission !== null && own.delete(row.admission)
         for (const line of messageLines(row.message, chat, sent)) yield* terminal.write(`${line}\n`)
         cursor = row.seq
@@ -349,7 +355,7 @@ export const chatCommand = Command.make(
         args.toolTimeout,
         args.loadTimeout,
         secrets,
-        (role, filename) =>
+        (role, filename, known) =>
           Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem
             let openedId: string | undefined
@@ -368,7 +374,7 @@ export const chatCommand = Command.make(
                 const conversation = yield* Effect.exit(
                   restore(
                     Effect.flatMap(open, (thread) =>
-                      converse({ ...args, ...thread, role, identify, clean }, events, own).pipe(Effect.scoped),
+                      converse({ ...args, ...thread, role, identify, clean, known }, events, own).pipe(Effect.scoped),
                     ),
                   ),
                 )

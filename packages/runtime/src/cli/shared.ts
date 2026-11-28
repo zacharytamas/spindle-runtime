@@ -2,7 +2,7 @@ import type { Message, ProviderRequest, ProviderToolCallPart } from "@standardag
 import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
-import { loadThreadSecrets, newSecrets } from "../execution/env.ts"
+import { loadThreadSecrets, newSecrets, type Secrets } from "../execution/env.ts"
 import { redactor } from "../execution/redact.ts"
 import { type ExecutionEvent, prepareSides } from "../execution/step.ts"
 import { layer as supervisorLayer } from "../execution/ThreadSupervisor.ts"
@@ -193,7 +193,7 @@ export const withProject = <A, E, R>(
   toolTimeouts: ReadonlyArray<string>,
   loadTimeout: number,
   secrets: Set<string>,
-  body: (role: Message["role"], filename: string) => Effect.Effect<A, E, R>,
+  body: (role: Message["role"], filename: string, known: Secrets) => Effect.Effect<A, E, R>,
   observer?: (role: Message["role"]) => (event: ExecutionEvent) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
@@ -238,6 +238,6 @@ export const withProject = <A, E, R>(
         ...(observer && { observe: observer(role) }),
         ...(provider ? { provider } : {}),
       })
-      return yield* body(role, filename).pipe(Effect.provide(Layer.provideMerge(supervisor, database)))
+      return yield* body(role, filename, known).pipe(Effect.provide(Layer.provideMerge(supervisor, database)))
     }).pipe(Effect.provide(commandRegistry(root, loadTimeout)))
   }).pipe(Effect.scoped)

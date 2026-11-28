@@ -715,6 +715,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
 
   it("rule 19 (nested function tool): entering a nested-only tool via invokeTool registers its secret declarations and learns their values before user code runs", async () => {
     const agentNestedSec = "nested-agent-secret-5555"
+    const promptDefault = "nested-prompt-default-4444"
     const threadNestedSec = "nested-thread-secret-6666"
     let nestedEnvTypes: Record<string, string> = {}
 
@@ -735,7 +736,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
             role: "user",
             content: `nested-inject a=${agentNestedSec} t=${threadNestedSec}`,
           })
-          return ok(`nested-return a=${agentNestedSec} t=${threadNestedSec}`)
+          return ok(`nested-return a=${agentNestedSec} t=${threadNestedSec} p=${promptDefault}`)
         },
       }),
       caller: defineTool({
@@ -754,7 +755,13 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         provider,
         tools,
         agent: { env: { NESTED_AGENT_SEC: agentNestedSec } },
-        prompt: { tools: ["caller"] },
+        prompt: {
+          tools: ["caller"],
+          env: { NESTED_AGENT_SEC: promptDefault },
+          variables: [
+            { name: "NESTED_AGENT_SEC", type: "text", required: false, description: "Public until nested entry" },
+          ],
+        },
       },
       async (session, thread) => {
         const rest = await session.state(thread)
@@ -767,7 +774,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         expect(stored.find((m) => m.content?.startsWith("nested-inject "))?.content).toBe(
           "nested-inject a=[redacted] t=[redacted]",
         )
-        expect(firstToolResult(stored)?.content).toBe("nested-return a=[redacted] t=[redacted]")
+        expect(firstToolResult(stored)?.content).toBe("nested-return a=[redacted] t=[redacted] p=[redacted]")
         expect(holding([stored, provider.requests], agentNestedSec)).toEqual([])
         expect(holding([stored, provider.requests], threadNestedSec)).toEqual([])
       },
@@ -780,7 +787,13 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         provider: new ScriptedProvider([]),
         tools,
         agent: { env: { NESTED_AGENT_SEC: agentNestedSec } },
-        prompt: { tools: ["caller"] },
+        prompt: {
+          tools: ["caller"],
+          env: { NESTED_AGENT_SEC: promptDefault },
+          variables: [
+            { name: "NESTED_AGENT_SEC", type: "text", required: false, description: "Public until nested entry" },
+          ],
+        },
       },
       async (session, thread) => {
         const rest = await session.state(thread)

@@ -100,8 +100,12 @@ export const lookupEnv = Effect.fnUntraced(function* (
 export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name: string, secrets: Secrets) {
   const row = yield* secrets.threadEnv(name)
   if (row) learnRow(secrets, row)
-  const declared = defaultValue(scope, name)
-  if (declared !== undefined && secretDefault(secrets, name)) secrets.values.add(declared)
+  if (secretDefault(secrets, name)) {
+    for (const defaults of [scope.agent, scope.toolEntry, scope.prompt]) {
+      const value = own(defaults, name)
+      if (value !== undefined) secrets.values.add(value)
+    }
+  }
   const instance = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
   if (instance !== undefined) secrets.values.add(instance)
 })

@@ -454,17 +454,19 @@ const prepareAgentScope = Effect.fnUntraced(function* (
     ? (yield* Registry).definitions.find((d) => d.kind === "agent" && d.qualifiedName === name)
     : undefined
   const agent = yield* loadAgent(name, from)
-  const sides = yield* prepareSides(agent, base.secrets)
-  const { hooks } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
+  const secrets: Secrets = { ...base.secrets, declaredText: new Set() }
+  const scoped = { ...base, secrets }
+  const sides = yield* prepareSides(agent, secrets)
+  const { hooks } = yield* makeToolScope(scoped, { kind: "agent", agent }, yield* agentHooks(agent), options)
   const delivery: WriteContext = {
     threadId: base.thread.id,
     hooks,
-    secrets: base.secrets,
+    secrets,
     call: undefined,
     history: base.history,
     origin: { kind: "flow", flowId: base.run.flowId },
   }
-  return { ...base, delivery, sides }
+  return { ...scoped, delivery, sides }
 })
 
 export const prepareSteps = Effect.fnUntraced(function* (

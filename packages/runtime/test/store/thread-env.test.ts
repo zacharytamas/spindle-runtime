@@ -17,9 +17,11 @@ import waitingSendersMigration from "../../src/store/migrations/0006_waiting_sen
 import sessionTurnsMigration from "../../src/store/migrations/0007_session_turns.ts"
 import handlerDeliveryMigration from "../../src/store/migrations/0008_handler_delivery.ts"
 import queueAgentMigration from "../../src/store/migrations/0009_queue_agent.ts"
+import { external, type WriteOrigin } from "../../src/store/model.ts"
+import { RunStore } from "../../src/store/RunStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
 import { registryOf } from "../spindle-driver.ts"
-import { storeAt, withDatabaseFile } from "./contract-fixtures.ts"
+import { claim, inMemory, storeAt, withDatabaseFile } from "./contract-fixtures.ts"
 
 const migrateToV9 = Migrator.make({})({
   loader: Migrator.fromRecord({
@@ -36,6 +38,30 @@ const migrateToV9 = Migrator.make({})({
 })
 
 describe("thread_env store and migration 0010", () => {
+  it.effect(
+    "getEnv and listEnv fence expired handles and superseded flows while allowing terminated at-rest reads",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadStore
+        const runs = yield* RunStore
+        const { id } = yield* threads.createThread({ agentId: "assistant" })
+        const row = yield* threads.setEnv(id, "TOKEN", "synthetic-store-token", "secret", external)
+        yield* runs.claimDirect(id, claim)
+        const rest = { kind: "handle", flowId: null, expired: () => false, terminated: null } as const
+        const refused: Array<[WriteOrigin, string]> = [
+          [{ ...rest, flowId: claim.flowId, expired: () => true }, "HandleExpired"],
+          [{ kind: "flow", flowId: "previous-flow" }, "FlowEnded"],
+        ]
+        for (const [origin, expected] of refused) {
+          expect((yield* Effect.flip(threads.getEnv(id, "TOKEN", origin)))._tag).toBe(expected)
+          expect((yield* Effect.flip(threads.listEnv(id, origin)))._tag).toBe(expected)
+        }
+        yield* runs.terminate(id, external)
+        expect(yield* threads.getEnv(id, "TOKEN", rest)).toEqual(row)
+        expect(yield* threads.listEnv(id, rest)).toEqual([row])
+      }).pipe(Effect.provide(inMemory)),
+  )
+
   it.effect(
     "migration 0010 creates thread_env (STRICT, WITHOUT ROWID, type CHECK, threads FK) cleanly on upgrade from v9",
     () =>

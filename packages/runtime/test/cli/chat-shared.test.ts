@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Effect, FileSystem, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
 import { CLOSING } from "../../src/execution/run-status.ts"
@@ -34,6 +34,49 @@ const toolRows = (db: string, thread: string) =>
   )
 
 describe("spindle chat beside other processes", () => {
+  it.live(
+    "resumed chat masks the previous and rotated thread secret in a remote model reply",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const made = yield* spindleWith(gate, ["run", "assistant", "-m", "setup", ...dir, "--db", db])
+        expect(yield* made.exit).toBe(0)
+        const thread = yield* threadOf(made)
+        const previous = "synthetic-previous-token"
+        const current = "synthetic-current-token"
+        yield* query(db, "INSERT INTO thread_env VALUES (?, 'TOKEN', ?, 'secret')", [thread, previous])
+        const session = yield* chat(gate, ["assistant", ...dir, "--db", db, "--thread", thread])
+        yield* prompt(session, 1)
+        yield* query(db, "UPDATE thread_env SET value = ? WHERE thread_id = ? AND name = 'TOKEN'", [current, thread])
+        const content = `remote ${previous} ${current}`
+        const script = at("remote.json")
+        yield* (yield* FileSystem.FileSystem).writeFileString(
+          script,
+          JSON.stringify({ responses: [{ text: content }] }),
+        )
+        const other = yield* spindleWith(gate, [
+          "send",
+          thread,
+          "-m",
+          "remote reply",
+          ...dir,
+          "--db",
+          db,
+          "--script",
+          script,
+        ])
+        expect(yield* other.exit).toBe(0)
+        expect(yield* messagesOf(db, thread)).toContainEqual(["assistant", content])
+        yield* session.type("continue\n")
+        yield* session.end
+        expect(yield* session.exit).toBe(0)
+        expect(session.out()).toContain("remote [redacted] [redacted]")
+        expect(session.out()).not.toContain(previous)
+        expect(session.out()).not.toContain(current)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
   it.live(
     "termination at the prompt is reported on the next input or interrupt",
     () =>

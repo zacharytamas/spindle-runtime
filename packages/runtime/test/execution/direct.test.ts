@@ -124,6 +124,7 @@ it("at-rest before_create_message hook and direct invokeTool share learned secre
 })
 
 it("a tool queued with side a after runAgent drains on a helper whose side a is human", async () => {
+  const helperDefault = "synthetic-helper-token"
   const ran: Array<string> = []
   const switchAndQueue = defineTool({
     description: "Queues runAgent then queueTool from side A",
@@ -137,7 +138,7 @@ it("a tool queued with side a after runAgent drains on a helper whose side a is 
     description: "Records execution",
     execute: async () => {
       ran.push("after-switch")
-      return ok("echo:after-switch")
+      return ok(`echo:${helperDefault}`)
     },
   })
   const mainProvider = new ScriptedProvider([
@@ -160,18 +161,23 @@ it("a tool queued with side a after runAgent drains on a helper whose side a is 
           model: "scripted",
           prompt: "Main prompt.",
           tools: ["switch_and_queue", "echo"],
+          variables: [{ name: "TOKEN", type: "text", description: "Public in assistant", required: false }],
         }),
         helper.prompt,
       ],
       models: [helper.model],
-      agents: [helper.agent],
+      agents: [defineAgent({ ...helper.agent, env: { TOKEN: helperDefault } })],
     },
     async (owner, thread, peer) => {
       const outcome = await owner.send(thread, "go")
       expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       expect(ran).toEqual(["after-switch"])
       expect((await peer.inspect(thread)).queue).toEqual([])
-      expect((await peer.messages(thread)).at(-1)?.content).toBe("helper done")
+      const messages = await peer.messages(thread)
+      expect(messages.find((message) => message.name === "echo" && message.role === "tool")?.content).toBe(
+        "echo:[redacted]",
+      )
+      expect(messages.at(-1)?.content).toBe("helper done")
     },
   )
 })
