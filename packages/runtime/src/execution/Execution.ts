@@ -2,6 +2,7 @@ import { Cause, Deferred, Effect, Exit, type Fiber, Latch, Scheduler, type Scope
 import type { SqlError } from "effect/sql/SqlError"
 import { FlowEnded, type ThreadNotFound } from "../store/model.ts"
 import { RunStore } from "../store/RunStore.ts"
+import { describeCause } from "../untrusted.ts"
 import { ProviderFailure } from "./call.ts"
 import type { Callback } from "./callback.ts"
 import { CLOSING } from "./run-status.ts"
@@ -25,7 +26,7 @@ function failure(cause: Cause.Cause<{ readonly message: string }>): End | FlowEn
     return {
       status: "failed",
       reason: "fatal_error",
-      error: { message: defect instanceof Error ? defect.message : String(defect) },
+      error: { message: describeCause(defect) },
     }
   }
   const e = found.success

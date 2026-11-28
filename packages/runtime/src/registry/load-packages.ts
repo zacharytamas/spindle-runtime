@@ -1,8 +1,9 @@
 import type { PackageSignature } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Predicate, Result, SemVer } from "effect"
 import { readDefinition } from "#platform"
+import { describeCause } from "../untrusted.ts"
 import { type Issue, issue, KINDS, type Package, pluralKind } from "./definition.ts"
-import { type Discovered, describeCause, type ImportFile, loadFailure } from "./load-error.ts"
+import { type Discovered, type ImportFile, loadFailure } from "./load-error.ts"
 import { packageEntry } from "./package-entry.ts"
 
 type Source = PackageSignature["source"]

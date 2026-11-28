@@ -12,10 +12,10 @@ import { MessageStore } from "../store/MessageStore.ts"
 import { type Thread, ThreadTerminated } from "../store/model.ts"
 import { RunStore } from "../store/RunStore.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
+import { describeCause } from "../untrusted.ts"
 import {
   CommandFailed,
   deliveryFlags,
-  describe,
   fail,
   holdNote,
   note,
@@ -276,7 +276,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             const error = Cause.squash(event.exit.cause)
             if (error instanceof ThreadTerminated) return yield* error
             const problem = phase.admitted ? "the line was sent, but the run could not finish" : "the line was not sent"
-            yield* note(`${problem}: ${describe(error)}`)
+            yield* note(`${problem}: ${describeCause(error)}`)
           }
           phase = yield* prompt
           break

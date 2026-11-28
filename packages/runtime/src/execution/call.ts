@@ -10,6 +10,7 @@ import type {
 } from "@standardagents/spec"
 import { Data, Effect, Exit, type Fiber, Predicate, Schedule, Scope, Stream } from "effect"
 import { isTimeout, providerErrorCode } from "../providers/errors.ts"
+import { describeCause } from "../untrusted.ts"
 import type { SetupError } from "./turn.ts"
 
 export class ProviderFailure extends Data.TaggedError("ProviderFailure")<{
@@ -30,16 +31,14 @@ class ResponseRejected extends Data.TaggedError("ResponseRejected")<{ readonly m
 // Providers SHOULD attribute their errors, and the runtime MAY attribute the request boundary when they do not.
 // An error with no code, or with the code unknown, that a timeout caused is the timeout of Providers section 7.1.
 const failureOf = (cause: unknown, provider: LLMProviderInterface): ProviderFailure => {
-  const fields =
-    Predicate.isObject(cause) || cause instanceof Error ? (cause as unknown as Record<string, unknown>) : {}
+  const fields = Predicate.isObject(cause) ? cause : {}
   const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined)
   const statusCode = number(fields.statusCode)
   const retryAfter = number(fields.retryAfter)
   const upstream = typeof fields.upstream === "string" ? fields.upstream : undefined
   const code = providerErrorCode(fields.code)
   return new ProviderFailure({
-    message:
-      cause instanceof Error ? cause.message : typeof fields.message === "string" ? fields.message : String(cause),
+    message: describeCause(cause),
     code: code === "unknown" && isTimeout(cause) ? "timeout" : code,
     origin: typeof fields.origin === "string" ? fields.origin : `provider:${provider.name}`,
     ...(statusCode === undefined ? {} : { statusCode }),
@@ -341,7 +340,7 @@ const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary,
   if (getResponseMetadata === undefined) return Effect.void
   return Effect.tryPromise({
     try: (signal) => getResponseMetadata(summary, signal),
-    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+    catch: (cause) => describeCause(cause),
   }).pipe(
     Effect.timeoutOption("30 seconds"),
     Effect.match({

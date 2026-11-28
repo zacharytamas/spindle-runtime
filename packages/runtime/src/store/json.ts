@@ -1,3 +1,5 @@
+import { describeCause } from "../untrusted.ts"
+
 export const parseJson = (text: string | undefined): unknown => {
   try {
     return text === undefined ? undefined : JSON.parse(text)
@@ -22,20 +24,11 @@ class Found implements NotJson {
   }
 }
 
-// A thrown value with no prototype has no string form, and String throws for it.
-const printed = (cause: unknown) => {
-  try {
-    return String(cause)
-  } catch {
-    return "a value that has no string form"
-  }
-}
-
 const read = <A>(path: string, get: () => A): A => {
   try {
     return get()
   } catch (cause) {
-    throw new Found(path, `a property that threw ${printed(cause)}`)
+    throw new Found(path, `a property that threw ${describeCause(cause, "a value that has no string form")}`)
   }
 }
 
