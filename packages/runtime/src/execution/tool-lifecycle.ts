@@ -70,7 +70,7 @@ export const completeCall = (
   callerSeq: number,
   call: ToolCall,
   outcome: Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>,
-  notifying?: () => void,
+  onDoneHook?: () => void,
 ) =>
   Effect.gen(function* () {
     const { hooks } = write
@@ -117,8 +117,10 @@ export const completeCall = (
     yield* record("persist-results", `${call.id} ${stored.tool_status}`)
     yield* observe({ type: "message", message: stored })
     // Hooks section 5.5: tool_call_done sees the result as the store holds it, after every hook and redaction.
-    notifying?.()
-    yield* observeHooks(hooks, "tool_call_done", [toolCall, resultOf(stored)], { cleanup: true })
+    yield* observeHooks(hooks, "tool_call_done", [toolCall, resultOf(stored)], {
+      cleanup: true,
+      ...(onDoneHook && { onInvoke: onDoneHook }),
+    })
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
     return stored.tool_status == null ? final : { ...final, status: stored.tool_status }
   })

@@ -329,15 +329,17 @@ function historyView(turn: PromptSideValue, turnStartSeq: number) {
 }
 
 // Each accepted response owns its call group, even when concurrent prompt invocations
-// share the same parent message, depth, and provider call IDs.
+// share the same parent message, depth, and provider call IDs. The first pending call
+// may already have invoked some of its tool_call_done hooks, and those never run twice.
 const closeTimedOutCalls = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   seq: number,
   pending: readonly ToolCall[],
+  invoked: number,
 ) {
   const { rows } = yield* (thread.durableHistory ?? thread.history).read
-  for (const call of pending) {
+  for (const [index, call] of pending.entries()) {
     const stored = rows.find((row) => row.callerSeq === seq && row.message.tool_call_id === call.id)
     let message = stored?.message
     if (!message) {
@@ -350,13 +352,15 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
     }
     yield* observeHooks(side.write.hooks, "tool_call_done", [hookCall(call, argumentsOf(call)), resultOf(message)], {
       cleanup: true,
+      skip: index === 0 ? invoked : 0,
     })
   }
 })
 
 const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
   const calls = responseCalls(response)
-  let notified = 0
+  let completed = 0
+  let invoked = 0
   let callerSeq: number | undefined
   const work = Effect.gen(function* () {
     const { toolContext, turn, write } = side
@@ -388,17 +392,19 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
           call,
           runToolCall({ ...toolContext, callerMessage: assistant }, call),
           () => {
-            notified++
+            invoked++
           },
         ),
       )
+      completed++
+      invoked = 0
     }
     return { calls, results }
   })
   return yield* work.pipe(
     Effect.onInterrupt(() =>
-      callerSeq !== undefined && notified < calls.length && thread.promptCallback?.pastDeadline
-        ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(notified)).pipe(
+      callerSeq !== undefined && completed < calls.length && thread.promptCallback?.pastDeadline
+        ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), invoked).pipe(
             Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
           )
         : Effect.void,
