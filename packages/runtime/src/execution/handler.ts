@@ -75,7 +75,7 @@ export interface HandlerCall {
 const nextPeerMessage = Effect.fnUntraced(function* (thread: ThreadScope, side: Side) {
   const store = yield* RunStore
   for (let row = thread.deliveries.take(side); row !== undefined; row = thread.deliveries.take(side)) {
-    const current = yield* store.advanceDelivery(thread.thread.id, thread.run.flowId, side, row.seq, row.message.id)
+    const current = yield* store.advanceDelivery(thread.thread.id, thread.run.flowId, side, row.seq)
     if (current !== null) return current
   }
 })

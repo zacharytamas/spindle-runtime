@@ -117,12 +117,12 @@ export const deliverQueued = Effect.fnUntraced(function* (
   entry: Queued & { kind: "message" },
   deliveredTo?: "a" | "b",
 ) {
-  const { message } = yield* commitMessage(thread.delivery, draftOf(entry.message), {
+  const { message, seq } = yield* commitMessage(thread.delivery, draftOf(entry.message), {
     dequeue: entry.seq,
     ...(deliveredTo && { deliveredTo }),
   })
   yield* thread.record("drain", `message ${message.id}`)
-  const current = deliveredTo ? yield* (yield* MessageStore).getMessage(thread.thread.id, message.id) : message
+  const current = deliveredTo ? yield* (yield* MessageStore).messageAt(thread.thread.id, seq) : message
   if (!current) return undefined
   yield* thread.observe({ type: "message", message: current })
   return current
