@@ -1,5 +1,5 @@
 import type { FileRecord, FileStats, GrepResult, WriteFileOptions } from "@standardagents/spec"
-import { Context, Effect } from "effect"
+import { Context, Effect, Option } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { authorize, type Database, json, nowMicros, unyielding } from "./database.ts"
 import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "./file-path.ts"
@@ -141,9 +141,12 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
       },
     )
 
-  // Writes one file inside the caller's transaction. The caller holds the fence and the byte limit.
+  // Writes one file inside the caller's transaction. The caller holds the fence and the byte limit. Outside a
+  // transaction a failure would leave its directories and chunks behind, so that call is a defect.
   const writePending = (threadId: string, file: PendingFile) =>
     Effect.gen(function* () {
+      if (Option.isNone(yield* Effect.serviceOption(sql.transactionService)))
+        return yield* Effect.die("writePending runs only inside a transaction")
       const { path, bytes, options } = file
       const metadata = yield* json("the file metadata", options?.metadata ?? {})
       const now = yield* nowMicros
