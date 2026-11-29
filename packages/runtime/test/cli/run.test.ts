@@ -1,11 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, ConfigProvider, Console, Effect, Exit, Fiber, FileSystem, Layer, Path, Queue } from "effect"
+import { Clock, ConfigProvider, Console, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Queue } from "effect"
 import { Command } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
 import { Interrupts, PlatformLive, SqliteLive } from "#platform"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
 import { gate, project } from "../../../conformance/src/scenarios/harness.ts"
 import { spindle } from "../../src/cli/main.ts"
+import { withProject } from "../../src/cli/shared.ts"
+import { redactor } from "../../src/execution/redact.ts"
 import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
@@ -58,6 +60,50 @@ const storedMessages = (filename: string, err: ReadonlyArray<string>) =>
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
   }).pipe(Effect.provide(Layer.provide(sqliteStore, SqliteLive({ filename }))))
+
+const billingThread = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-cli-handoff-" })
+  const files = {
+    "agents/models/plain.ts":
+      'export default { name: "plain", provider: () => { throw new Error("unused") }, model: "x" }',
+    "agents/agents/source.ts": 'export default { name: "source", sideA: { prompt: "router" }, sideB: { human: true } }',
+    "agents/prompts/router.ts":
+      'export default { name: "router", model: "plain", toolDescription: "Route", prompt: "Route requests.", tools: [{ name: "billing", env: { QUEUE: "billing-public" } }] }',
+    "agents/agents/billing.ts":
+      'export default { name: "billing", exposeAsTool: true, toolDescription: "Transfer to billing", sideA: { prompt: "worker" }, sideB: { human: true } }',
+    "agents/prompts/worker.ts":
+      'export default { name: "worker", model: "plain", toolDescription: "Handle billing", prompt: [{ type: "env", property: "QUEUE" }], env: { QUEUE: "owner-default" }, variables: [{ name: "QUEUE", type: "text", required: true, description: "Queue" }, { name: "REGION", type: "secret", required: false, description: "Region" }] }',
+    "scripts/transfer.json": JSON.stringify({
+      responses: [{ toolCalls: [{ name: "billing", arguments: {} }] }, { text: "Ready." }],
+    }),
+    "scripts/reply.json": JSON.stringify({ responses: [{ text: "Still here." }] }),
+  }
+  for (const [file, text] of Object.entries(files)) {
+    yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
+    yield* fs.writeFileString(path.join(root, file), text)
+  }
+  const db = path.join(root, "run.db")
+  const first = yield* run(["source", "-m", "Transfer", "--script", "@transfer.json", "--db", db], {}, root)
+  expect(Exit.isSuccess(first.exit), first.err.join("\n")).toBe(true)
+  const id = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+  expect(id).not.toBe("")
+  return { root, db, id }
+})
+
+const editBillingEntry = (root: string, tools: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const edited = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-edited-handoff-" })
+    yield* fs.copy(path.join(root, "agents"), path.join(edited, "agents"))
+    yield* fs.writeFileString(
+      path.join(edited, "agents/prompts/router.ts"),
+      `export default { name: "router", model: "plain", toolDescription: "Route", prompt: "Route requests.", tools: ${JSON.stringify(tools)} }`,
+    )
+    return edited
+  })
 
 describe("spindle run", () => {
   it.effect("prints the assistant text of a scripted reply and exits 0", () =>
@@ -444,6 +490,24 @@ describe("spindle run", () => {
     }),
   )
 
+  it.effect("uses the handoff entry queue during spindle send", () =>
+    Effect.gen(function* () {
+      const { root, db, id } = yield* billingThread
+      const sent = yield* invoke(
+        "send",
+        [id, "-m", "Again", "--script", "@reply.json", "--db", db, "--dump-requests"],
+        {},
+        root,
+      )
+      expect(Exit.isSuccess(sent.exit), sent.err.join("\n")).toBe(true)
+      expect(sent.out.at(-1)).toBe("Still here.")
+      expect(JSON.parse(sent.out.slice(0, -1).join("\n")).messages[0]).toEqual({
+        role: "system",
+        content: "billing-public",
+      })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.effect("rule 17: loads thread_env secrets from SQLite before printing during spindle send", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -522,6 +586,38 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(sent.exit)).toBe(true)
       expect(sent.out).toEqual(["reply [redacted]"])
       expect([...sent.out, ...sent.err].join("\n")).not.toContain(value)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("uses the owner's queue when the handoff entry changes to a plain tool name", () =>
+    Effect.gen(function* () {
+      const { root, db, id } = yield* billingThread
+      const path = yield* Path.Path
+      const edited = yield* editBillingEntry(root, ["billing"])
+      const sent = yield* invoke(
+        "send",
+        [id, "-m", "Again", "--script", path.join(root, "scripts/reply.json"), "--db", db, "--dump-requests"],
+        {},
+        edited,
+      )
+      expect(Exit.isSuccess(sent.exit), sent.err.join("\n")).toBe(true)
+      expect(JSON.parse(sent.out.slice(0, -1).join("\n")).messages[0]).toEqual({
+        role: "system",
+        content: "owner-default",
+      })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("applies the owner's secret declarations after the handoff entry is removed", () =>
+    Effect.gen(function* () {
+      const { root, db, id } = yield* billingThread
+      const sample = "synthetic-region"
+      yield* query(db, "INSERT INTO thread_env VALUES (?, 'REGION', ?, 'text')", [id, sample])
+      const edited = yield* editBillingEntry(root, [])
+      const masked = yield* withProject(edited, db, { thread: id }, Option.none(), [], 30, new Set(), (_, __, known) =>
+        Effect.succeed(redactor(known.values)(sample) === "[redacted]"),
+      )
+      expect(masked, "expected the prepared redactor to return [redacted]").toBe(true)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 

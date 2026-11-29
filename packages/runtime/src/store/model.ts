@@ -9,6 +9,7 @@ export interface Thread {
   readonly createdAt: number
   readonly terminated: number | null
   readonly status: ThreadStatus
+  readonly handoffEntry: { readonly prompt: string; readonly tool: string } | null
 }
 
 export interface ThreadEnv {

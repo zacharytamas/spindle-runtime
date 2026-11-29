@@ -16,7 +16,7 @@ import { type HandlerCall, HandlerDeliveries, handlerTurn } from "./handler.ts"
 import { type History, makeHistory } from "./history.ts"
 import { agentHooks } from "./hooks.ts"
 import type { WriteContext } from "./messages.ts"
-import { prepareSides, promptSecrets } from "./prepare-sides.ts"
+import { handoffEntryEnv, prepareSides, promptSecrets } from "./prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "./prompt-tool.ts"
 import { mapStrings, redactor } from "./redact.ts"
 import { learnRegistrySecrets } from "./registry-secrets.ts"
@@ -406,7 +406,7 @@ const prepareAgentScope = Effect.fnUntraced(function* (
   const agent = yield* loadAgent(name, true)
   const secrets: Secrets = { ...base.secrets, names: new Set(), agentText: new Set(), declaredText: new Set() }
   const scoped = { ...base, secrets }
-  const sides = yield* prepareSides(agent, secrets)
+  const sides = yield* prepareSides(agent, secrets, yield* handoffEntryEnv(base.thread, name))
   if (name !== base.thread.agentId) {
     for (const side of [sides.a, sides.b]) {
       if (side.kind !== "prompt") continue

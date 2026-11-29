@@ -8,7 +8,7 @@ import type { End, Execution } from "./Execution.ts"
 import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { makeHistory } from "./history.ts"
 import { agentHooks } from "./hooks.ts"
-import { prepareSides } from "./prepare-sides.ts"
+import { handoffEntryEnv, prepareSides } from "./prepare-sides.ts"
 import { learnRegistrySecrets } from "./registry-secrets.ts"
 import { CLOSING } from "./run-status.ts"
 import type { ExecutionOptions, RunOutcome } from "./step.ts"
@@ -55,7 +55,12 @@ export function directExecution(call: DirectCall) {
         secrets,
       }
       return yield* Effect.gen(function* () {
-        yield* Effect.ignore(prepareSides(agent, base.secrets))
+        yield* Effect.ignore(
+          Effect.flatMap(
+            Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
+            (env) => prepareSides(agent, base.secrets, env),
+          ),
+        )
         const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
         result = yield* invokeTool(
           { ...toolContext, deadlineNanos: call.deadlineNanos },

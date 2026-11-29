@@ -1,5 +1,9 @@
-import { Effect, Result } from "effect"
+import type { PromptDefinition } from "@standardagents/spec"
+import { parseQualifiedName } from "@standardagents/spec"
+import { Effect, Predicate, Result } from "effect"
 import { resolveConfig } from "../providers/config.ts"
+import { Registry } from "../registry/Registry.ts"
+import type { Thread } from "../store/model.ts"
 import { promptScope } from "./assemble.ts"
 import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "./env.ts"
 import { scopeFor } from "./tools.ts"
@@ -8,9 +12,13 @@ import {
   type AutomatedSide,
   isAgentTool,
   isFunctionTool,
+  type Loaded,
+  lookupCallable,
   type PromptSideValue,
   preparePrompt,
   prepareSideValue,
+  SetupError,
+  type ToolEntry,
 } from "./turn.ts"
 
 // Before the first request, and before spindle run prints a line, the execution learns every secret value that the
@@ -88,4 +96,33 @@ export const prepareSides = Effect.fn("prepareSides")(function* (
   }
   yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
   return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
+})
+
+// A handoff stores where its entry env came from. Each run that prepares the persisted owner re-reads that entry.
+export const handoffEntryEnv = Effect.fnUntraced(function* (
+  thread: Pick<Thread, "id" | "agentId" | "handoffEntry">,
+  name: string,
+) {
+  const reference = thread.handoffEntry
+  if (reference === null || name !== thread.agentId) return undefined
+  const [packageId] = parseQualifiedName(reference.prompt)
+  const found = (yield* Registry).resolve(
+    "prompt",
+    reference.prompt,
+    packageId ? { type: "packed", packageId } : { type: "global" },
+  )
+  const prompt =
+    found._tag === "Found" && Object.hasOwn(found.definition, "value")
+      ? (found.definition as Loaded<PromptDefinition>)
+      : undefined
+  const entry = (prompt?.value.tools ?? []).find(
+    (candidate): candidate is string | ToolEntry =>
+      candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),
+  )
+  const target = prompt && entry && (yield* lookupCallable(reference.tool, prompt))
+  if (!target || !isAgentTool(target) || target.qualifiedName !== thread.agentId)
+    return yield* new SetupError({
+      message: `Thread ${thread.id} was handed off by ${reference.prompt}'s entry for ${reference.tool}, which no longer exists`,
+    })
+  return Predicate.isString(entry) ? undefined : entry?.env
 })

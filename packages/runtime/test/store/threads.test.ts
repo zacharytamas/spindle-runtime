@@ -21,16 +21,23 @@ describe("ThreadStore", () => {
         const { id } = yield* store.createThread({ agentId: "source" })
         yield* runs.claimDirect(id, claim)
         const owner = { flowId: claim.flowId, expired: () => false }
-        yield* store.setAgent(id, "target", { ticket: 42 }, owner)
-        yield* store.setAgent(id, "target", { ticket: 42 }, owner)
-        expect((yield* Effect.flip(store.setAgent(id, "stale", {}, { ...owner, flowId: "other" })))._tag).toBe(
+        const entry = { prompt: "router", tool: "target" }
+        yield* store.setAgent(id, "target", { ticket: 42 }, owner, entry)
+        yield* store.setAgent(id, "target", { ticket: 42 }, owner, entry)
+        expect((yield* Effect.flip(store.setAgent(id, "stale", {}, { ...owner, flowId: "other" }, null)))._tag).toBe(
           "FlowEnded",
         )
-        expect((yield* Effect.flip(store.setAgent(id, "expired", {}, { ...owner, expired: () => true })))._tag).toBe(
-          "HandleExpired",
+        expect(
+          (yield* Effect.flip(store.setAgent(id, "expired", {}, { ...owner, expired: () => true }, null)))._tag,
+        ).toBe("HandleExpired")
+        expect((yield* Effect.flip(store.setAgent(id, "bad", { ticket: BigInt(0) }, owner, null)))._tag).toBe(
+          "ValueNotJson",
         )
-        expect((yield* Effect.flip(store.setAgent(id, "bad", { ticket: BigInt(0) }, owner)))._tag).toBe("ValueNotJson")
-        expect(yield* store.getThread(id)).toMatchObject({ agentId: "target", arguments: { ticket: 42 } })
+        expect(yield* store.getThread(id)).toMatchObject({
+          agentId: "target",
+          arguments: { ticket: 42 },
+          handoffEntry: entry,
+        })
       }).pipe(Effect.provide(inMemory)),
     )
     it.effect("createThread stores the agent, the parent, and the arguments, and starts idle with since 0", () =>
@@ -50,6 +57,7 @@ describe("ThreadStore", () => {
           createdAt: child.createdAt,
           terminated: null,
           status: { state: "idle", since: 0, reason: null },
+          handoffEntry: null,
         })
         expect(parent.id).not.toBe(child.id)
       }).pipe(Effect.provide(inMemory)),

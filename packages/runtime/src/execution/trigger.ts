@@ -7,7 +7,7 @@ import { ThreadStore } from "../store/ThreadStore.ts"
 import { validatedArguments } from "./assemble.ts"
 import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { agentHooks, type HookScope, type HookSet, observeHooks } from "./hooks.ts"
-import { prepareSides } from "./prepare-sides.ts"
+import { handoffEntryEnv, prepareSides } from "./prepare-sides.ts"
 import { learnRegistrySecrets } from "./registry-secrets.ts"
 import type { ExecutionOptions } from "./step.ts"
 import { ThreadSupervisor } from "./ThreadSupervisor.ts"
@@ -29,7 +29,13 @@ const atRest = (thread: Thread, options: { readonly learn: boolean; readonly sec
     const learn = options.learn || set.byPosition.size > 0
     if (learn) yield* learnRegistrySecrets(known)
     const secrets = yield* loadThreadSecrets(thread.id, known)
-    if (agent && learn) yield* Effect.ignore(prepareSides(agent, secrets))
+    if (agent && learn)
+      yield* Effect.ignore(
+        Effect.flatMap(
+          Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
+          (env) => prepareSides(agent, secrets, env),
+        ),
+      )
     const base = {
       thread,
       services,
