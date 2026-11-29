@@ -1932,14 +1932,14 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 hook: "tool_call_done",
                 execute: async (_state, call, result) => {
                   done.push([call.id, result.status])
-                  const until = Date.now() + 150
+                  const until = Date.now() + 650
                   if (call.id === "first") while (Date.now() < until);
                 },
               }),
             ],
             tools: { ok: defineTool({ description: "ok", execute: async () => ok("completed") }) },
           },
-          { toolTimeout: (name) => (name === "worker" ? Duration.millis(100) : undefined) },
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(500) : undefined) },
         ),
       ),
     )
