@@ -29,6 +29,7 @@ import {
 import { appendMessages } from "../../scripts/store-fixtures.ts"
 import { redactor } from "../../src/execution/redact.ts"
 import { observedMessage } from "../../src/execution/response.ts"
+import { notRun } from "../../src/execution/tools.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { Registry } from "../../src/registry/Registry.ts"
@@ -252,12 +253,51 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
+  it.effect("rejects invokeTool on a returned source handle after handoff", () => {
+    let invokeSaved: (() => Promise<unknown>) | undefined
+    const provider = new ScriptedProvider([
+      {
+        toolCalls: [
+          { name: "save", arguments: {} },
+          { name: "target", arguments: {} },
+        ],
+      },
+      { text: "Target replied." },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      yield* sendMessage(thread.id, "go")
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
+      const invoke = invokeSaved
+      if (!invoke) throw new Error("Source handle was not saved")
+      expect(yield* Effect.promise(() => attempt(invoke))).toBe("HandleExpired")
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: ["save", "target"] },
+          tools: {
+            save: defineTool({
+              description: "Save the source handle",
+              execute: async (state: ThreadState) => {
+                invokeSaved = () => state.invokeTool("save", {})
+                return ok("saved")
+              },
+            }),
+          },
+          agents: [target],
+          prompts: [worker],
+        }),
+      ),
+    )
+  })
+
   it.effect("retires blocked source invocations before they can execute or write for the target", () => {
     const validating = gate()
     const streaming = gate()
     const release = gate()
     const ran: string[] = []
-    let pending: Promise<unknown> | undefined
+    let pending: Promise<ReadonlyArray<unknown>> | undefined
     const provider = new ScriptedProvider([
       {
         toolCalls: [
@@ -272,7 +312,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       },
       async () => {
         release.release()
-        await pending
+        expect((await pending)?.[0]).toEqual(notRun)
         return { text: "target response" }
       },
     ])
