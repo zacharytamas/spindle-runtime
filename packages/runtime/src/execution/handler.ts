@@ -45,8 +45,6 @@ export class HandlerDeliveries {
   }
   updated(message: Message) {
     replaceIn(this.#outgoing, message)
-    replaceIn(this.inbox.a, message)
-    replaceIn(this.inbox.b, message)
   }
   deleted(messageId: string) {
     removeFrom(this.#outgoing, messageId)
