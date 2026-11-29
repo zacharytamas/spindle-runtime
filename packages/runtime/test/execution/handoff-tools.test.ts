@@ -99,6 +99,75 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
+  it.effect("retires blocked source invocations before they can execute or write for the target", () => {
+    const validating = gate()
+    const streaming = gate()
+    const release = gate()
+    const ran: string[] = []
+    let pending: Promise<unknown> | undefined
+    const provider = new ScriptedProvider([
+      {
+        toolCalls: [
+          { id: "launch", name: "launch", arguments: {} },
+          { id: "transfer", name: "target", arguments: {} },
+        ],
+      },
+      async () => {
+        streaming.release()
+        await release.opened
+        return { text: "retired child response" }
+      },
+      async () => {
+        release.release()
+        await pending
+        return { text: "target response" }
+      },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
+      const { messages } = yield* storedMessages(thread.id)
+      expect(messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id)).toEqual(["launch", "transfer"])
+      expect(ran).toEqual([])
+      expect(messages.map((m) => m.content)).not.toContain("retired child response")
+      expect(messages.map((m) => m.content)).not.toContain("retired tool write")
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: ["launch", "target"] },
+          agents: [target],
+          prompts: [worker, definePrompt({ ...worker, name: "child" })],
+          tools: {
+            launch: defineTool({
+              description: "Start pending source work",
+              execute: async (state: ThreadState) => {
+                pending = Promise.all([state.invokeTool("slow", {}), state.invokeTool("child", {})])
+                await Promise.all([validating.opened, streaming.opened])
+                return ok("started")
+              },
+            }),
+            slow: defineTool({
+              description: "Validate before executing",
+              args: z.object({}).refine(async () => {
+                validating.release()
+                await release.opened
+                return true
+              }),
+              execute: async (state: ThreadState) => {
+                ran.push(state.agentId)
+                await state.injectMessage({ role: "assistant", content: "retired tool write" })
+                return ok("ran")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
   it.effect("resolves target variables from the handoff entry and redacts its secret", () => {
     const env = { QUEUE: "billing", MODE: "priority", KEY: "private-entry-token" }
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: {} }] }, { text: "done" }])
