@@ -444,6 +444,51 @@ describe("spindle run", () => {
     }),
   )
 
+  it.effect("uses the handoff entry queue during spindle send", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-cli-handoff-" })
+      const files = {
+        "agents/models/plain.ts":
+          'export default { name: "plain", provider: () => { throw new Error("unused") }, model: "x" }',
+        "agents/agents/source.ts":
+          'export default { name: "source", sideA: { prompt: "router" }, sideB: { human: true } }',
+        "agents/prompts/router.ts":
+          'export default { name: "router", model: "plain", toolDescription: "Route", prompt: "Route requests.", tools: [{ name: "billing", env: { QUEUE: "billing-public" } }] }',
+        "agents/agents/billing.ts":
+          'export default { name: "billing", exposeAsTool: true, toolDescription: "Transfer to billing", sideA: { prompt: "worker" }, sideB: { human: true } }',
+        "agents/prompts/worker.ts":
+          'export default { name: "worker", model: "plain", toolDescription: "Handle billing", prompt: [{ type: "env", property: "QUEUE" }], variables: [{ name: "QUEUE", type: "text", required: true, description: "Queue" }] }',
+        "scripts/transfer.json": JSON.stringify({
+          responses: [{ toolCalls: [{ name: "billing", arguments: {} }] }, { text: "Ready." }],
+        }),
+        "scripts/reply.json": JSON.stringify({ responses: [{ text: "Still here." }] }),
+      }
+      for (const [file, text] of Object.entries(files)) {
+        yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
+        yield* fs.writeFileString(path.join(root, file), text)
+      }
+      const db = path.join(root, "run.db")
+      const first = yield* run(["source", "-m", "Transfer", "--script", "@transfer.json", "--db", db], {}, root)
+      expect(Exit.isSuccess(first.exit), first.err.join("\n")).toBe(true)
+      const id = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      expect(id).not.toBe("")
+      const sent = yield* invoke(
+        "send",
+        [id, "-m", "Again", "--script", "@reply.json", "--db", db, "--dump-requests"],
+        {},
+        root,
+      )
+      expect(Exit.isSuccess(sent.exit), sent.err.join("\n")).toBe(true)
+      expect(sent.out.at(-1)).toBe("Still here.")
+      expect(JSON.parse(sent.out.slice(0, -1).join("\n")).messages[0]).toEqual({
+        role: "system",
+        content: "billing-public",
+      })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.effect("rule 17: loads thread_env secrets from SQLite before printing during spindle send", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
