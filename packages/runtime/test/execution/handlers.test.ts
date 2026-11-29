@@ -329,6 +329,90 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     },
   )
 
+  describe("a replacement that reuses a deleted message's id is not delivered in its place", () => {
+    let freed = ""
+    const reuse = defineHook({
+      hook: "before_create_message",
+      id: "reuse_freed_id",
+      execute: async (_state, message) => (message.content === "replacement" ? { ...message, id: freed } : message),
+    })
+
+    it.effect("on a queued inbound message", () => {
+      const received: Array<string | null> = []
+      const swap = defineHook({
+        hook: "after_create_message",
+        id: "swap_inbound",
+        execute: async (state, message) => {
+          if (message.content !== "swap-me") return
+          freed = message.id
+          await state.deleteMessage(message.id)
+          await state.injectMessage({ role: "assistant", content: "replacement" })
+        },
+      })
+      const receiver = handlerOf(async (_state, message) => {
+        received.push(message.content)
+      })
+      const setup = handlerProject({
+        sideA: { handler: "receiver" },
+        sideB: { human: true },
+        handlers: { receiver },
+        hooks: [swap, reuse],
+        agent: { hooks: ["swap_inbound", "reuse_freed_id"] },
+      })
+      return Effect.gen(function* () {
+        const thread = yield* createThread("relay")
+        yield* sendMessage(thread.id, "swap-me")
+        const stored = yield* (yield* MessageStore).getMessage(thread.id, freed)
+        expect(stored).toMatchObject({ role: "assistant", content: "replacement" })
+        expect(received).toEqual([])
+      }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    })
+
+    it.effect("on a buffered peer message", () => {
+      const received: Array<string | null> = []
+      const firstReady = gate()
+      const firstDone = gate()
+      let secondId = ""
+      const writer = handlerOf(async (state) => {
+        await state.injectMessage({ role: "assistant", content: "first" })
+        secondId = (await state.injectMessage({ role: "assistant", content: "second" })).id
+      })
+      const reader = handlerOf(async (_state, message) => {
+        received.push(message.content)
+        if (message.content === "first") {
+          firstReady.release()
+          await firstDone.opened
+        }
+      })
+      const setup = handlerProject({
+        sideA: { handler: "writer" },
+        sideB: { handler: "reader" },
+        handlers: { writer, reader },
+        hooks: [reuse],
+        agent: { hooks: ["reuse_freed_id"] },
+      })
+      return Effect.gen(function* () {
+        const thread = yield* createThread("relay")
+        const running = yield* Effect.forkChild(sendMessage(thread.id, "go"))
+        yield* Effect.promise(() => firstReady.opened)
+        const rest = yield* stateAtRest(thread.id)
+        freed = secondId
+        yield* Effect.promise(() => rest.deleteMessage(secondId))
+        yield* Effect.promise(() => rest.injectMessage({ role: "user", content: "replacement" }))
+        firstDone.release()
+        yield* Fiber.join(running)
+        expect(yield* (yield* MessageStore).getMessage(thread.id, freed)).toMatchObject({
+          role: "user",
+          content: "replacement",
+        })
+        expect(received).toEqual(["first"])
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => firstDone.release())),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))),
+      )
+    })
+  })
+
   it.effect("external stateAtRest edits and deletes on buffered peer messages take effect before dispatch", () => {
     const received: Array<{ content: string | null; metadata: unknown }> = []
     let secondId = ""
