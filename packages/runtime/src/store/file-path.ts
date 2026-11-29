@@ -58,36 +58,63 @@ export const ancestors = (path: FilePath): Array<FilePath> => {
 export const isWithin = (path: string, directory: FilePath) =>
   directory === root ? path !== root : path === directory || path.startsWith(`${directory}/`)
 
+// The POSIX character classes in the POSIX locale, written as members of a regular expression class.
+const posixClasses = {
+  alpha: "A-Za-z",
+  digit: "0-9",
+  alnum: "0-9A-Za-z",
+  upper: "A-Z",
+  lower: "a-z",
+  space: " \\t\\n\\v\\f\\r",
+  punct: "!-\\/:-@\\[-`{-~",
+  xdigit: "0-9A-Fa-f",
+}
+const classNames = Object.keys(posixClasses).join("|")
 // A token is `**/`, `**`, one of `*?{},`, a bracket expression, an escaped character, or any other character.
-const globToken = /\*\*\/|\*\*|[*?{},]|\[[!^]?\]?[^\]]*\]|\\[\s\S]|[\s\S]/gu
+const globToken = new RegExp(
+  String.raw`\*\*\/|\*\*|[*?{},]|\[[!^]?\]?(?:\[:(?:${classNames}):\]|[^\]])*\]|\\[\s\S]|[\s\S]`,
+  "gu",
+)
+const bracketMember = new RegExp(String.raw`\[:(${classNames}):\]|[\\\]^[]`, "gu")
 const syntax = /[\\^$.*+?()[\]{}|/]/gu
+
+const piece = (token: string): string => {
+  if (token === "**/") return "(?:[\\s\\S]*/)?"
+  if (token === "**") return "[\\s\\S]*"
+  if (token === "*") return "[^/]*"
+  if (token === "?") return "[^/]"
+  if (token.length > 2 && token.startsWith("[")) {
+    const negated = token[1] === "!" || token[1] === "^"
+    const members = token
+      .slice(negated ? 2 : 1, -1)
+      .replace(bracketMember, (found, name: keyof typeof posixClasses | undefined) =>
+        name === undefined ? `\\${found}` : posixClasses[name],
+      )
+    return `(?!/)[${negated ? "^" : ""}${members}]`
+  }
+  return (token.length === 2 && token.startsWith("\\") ? token.slice(1) : token).replace(syntax, "\\$&")
+}
+
+// As in a shell, a brace pair alternates only when it closes and holds a comma at its own level. Every other brace and
+// comma is literal. Returns the expression for each token index that an alternation turns into syntax.
+const alternations = (tokens: ReadonlyArray<string>) => {
+  const found = new Map<number, string>()
+  const open: Array<{ at: number; commas: Array<number> }> = []
+  tokens.forEach((token, at) => {
+    if (token === "{") open.push({ at, commas: [] })
+    if (token === ",") open.at(-1)?.commas.push(at)
+    const group = token === "}" ? open.pop() : undefined
+    if (group === undefined || group.commas.length === 0) return
+    found.set(group.at, "(?:").set(at, ")")
+    for (const comma of group.commas) found.set(comma, "|")
+  })
+  return found
+}
 
 // Rule 15: `*` and `?` stay in one segment and match a leading dot, `**` spans segments, and `[...]` and `{a,b}` work
 // as in a shell. A leading `/` is optional. A bracket expression never matches the separator.
 export const globMatcher = (pattern: string): RegExp => {
-  let depth = 0
-  const piece = (token: string): string => {
-    if (token === "**/") return "(?:[\\s\\S]*/)?"
-    if (token === "**") return "[\\s\\S]*"
-    if (token === "*") return "[^/]*"
-    if (token === "?") return "[^/]"
-    if (token === "{") {
-      depth++
-      return "(?:"
-    }
-    if (token === "}" && depth > 0) {
-      depth--
-      return ")"
-    }
-    if (token === "," && depth > 0) return "|"
-    if (token.length > 2 && token.startsWith("[")) {
-      const negated = token[1] === "!" || token[1] === "^"
-      const members = token.slice(negated ? 2 : 1, -1).replace(/[\\\]^[]/g, "\\$&")
-      return `(?!/)[${negated ? "^" : ""}${members}]`
-    }
-    return (token.length === 2 && token.startsWith("\\") ? token.slice(1) : token).replace(syntax, "\\$&")
-  }
-  const body = (pattern.startsWith("/") ? pattern.slice(1) : pattern).replace(globToken, piece)
-  if (depth > 0) throw new Error(`The glob ${JSON.stringify(pattern)} has a "{" without a closing "}"`)
-  return new RegExp(`^/${body}$`, "u")
+  const tokens = (pattern.startsWith("/") ? pattern.slice(1) : pattern).match(globToken) ?? []
+  const syntaxAt = alternations(tokens)
+  return new RegExp(`^/${tokens.map((token, at) => syntaxAt.get(at) ?? piece(token)).join("")}$`, "u")
 }
