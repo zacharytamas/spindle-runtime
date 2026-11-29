@@ -1,6 +1,6 @@
 # Thread files and attachments
 
-**Status.** Draft for milestone M3a, written on 2026-11-29 from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` 0.45.13, and Spindle at `d7155ef`. Section 7 separates the choices the operator can overrule from implementation details.
+**Status.** Settled for milestone M3a on 2026-11-29, written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` 0.45.13, and Spindle at `d7155ef`. Section 7 separates the operator's decisions from implementation details.
 
 Today a thread has no files. `ThreadState` rejects all fourteen file methods with "It arrives with M3". A tool's new file is dropped with a note. `queueMessage` refuses a new file. `initAttachmentsProperty` synthesizes a reference for a path it does not know. Every attachment reaches the model as a line of text. M3a gives each thread a durable file tree, stores new files from tools and queued messages in it, and sends recent images to a model that accepts them.
 
@@ -107,7 +107,7 @@ The methods live in a new module, `execution/thread-files.ts`, which `makeThread
 
 ## 7. Decisions the spec leaves open
 
-### For the operator, each with the default this note takes
+### Decided by the operator on 2026-11-29
 
 1. **The attachment-copying statements move to M3b.** 15 of the 23 statements the ledger assigns to M3a describe what crosses between a parent thread and a child thread. No child thread exists before M3b, so no M3a test can show any of them. M3a does not build a copy method that nothing calls. Section 1's content id makes M3b's copy a one-row insert per file. This narrows the scope that `docs/plans/milestones.md` gave M3a, which names attachment copying. `specification:agents:38b9d170` names the argument that holds a session tool's attachment paths. On a root thread the selected paths reach no reader, because only a parent consumes a stop or fail payload, so its test moves with the rest.
 2. **Images only.** Only `image/*` attachments become content parts. A PDF stays a description until a model capability for files exists.
