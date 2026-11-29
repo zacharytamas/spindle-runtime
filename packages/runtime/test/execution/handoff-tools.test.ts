@@ -247,6 +247,8 @@ describe("Agent handoff tools (M2b-4)", () => {
     const entered = gate()
     const release = gate()
     const ran: string[] = []
+    let readReceipts: () => Promise<unknown[]> = async () => []
+    let atTarget: unknown[] = []
     const provider = new ScriptedProvider([
       {
         toolCalls: [
@@ -260,16 +262,28 @@ describe("Agent handoff tools (M2b-4)", () => {
           { id: "sibling", name: "hold", arguments: {} },
         ],
       },
-      () => {
+      async () => {
+        atTarget = await readReceipts()
         release.release()
         return { text: "target response" }
       },
     ])
     return Effect.gen(function* () {
       const thread = yield* createThread("assistant")
+      const runWith = Effect.runPromiseWith(yield* Effect.context<MessageStore>())
+      readReceipts = () =>
+        runWith(
+          Effect.map(storedMessages(thread.id), ({ messages }) =>
+            messages.filter((m) => m.depth === 1 && m.role === "tool").map((m) => [m.tool_call_id, m.tool_status]),
+          ),
+        )
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
       expect(ran).toEqual(["hold"])
+      expect(atTarget).toEqual([
+        ["held", "error"],
+        ["sibling", "error"],
+      ])
       const { messages } = yield* storedMessages(thread.id)
       const results = messages.filter((m) => m.depth === 1 && m.role === "tool")
       expect(results.map((m) => [m.tool_call_id, m.tool_status])).toEqual([
