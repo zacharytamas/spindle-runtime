@@ -13,6 +13,7 @@ import {
 import { ConfigProvider, Effect, Fiber, FileSystem, Layer, Logger, Path } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
+import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { PlatformLive, SqliteLive } from "#platform"
 import trap from "../../../conformance/fixtures/invalid/throwing-getter/agents/tools/trap.ts"
@@ -102,7 +103,7 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
-  for (const scenario of ["authorized agent", "legacy name", "missing kind"] as const) {
+  for (const scenario of ["authorized agent", "legacy name", "legacy agent only", "missing kind"] as const) {
     it.effect(`delivers a queued packed callable by its ${scenario}`, () => {
       const provider = new ScriptedProvider([{ text: "Source replied." }])
       const packed = new ScriptedProvider([{ text: "Packed reply." }])
@@ -128,10 +129,10 @@ describe("Agent handoff tools (M2b-4)", () => {
         )
         const { messages } = yield* storedMessages(thread.id)
         expect(messages.find((m) => m.role === "tool")?.tool_status).toBe(
-          scenario === "missing kind" ? "error" : "success",
+          scenario === "authorized agent" || scenario === "legacy name" ? "success" : "error",
         )
         expect(packed.requests.map((request) => request.model)).toEqual(
-          scenario === "missing kind" ? [] : [scenario === "legacy name" ? "private" : "entry"],
+          scenario === "authorized agent" ? ["entry"] : scenario === "legacy name" ? ["private"] : [],
         )
       }).pipe(
         Effect.provide(
@@ -144,7 +145,7 @@ describe("Agent handoff tools (M2b-4)", () => {
                 agents: [target],
                 prompts: [
                   { ...worker, model: "entry" },
-                  { ...worker, name: "target", model: "private" },
+                  ...(scenario === "legacy agent only" ? [] : [{ ...worker, name: "target", model: "private" }]),
                 ],
                 models: ["entry", "private"].map((name) =>
                   defineModel({ name, model: name, provider: packed.factory }),
@@ -156,6 +157,176 @@ describe("Agent handoff tools (M2b-4)", () => {
       )
     })
   }
+
+  for (const source of ["handler", "handler-owned queued tool"]) {
+    it.effect(`starts the target before a retired ${source} callback settles`, () => {
+      const entered = gate()
+      const committed = gate()
+      const targetRan = gate()
+      const route = async (state: ThreadState) => {
+        void state.invokeTool("hold", {})
+        await entered.opened
+        const result = await state.invokeTool("target", {})
+        committed.release()
+        return result
+      }
+      const provider = new ScriptedProvider([
+        async () => {
+          targetRan.release()
+          return { text: "Target answered." }
+        },
+      ])
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        const supervisor = yield* ThreadSupervisor
+        if (source === "handler") yield* Effect.forkChild(sendMessage(thread.id, "go"))
+        else (yield* stateAtRest(thread.id)).queueTool("route", {})
+        yield* Effect.promise(() => committed.opened)
+        yield* TestClock.adjust("1 millis")
+        expect(provider.requests).toHaveLength(1)
+        yield* supervisor.settled(thread.id)
+        expect((yield* storedMessages(thread.id)).messages.at(-1)?.content).toBe("Target answered.")
+      }).pipe(
+        Effect.ensuring(Effect.sync(targetRan.release)),
+        Effect.provide(
+          makeLayer({
+            provider,
+            agent: { sideA: { handler: "dispatch" } },
+            handlers: {
+              dispatch: defineHandler({ description: "Route", execute: async (state) => void (await route(state)) }),
+            },
+            agents: [target],
+            prompts: [worker],
+            tools: {
+              route: defineTool({ description: "Route", execute: route }),
+              hold: defineTool({
+                description: "Wait for target",
+                execute: async () => {
+                  entered.release()
+                  await targetRan.opened
+                  return ok("released")
+                },
+              }),
+            },
+          }),
+        ),
+      )
+    })
+  }
+
+  it.effect("settles when a retired child hook reaches its deadline", () => {
+    const entered = gate()
+    const held = gate()
+    const release = gate()
+    const provider = new ScriptedProvider([
+      {
+        toolCalls: [
+          { name: "launch", arguments: {} },
+          { name: "target", arguments: {} },
+        ],
+      },
+      { text: "Target answered." },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const sent = yield* Effect.forkChild(sendMessage(thread.id, "go", { onHold: () => Effect.sync(held.release) }))
+      yield* Effect.promise(() => held.opened)
+      yield* TestClock.adjust("29 seconds")
+      expect(sent.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 second")
+      expect(sent.pollUnsafe()).toBeDefined()
+      expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
+    }).pipe(
+      Effect.ensuring(Effect.sync(release.release)),
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: ["launch", "target"] },
+          agents: [target],
+          prompts: [worker, { ...worker, name: "child", hooks: ["hold"] }],
+          hooks: [
+            defineHook({
+              id: "hold",
+              hook: "after_system_message",
+              execute: async (_, system) => {
+                entered.release()
+                await release.opened
+                return system
+              },
+            }),
+          ],
+          tools: {
+            launch: defineTool({
+              description: "Start child",
+              execute: async (state: ThreadState) => {
+                void state.invokeTool("child", {})
+                await entered.opened
+                return ok("started")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
+  it.effect("reports an initial-message write failure after a session-capped handoff", () => {
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: { note: "hello" } }] }])
+    const refused = new SqlError({ reason: new UnknownError({ cause: "initial message refused" }) })
+    const stores = Layer.effect(
+      MessageStore,
+      MessageStore.use((store) =>
+        Effect.succeed({
+          ...store,
+          insertMessage: (...args: Parameters<typeof store.insertMessage>) =>
+            args[1].content === "hello" ? Effect.fail(refused) : store.insertMessage(...args),
+        }),
+      ),
+    ).pipe(Layer.provideMerge(inMemory))
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
+      expect(outcome).toMatchObject({ status: "failed", reason: "step_error", error: { message: refused.message } })
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          {
+            provider,
+            agent: { maxSessionTurns: 1 },
+            prompt: { tools: [{ name: "target", initUserMessageProperty: "note" }] },
+            agents: [target],
+            prompts: [worker],
+          },
+          { stores },
+        ),
+      ),
+    )
+  })
+
+  it.effect("initializes a handoff from an empty-string argument key", () => {
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ name: "target", arguments: { "": "hello" } }] },
+      { text: "Target answered." },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(
+        (yield* storedMessages(thread.id)).messages.filter((m) => m.role === "user").map((m) => m.content),
+      ).toEqual(["go", "hello"])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: [{ name: "target", initUserMessageProperty: "" }] },
+          agents: [target],
+          prompts: [worker],
+        }),
+      ),
+    )
+  })
 
   for (const history of ["handoff argument", "user message"] as const)
     it.effect(
