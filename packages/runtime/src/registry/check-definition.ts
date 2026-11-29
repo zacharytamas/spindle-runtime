@@ -233,7 +233,7 @@ const checkAgent = (at: Site, agent: unknown) => {
     }
     for (const key of ["sessionStop", "sessionFail", "sessionStatus"]) {
       const binding = side[key]
-      if (!Predicate.isObject(binding) || typeof binding.name !== "string") continue
+      if (backing !== "prompt" || !Predicate.isObject(binding) || typeof binding.name !== "string") continue
       const [pkg] = parseQualifiedName(binding.name)
       if (pkg && !at.hasPackage(pkg))
         at.report("agent_stop_tool_missing", `${sideKey}.${key}`, `${key} names a tool in missing package ${pkg}`)

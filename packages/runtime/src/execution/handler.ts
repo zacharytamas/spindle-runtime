@@ -178,15 +178,15 @@ export const handlerTurn = Effect.fnUntraced(function* (
   if (run.stopAtBoundary()) return run.abortEnd
   const message = yield* receive(scope, thread, forced)
   if (run.stopAtBoundary()) return run.abortEnd
-  if (!message) return handlerEnd(thread, forced)
+  if (run.turns.handoff || !message) return handlerEnd(thread, forced)
   const error = yield* executeHandler(scope, thread, message)
   yield* run.settledCallbacks
   const writes = deliveries.finish(peer, !error)
   for (const { message } of writes)
     yield* thread.observe({ type: "message", message: copyMessage(message), handlerOutput: true })
   if (run.stopAtBoundary()) return run.abortEnd
-  if (run.turns.handoff) return handlerEnd(thread, forced)
   const end = yield* run.completeTurn(thread.thread.id, undefined, sides.agent.value.maxSessionTurns, turnCap)
   if (end) return end
+  if (run.turns.handoff) return handlerEnd(thread, forced)
   return handlerHandoff(thread, turn, peer, !error, writes.length > 0)
 })

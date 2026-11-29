@@ -48,6 +48,7 @@ export type ToolEnvironment = AutomatedSide | { readonly kind: "agent"; readonly
 export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly thread: import("../store/model.ts").Thread
   readonly handoff: typeof executeHandoff
+  readonly providerOverride: boolean
   readonly generation: number
   readonly expired?: () => boolean
   readonly callerMessage?: Message | undefined

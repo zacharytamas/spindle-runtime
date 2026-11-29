@@ -99,6 +99,15 @@ export const resolveConfig = Effect.fn("resolveConfig")(function* (
   return { config, missing: found.missing }
 })
 
+export const providerConfig = Effect.fnUntraced(function* (model: Loaded<ModelDefinition>, secrets: Secrets) {
+  const { config, missing } = yield* resolveConfig(model, secrets)
+  if (missing.length > 0)
+    return yield* new SetupError({
+      message: `The provider of model ${model.qualifiedName} needs ${missing.join(", ")}, which ${missing.length === 1 ? "has" : "have"} no value`,
+    })
+  return config
+})
+
 // Shared providers are built during setup. A createFetch extension gets a fresh transport for each request.
 export const providerFor = Effect.fn("providerFor")(function* (
   model: Loaded<ModelDefinition>,
@@ -107,12 +116,8 @@ export const providerFor = Effect.fn("providerFor")(function* (
 ) {
   const factory = model.value.provider as ProviderFactoryWithOptions
   const definition = factory.providerDefinition
-  const { config, missing } = yield* resolveConfig(model, secrets)
   const name = model.qualifiedName
-  if (missing.length > 0)
-    return yield* new SetupError({
-      message: `The provider of model ${name} needs ${missing.join(", ")}, which ${missing.length === 1 ? "has" : "have"} no value`,
-    })
+  const config = yield* providerConfig(model, secrets)
   const transport = yield* FetchHttpClient.Fetch
   const resolved: ProviderFactoryConfig = {
     ...config,

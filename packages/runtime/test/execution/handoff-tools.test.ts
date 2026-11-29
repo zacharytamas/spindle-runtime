@@ -31,6 +31,7 @@ import { redactor } from "../../src/execution/redact.ts"
 import { observedMessage } from "../../src/execution/response.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
+import { Registry } from "../../src/registry/Registry.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { layer as storeLayer } from "../../src/store/sqlite.ts"
@@ -114,7 +115,11 @@ describe("Agent handoff tools (M2b-4)", () => {
         status: "completed",
         created_at: 1,
         tool_calls: JSON.stringify([call]),
-        metadata: { error_code: value, error_data: { [value]: value } },
+        metadata: {
+          error_code: value,
+          error_data: { [value]: value },
+          tool_call_extra: { [value]: { [value]: value } },
+        },
         tool_status: "error",
         attachments: [{ type: "file", id: value, path: value, name: value, mimeType: "text/plain", size: 1 }],
       },
@@ -125,7 +130,11 @@ describe("Agent handoff tools (M2b-4)", () => {
       role: value,
       content: "[redacted]",
       status: "completed",
-      metadata: { error_code: value, error_data: { "[redacted]": "[redacted]" } },
+      metadata: {
+        error_code: value,
+        error_data: { "[redacted]": "[redacted]" },
+        tool_call_extra: { [value]: { "[redacted]": "[redacted]" } },
+      },
       attachments: [{ id: value, path: value, name: "[redacted]" }],
     })
     expect(JSON.parse(message.tool_calls ?? "null")).toEqual([
@@ -164,8 +173,8 @@ describe("Agent handoff tools (M2b-4)", () => {
             tools: {
               wrapper: defineTool({
                 description: "route",
-                execute: async (state) => {
-                  caught.push((await attempt(() => state.invokeTool("target", {}))) ?? "returned")
+                execute: async (state: ThreadState) => {
+                  caught.push(await attempt(() => state.invokeTool("target", {})))
                   return ok("caught")
                 },
               }),
@@ -210,6 +219,122 @@ describe("Agent handoff tools (M2b-4)", () => {
     })
   }
 
+  it.effect("a session binding after handoff gets a skipped result and trace", () => {
+    const provider = new ScriptedProvider([
+      {
+        toolCalls: [
+          { id: "first", name: "target", arguments: {} },
+          { id: "second", name: "signal", arguments: {} },
+        ],
+      },
+      { text: "Target answered." },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(outcome?.trace.filter((e) => e.phase === "session")).toEqual([])
+      expect(outcome?.trace.filter((e) => e.phase === "tools").map((e) => e.detail)).toContain("signal second not run")
+      expect((yield* storedMessages(thread.id)).messages.find((m) => m.tool_call_id === "second")).toMatchObject({
+        tool_status: "error",
+      })
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          agents: [target],
+          prompts: [worker],
+          prompt: { tools: ["target", "signal"] },
+          side: { sessionFail: { name: "signal" } },
+          tools: { signal: defineTool({ description: "signal", execute: async () => ok("ran") }) },
+        }),
+      ),
+    )
+  })
+
+  it.effect("forced recovery during handoff validation suppresses failure hooks on the displaced flow", () => {
+    const entered = gate(),
+      release = gate()
+    const failures: string[] = []
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: {} }] }])
+    const schema = z.object({}).refine(async () => {
+      entered.release()
+      await release.opened
+      return true
+    })
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const sent = yield* Effect.forkChild(sendMessage(thread.id, "go"))
+      yield* Effect.promise(() => entered.opened)
+      yield* (yield* RunStore).recoverThread(thread.id, true)
+      release.release()
+      expect((yield* Fiber.join(sent)).outcome?.reason).toBe("execution_lost")
+      expect(failures).toEqual([])
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("assistant")
+    }).pipe(
+      Effect.ensuring(Effect.sync(release.release)),
+      Effect.provide(
+        makeLayer({
+          provider,
+          agents: [target],
+          prompts: [{ ...worker, requiredSchema: schema }],
+          prompt: { tools: ["target"], hooks: ["watch"] },
+          hooks: [
+            defineHook({
+              hook: "after_tool_call_failure",
+              id: "watch",
+              execute: async (_s, c, r) => {
+                failures.push(c.id)
+                return r
+              },
+            }),
+          ],
+        }),
+      ),
+    )
+  })
+
+  it.effect("a queued agent that no longer loads closes its tool group with an error", () => {
+    let unload = () => {}
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ name: "queue", arguments: {} }] },
+      { text: "Still routing." },
+    ])
+    return Effect.gen(function* () {
+      const definition = (yield* Registry).definitions.find((d) => d.kind === "agent" && d.name === "target")
+      if (!definition) throw new Error("missing target fixture")
+      unload = () => {
+        Reflect.deleteProperty(definition, "value")
+      }
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      const messages = (yield* storedMessages(thread.id)).messages
+      expect(messages.find((m) => m.role === "tool" && m.name === "target")).toMatchObject({
+        tool_status: "error",
+        content: expect.stringContaining("no longer defined"),
+      })
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("assistant")
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          agents: [target],
+          prompts: [worker],
+          tools: {
+            queue: defineTool({
+              description: "queue",
+              execute: async (state: ThreadState) => {
+                state.queueTool("target", {})
+                unload()
+                return ok("queued")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
   for (const malformed of [true, false]) {
     it.effect(`distinguishes malformed JSON from a schema error in a session call (malformed=${malformed})`, () => {
       let ran = false
@@ -309,28 +434,38 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
-  it.effect("rejects an undefined target hook before changing owner", () => {
-    const provider = new ScriptedProvider([
-      { toolCalls: [{ name: "target", arguments: {} }] },
-      { text: "Still routing." },
-    ])
-    return Effect.gen(function* () {
-      const thread = yield* createThread("assistant")
-      const { outcome } = yield* sendMessage(thread.id, "go")
-      expect(outcome?.reason).toBe("stop_on_response")
-      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("assistant")
-      expect((yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")?.content).toContain("missing")
-    }).pipe(
-      Effect.provide(
-        makeLayer({
-          provider,
-          prompt: { tools: ["target"] },
-          agents: [{ ...target, hooks: ["missing"] }],
-          prompts: [worker],
-        }),
-      ),
-    )
-  })
+  for (const problem of ["agent hook", "prompt hook", "provider slot"])
+    it.effect(`rejects a missing target ${problem} before changing owner`, () => {
+      const broken = new ScriptedProvider([])
+      Object.assign(broken.factory, { configSlots: { missing: { type: "secret", required: true } } })
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ name: "target", arguments: {} }] },
+        { text: "Still routing." },
+      ])
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(thread.id, "go")
+        expect(outcome?.reason).toBe("stop_on_response")
+        expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("assistant")
+        expect((yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")?.content).toContain("missing")
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            prompt: { tools: ["target"] },
+            agents: [{ ...target, ...(problem === "agent hook" && { hooks: ["missing"] }) }],
+            prompts: [
+              {
+                ...worker,
+                ...(problem === "prompt hook" && { hooks: ["missing"] }),
+                ...(problem === "provider slot" && { model: "broken" }),
+              },
+            ],
+            models: [defineModel({ name: "broken", model: "broken", provider: broken.factory })],
+          }),
+        ),
+      )
+    })
 
   it.effect(
     "a transfer in the target initialization hook sees the target path and retires its buffered delivery",

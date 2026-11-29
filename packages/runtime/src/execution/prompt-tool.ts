@@ -11,7 +11,7 @@ import { observeHooks, turnHooks } from "./hooks.ts"
 import { commitMessage } from "./messages.ts"
 import { learnPromptSecrets, promptSecrets } from "./prepare-sides.ts"
 import { mapStrings } from "./redact.ts"
-import { argumentsOf, reasoningSource, responseCalls, responseMessage } from "./response.ts"
+import { argumentsOf, reasoningSource, responseCalls, responseMessage, sessionUpdates } from "./response.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "./step.ts"
 import { makeThreadState } from "./thread-state.ts"
 import { completeCall, hookCall, streamedHooks } from "./tool-lifecycle.ts"
@@ -338,7 +338,9 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
     const results: Array<ToolResult> = []
     for (const call of calls) {
       // A call after a stop request never runs. It still gets a result, so that the next request is valid.
-      const skipped = run.stopAtBoundary()
+      const skipped = !!(run.stopAtBoundary() || run.turns.handoff)
+      const updates = skipped ? [] : [...sessionUpdates(turn, call)]
+      for (const update of updates) if (update.key !== "sessionStatus") run.turns.sessionTerminal = true
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
       results.push(
         yield* completeCall(
@@ -354,6 +356,7 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       )
       completed++
       invoked = 0
+      if (!run.stopAtBoundary()) for (const update of updates) yield* record("session", update.detail)
     }
     return { calls, results }
   })

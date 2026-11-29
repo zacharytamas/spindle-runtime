@@ -5,6 +5,8 @@ import { Interrupts, openChatTerminal } from "#platform"
 import { toolCallsOf } from "../execution/assemble.ts"
 import type { Execution } from "../execution/Execution.ts"
 import { learnRow, type Secrets } from "../execution/env.ts"
+import { redactor } from "../execution/redact.ts"
+import { observedMessage } from "../execution/response.ts"
 import type { ExecutionEvent, RunOutcome } from "../execution/step.ts"
 import { type Delivery, ThreadSupervisor, type WaitingHolder } from "../execution/ThreadSupervisor.ts"
 import { formatTraceEntry } from "../execution/trace.ts"
@@ -38,9 +40,10 @@ const escapeControls = (text: string) =>
 
 const messageLines = (message: Message, chat: Conversation, own: boolean) => {
   if (message.silent || own) return []
+  if (chat.known.values.size) message = observedMessage(message, redactor(chat.known.values))
   const content = message.content ?? ""
   if (message.role === "tool") {
-    const label = `[tool result] ${chat.clean(String(message.name))}`
+    const label = `[tool result] ${escapeControls(String(message.name))}`
     const text = chat.clean(content).replaceAll(/[\n\u2028\u2029]/g, " ")
     if (message.tool_status !== "success") return [`${label} error: ${text}`]
     if (!text) return [`${label} ok`]
@@ -50,7 +53,7 @@ const messageLines = (message: Message, chat: Conversation, own: boolean) => {
   if (isModelMessage(message, chat.role))
     return [
       ...(content ? [chat.clean(content)] : []),
-      ...toolCallsOf(message).map((call) => chat.clean(toolCallLine(call))),
+      ...toolCallsOf(message).map((call) => escapeControls(toolCallLine(call))),
     ]
   return message.role === "user" || message.role === "assistant" ? [chat.clean(`[elsewhere] ${content}`)] : []
 }
@@ -386,13 +389,14 @@ export const chatCommand = Command.make(
                     return yield* fail(`the database ${db} is gone`)
                   const threadStore = yield* ThreadStore
                   const runStore = yield* RunStore
-                  yield* requireOpen(yield* threadStore.getThread(openedId))
+                  const owner = yield* threadStore.getThread(openedId)
+                  yield* requireOpen(owner)
                   if (lastAdmission !== undefined && (yield* runStore.isQueued(openedId, lastAdmission)))
                     yield* note("your last line is still queued, and the next run of the thread delivers it")
                   if (filename !== ":memory:") {
                     const dir = Option.isSome(args.dir) ? ` --dir ${shellWord(clean(args.dir.value))}` : ""
                     yield* identify(
-                      `resume with spindle chat ${shellWord(clean(args.agent))} --thread ${shellWord(openedId)} --db ${shellWord(clean(db))}${dir}`,
+                      `resume with spindle chat ${shellWord(escapeControls(owner.agentId))} --thread ${shellWord(openedId)} --db ${shellWord(clean(db))}${dir}`,
                     )
                   }
                 }

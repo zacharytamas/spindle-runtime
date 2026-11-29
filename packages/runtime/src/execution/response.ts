@@ -1,10 +1,14 @@
 import type { Message, ToolResult } from "@standardagents/spec"
+import { Predicate } from "effect"
 import { parseJson } from "../store/json.ts"
 import type { NewMessage } from "../store/model.ts"
 import type { ModelResponse } from "./call.ts"
+import { isDetail, projectDetail } from "./llm-history.ts"
+import { redactMetadata } from "./messages.ts"
 import { mapStrings } from "./redact.ts"
 import type { StopToolOutcome } from "./step.ts"
 import type { ToolCall } from "./tools.ts"
+import { projectAttachment } from "./tools.ts"
 import { type PromptSideValue, roleOf } from "./turn.ts"
 
 const preview = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}...` : text)
@@ -74,35 +78,77 @@ export const responseMessage = (
 // The observation is a display copy. Keep the envelope keys intact even when a secret
 // is literally "arguments", and redact nested JSON after decoding its escapes.
 export function observedMessage(message: Message, redact: (text: string) => string): Message {
-  const copy = mapStrings(message, redact)
-  if (message.metadata) copy.metadata = mapStrings(message.metadata, redact, redact)
+  const redactJson = (text: string) => {
+    const parsed = parseJson(text)
+    return parsed === undefined ? redact(text) : JSON.stringify(mapStrings(parsed, redact, redact))
+  }
+  const copy = { ...message }
+  const calls = message.tool_calls ? parseJson(message.tool_calls) : undefined
+  if (message.content != null) copy.content = redact(message.content)
+  if (message.reasoning_content != null) copy.reasoning_content = redact(message.reasoning_content)
+  if (message.reasoning_details != null) {
+    const details = parseJson(message.reasoning_details)
+    copy.reasoning_details = Array.isArray(details)
+      ? JSON.stringify(
+          details.map((detail) =>
+            isDetail(detail) ? projectDetail(detail, redact) : mapStrings(detail, redact, redact),
+          ),
+        )
+      : redactJson(message.reasoning_details)
+  }
+  if (message.metadata) {
+    const { tool_call_extra, reasoning_source, ...metadata } = message.metadata
+    copy.metadata = redactMetadata(metadata, redact, message.tool_status != null)
+    if (tool_call_extra !== undefined) {
+      const ids = new Set(Array.isArray(calls) ? calls.map((call) => call?.id) : [])
+      copy.metadata.tool_call_extra = Predicate.isObject(tool_call_extra)
+        ? Object.fromEntries(
+            Object.entries(tool_call_extra).map(([id, extra]) => [
+              ids.has(id) ? id : redact(id),
+              mapStrings(extra, redact, redact),
+            ]),
+          )
+        : mapStrings(tool_call_extra, redact, redact)
+    }
+    if (reasoning_source !== undefined)
+      copy.metadata.reasoning_source =
+        message.reasoning_details &&
+        message.prompt &&
+        Predicate.isObject(reasoning_source) &&
+        typeof reasoning_source.definition === "string" &&
+        typeof reasoning_source.model === "string"
+          ? { definition: reasoning_source.definition, model: reasoning_source.model }
+          : mapStrings(reasoning_source, redact, redact)
+  }
+  if (message.attachments) copy.attachments = message.attachments.flatMap((ref) => projectAttachment(ref, redact) ?? [])
   if (message.tool_calls) {
-    const calls = parseJson(message.tool_calls)
-    if (Array.isArray(calls))
-      copy.tool_calls = JSON.stringify(
-        calls.map((call) => {
-          const args = call?.function?.arguments
-          const projected = mapStrings(call, redact)
-          if (typeof args === "string") {
-            const parsed = parseJson(args)
-            if (parsed !== undefined) projected.function.arguments = JSON.stringify(mapStrings(parsed, redact, redact))
-          }
-          return projected
-        }),
-      )
+    copy.tool_calls = Array.isArray(calls)
+      ? JSON.stringify(
+          calls.map((call) =>
+            typeof call?.id === "string" &&
+            call.type === "function" &&
+            typeof call.function?.name === "string" &&
+            typeof call.function.arguments === "string"
+              ? {
+                  id: call.id,
+                  type: call.type,
+                  function: { name: call.function.name, arguments: redactJson(call.function.arguments) },
+                }
+              : mapStrings(call, redact, redact),
+          ),
+        )
+      : redact(message.tool_calls)
   }
   return copy
 }
 
-export function* sessionUpdates(turn: PromptSideValue, calls: readonly ToolCall[]) {
-  for (const call of calls) {
-    if (call.problem) continue
-    for (const key of ["sessionStatus", "sessionStop", "sessionFail"] as const) {
-      const binding = turn.config[key]
-      if (binding?.name !== call.name) continue
-      const text = binding.messageProperty === undefined ? undefined : call.arguments?.[binding.messageProperty]
-      yield typeof text === "string" ? `${key} ${text}` : key
-    }
+export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
+  if (call.problem || !turn.tools.has(call.name)) return
+  for (const key of ["sessionStatus", "sessionStop", "sessionFail"] as const) {
+    const binding = turn.config[key]
+    if (binding?.name !== call.name) continue
+    const text = binding.messageProperty === undefined ? undefined : call.arguments?.[binding.messageProperty]
+    yield { key, detail: typeof text === "string" ? `${key} ${text}` : key }
   }
 }
 

@@ -200,6 +200,10 @@ Standard Agent Specification 0.2.0 defines no tool deadline. Spindle adds an ope
 
 Packaging §1 assigns dependency inclusion to the packer. Under the Visibility Rules, packed code can reference its own definitions and another package's entry agents. Spindle rejects a packed agent whose handler is missing and a packed tool whose `uses` target cannot resolve within that visibility.
 
+## Session bindings and invalid arguments
+
+Agents §3–4 and Runtime §5–6 specify ordered calls and terminal binding precedence. Tools §9 requires argument validation and a stored tool error. The specification leaves open whether a schema error suppresses a lifecycle binding. Spindle matches a complete call to an offered tool by name, including when its Zod schema rejects the arguments. The tool body is skipped and its error result is persisted. Malformed JSON and siblings skipped after a handoff produce no lifecycle action. An earlier terminal binding prevents a later handoff from transferring ownership, while ordinary sibling calls finish before stop evaluation.
+
 ## An agent's session turn limit
 
 Agents section 2 types `maxSessionTurns` as an optional number.

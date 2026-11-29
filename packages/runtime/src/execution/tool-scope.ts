@@ -40,6 +40,7 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
     execution: thread.run,
     thread: thread.thread,
     handoff: executeHandoff,
+    providerOverride: options.provider !== undefined,
     generation: thread.run.turns.generation,
     ...nested,
     secrets: thread.secrets,

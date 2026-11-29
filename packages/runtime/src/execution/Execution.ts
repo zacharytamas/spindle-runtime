@@ -60,6 +60,8 @@ function failure(cause: Cause.Cause<{ readonly message: string }>, direct = fals
 // A scope is local to this execution and to the resolved side of its agent.
 class TurnController {
   readonly transferLock = Semaphore.makeUnsafe(1)
+  // Once a terminal binding starts, later siblings may finish but cannot replace the owner.
+  sessionTerminal = false
   generation = 0
   handoff:
     | {

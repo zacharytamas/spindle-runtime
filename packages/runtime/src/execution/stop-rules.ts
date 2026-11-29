@@ -3,7 +3,7 @@ import { someIndex } from "../untrusted.ts"
 
 export interface StepFacts {
   readonly text: string | null
-  readonly calls: ReadonlyArray<{ readonly name: string }>
+  readonly calls: ReadonlyArray<{ readonly name: string; readonly problem?: string | undefined }>
   readonly sideSteps: number
   readonly totalSteps: number
 }
@@ -23,11 +23,13 @@ interface StopRule {
 const STOP_RULES: ReadonlyArray<StopRule> = [
   {
     reason: "session_stop",
-    applies: (step, side) => someIndex(step.calls, (call) => call.name === side.sessionStop?.name),
+    applies: (step, side) =>
+      someIndex(step.calls, (call) => call.problem === undefined && call.name === side.sessionStop?.name),
   },
   {
     reason: "session_fail",
-    applies: (step, side) => someIndex(step.calls, (call) => call.name === side.sessionFail?.name),
+    applies: (step, side) =>
+      someIndex(step.calls, (call) => call.problem === undefined && call.name === side.sessionFail?.name),
   },
   {
     reason: "stop_tool",

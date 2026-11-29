@@ -19,8 +19,8 @@ import type { WriteContext } from "./messages.ts"
 import { prepareSides, promptSecrets } from "./prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "./prompt-tool.ts"
 import { mapStrings, redactor } from "./redact.ts"
-import { observedMessage, sessionUpdates, stopToolOutcome } from "./response.ts"
-import { stopReason } from "./stop-rules.ts"
+import { observedMessage, stopToolOutcome } from "./response.ts"
+import { atRuntimeCap, stopReason } from "./stop-rules.ts"
 import type { ThreadControl } from "./thread-state.ts"
 import { makeToolScope } from "./tool-scope.ts"
 import type { ToolContext } from "./tools.ts"
@@ -203,7 +203,6 @@ const afterStep = Effect.fnUntraced(function* (
   const { calls, results, response } = step
   const progress = { text: response.content, calls, sideSteps, totalSteps: run.steps }
   const natural = stopReason(progress, side.turn.config, stepCap)
-  for (const update of sessionUpdates(side.turn, calls)) yield* thread.record("session", update)
   if (natural === "session_stop" || natural === "session_fail") {
     run.stopSession(natural)
     return run.abortEnd
@@ -315,11 +314,11 @@ const advance = Effect.fnUntraced(function* (
     const boundary: End | { next: SideValue; reason: string } = yield* takeTurn(thread, active, reason, options)
     run.turns.pending = undefined
     yield* thread.record("stop", boundary.reason)
-    const transfer = run.turns.handoff
-    if (transfer && !run.stopAtBoundary()) {
-      thread = yield* transferredScope(thread, transfer, options)
-      const target = queueRecipient(thread.sides, undefined)
-      run.turns.active = target
+    if ("status" in boundary && atRuntimeCap(boundary.reason)) return boundary
+    if (run.turns.handoff && !run.stopAtBoundary()) {
+      do {
+        thread = yield* transferredScope(thread, run.turns.handoff, options)
+      } while (run.turns.handoff && !run.stopAtBoundary())
       reason = "handoff"
       continue
     }
@@ -352,6 +351,9 @@ const transferredScope = Effect.fnUntraced(function* (
   turns.agents.clear()
   turns.scopes.clear()
   turns.handlerScopes.clear()
+  source.deliveries.begin(undefined)
+  source.deliveries.inbox.a.length = 0
+  source.deliveries.inbox.b.length = 0
   const stored = yield* (yield* ThreadStore).getThread(source.thread.id)
   const start = (yield* (yield* MessageStore).latestMessageSeq(stored.id)) + 1
   const thread = yield* agentScope(
@@ -362,6 +364,7 @@ const transferredScope = Effect.fnUntraced(function* (
   turns.agentName = stored.agentId
   turns.agents.set(stored.agentId, thread)
   const target = queueRecipient(thread.sides, undefined)
+  turns.active = target
   if (target.kind !== "human" && (transfer.entry?.initUserMessageProperty || transfer.entry?.initAttachmentsProperty)) {
     thread.deliveries.begin(target.side === "a" ? "user" : "assistant")
     yield* initMessage(
@@ -372,7 +375,7 @@ const transferredScope = Effect.fnUntraced(function* (
       (yield* thread.history.read).rows,
       false,
     )
-    thread.deliveries.finish(target, true)
+    thread.deliveries.finish(target, !turns.handoff)
   }
   return thread
 })

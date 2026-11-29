@@ -24,7 +24,11 @@ import {
 const stillQueued = "Your message is still queued and the next run of this thread will deliver it."
 
 const printer =
-  (modelRole: Message["role"], options: { readonly trace: boolean; readonly dumpRequests: boolean }) =>
+  (
+    modelRole: Message["role"],
+    options: { readonly trace: boolean; readonly dumpRequests: boolean },
+    printMessage: typeof note,
+  ) =>
   (event: ExecutionEvent): Effect.Effect<void> => {
     const print = (line: string) => Console.log(line)
     if (event.type === "trace") return options.trace ? print(formatTraceEntry(event.entry)) : Effect.void
@@ -34,11 +38,11 @@ const printer =
     }
     const message = event.message
     if (message.role === "tool")
-      return print(`[tool result] ${message.name} ${message.tool_status}: ${message.content ?? ""}`)
+      return printMessage(`[tool result] ${message.name} ${message.tool_status}: ${message.content ?? ""}`)
     if (!event.handlerOutput && !isModelMessage(message, modelRole)) return Effect.void
     return Effect.gen(function* () {
-      if (message.content !== null && message.content !== "") yield* print(message.content)
-      for (const call of toolCallsOf(message)) yield* print(toolCallLine(call))
+      if (message.content !== null && message.content !== "") yield* printMessage(message.content)
+      for (const call of toolCallsOf(message)) yield* printMessage(toolCallLine(call))
     })
   }
 
@@ -55,7 +59,7 @@ interface DeliveryArgs {
 }
 
 export const deliver = (args: DeliveryArgs, target: { readonly agent: string } | { readonly thread: string }) =>
-  withOutput(({ secrets, clean, identify }) => {
+  withOutput(({ secrets, clean, identify, printMessage }) => {
     if (Option.isSome(args.hookTimeout) && !(args.hookTimeout.value > 0))
       return fail("--hook-timeout takes a number of seconds above 0")
     const run = withProject(
@@ -107,7 +111,7 @@ export const deliver = (args: DeliveryArgs, target: { readonly agent: string } |
             )
           if (delivery.stillQueued) yield* note(stillQueued)
         }),
-      (role) => printer(role, args),
+      (role) => printer(role, args, printMessage),
     )
     return Option.isSome(args.hookTimeout)
       ? run.pipe(Effect.provideService(HookTimeout, Duration.millis(args.hookTimeout.value * 1000)))

@@ -48,6 +48,10 @@ describe("Handoff and session tool validation (M2b-4)", () => {
             },
             sideB: { human: true },
           }),
+          {
+            ...defineAgent({ name: "bad_backing", sideA: { prompt: "finisher" }, sideB: { human: true } }),
+            sideB: { human: true, sessionStatus: { name: "standardagent-absent/publish" } },
+          },
           defineAgent({
             name: "missing_pkg_bindings",
             sideA: {
@@ -103,6 +107,10 @@ describe("Handoff and session tool validation (M2b-4)", () => {
         // Valid neighbors (local and installed package) produce zero errors
         expect(errors.filter((i) => i.file.includes("local_bindings"))).toEqual([])
         expect(errors.filter((i) => i.file.includes("standardagent-installed"))).toEqual([])
+
+        expect(
+          errors.filter((i) => i.file.includes("bad_backing") && i.path === "sideB.sessionStatus").map((i) => i.code),
+        ).toEqual(["agent_side_option_invalid_for_backing"])
 
         // Missing package on sessionStop, sessionFail, and sessionStatus each produce an error
         const missingErrors = errors.filter((i) => i.file.includes("missing_pkg_bindings"))

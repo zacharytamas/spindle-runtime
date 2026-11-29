@@ -118,7 +118,8 @@ export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: 
   return isFunctionTool(tool) ? tool : ((yield* lookup("prompt", name, from)) ?? (yield* lookup("agent", name, from)))
 })
 
-export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition> => tool.kind === "agent"
+export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition> =>
+  tool.kind === "agent" && Object.hasOwn(tool, "value")
 
 function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>) {
   if (target.value.exposeAsTool !== true) return `Agent ${target.qualifiedName} does not set exposeAsTool`

@@ -1,10 +1,14 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Duration, Effect, Result } from "effect"
+import { providerConfig } from "../providers/config.ts"
 import { toJson } from "../store/json.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
 import { renderSystemPrompt, validatedArguments } from "./assemble.ts"
 import { Callback } from "./callback.ts"
+import { newSecrets } from "./env.ts"
+import { agentHooks, turnHooks } from "./hooks.ts"
 import { prepareSides, promptSecrets } from "./prepare-sides.ts"
+import { redactor } from "./redact.ts"
 import { type ToolContext, type ToolOutcome, toolFailure } from "./tools.ts"
 import { handoffFromThread, type Loaded, SetupError, type ToolEntry } from "./turn.ts"
 
@@ -30,22 +34,35 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       run.ended ||
       run.signal.aborted ||
       run.stopAtBoundary() ||
+      run.turns.sessionTerminal ||
       context.generation !== run.turns.generation
     )
+  if (run.turns.sessionTerminal) return toolFailure("The session is ending before this handoff.")
+  const secrets = { ...newSecrets(new Set(context.secrets.values)), threadEnv: context.secrets.threadEnv }
   const work = Effect.gen(function* () {
-    const secrets = { ...context.secrets, agentText: new Set<string>(), declaredText: new Set<string>() }
     const sides = yield* prepareSides(target, secrets)
+    yield* agentHooks(target)
     const active = sides.a.kind === "human" ? sides.b : sides.a
     if (active.kind === "human") return toolFailure("Handoff needs an automated side")
     const validated = active.kind === "prompt" ? yield* validatedArguments(active.prompt, args) : undefined
-    if (active.kind === "prompt") yield* renderSystemPrompt(active, promptSecrets(active, secrets), validated)
+    if (active.kind === "prompt") {
+      if (!context.providerOverride) yield* providerConfig(active.model, secrets)
+      yield* turnHooks(active)
+      yield* renderSystemPrompt(active, promptSecrets(active, secrets), validated)
+    }
     if (expired()) return undefined
     const store = yield* ThreadStore
     yield* store.setAgent(context.thread.id, target.qualifiedName, args, { flowId: run.flowId, expired }).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
           run.turns.generation++
-          run.turns.handoff = { sides, secrets, args: validated ?? args, entry }
+          for (const value of secrets.values) context.secrets.values.add(value)
+          run.turns.handoff = {
+            sides,
+            secrets: { ...secrets, values: context.secrets.values },
+            args: validated ?? args,
+            entry,
+          }
           onExecute?.()
         }),
       ),
@@ -65,5 +82,16 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       context.scope,
     ),
   )
-  return Result.isSuccess(outcome) ? outcome.success : toolFailure(outcome.failure.message)
+  if (Result.isSuccess(outcome)) return outcome.success
+  const error = outcome.failure
+  if (
+    error._tag === "FlowEnded" ||
+    error._tag === "ThreadTerminated" ||
+    error._tag === "ThreadNotFound" ||
+    error._tag === "SqlError"
+  ) {
+    run.failPrompt(error)
+    return yield* error
+  }
+  return toolFailure(redactor(secrets.values)(error.message))
 })
