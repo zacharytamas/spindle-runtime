@@ -179,6 +179,8 @@ Runtime section 14.2 lets a runtime cap key length, value size, and the number o
 - **queueMessage takes attachment references only.** A new file needs the thread file system, which arrives in M3, so `queueMessage` rejects an attachment that holds data.
 - **injectMessage starts nothing.** Runtime section 2 calls a new message a trigger. Spindle reads a message from the human side, delivered through `send`, `spindle send`, or `spindle run`, as that trigger. `injectMessage` writes history without starting an execution. After termination only an external handle made after termination can inject. Updates, deletes, and key-value writes are refused. Older handles can repeat termination and read the thread. Their other writes are refused.
 - **A waiting sender runs its own message.** When the run that a sender queued behind stops or fails and leaves the sender's message queued, the sender claims the thread and runs it, because the message is the sender's own request. After a lost run, the waiting command reports when its message is still queued for the next run. `queueMessage` does not wait, so its entry waits for the next trigger after a stop or a failure.
+- **A file is stored in chunks of 1 MiB.** The File System page says large files are chunked and names no threshold, and the package's comment on `writeFile` says files over 1.75 MB are chunked. Spindle stores every file as 1 MiB chunks in SQLite, with the rest in the last one, and `readFileStream` yields one `FileChunk` per stored chunk, so a file under 1 MiB yields one chunk. `packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: five MiB arrive in five ordered chunks with exact bytes` shows it.
+- **One transaction writes at most 256 MiB of new file bytes.** A write holds SQLite's write lock for its whole transaction, and 256 MiB takes about a second to write (`docs/design/thread-files.md` section 1). `writeFile` refuses a larger file before it takes the lock, and writes nothing. `packages/runtime/test/store/files.test.ts > Thread file lock boundaries > storage rule 1 (256 MiB limit): an oversized write is refused before taking the write lock` shows it.
 
 ## Optional tool deadlines
 
@@ -237,3 +239,38 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Spec.** Prompts section 1.2 types a `tools` entry as `PromptToolConfig`, whose `env` supplies values to the tool it names (`specification:prompts:59cc8ad5`). Agents section 5 says a handoff "transfers control of the *same thread* to the target agent, preserving history" (`specification:agents:5585bfa6`).
 - **Ambiguity.** The spec does not say whether an entry's `env` still applies after the handoff, in a later execution of the target, or whether a later edit to the entry reaches an open thread.
 - **Spindle.** A handoff through an entry with `env` stores a reference to that entry on the thread (`threads.handoff_entry`), never its values. Every later run of the target re-reads the entry's `env` from the current definition, so an edit applies to open threads, including non-secret routing values. If the prompt or its entry is removed, or the entry no longer names the thread's owner, the next run fails with `fatal_error` and "Thread <id> was handed off by <prompt>'s entry for <tool>, which no longer exists". The operator chose this binding on 2026-11-29. `packages/runtime/test/execution/handoff-entry-ref.test.ts` shows it.
+
+## moveFile and renameFile
+
+- **Spec.** The File System page, section 5, describes `moveFile` and `renameFile` (`specification:threads/filesystem:d68feaee`, `specification:threads/filesystem:8d80337e`). Threads section 1.2.2 lists twelve file methods and leaves both out of its method table and its `ThreadState` listing.
+- **Package.** `ThreadState.moveFile` and `ThreadState.renameFile` in `@standardagents/spec` 0.45.13.
+- **Disagreement.** Two pages of the spec disagree on the file methods of a thread. The package declares both.
+- **Spindle.** It implements both, as the File System page and the package describe them. `packages/runtime/test/execution/thread-files.test.ts > Thread file mutations at rest > rules 13, 14: move and rename a subtree, creating parents and returning the new root record` shows it.
+
+## The storage of a file
+
+- **Spec.** File System section 9.4 makes `readFileStream` return `null` for a file whose `storage` names an external system (`specification:threads/filesystem:a77524c1`). Section 1 calls `storage` an implementation-defined identifier.
+- **Package.** `FileRecord.storage` in `@standardagents/spec` 0.45.13 is a `string`.
+- **Disagreement.** None. The point is what Spindle chose where the spec leaves the identifier open.
+- **Spindle.** Every file lives in the thread's SQLite database, so `storage` is `"sqlite"` for every record and the external-storage rule never applies. The ledger marks `specification:threads/filesystem:a77524c1` not testable. `packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1–6: creation, replacement, metadata, missing parents and directory collisions` shows the value.
+
+## getFileThumbnail
+
+- **Spec.** File System section 8 shows `getFileThumbnail(path)` and says nothing about how a thumbnail is made.
+- **Package.** `ThreadState.getFileThumbnail` in `@standardagents/spec` 0.45.13 returns `Promise<ArrayBuffer | null>`, and its comment documents `null` as "not available".
+- **Disagreement.** None. The spec leaves the thumbnail open.
+- **Spindle.** It returns `null` for every path, because Spindle has no image decoder. The client API's upload carries a client-made thumbnail, so M5 can store and return that. `packages/runtime/test/execution/thread-files.test.ts > Thread file searches at rest > rules 17, 18: stats total actual bytes and exclude the root; stored images have no thumbnail` shows it.
+
+## The glob dialect of findFiles
+
+- **Spec.** File System section 6 shows `findFiles('**/*.json')` and defines no glob syntax.
+- **Package.** `ThreadState.findFiles(pattern: string)` in `@standardagents/spec` 0.45.13 says "glob pattern" and nothing more.
+- **Disagreement.** The spec and the package leave the dialect open, and Node's and Bun's `path.matchesGlob` disagree on whether `*` matches a name that starts with a dot.
+- **Spindle.** Its own matcher in `packages/runtime/src/store/file-path.ts` reads `*` and `?` within one segment, `**` across segments, `[...]` and `[!...]` as in a shell, and `{a,b}` as alternatives. A leading `/` is optional, and `*` matches a name that starts with a dot. `findFiles` returns files only, sorted by path. `packages/runtime/test/execution/thread-files.test.ts > Thread file searches at rest > rule 15: glob wildcards, brackets and alternatives match sorted file paths, including dotfiles` shows it.
+
+## writeFile data that is an ArrayBuffer view
+
+- **Spec.** File System section 2 writes a string and an `imageBuffer`. Threads section 1.2.2 lists `writeFile(path, data, mimeType, options?)`.
+- **Package.** `ThreadState.writeFile` in `@standardagents/spec` 0.45.13 types `data` as `ArrayBuffer | string`.
+- **Disagreement.** The package names only `ArrayBuffer` and string, and the spec's example leaves the buffer's type open.
+- **Spindle.** It also accepts any `ArrayBuffer` view, such as a `Uint8Array` slice or a `DataView`, and stores the bytes the view covers. It copies the bytes before it returns its promise, so a caller that reuses its buffer cannot change what is stored. `packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1, 7; failure 7: copy ArrayBuffer, typed array slices and DataView before returning a promise` shows it.

@@ -8851,5 +8851,305 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Runtime stop evaluation order for prompt-backed sides: session-level terminal bindings (`sessionStop` / `sessionFail`)"
+	},
+	{
+		"id": "specification:threads/filesystem:05db6ead",
+		"page": "specification:threads/filesystem",
+		"line": 3,
+		"section": "File System",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "It is addressable through `ThreadState` and survives execution cycles — two separate invocations of the same thread see the same file tree."
+	},
+	{
+		"id": "specification:threads/filesystem:1a6dba0c",
+		"page": "specification:threads/filesystem",
+		"line": 13,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `path` | `string` | File path (relative to thread root) |"
+	},
+	{
+		"id": "specification:threads/filesystem:77678b6e",
+		"page": "specification:threads/filesystem",
+		"line": 14,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `name` | `string` | File name |"
+	},
+	{
+		"id": "specification:threads/filesystem:e16f9a36",
+		"page": "specification:threads/filesystem",
+		"line": 15,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `mimeType` | `string` | MIME type |"
+	},
+	{
+		"id": "specification:threads/filesystem:2a9518b2",
+		"page": "specification:threads/filesystem",
+		"line": 16,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `storage` | `string` | Implementation-defined storage identifier |"
+	},
+	{
+		"id": "specification:threads/filesystem:84e170c5",
+		"page": "specification:threads/filesystem",
+		"line": 17,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `size` | `number` | File size in bytes |"
+	},
+	{
+		"id": "specification:threads/filesystem:414fad28",
+		"page": "specification:threads/filesystem",
+		"line": 18,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `isDirectory` | `boolean` | Whether this is a directory |"
+	},
+	{
+		"id": "specification:threads/filesystem:3cef34d4",
+		"page": "specification:threads/filesystem",
+		"line": 19,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `metadata` | `Record<string, unknown>` | Custom metadata |"
+	},
+	{
+		"id": "specification:threads/filesystem:639576bb",
+		"page": "specification:threads/filesystem",
+		"line": 20,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `width` | `number` | Image width in pixels (if applicable) |"
+	},
+	{
+		"id": "specification:threads/filesystem:93dc945c",
+		"page": "specification:threads/filesystem",
+		"line": 21,
+		"section": "1. File Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `height` | `number` | Image height in pixels (if applicable) |"
+	},
+	{
+		"id": "specification:threads/filesystem:b43bfd17",
+		"page": "specification:threads/filesystem",
+		"line": 81,
+		"section": "5. Moving and Renaming",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Both return the moved entry's `FileRecord` at its new path."
+	},
+	{
+		"id": "specification:threads/filesystem:cac8f2b4",
+		"page": "specification:threads/filesystem",
+		"line": 95,
+		"section": "5. Moving and Renaming",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Moving a directory relocates its entire subtree, preserving the relative layout of its contents."
+	},
+	{
+		"id": "specification:threads/filesystem:d59441b9",
+		"page": "specification:threads/filesystem",
+		"line": 104,
+		"section": "5. Moving and Renaming",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "No moving a directory into itself. A directory cannot be moved to its own path or to one of its descendants (e.g. `/a` → `/a/b`)."
+	},
+	{
+		"id": "specification:threads/filesystem:79f6f531",
+		"page": "specification:threads/filesystem",
+		"line": 174,
+		"section": "9.4 Behavior",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "File Not Found: Returns `null` if the file does not exist."
+	},
+	{
+		"id": "specification:threads/filesystem:4770a055",
+		"page": "specification:threads/filesystem",
+		"line": 176,
+		"section": "9.4 Behavior",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Small Files: Files under the chunk threshold are yielded as a single chunk with `index: 0`, `totalChunks: 1`, and `isLast: true`."
+	},
+	{
+		"id": "specification:threads/filesystem:0f5ffe0b",
+		"page": "specification:threads/filesystem",
+		"line": 177,
+		"section": "9.4 Behavior",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Chunked Files: Large files yield multiple chunks in sequential order (0, 1, 2...)."
+	},
+	{
+		"id": "specification:threads/filesystem:7d135577",
+		"page": "specification:threads/filesystem",
+		"line": 179,
+		"section": "9.4 Behavior",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Abort Signal: When triggered, the stream stops yielding new chunks. Already-yielded chunks remain valid."
+	},
+	{
+		"id": "specification:threads:3d002127",
+		"page": "specification:threads",
+		"line": 18,
+		"section": "1. Thread Definition",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "A thread is an instance of an agent with isolated storage for messages and files."
+	},
+	{
+		"id": "specification:threads:7c0fd8e7",
+		"page": "specification:threads",
+		"line": 71,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `writeFile(path, data, mimeType, options?)` | `Promise<FileRecord>` | Write file |"
+	},
+	{
+		"id": "specification:threads:73af2fb8",
+		"page": "specification:threads",
+		"line": 72,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `readFile(path)` | `Promise<ArrayBuffer \\| null>` | Read file content |"
+	},
+	{
+		"id": "specification:threads:43fbd000",
+		"page": "specification:threads",
+		"line": 73,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `readFileStream(path, options?)` | `Promise<AsyncIterable<FileChunk> \\| null>` | Stream large files |"
+	},
+	{
+		"id": "specification:threads:808e689a",
+		"page": "specification:threads",
+		"line": 74,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `statFile(path)` | `Promise<FileRecord \\| null>` | Get file metadata |"
+	},
+	{
+		"id": "specification:threads:32fd9981",
+		"page": "specification:threads",
+		"line": 75,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `readdirFile(path)` | `Promise<ReaddirResult>` | List directory |"
+	},
+	{
+		"id": "specification:threads:4df239e1",
+		"page": "specification:threads",
+		"line": 76,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `unlinkFile(path)` | `Promise<void>` | Delete file |"
+	},
+	{
+		"id": "specification:threads:44c4d722",
+		"page": "specification:threads",
+		"line": 77,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `mkdirFile(path)` | `Promise<FileRecord>` | Create directory |"
+	},
+	{
+		"id": "specification:threads:237876b3",
+		"page": "specification:threads",
+		"line": 78,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `rmdirFile(path)` | `Promise<void>` | Remove directory |"
+	},
+	{
+		"id": "specification:threads:bc71456f",
+		"page": "specification:threads",
+		"line": 79,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `getFileStats()` | `Promise<FileStats>` | Get filesystem stats |"
+	},
+	{
+		"id": "specification:threads:f2657158",
+		"page": "specification:threads",
+		"line": 80,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `grepFiles(pattern)` | `Promise<GrepResult[]>` | Search file contents |"
+	},
+	{
+		"id": "specification:threads:6917b596",
+		"page": "specification:threads",
+		"line": 81,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `findFiles(pattern)` | `Promise<FindResult>` | Find files by glob |"
+	},
+	{
+		"id": "specification:threads:e43c1d8f",
+		"page": "specification:threads",
+		"line": 82,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `getFileThumbnail(path)` | `Promise<ArrayBuffer \\| null>` | Get image thumbnail |"
 	}
 ]
