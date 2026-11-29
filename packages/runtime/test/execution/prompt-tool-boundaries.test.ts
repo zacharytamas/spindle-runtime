@@ -1650,4 +1650,117 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       }).pipe(Effect.provide(live))
     },
   )
+
+  it.effect("a prompt tool result redacts a secret that needs escaping inside its tool-call arguments", () => {
+    const secret = 'pa"ss\\wo\nrd-4242'
+    const escaped = (text: string) => JSON.stringify(text).slice(1, -1)
+    const forms = [secret, escaped(secret), escaped(escaped(secret))]
+    const sub = new ScriptedProvider([
+      { toolCalls: [{ id: "leak", name: "echo", arguments: { token: secret } }] },
+      { text: "sub done" },
+    ])
+    const outer = new ScriptedProvider([
+      { toolCalls: [{ id: "outer", name: "sub_prompt", arguments: {} }] },
+      { text: "finished" },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      expect((yield* sendMessage(thread.id, "go")).outcome?.reason).toBe("stop_on_response")
+      const result = (yield* storedMessages(thread.id)).messages.find((m) => m.tool_call_id === "outer")
+      expect(result).toMatchObject({ tool_status: "success", content: expect.stringContaining("[redacted]") })
+      for (const form of forms) {
+        expect(holding(result, form)).toEqual([])
+        expect(holding(outer.requests[1], form)).toEqual([])
+      }
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          {
+            provider: outer,
+            prompt: { tools: [{ name: "sub_prompt", includeToolCalls: true }] },
+            models: [defineModel({ name: "sub_model", model: "sub", provider: sub.factory })],
+            prompts: [
+              definePrompt({
+                name: "sub_prompt",
+                toolDescription: "echo a token",
+                model: "sub_model",
+                prompt: "echo",
+                variables: [{ name: "SUB_SEC", type: "secret", required: true, description: "Secret" }],
+                tools: ["echo"],
+              }),
+            ],
+            tools: { echo: defineTool({ description: "echo", execute: async () => ok("echoed") }) },
+          },
+          { instanceEnv: { SUB_SEC: secret } },
+        ),
+      ),
+    )
+  })
+
+  it.effect("timeout cleanup delivers tool_call_done once to each done hook a stalled one kept waiting", () => {
+    const stalled = gate(),
+      release = gate()
+    const first: string[] = []
+    const second: Array<[string, string]> = []
+    const sub = new ScriptedProvider([
+      { toolCalls: [{ id: "inner", name: "ok", arguments: {} }] },
+      { text: "worker done" },
+    ])
+    const outer = new ScriptedProvider([
+      { toolCalls: [{ id: "outer", name: "worker", arguments: {} }] },
+      { text: "finished" },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const sent = yield* Effect.forkChild(sendMessage(thread.id, "go"))
+      yield* waitForOrSettled(stalled, sent, "stalled done hook")
+      yield* TestClock.adjust("50 millis")
+      expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
+      release.release()
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      expect(first).toEqual(["inner"])
+      expect(second).toEqual([["inner", "success"]])
+    }).pipe(
+      Effect.ensuring(Effect.sync(release.release)),
+      Effect.provide(
+        makeLayer(
+          {
+            provider: outer,
+            prompt: { tools: ["worker"] },
+            models: [defineModel({ name: "worker_model", model: "worker", provider: sub.factory })],
+            prompts: [
+              definePrompt({
+                name: "worker",
+                toolDescription: "work",
+                model: "worker_model",
+                prompt: "work",
+                hooks: ["stall_done", "record_done"],
+                tools: ["ok"],
+              }),
+            ],
+            hooks: [
+              defineHook({
+                id: "stall_done",
+                hook: "tool_call_done",
+                execute: async (_state, call) => {
+                  first.push(call.id)
+                  stalled.release()
+                  await release.opened
+                },
+              }),
+              defineHook({
+                id: "record_done",
+                hook: "tool_call_done",
+                execute: async (_state, call, result) => {
+                  second.push([call.id, result.status])
+                },
+              }),
+            ],
+            tools: { ok: defineTool({ description: "ok", execute: async () => ok("completed") }) },
+          },
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) },
+        ),
+      ),
+    )
+  })
 })
