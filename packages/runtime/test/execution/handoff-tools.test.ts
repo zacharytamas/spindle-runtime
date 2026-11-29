@@ -99,6 +99,44 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
+  it.effect("resolves target variables from the handoff entry and redacts its secret", () => {
+    const env = { QUEUE: "billing", MODE: "priority", KEY: "private-entry-token" }
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: {} }] }, { text: "done" }])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(provider.requests[1]?.messages[0]).toEqual({ role: "system", content: "billing/priority/[redacted]" })
+      expect(holding(provider.requests, env.KEY)).toEqual([])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          agents: [target],
+          prompt: { tools: [{ name: "target", env }] },
+          prompts: [
+            definePrompt({
+              ...worker,
+              env: { MODE: "normal" },
+              variables: [
+                { name: "QUEUE", description: "Queue", type: "text", required: true },
+                { name: "MODE", description: "Mode", type: "text", required: true },
+                { name: "KEY", description: "Key", type: "secret", required: true },
+              ],
+              prompt: [
+                { type: "env", property: "QUEUE" },
+                { type: "text", content: "/" },
+                { type: "env", property: "MODE" },
+                { type: "text", content: "/" },
+                { type: "env", property: "KEY" },
+              ],
+            }),
+          ],
+        }),
+      ),
+    )
+  })
+
   it.effect("keeps the handoff owner without starting its handler at the shared step cap", () => {
     const received: string[] = []
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: { note: "hello" } }] }])
