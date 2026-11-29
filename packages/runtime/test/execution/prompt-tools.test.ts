@@ -459,6 +459,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       direct_caller: defineTool({
         description: "Calls hidden_sub with omitted uses",
         execute: async (state: ThreadState) => {
+          await state.injectMessage({ role: "user", content: "injected before invocation" })
           outcomes.direct = await state.invokeTool("hidden_sub", { task: "direct" })
           return ok(outcomes.direct.status === "success" ? (outcomes.direct.result ?? "") : "")
         },
@@ -507,6 +508,8 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           toolDescription: "Not in outer prompt.tools, invoked via invokeTool",
           model: "hidden_model",
           prompt: "Hidden sub prompt.",
+          includeChat: true,
+          includePastTools: true,
           requiredSchema: z.object({ task: z.string() }),
         }),
       ],
@@ -559,6 +562,13 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       const delivery = yield* sendMessage(thread.id, "go")
       expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       expect(hiddenSubProvider.requests).toHaveLength(2)
+      for (const request of hiddenSubProvider.requests) {
+        expect(request.messages.map(({ role, content }) => [role, content])).toEqual([
+          ["system", "Hidden sub prompt."],
+          ["user", "go"],
+          ["user", "injected before invocation"],
+        ])
+      }
 
       expect(outcomes.direct).toMatchObject({ status: "success", result: expect.stringContaining("direct-sub-ok") })
       expect(outcomes.chained).toMatchObject({ status: "success", result: expect.stringContaining("chained-sub-ok") })

@@ -50,7 +50,12 @@ function invocationHistory(
   const source = outer.history
   const inherited = new Set(
     turn.prompt.value.includeChat || turn.prompt.value.includePastTools
-      ? rows.filter((row) => row.seq < caller.seq && (outer.durableHistory || !row.message.depth)).map((row) => row.seq)
+      ? rows
+          .filter(
+            (row) =>
+              row.seq !== caller.seq && row.callerSeq !== caller.seq && (outer.durableHistory || !row.message.depth),
+          )
+          .map((row) => row.seq)
       : [],
   )
   const ownRows = new Set<number>()
@@ -190,7 +195,7 @@ export function promptRunner(
           history,
           promptPath: path,
           deadlineNanos: callback.deadlineNanos,
-          executionStartSeq: parentRow.seq + 1,
+          executionStartSeq: (rows.at(-1)?.seq ?? parentRow.seq) + 1,
           delivery: { ...outer.delivery, history, secrets, parent },
         }
         const side = yield* prepareSide(thread, turn, options)
