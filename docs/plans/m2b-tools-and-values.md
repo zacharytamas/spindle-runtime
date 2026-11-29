@@ -61,7 +61,8 @@ M2b closes when all 24 M2b ledger statements are settled (`covered`; `deferred` 
 - [x] Update `learnSecrets` to load all `thread_env` rows at start, register secret declarations on nested-only tools when entered, and mark untyped provider env sources as secret.
 - [x] Enforce the 8-code-point non-whitespace floor in `redact.ts` while keeping `{ type: 'env' }` secret-variable refusal unconditional at every length. Update `redact.test.ts`, `S26b`, `S26c`, and `S26h`.
 - [x] Record the plain-text-at-rest rule, the 8-code-point floor, and the `envType` vs declared-text-default reading in `DIVERGENCES.md`.
-- [x] Gemini 4 Neon completes a 30-minute reading review verifying secret isolation and write fencing.
+- [ ] Gemini 4 Neon completes a 30-minute reading review verifying secret isolation and write fencing.
+  - Not recorded as specified: #40 records a review and its fix commits, but neither a reviewer model nor a duration.
 
 ## Final assembly check, thread arguments, locked parentage, and inherited deadlines (M2b-2)
 
@@ -83,7 +84,8 @@ M2b closes when all 24 M2b ledger statements are settled (`covered`; `deferred` 
 - [x] Lock `parent_id` and `depth` in `acceptMessage` (`hooks.ts`), remove `"parent_id"` from `TEXT_FIELDS`, and strip extra properties from stored `AttachmentRef` objects in `storedResult` and again at the final write boundary after every `before_create_message` hook, including injected messages. Tests cover a hook that adds a property holding a known secret, a secret placed in a content part's `mediaType` by `prefilter_llm_history`, and a secret first learned by `filter_messages` that matches an argument only after sanitization.
 - [x] Move hook and tool deadlines onto `Clock.monotonicTimeNanos` and propagate `min(parentDeadline, ownDeadline)` through nested hooks, write hooks, and `invokeTool`, checking deadlines after synchronous validation and keeping write count unbounded.
 - [x] Record the decision 2, 3, and 4 tensions and `{ type: 'env' }` argument interpolation in `DIVERGENCES.md`.
-- [x] Gemini 4 Neon completes a 30-minute reading review verifying no secret leaks across roles, no broken tool group reaches a provider, no create hook mutates `parent_id` or `depth`, and no nested callback escapes its parent's deadline.
+- [ ] Gemini 4 Neon completes a 30-minute reading review verifying no secret leaks across roles, no broken tool group reaches a provider, no create hook mutates `parent_id` or `depth`, and no nested callback escapes its parent's deadline.
+  - Not recorded as specified: #42 records that Neon approved after verifying the fixes, but no duration.
 
 ## Prompt tools and `requiredSchema` (M2b-3)
 
@@ -104,7 +106,8 @@ M2b closes when all 24 M2b ledger statements are settled (`covered`; `deferred` 
 - [x] Map `initUserMessageProperty` and `initAttachmentsProperty` into the nested prompt's initial user message, reusing existing thread `AttachmentRef` metadata or synthesizing a path reference until M3a adds the thread filesystem.
 - [x] Serialize sub-prompt output into one text string honoring `includeTextResponse`, `includeToolCalls`, and `includeErrors`, and route inner failures to an error `ToolResult` on the outer call without crashing the outer execution.
 - [x] Document `MaxPromptDepth` and the pre-M3a `initAttachmentsProperty` reference fallback in `DIVERGENCES.md`. Add `specification/threads/execution-state.md:38` and `specification/prompts.md:129`, `158`, `159`, `160`, `161` to `requirements.extra.json` and cover them in `ledger.json`.
-- [x] Gemini 4 Neon completes a 30-minute reading review verifying nested message isolation, open-caller delete protection, deadline abort cleanup, and outer loop resilience.
+- [ ] Gemini 4 Neon completes a 30-minute reading review verifying nested message isolation, open-caller delete protection, deadline abort cleanup, and outer loop resilience.
+  - Not recorded as specified: #43 was read by independent verifiers of another model family, not a recorded Neon review.
 
 ## Handoff tools and session tools (M2b-4)
 
@@ -124,7 +127,8 @@ M2b closes when all 24 M2b ledger statements are settled (`covered`; `deferred` 
 - [x] Implement `sessionStop`, `sessionFail`, and `sessionStatus` bindings in `turn.ts`, `stop-rules.ts`, `response.ts`, and `step.ts`, matching local or qualified tool names, validating package existence in `spindle validate`, extracting and redacting `messageProperty`, and placing `sessionStop`/`sessionFail` first in stop precedence.
 - [x] Reuse the session-end path of root-thread `ThreadState.stopSession()`, which M2a-2 builds because the Handlers page needs it. M2b-4 does not build `stopSession()` again.
 - [x] Add `specification/threads.md:27`, `specification/threads/execution-state.md:39`, and `specification/agents.md:119` to `requirements.extra.json` and cover them in `ledger.json`.
-- [x] Gemini 4 Neon completes a 30-minute reading review verifying fenced agent transfer, complete tool-call groups across handoff, session-vs-turn stop boundaries on two-sided agents, and non-termination of threads on session end.
+- [ ] Gemini 4 Neon completes a 30-minute reading review verifying fenced agent transfer, complete tool-call groups across handoff, session-vs-turn stop boundaries on two-sided agents, and non-termination of threads on session end.
+  - Not recorded as specified: #45 was read by a milestone review and four independent verifiers, not a recorded Neon review.
 
 ## Close the program
 
