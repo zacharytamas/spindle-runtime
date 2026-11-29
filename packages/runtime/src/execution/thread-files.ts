@@ -1,6 +1,6 @@
 import type { FileChunk, ThreadState, WriteFileOptions } from "@standardagents/spec"
 import { Context, Effect, Predicate, Result } from "effect"
-import { FileStore } from "../store/FileStore.ts"
+import { FileStore, transactionBytes } from "../store/FileStore.ts"
 import { child, type FilePath, globMatcher, parent, root, segmentProblem, toFilePath } from "../store/file-path.ts"
 import { invalid, type WriteOrigin } from "../store/model.ts"
 import type { Stores } from "../store/sqlite.ts"
@@ -50,11 +50,28 @@ const at = <A>(method: string, input: unknown, use: (path: FilePath) => Promise<
 const isDimension = (value: unknown): value is number | undefined =>
   value === undefined || (Number.isSafeInteger(value) && Number(value) > 0)
 
+// A brand check that works across realms and ignores the prototype: the ArrayBuffer byteLength getter throws for
+// anything but an ArrayBuffer, a SharedArrayBuffer included.
+const arrayBufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get
+const isArrayBuffer = (value: unknown): value is ArrayBuffer => {
+  try {
+    arrayBufferLength?.call(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const copyBytes = (data: unknown) => {
   if (typeof data === "string") return utf8.encode(data)
-  if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0))
-  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
-  return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+  const view = isArrayBuffer(data)
+    ? new Uint8Array(data)
+    : ArrayBuffer.isView(data)
+      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      : undefined
+  if (view === undefined) return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+  // The store refuses more than 256 MiB before it reads a byte, so an oversized buffer is never copied.
+  return view.length > transactionBytes ? view : view.slice()
 }
 
 // Rule 1: the bytes are copied before writeFile returns its promise, so a caller that reuses its buffer changes

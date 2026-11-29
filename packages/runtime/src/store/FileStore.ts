@@ -9,7 +9,7 @@ import { type FileRow, fileColumns, stored, toFileRecord } from "./schema.ts"
 const MiB = 1024 * 1024
 const chunkBytes = MiB
 // Design note section 1: more new bytes than this in one transaction would hold the write lock for about a second.
-const transactionBytes = 256 * MiB
+export const transactionBytes = 256 * MiB
 const directoryMime = "inode/directory"
 
 export interface PendingFile {
