@@ -113,7 +113,7 @@ The methods live in a new module, `execution/thread-files.ts`, which `makeThread
 2. **Images only.** Only `image/*` attachments become content parts. A PDF stays a description until a model capability for files exists.
 3. **No thumbnails.** `getFileThumbnail` returns `null` until M5 stores the client's thumbnail.
 4. **A limit of 256 MiB of new bytes per transaction.** The limit is Spindle's, not the spec's.
-5. **No images in the assistant perspective.** The package types assistant content as a string, so an image attached to a message in the assistant perspective stays a description. `specification:prompts:49f402d9` stays partial for that case.
+5. **No images in the assistant perspective.** The package types assistant content as a string, so an image attached to a message in the assistant perspective stays a description. `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9` stay partial for that case.
 
 ### Implementation details decided by this note
 
@@ -160,7 +160,7 @@ The methods live in a new module, `execution/thread-files.ts`, which `makeThread
 
 ## 11. Ledger mapping
 
-### Statements M3a settles (8, one of them as partial)
+### Statements M3a settles (8, two of them as partial)
 
 | Requirement ID | Settled as | Rules |
 |---|---|---|
@@ -169,7 +169,7 @@ The methods live in a new module, `execution/thread-files.ts`, which `makeThread
 | `specification:threads/filesystem:8d80337e` | covered | 14 |
 | `specification:threads/filesystem:108c7bf5` | covered | 10 |
 | `specification:threads/filesystem:a77524c1` | not-testable | Section 1, since Spindle stores no external file |
-| `infrastructure:runtime:a3bd2fbf` | covered | 26 to 29 |
+| `infrastructure:runtime:a3bd2fbf` | partial | 26 to 29, and operator choice 5 |
 | `specification:prompts:49f402d9` | partial | 26, 28, and operator choice 5 |
 | `specification:prompts:aac9da80` | covered | 26, 27 |
 
