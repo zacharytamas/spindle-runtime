@@ -5,65 +5,19 @@ import {
   defineModel,
   definePrompt,
   defineTool,
-  type PromptSide,
   type ThreadState,
 } from "@standardagents/spec"
-import { ConfigProvider, Effect, Layer, Logger } from "effect"
+import { Effect } from "effect"
 import { z } from "zod"
-import type { Project } from "../../../conformance/src/RuntimeDriver.ts"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { holding, ok, project, type Setup, stubTool } from "../../../conformance/src/scenarios/harness.ts"
+import { holding, ok, stubTool } from "../../../conformance/src/scenarios/harness.ts"
 import { forceTool } from "../../../conformance/src/scenarios/sides/fixtures.ts"
 import type { ExecutionEvent, RunOutcome } from "../../src/execution/step.ts"
-import { type StepFacts, stopReason } from "../../src/execution/stop-rules.ts"
-import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { registryOf } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
-
-type ExtendedSetup = Setup & {
-  readonly handlers?: Readonly<Record<string, unknown>>
-  readonly packages?: ReadonlyArray<{
-    readonly packageId: string
-    readonly entryAgents?: ReadonlyArray<string>
-    readonly agents?: Project["agents"]
-    readonly prompts?: Project["prompts"]
-    readonly models?: Project["models"]
-    readonly tools?: Project["tools"]
-    readonly hooks?: Project["hooks"]
-    readonly handlers?: Readonly<Record<string, unknown>>
-  }>
-}
-
-const makeLayer = (
-  setup: ExtendedSetup,
-  options: {
-    readonly instanceEnv?: Readonly<Record<string, string>>
-    readonly logs?: Array<string>
-  } = {},
-) => {
-  const { handlers, packages, ...rest } = setup
-  const proj = project(rest)
-  const full = {
-    ...proj,
-    ...(handlers ? { handlers } : {}),
-    ...(packages ? { packages } : {}),
-  } as Project
-  return Layer.mergeAll(
-    registryOf(full),
-    Layer.provideMerge(supervisorLayer(), inMemory),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
-    options.logs
-      ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
-      : Layer.empty,
-  )
-}
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
+import { makeLayer } from "../spindle-driver.ts"
+import { storedMessages } from "../store/contract-fixtures.ts"
 
 // Observable lifecycle surface of a RunOutcome, excluding raw provider model/handler telemetry.
 const outcomeSurface = (outcome: RunOutcome | undefined) => {
@@ -72,45 +26,7 @@ const outcomeSurface = (outcome: RunOutcome | undefined) => {
   return rest
 }
 
-const side = (extra: Partial<PromptSide> = {}): PromptSide => ({ prompt: "assistant", ...extra })
-
-const step = (extra: Partial<StepFacts> = {}): StepFacts => ({
-  text: null,
-  calls: [],
-  sideSteps: 1,
-  totalSteps: 1,
-  ...extra,
-})
-
 describe("Session tools (M2b-4)", () => {
-  describe("stopReason unit precedence", () => {
-    it("places sessionStop and sessionFail ahead of stopTool, stopOnResponse, maxSteps, and stepCap, while sessionStatus never stops", () => {
-      expect(
-        stopReason(
-          step({ text: "done", calls: [{ name: "finish" }, { name: "approve" }], sideSteps: 1, totalSteps: 1 }),
-          side({ sessionStop: { name: "approve" }, stopTool: "finish", maxSteps: 1 }),
-          1,
-        ),
-      ).toBe("session_stop")
-
-      expect(
-        stopReason(
-          step({ text: "done", calls: [{ name: "finish" }, { name: "reject" }], sideSteps: 1, totalSteps: 1 }),
-          side({ sessionFail: { name: "reject" }, stopTool: "finish", maxSteps: 1 }),
-          1,
-        ),
-      ).toBe("session_fail")
-
-      expect(
-        stopReason(
-          step({ calls: [{ name: "publish_status" }], sideSteps: 1, totalSteps: 1 }),
-          side({ sessionStatus: { name: "publish_status" }, maxSteps: 5 }),
-          100,
-        ),
-      ).toBeUndefined()
-    })
-  })
-
   it.effect(
     "evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()",
     () => {

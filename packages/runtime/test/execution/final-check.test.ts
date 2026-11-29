@@ -17,7 +17,7 @@ import { createThread, sendMessage } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { external } from "../../src/store/model.ts"
 import { registryOf } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
+import { inMemory, storedMessages } from "../store/contract-fixtures.ts"
 
 const makeLayer = (setup: Setup, instanceEnv: Readonly<Record<string, string>> = {}) =>
   Layer.mergeAll(
@@ -25,9 +25,6 @@ const makeLayer = (setup: Setup, instanceEnv: Readonly<Record<string, string>> =
     Layer.provideMerge(supervisorLayer(), inMemory),
     ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv)),
   )
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
 
 describe("Final assembly check and provider boundary (M2b-2)", () => {
   it.effect(

@@ -7,15 +7,11 @@ import { attempt, gate, ok, project, type Setup } from "../../../conformance/src
 import { HookTimeout } from "../../src/execution/hooks.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
 import { registryOf } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
+import { inMemory, storedMessages } from "../store/contract-fixtures.ts"
 
 const waitFor = (g: ReturnType<typeof gate>) => Effect.promise(() => g.opened)
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
-
 const makeFixture = (
   setup: Setup,
   options: {

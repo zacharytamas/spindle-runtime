@@ -5,41 +5,20 @@ import {
   defineHandler,
   defineHook,
   defineTool,
-  type HandlerDefinition,
   type Message,
   type ThreadState,
   type ToolResult,
 } from "@standardagents/spec"
-import { ConfigProvider, Effect, Layer, Logger } from "effect"
-import type { Project } from "../../../conformance/src/RuntimeDriver.ts"
+import { Effect } from "effect"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { attempt, holding, ok, project, type Setup } from "../../../conformance/src/scenarios/harness.ts"
+import { attempt, holding, ok } from "../../../conformance/src/scenarios/harness.ts"
 import { TEXT_FIELDS } from "../../src/execution/hooks.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
+import { ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { external } from "../../src/store/model.ts"
-import { registryOf } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
-
-const makeLayer = (
-  setup: Setup & { readonly handlers?: Readonly<Record<string, HandlerDefinition>> },
-  options: { readonly instanceEnv?: Readonly<Record<string, string>>; readonly logs?: Array<string> } = {},
-) => {
-  const { handlers, ...rest } = setup
-  const proj = project(rest)
-  return Layer.mergeAll(
-    registryOf((handlers ? { ...proj, handlers } : proj) as Project),
-    Layer.provideMerge(supervisorLayer(), inMemory),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
-    options.logs
-      ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
-      : Layer.empty,
-  )
-}
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
+import { makeLayer } from "../spindle-driver.ts"
+import { storedMessages } from "../store/contract-fixtures.ts"
 
 describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", () => {
   it("§4 rule 5: removes parent_id from TEXT_FIELDS", () => {
