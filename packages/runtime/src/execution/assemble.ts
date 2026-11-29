@@ -574,8 +574,8 @@ export const assembleRequest = Effect.fnUntraced(function* (
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
-  // The observer gets its own copy, so that editing it cannot undo the redaction or the group check.
-  const { signal, ...data } = request
-  yield* observe({ type: "request", request: { ...structuredClone(data), ...(signal && { signal }) } })
+  // The observer gets its own messages, so that editing them cannot undo the redaction or the group check. The other
+  // fields pass through as they are, because providerOptions may hold values that cannot be cloned.
+  yield* observe({ type: "request", request: { ...request, messages: structuredClone(request.messages) } })
   return request
 })

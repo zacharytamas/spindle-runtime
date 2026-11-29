@@ -796,4 +796,21 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
       ])
     }).pipe(Effect.provide(makeLayer({ provider })))
   })
+
+  it.effect("rule 6: provider options that cannot be cloned still reach the provider as given", () => {
+    const onChunk = () => undefined
+    const scripted = new ScriptedProvider([{ text: "done" }])
+    const received: Array<unknown> = []
+    const stream = scripted.stream.bind(scripted)
+    scripted.stream = ({ providerOptions, ...request }) => {
+      received.push(providerOptions?.onChunk)
+      return stream(request)
+    }
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const delivery = yield* sendMessage(thread.id, "go", { observe: () => Effect.void })
+      expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+      expect(received).toEqual([onChunk])
+    }).pipe(Effect.provide(makeLayer({ provider: scripted, model: { model: "m", providerOptions: { onChunk } } })))
+  })
 })
