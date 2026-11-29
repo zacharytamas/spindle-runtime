@@ -55,13 +55,13 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     yield* store.setAgent(context.thread.id, target.qualifiedName, args, { flowId: run.flowId, expired }).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
-          run.turns.generation++
           for (const value of secrets.values) context.secrets.values.add(value)
           run.turns.handoff = {
             sides,
             secrets: { ...secrets, values: context.secrets.values },
             args: validated ?? args,
             entry,
+            previous: run.turns.retire(),
           }
           onExecute?.()
         }),

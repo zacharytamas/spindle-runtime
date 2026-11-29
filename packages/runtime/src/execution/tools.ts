@@ -49,7 +49,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly thread: import("../store/model.ts").Thread
   readonly handoff: typeof executeHandoff
   readonly providerOverride: boolean
-  readonly generation: number
+  readonly generation: Execution["turns"]["generation"]
   readonly expired?: () => boolean
   readonly callerMessage?: Message | undefined
   readonly promptPath?: readonly string[] | undefined
@@ -171,6 +171,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
   onExecute?: () => void,
   writeCall?: WriteContext["call"],
 ) {
+  if (context.generation !== context.execution.turns.generation) return undefined
   if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, onExecute)
   if (!isFunctionTool(tool)) {
     if (!context.callerMessage || !context.runPrompt)

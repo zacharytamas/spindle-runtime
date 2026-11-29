@@ -173,8 +173,10 @@ export function promptRunner(
   path: readonly string[],
   scope: Scope.Scope,
 ): NonNullable<ToolContext["runPrompt"]> {
+  const generation = outer.run.turns.generation
   return (prompt, entry, args, caller, inherited) =>
     Effect.gen(function* () {
+      if (generation !== outer.run.turns.generation) return undefined
       const depth = (caller.depth ?? 0) + 1
       const limit = yield* MaxPromptDepth
       if (depth > limit) return toolFailure(`Prompt depth ${depth} exceeds the limit of ${limit}`)
@@ -205,6 +207,7 @@ export function promptRunner(
         const initialize = initMessage(side, thread, entry, parsed ?? args, rows, !!outer.durableHistory)
         return yield* runNestedSteps(side, thread, options, entry, initialize)
       }).pipe(Scope.provide(scope))
+      const release = generation.trackPrompt()
       return yield* callback
         .within(
           work.pipe(
@@ -218,6 +221,8 @@ export function promptRunner(
         )
         .pipe(
           Effect.catchTag("SetupError", (e) => Effect.succeed(toolFailure(outer.redact(e.message)))),
+          Effect.raceFirst(Effect.as(generation.retired.await, toolFailure("The source agent handed off the thread."))),
+          Effect.ensuring(Effect.sync(release)),
           Effect.ensuring(Effect.sync(() => callback.expire())),
         )
     })
@@ -299,8 +304,9 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
     const stored = rows.find((row) => row.callerSeq === seq && row.message.tool_call_id === call.id)
     let message = stored?.message
     if (!message) {
+      const reason = side.toolContext.generation !== thread.run.turns.generation ? "handed off" : "timed out"
       const result = failed(
-        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} timed out before this call's result was stored.`),
+        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`),
       )
       const inserted = yield* commitMessage({ ...side.write, callerSeq: seq }, storedResult(side.turn, call, result))
       message = inserted.message
@@ -362,7 +368,9 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
   })
   return yield* work.pipe(
     Effect.onInterrupt(() =>
-      callerSeq !== undefined && completed < calls.length && thread.promptCallback?.pastDeadline
+      callerSeq !== undefined &&
+      completed < calls.length &&
+      (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
         ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), invoked).pipe(
             Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
           )
@@ -387,7 +395,7 @@ export const promptStep = Effect.fnUntraced(function* (
     if (initialize) yield* initialize
     if (thread.promptCallback?.pastDeadline) return undefined
     const request = yield* assembleRequest(side, thread)
-    if (!request || run.turns.handoff) return undefined
+    if (!request || side.toolContext.generation !== run.turns.generation) return undefined
     const completed = yield* callModel(
       {
         provider,
@@ -397,7 +405,9 @@ export const promptStep = Effect.fnUntraced(function* (
         scope: side.toolContext.scope,
         step: counter.step,
         stopped: () =>
-          run.stopAtBoundary() !== undefined || thread.promptCallback?.pastDeadline === true || !!run.turns.handoff,
+          run.stopAtBoundary() !== undefined ||
+          thread.promptCallback?.pastDeadline === true ||
+          side.toolContext.generation !== run.turns.generation,
         waitForStop: run.waitForStop,
         record: (detail: string) => record("call", detail),
         toolChoice: turn.prompt.value.toolChoice,
@@ -405,6 +415,7 @@ export const promptStep = Effect.fnUntraced(function* (
       },
       request,
     )
+    if (side.toolContext.generation !== run.turns.generation) return undefined
     if (completed) run.recordStep(turn.side)
     return completed
   }).pipe(

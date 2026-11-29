@@ -192,7 +192,7 @@ const executionState = (
       return record.run.sideBSteps
     },
     get stopped() {
-      return record.run.stopAtBoundary() !== undefined
+      return record.run.stopAtBoundary() !== undefined || record.toolContext.generation !== record.run.turns.generation
     },
     get messageHistory() {
       return readHistory()
@@ -237,7 +237,7 @@ const stateBridge = (state: StateContext) => {
         ? new HandleExpired()
         : owner?.ended === true
           ? new ExecutionEnded({ flowId: owner.flowId })
-          : owner?.signal.aborted
+          : owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation
             ? new HandleExpired()
             : undefined
   const check = () => {
@@ -492,6 +492,8 @@ function toolMethods(
       const args = input === undefined && state.caller ? {} : input
       if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
       if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
+      if (state.execution && state.execution.toolContext.generation !== state.execution.run.turns.generation)
+        return notRun
       check()
       const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
       const writeCall = state.call ?? state.writeCall

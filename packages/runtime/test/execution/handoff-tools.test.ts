@@ -99,6 +99,72 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
+  it.effect("closes a retired child's stored call group before the target model starts", () => {
+    const entered = gate()
+    const release = gate()
+    const ran: string[] = []
+    const provider = new ScriptedProvider([
+      {
+        toolCalls: [
+          { id: "launch", name: "launch", arguments: {} },
+          { id: "transfer", name: "target", arguments: {} },
+        ],
+      },
+      {
+        toolCalls: [
+          { id: "held", name: "hold", arguments: {} },
+          { id: "sibling", name: "hold", arguments: {} },
+        ],
+      },
+      () => {
+        release.release()
+        return { text: "target response" }
+      },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(ran).toEqual(["hold"])
+      const { messages } = yield* storedMessages(thread.id)
+      const results = messages.filter((m) => m.depth === 1 && m.role === "tool")
+      expect(results.map((m) => [m.tool_call_id, m.tool_status])).toEqual([
+        ["held", "error"],
+        ["sibling", "error"],
+      ])
+      expect(messages.map((m) => m.content)).not.toContain("retired write")
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: ["launch", "target"] },
+          agents: [target],
+          prompts: [worker, definePrompt({ ...worker, name: "child", tools: ["hold"] })],
+          tools: {
+            launch: defineTool({
+              description: "Start child",
+              execute: async (state: ThreadState) => {
+                void state.invokeTool("child", {})
+                await entered.opened
+                return ok("started")
+              },
+            }),
+            hold: defineTool({
+              description: "Wait for target",
+              execute: async (state: ThreadState) => {
+                ran.push("hold")
+                entered.release()
+                await release.opened
+                await state.injectMessage({ role: "assistant", content: "retired write" })
+                return ok("late")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
   it.effect("retires blocked source invocations before they can execute or write for the target", () => {
     const validating = gate()
     const streaming = gate()

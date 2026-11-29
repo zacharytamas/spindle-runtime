@@ -360,6 +360,7 @@ const transferredScope = Effect.fnUntraced(function* (
   options: ExecutionOptions,
 ) {
   const { turns } = source.run
+  yield* transfer.previous.drained.await
   turns.handoff = undefined
   turns.pending = undefined
   turns.agents.clear()

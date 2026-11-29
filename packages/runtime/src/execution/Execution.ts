@@ -57,18 +57,33 @@ function failure(cause: Cause.Cause<{ readonly message: string }>, direct = fals
   return { status: "failed", reason: direct || e instanceof SetupError ? "fatal_error" : "step_error", error }
 }
 
+class AgentGeneration {
+  readonly retired = Latch.makeUnsafe()
+  readonly drained = Latch.makeUnsafe(true)
+  #prompts = 0
+
+  trackPrompt() {
+    this.#prompts++
+    this.drained.closeUnsafe()
+    return () => {
+      if (--this.#prompts === 0) this.drained.openUnsafe()
+    }
+  }
+}
+
 // A scope is local to this execution and to the resolved side of its agent.
 class TurnController {
   readonly transferLock = Semaphore.makeUnsafe(1)
   // Once a terminal binding starts, later siblings may finish but cannot replace the owner.
   sessionTerminal = false
-  generation = 0
+  generation = new AgentGeneration()
   handoff:
     | {
         sides: ThreadScope["sides"]
         secrets: ThreadScope["secrets"]
         args: Record<string, unknown>
         entry: import("./turn.ts").ToolEntry | undefined
+        previous: AgentGeneration
       }
     | undefined
   agentName: string | undefined
@@ -77,6 +92,13 @@ class TurnController {
   pending: Side | undefined
   readonly handlerScopes = new Map<HandlerSideValue, ToolScope<HandlerSideValue>>()
   readonly scopes = new Map<PromptSideValue, SideScope>()
+
+  retire() {
+    const previous = this.generation
+    this.generation = new AgentGeneration()
+    previous.retired.openUnsafe()
+    return previous
+  }
 
   takeTarget() {
     const target = this.pending
