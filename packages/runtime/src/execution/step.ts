@@ -74,6 +74,7 @@ export interface ThreadScope {
   readonly executionStartSeq: number
   readonly delivery: WriteContext
   readonly counter: { step: number; inFlight: number }
+  readonly stepCap: number
   readonly modelCalls: Array<ModelCall>
   readonly pending: Array<Fiber.Fiber<void>>
   readonly redact: (text: string) => string
@@ -198,9 +199,8 @@ const afterStep = Effect.fnUntraced(function* (
   step: Exclude<Effect.Success<ReturnType<typeof promptStep>>, undefined | string>,
   sideSteps: number,
   options: ExecutionOptions,
-  stepCap: number,
 ) {
-  const { run, sides } = thread
+  const { run, sides, stepCap } = thread
   const { calls, results, response } = step
   const progress = { text: response.content, calls, sideSteps, totalSteps: run.steps }
   const natural = stopReason(progress, side.turn.config, stepCap)
@@ -239,8 +239,7 @@ const promptTurn = Effect.fnUntraced(function* (
   options: ExecutionOptions,
   handoff: boolean,
 ) {
-  const { run, record } = thread
-  const stepCap = options.stepCap ?? 1000
+  const { run, record, stepCap } = thread
   let steps = 0
   while (true) {
     thread.counter.step++
@@ -255,7 +254,7 @@ const promptTurn = Effect.fnUntraced(function* (
     if (step) steps++
     if (run.turns.handoff) break
     if (!step) return run.abortEnd
-    const boundary = yield* afterStep(side, thread, step, steps, options, stepCap)
+    const boundary = yield* afterStep(side, thread, step, steps, options)
     if (boundary) return boundary
     yield* record("stop", "continue")
   }
@@ -475,6 +474,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
         history,
         run,
         context: {},
+        stepCap,
         ...log,
         deliveries,
         executionStartSeq,

@@ -387,7 +387,7 @@ export const promptStep = Effect.fnUntraced(function* (
   const { run, counter, record } = thread
   // Concurrent direct calls share slots with the outer loop. A rejected request
   // releases its reservation, and an accepted response counts before its tools run.
-  if (run.steps + counter.inFlight >= (options.stepCap ?? 1000)) return "max_total_steps" as const
+  if (run.steps + counter.inFlight >= thread.stepCap) return "max_total_steps" as const
   counter.inFlight++
   const response = yield* Effect.gen(function* () {
     if (initialize) yield* initialize
