@@ -406,7 +406,7 @@ const prepareAgentScope = Effect.fnUntraced(function* (
   options: ExecutionOptions,
 ) {
   const agent = yield* loadAgent(name, true)
-  const secrets: Secrets = { ...base.secrets, agentText: new Set(), declaredText: new Set() }
+  const secrets: Secrets = { ...base.secrets, names: new Set(), agentText: new Set(), declaredText: new Set() }
   const scoped = { ...base, secrets }
   const sides = yield* prepareSides(agent, secrets)
   if (name !== base.thread.agentId) {
