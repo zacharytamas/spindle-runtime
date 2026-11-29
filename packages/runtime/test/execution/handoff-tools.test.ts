@@ -100,43 +100,46 @@ describe("Agent handoff tools (M2b-4)", () => {
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
   for (const history of ["handoff argument", "user message"] as const)
-    it.effect(`redacts the previous owner's secret in a historical ${history} on a fresh send`, () => {
-      const token = "fake-pr45-source-79a3"
-      const pastTools = history === "handoff argument"
-      const provider = new ScriptedProvider([
-        { toolCalls: [{ name: "target", arguments: pastTools ? { note: `archive ${token}` } : {} }] },
-        { text: "Transferred." },
-        { text: "Still here." },
-      ])
-      return Effect.gen(function* () {
-        const thread = yield* createThread("assistant")
-        const first = yield* sendMessage(thread.id, pastTools ? "go" : `ticket ${token}`)
-        expect(first.outcome?.reason).toBe("stop_on_response")
-        const second = yield* sendMessage(thread.id, "follow up")
-        expect(second.outcome?.reason).toBe("stop_on_response")
-        const masked = pastTools ? "archive [redacted]" : "ticket [redacted]"
-        if (!pastTools) expect(holding(provider.requests[0]?.messages, masked)).not.toEqual([])
-        for (const request of provider.requests.slice(1)) expect(holding(request.messages, masked)).not.toEqual([])
-        expect(holding(provider.requests, token)).toEqual([])
-        const rest = yield* stateAtRest(thread.id)
-        const injected = yield* Effect.promise(() => rest.injectMessage({ role: "user", content: `ticket ${token}` }))
-        expect(injected.content).toBe("ticket [redacted]")
-      }).pipe(
-        Effect.provide(
-          makeLayer({
-            provider,
-            prompt: {
-              includeChat: true,
-              env: { SOURCE_KEY: token },
-              variables: [{ name: "SOURCE_KEY", description: "Source credential", type: "secret", required: false }],
-              tools: ["target"],
-            },
-            agents: [target],
-            prompts: [{ ...worker, includeChat: true, includePastTools: pastTools }],
-          }),
-        ),
-      )
-    })
+    it.effect(
+      `redacts a historical ${history} on a fresh send with the previous owner still registered unchanged`,
+      () => {
+        const token = "fake-pr45-source-79a3"
+        const pastTools = history === "handoff argument"
+        const provider = new ScriptedProvider([
+          { toolCalls: [{ name: "target", arguments: pastTools ? { note: `archive ${token}` } : {} }] },
+          { text: "Transferred." },
+          { text: "Still here." },
+        ])
+        return Effect.gen(function* () {
+          const thread = yield* createThread("assistant")
+          const first = yield* sendMessage(thread.id, pastTools ? "go" : `ticket ${token}`)
+          expect(first.outcome?.reason).toBe("stop_on_response")
+          const second = yield* sendMessage(thread.id, "follow up")
+          expect(second.outcome?.reason).toBe("stop_on_response")
+          const masked = pastTools ? "archive [redacted]" : "ticket [redacted]"
+          if (!pastTools) expect(holding(provider.requests[0]?.messages, masked)).not.toEqual([])
+          for (const request of provider.requests.slice(1)) expect(holding(request.messages, masked)).not.toEqual([])
+          expect(holding(provider.requests, token)).toEqual([])
+          const rest = yield* stateAtRest(thread.id)
+          const injected = yield* Effect.promise(() => rest.injectMessage({ role: "user", content: `ticket ${token}` }))
+          expect(injected.content).toBe("ticket [redacted]")
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider,
+              prompt: {
+                includeChat: true,
+                env: { SOURCE_KEY: token },
+                variables: [{ name: "SOURCE_KEY", description: "Source credential", type: "secret", required: false }],
+                tools: ["target"],
+              },
+              agents: [target],
+              prompts: [{ ...worker, includeChat: true, includePastTools: pastTools }],
+            }),
+          ),
+        )
+      },
+    )
 
   it.effect("redacts handoff entry secrets from the source request and stored tool result before transfer", () => {
     const token = "fake-pr45-entry-bd72"
@@ -319,13 +322,16 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
 
   it.effect("resolves target variables from the handoff entry and redacts its secret", () => {
-    const env = { QUEUE: "billing", MODE: "priority", KEY: "private-entry-token" }
+    const env = { QUEUE: "billing-public", MODE: "priority", KEY: "private-entry-token" }
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: {} }] }, { text: "done" }])
     return Effect.gen(function* () {
       const thread = yield* createThread("assistant")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
-      expect(provider.requests[1]?.messages[0]).toEqual({ role: "system", content: "billing/priority/[redacted]" })
+      expect(provider.requests[1]?.messages[0]).toEqual({
+        role: "system",
+        content: "billing-public/priority/[redacted]",
+      })
       expect(holding(provider.requests, env.KEY)).toEqual([])
     }).pipe(
       Effect.provide(
@@ -702,7 +708,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       const learned = new Set<string>()
       const { outcome } = yield* sendMessage(thread.id, "go", { secrets: learned })
       expect(outcome?.reason).toBe("stop_on_response")
-      expect(holding(provider.requests[1], publicValue).length).toBeGreaterThan(0)
+      expect(provider.requests[1]?.messages[0]).toEqual({ role: "system", content: "[redacted]" })
       expect(holding(provider.requests[1], targetSecret)).toEqual([])
       expect(holding(provider.requests[2], "public-mode").length).toBeGreaterThan(0)
       for (const value of [oldSecret, targetSecret, publicValue]) expect(learned.has(value)).toBe(true)

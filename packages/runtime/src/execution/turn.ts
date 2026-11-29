@@ -133,9 +133,9 @@ function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>
     return `Handoff to ${target.qualifiedName} needs a matching human side`
 }
 
-const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
-  const side = target.value.sideA.human ? target.value.sideB : target.value.sideA
-  if (side.prompt) return yield* lookup("prompt", side.prompt, target)
+export const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
+  const side = target.value.sideA?.human ? target.value.sideB : target.value.sideA
+  if (side?.prompt) return yield* lookup("prompt", side.prompt, target)
 })
 
 // Durable owners and admitted queue entries were resolved at their original visibility boundary.

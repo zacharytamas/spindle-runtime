@@ -19,6 +19,7 @@ import type { WriteContext } from "./messages.ts"
 import { prepareSides, promptSecrets } from "./prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "./prompt-tool.ts"
 import { mapStrings, redactor } from "./redact.ts"
+import { learnRegistrySecrets } from "./registry-secrets.ts"
 import { observedMessage, stopToolOutcome } from "./response.ts"
 import { atRuntimeCap, stopReason } from "./stop-rules.ts"
 import type { ThreadControl } from "./thread-state.ts"
@@ -462,6 +463,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
         onUpdate: (message) => deliveries.updated(message),
         onDelete: (messageId) => deliveries.deleted(messageId),
       })
+      yield* learnRegistrySecrets(secrets)
       return {
         thread,
         services,

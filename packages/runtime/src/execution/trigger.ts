@@ -8,6 +8,7 @@ import { validatedArguments } from "./assemble.ts"
 import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { agentHooks, type HookScope, type HookSet, observeHooks } from "./hooks.ts"
 import { prepareSides } from "./prepare-sides.ts"
+import { learnRegistrySecrets } from "./registry-secrets.ts"
 import type { ExecutionOptions } from "./step.ts"
 import { ThreadSupervisor } from "./ThreadSupervisor.ts"
 import { makeThreadState } from "./thread-state.ts"
@@ -24,9 +25,11 @@ const atRest = (thread: Thread, options: { readonly learn: boolean; readonly sec
       agent === undefined
         ? { source: { kind: "agent", agentName: thread.agentId }, byPosition: new Map() }
         : yield* agentHooks(agent)
-    const secrets = yield* loadThreadSecrets(thread.id, newSecrets(options.secrets))
-    // A turn that cannot be prepared fails in its run with its own message. What it learned before that still counts.
-    if (agent && (options.learn || set.byPosition.size > 0)) yield* Effect.ignore(prepareSides(agent, secrets))
+    const known = newSecrets(options.secrets)
+    const learn = options.learn || set.byPosition.size > 0
+    if (learn) yield* learnRegistrySecrets(known)
+    const secrets = yield* loadThreadSecrets(thread.id, known)
+    if (agent && learn) yield* Effect.ignore(prepareSides(agent, secrets))
     const base = {
       thread,
       services,

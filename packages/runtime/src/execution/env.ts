@@ -14,6 +14,7 @@ export interface EnvScope {
 
 export interface Secrets {
   readonly names: Set<string>
+  readonly registryNames: Set<string>
   readonly agentText: Set<string>
   readonly declaredText: Set<string>
   readonly values: Set<string>
@@ -25,6 +26,7 @@ export interface Secrets {
 
 export const newSecrets = (values: Set<string> = new Set()): Secrets => ({
   names: new Set(),
+  registryNames: new Set(),
   agentText: new Set(),
   declaredText: new Set(),
   values,
@@ -40,7 +42,7 @@ const threadType = (secrets: Secrets, row: ThreadEnv): EnvValueType =>
 
 export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value) => {
   const type = threadType(secrets, row)
-  if (type === "secret") {
+  if (type === "secret" || secrets.registryNames.has(row.name)) {
     secrets.values.add(row.value)
     // User code can still echo its original string after SQLite normalizes a lone surrogate.
     if (original !== row.value) secrets.values.add(original)
@@ -79,12 +81,14 @@ function secretDefault(secrets: Secrets, name: string, source: keyof EnvScope) {
 
 const sources = ["agent", "toolEntry", "prompt"] as const
 
-export function learnDefaults(secrets: Secrets, scope: EnvScope) {
-  for (const source of sources) {
-    for (const [name, value] of Object.entries(scope[source] ?? {})) {
-      if (secretDefault(secrets, name, source)) secrets.values.add(value)
-    }
+export function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord) {
+  for (const [name, value] of Object.entries(record ?? {})) {
+    if (secretDefault(secrets, name, source)) secrets.values.add(value)
   }
+}
+
+export function learnDefaults(secrets: Secrets, scope: EnvScope) {
+  for (const source of sources) learnRecord(secrets, source, scope[source])
 }
 
 export const lookupEnv = Effect.fnUntraced(function* (

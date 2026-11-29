@@ -38,7 +38,11 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       context.generation !== run.turns.generation
     )
   if (run.turns.sessionTerminal) return toolFailure("The session is ending before this handoff.")
-  const secrets = { ...newSecrets(new Set(context.secrets.values)), threadEnv: context.secrets.threadEnv }
+  const secrets = {
+    ...newSecrets(new Set(context.secrets.values)),
+    registryNames: context.secrets.registryNames,
+    threadEnv: context.secrets.threadEnv,
+  }
   const work = Effect.gen(function* () {
     const sides = yield* prepareSides(target, secrets, entry?.env)
     yield* agentHooks(target)
