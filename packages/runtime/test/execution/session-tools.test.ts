@@ -5,7 +5,6 @@ import {
   defineModel,
   definePrompt,
   defineTool,
-  type PromptSide,
   type ThreadState,
 } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer, Logger } from "effect"
@@ -15,7 +14,6 @@ import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
 import { holding, ok, project, type Setup, stubTool } from "../../../conformance/src/scenarios/harness.ts"
 import { forceTool } from "../../../conformance/src/scenarios/sides/fixtures.ts"
 import type { ExecutionEvent, RunOutcome } from "../../src/execution/step.ts"
-import { type StepFacts, stopReason } from "../../src/execution/stop-rules.ts"
 import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
@@ -63,45 +61,7 @@ const outcomeSurface = (outcome: RunOutcome | undefined) => {
   return rest
 }
 
-const side = (extra: Partial<PromptSide> = {}): PromptSide => ({ prompt: "assistant", ...extra })
-
-const step = (extra: Partial<StepFacts> = {}): StepFacts => ({
-  text: null,
-  calls: [],
-  sideSteps: 1,
-  totalSteps: 1,
-  ...extra,
-})
-
 describe("Session tools (M2b-4)", () => {
-  describe("stopReason unit precedence", () => {
-    it("places sessionStop and sessionFail ahead of stopTool, stopOnResponse, maxSteps, and stepCap, while sessionStatus never stops", () => {
-      expect(
-        stopReason(
-          step({ text: "done", calls: [{ name: "finish" }, { name: "approve" }], sideSteps: 1, totalSteps: 1 }),
-          side({ sessionStop: { name: "approve" }, stopTool: "finish", maxSteps: 1 }),
-          1,
-        ),
-      ).toBe("session_stop")
-
-      expect(
-        stopReason(
-          step({ text: "done", calls: [{ name: "finish" }, { name: "reject" }], sideSteps: 1, totalSteps: 1 }),
-          side({ sessionFail: { name: "reject" }, stopTool: "finish", maxSteps: 1 }),
-          1,
-        ),
-      ).toBe("session_fail")
-
-      expect(
-        stopReason(
-          step({ calls: [{ name: "publish_status" }], sideSteps: 1, totalSteps: 1 }),
-          side({ sessionStatus: { name: "publish_status" }, maxSteps: 5 }),
-          100,
-        ),
-      ).toBeUndefined()
-    })
-  })
-
   it.effect(
     "evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()",
     () => {
