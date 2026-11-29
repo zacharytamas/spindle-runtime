@@ -1,4 +1,5 @@
-import { Effect } from "effect"
+import { Clock, Duration, Effect } from "effect"
+import type { Callback } from "./callback.ts"
 import { executeHandoff } from "./handoff.ts"
 import type { HookScope, HookSet } from "./hooks.ts"
 import type { WriteContext } from "./messages.ts"
@@ -21,9 +22,21 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
   parent?: WriteContext["parent"],
 ) {
   const scope = scopeFor(turn, undefined)
+  const executionScope = yield* Effect.scope
+  const generation = thread.run.turns.generation
   const hooks: HookScope = {
     deadlineNanos: nested?.deadlineNanos,
     execution: thread.run,
+    ...(thread.promptCallback && {
+      onInterrupt: (call: Callback) =>
+        Effect.gen(function* () {
+          if (!generation.retired.isOpen() || call.finished || call.deadlineNanos === undefined) return
+          const remaining = call.deadlineNanos - (yield* Clock.monotonicTimeNanos)
+          yield* Effect.sync(() => {
+            if (!thread.run.signal.aborted) call.expire()
+          }).pipe(Effect.delay(Duration.nanos(remaining)), Effect.forkIn(executionScope, { startImmediately: true }))
+        }),
+    }),
     set,
     stateFor: (hook, call) =>
       makeThreadState({
@@ -41,10 +54,10 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
     thread: thread.thread,
     handoff: executeHandoff,
     providerOverride: options.provider !== undefined,
-    generation: thread.run.turns.generation,
+    generation,
     ...nested,
     secrets: thread.secrets,
-    scope: yield* Effect.scope,
+    scope: executionScope,
     toolTimeout: options.toolTimeout,
     turn,
     stateFor: (tool, entry, callback, writeCall, secrets = thread.secrets, callerMessage) =>
