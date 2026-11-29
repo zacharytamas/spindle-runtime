@@ -134,8 +134,10 @@ function fileReads(
         return opened && chunks(path, opened.contentId, opened.totalChunks, signal)
       })
     },
-    // Rule 18: Spindle has no image decoder, and the package documents null as "not available".
-    getFileThumbnail: async (input) => at("getFileThumbnail", input, () => run(Effect.succeed(null))),
+    // Rule 18: Spindle has no image decoder, and the package documents null as "not available". The call still
+    // passes the read gate that statFile passes.
+    getFileThumbnail: async (input) =>
+      at("getFileThumbnail", input, (path) => run(Effect.as(files.statFile(threadId, path, origin), null))),
   }
 }
 
