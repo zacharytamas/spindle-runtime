@@ -54,7 +54,7 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 ### Verdict and merge, for every PR
 
 - [ ] A full swarm runs once, at the code-ready head. Another full swarm runs only for new behavior, a redesign, or a large new diff. A rebase, a merge-conflict resolution, or a minor fix gets a single verifier at the new head. Run each full swarm per `~/.agents/skills/swarm/SKILL.md`. One gates lane. The ten live lanes from the PR's **Verify, live** block. The perf lane from its **Verify, perf** block. Two or more audit lanes, each with its own focus, that read the diff and the receipts and distrust the PR body. The root audits the receipts in the stack-ready report before the verdict.
-- [ ] Clean only when every lane is `PASS`. Findings go back to the owner, including a defect that a lane filed as a note. A new head gets a fresh verdict, except for results that stay valid under the patch-id rule in `playbooks/shipping.md`.
+- [ ] Clean only when every lane is `PASS`. Rule 6 of `docs/plans/milestones.md` gates performance on one guard only, that a step's cost must not grow with thread length. The perf lane therefore passes when its receipts exist, every number is reported, and that guard holds. Every other timing is reported, and a regression beyond its stated target is a note the operator reads, not a block. Findings go back to the owner, including a defect that a lane filed as a note. A new head gets a fresh verdict, except for results that stay valid under the patch-id rule in `playbooks/shipping.md`.
 - [ ] The owner reports stack-ready at the verified head. The operator squash-merges it with the head SHA pinned. A head whose patch id changed after the verdict goes back to a verifier first.
 
 ### Boot recipe, for every live lane
@@ -116,7 +116,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [ ] Metric. Median time per step of `step-probe` with no file activity, at trunk and head. Median write and read time of a 100 MiB file at head, which trunk cannot do.
 - [ ] Probe. `node packages/runtime/scripts/step-probe.ts interleaved --rounds 3` in each worktree, alternating trunk and head, and `store-probe files-bench --rounds 3` at head on Node and on Bun.
 - [ ] Baseline. Record the trunk step median first.
-- [ ] Rule. Head's step median may exceed trunk's by no more than the spread of the three trunk rounds. A 100 MiB write must finish under 2 seconds and a read under 200 ms on both runtimes, against the note's measured 315 to 410 ms and 21 to 22 ms.
+- [ ] Rule. Reported, not gated, per rule 6 of `docs/plans/milestones.md`. The targets are a head step median within the spread of three trunk rounds, and a 100 MiB write under 2 seconds and read under 200 ms on both runtimes, against the note's measured 315 to 410 ms and 21 to 22 ms. The lane passes when every number is recorded.
 
 **Review gate.** None. The pull request changes no interaction.
 
@@ -176,7 +176,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [ ] Metric. Median time per step of `step-probe` with no attachments, at trunk and head. Time to store a tool result with a 10 MiB attachment at head, which trunk cannot do.
 - [ ] Probe. `step-probe interleaved --rounds 3` alternating trunk and head, and a 10 MiB attachment run of the `files` fixture timed three times at head on Node and on Bun.
 - [ ] Baseline. Record the trunk step median first.
-- [ ] Rule. Head's step median may exceed trunk's by no more than the spread of the three trunk rounds. Storing the 10 MiB result must finish under 300 ms on both runtimes.
+- [ ] Rule. Reported, not gated, per rule 6 of `docs/plans/milestones.md`. The targets are a head step median within the spread of three trunk rounds, and the 10 MiB result stored in under 300 ms on both runtimes. The lane passes when every number is recorded.
 
 **Review gate.** None. The pull request changes no interaction.
 
@@ -205,7 +205,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [ ] Build rule 26's selection in `assemble.ts`, with the single join of rule 30, and skip the query when no reference is eligible.
 - [ ] Carry a tool result's image parts in `llm-history.ts` without losing its error envelope, and send them in `openai-compatible.ts` as one `user` message after the group's last result.
 - [ ] Print image data as `<N bytes>` under `--dump-requests`.
-- [ ] Record design note section 10 item 6. Settle `infrastructure:runtime:a3bd2fbf` and `specification:prompts:aac9da80` as `covered` and `specification:prompts:49f402d9` as `partial`. Close `specification:prompts:149b9d7b` and `infrastructure:runtime:244b7d29`, advance `specification:models:57723af5`, and add and cover note section 11 item 10.
+- [ ] Record design note section 10 item 6. Settle `specification:prompts:aac9da80` as `covered`, and `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9` as `partial` with a reason that names assistant-perspective images. Close `specification:prompts:149b9d7b` and `infrastructure:runtime:244b7d29`, advance `specification:models:57723af5`, and add and cover note section 11 item 10.
 - [ ] Astra's 30-minute reading review checks that a model without `supportsImages` never receives converted image bytes, that a replaced file falls back to a description, and that no message sits between a call and its results.
 
 **You see.**
@@ -233,10 +233,10 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Median time per step at head with one eligible image in history, at seed 0 and at seed 5000, and the step median with no images at trunk and head.
-- [ ] Probe. `step-probe run --seed 0` and `--seed 5000` three times each at head with the seeded image, and `step-probe interleaved --rounds 3` alternating trunk and head with no images.
-- [ ] Baseline. Record the trunk no-image step median first.
-- [ ] Rule. The seed 5000 median may exceed the seed 0 median by no more than the ratio trunk shows for the same seeds without images. The no-image median may exceed trunk's by no more than the spread of three trunk rounds. Each image run must show the image in the provider's recorded request, or the number measured nothing.
+- [ ] Metric. Median time of a single step whose request carries one eligible image, at seed 0 and at seed 5000, at head. Median time of a single step with no image, at seed 0 and at seed 5000, at trunk and at head.
+- [ ] Probe. Add `--image` to `step-probe`, which stores one PNG attachment on the newest seeded message so that the timed request selects it. On each runtime, run `step-probe run --steps 1 --seed 0` and `--seed 5000` five times each, interleaved across three setups. They are head with `--image`, head without it, and trunk without it. Each image run checks that the recorded request carries the PNG's bytes and fails if it does not.
+- [ ] Baseline. Record trunk's single-step medians at seed 0 and at seed 5000 first, on each runtime.
+- [ ] Rule. Gated, because this is the guard rule 6 keeps. Head's image median at seed 5000 divided by its image median at seed 0 may not exceed trunk's seed 5000 median divided by its seed 0 median by more than the spread of trunk's five rounds. Head's no-image medians against trunk's at each seed are reported, not gated.
 
 **Review gate.** None. The pull request changes no interaction. Lane 8 records the one changed output, `--dump-requests`.
 
