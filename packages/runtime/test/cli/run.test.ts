@@ -25,7 +25,8 @@ const invoke = (
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
-    const project = yield* path.fromFileUrl(new URL(`../../../conformance/fixtures/${fixture}`, import.meta.url))
+    const fixtures = yield* path.fromFileUrl(new URL("../../../conformance/fixtures/", import.meta.url))
+    const project = path.resolve(fixtures, fixture)
     const out: Array<string> = []
     const err: Array<string> = []
     const capture = {
@@ -214,6 +215,68 @@ describe("spindle run", () => {
       ])
       expect(err).toEqual([expect.stringMatching(/^spindle: idle \(stop_tool\) after 1 step, thread /)])
     }),
+  )
+
+  it.effect("redacts a secret that a model uses as an unknown tool name in the call and result labels", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" })
+      const token = "vault_key_8812"
+      const script = path.join(dir, "secret-name.json")
+      yield* fs.writeFileString(
+        script,
+        JSON.stringify({ responses: [{ toolCalls: [{ name: token, arguments: {} }] }, { text: "done" }] }),
+      )
+      const db = path.join(dir, "run.db")
+      const { exit, out, err } = yield* run(["leaky", "-m", "hi", "--script", script, "--db", db], {
+        SHORT_TOKEN: token,
+      })
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(out).toEqual([
+        "[tool call] [redacted] {}",
+        "[tool result] [redacted] error: The model called [redacted], which prompt leaky does not offer. It offers reveal.",
+        "done",
+      ])
+      expect([...out, ...err].join("\n")).not.toContain(token)
+      const rows = yield* storedMessages(db, err)
+      const call = JSON.parse(rows[1]?.tool_calls ?? "[]")[0]
+      expect(call.function.name).toBe(token)
+      expect(rows[2]).toMatchObject({
+        role: "tool",
+        name: token,
+        tool_call_id: call.id,
+        content: "The model called [redacted], which prompt leaky does not offer. It offers reveal.",
+      })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("prints the validator's diagnostic for an unused prompt whose tools are not an array", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" })
+      const files = {
+        "agents/models/plain.ts":
+          'export default { name: "plain", provider: () => { throw new Error("unused") }, model: "x" }',
+        "agents/prompts/main.ts":
+          'export default { name: "main", toolDescription: "Main", model: "plain", prompt: "Hi." }',
+        "agents/prompts/broken.ts":
+          'export default { name: "broken", toolDescription: "Broken", model: "plain", prompt: "Hi.", tools: {} }',
+        "agents/agents/main.ts": 'export default { name: "main", sideA: { prompt: "main" }, sideB: { human: true } }',
+      }
+      for (const [file, text] of Object.entries(files)) {
+        yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
+        yield* fs.writeFileString(path.join(root, file), text)
+      }
+      const { exit, out, err } = yield* run(["main", "-m", "hi"], {}, root)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(out).toEqual([])
+      expect(err).toEqual([
+        "prompt_tool_undefined agents/prompts/broken.ts:tools tools must be an array",
+        `spindle: ${root} has 1 definition error`,
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("prints each request as JSON with --dump-requests, with no abort signal and every secret redacted", () =>

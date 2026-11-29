@@ -198,6 +198,85 @@ describe("Agent handoff tools (M2b-4)", () => {
       },
     )
 
+  it.effect(
+    "redacts an agent default that an offered nested prompt declares secret on a fresh send after handoff",
+    () => {
+      const token = "fake-pr45-nested-c41e"
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ name: "target", arguments: {} }] },
+        { text: "Transferred." },
+        { text: "Still here." },
+      ])
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        const first = yield* sendMessage(thread.id, `ticket ${token}`)
+        expect(first.outcome?.reason).toBe("stop_on_response")
+        const second = yield* sendMessage(thread.id, "follow up")
+        expect(second.outcome?.reason).toBe("stop_on_response")
+        expect(provider.requests).toHaveLength(3)
+        for (const request of provider.requests) expect(holding(request.messages, "ticket [redacted]")).not.toEqual([])
+        expect(holding(provider.requests, token)).toEqual([])
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            agent: { env: { NAME: token } },
+            prompt: {
+              includeChat: true,
+              variables: [{ name: "NAME", description: "Public name", type: "text", required: false }],
+              tools: ["target", "vault"],
+            },
+            agents: [target],
+            prompts: [
+              { ...worker, includeChat: true },
+              definePrompt({
+                name: "vault",
+                model: "scripted",
+                prompt: "Keep.",
+                toolDescription: "Vault",
+                variables: [{ name: "NAME", description: "Vault credential", type: "secret", required: false }],
+              }),
+            ],
+          }),
+        ),
+      )
+    },
+  )
+
+  it.effect("runs an agent while unrelated definitions have malformed collections", () => {
+    const provider = new ScriptedProvider([{ text: "Fine." }])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "hi")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(provider.requests).toHaveLength(1)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: [] },
+          prompts: [
+            {
+              name: "broken",
+              model: "scripted",
+              prompt: "Idle.",
+              toolDescription: "Broken",
+              tools: {},
+              variables: {},
+              env: { COUNT: 5 },
+            } as never,
+          ],
+          agents: [
+            { name: "odd", env: { KEY: "odd-value-1234" }, sideA: { prompt: 5 }, sideB: { human: true } } as never,
+          ],
+          tools: {
+            loose: { description: "Loose", args: null, execute: async () => ok(""), variables: {} } as never,
+          },
+        }),
+      ),
+    )
+  })
+
   it.effect("redacts handoff entry secrets from the source request and stored tool result before transfer", () => {
     const token = "fake-pr45-entry-bd72"
     const provider = new ScriptedProvider([

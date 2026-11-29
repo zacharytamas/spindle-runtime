@@ -640,6 +640,35 @@ describe("spindle chat", () => {
   )
 
   it.live(
+    "a secret that a model uses as an unknown tool name prints as [redacted] in the call and result labels",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const token = "vault_key_8812"
+        const script = at("secret-name.json")
+        yield* write(
+          script,
+          JSON.stringify({ responses: [{ toolCalls: [{ name: token, arguments: {} }] }, { text: "done" }] }),
+        )
+        const session = yield* chat(gate, ["leaky", "--dir", stepLoop, "--script", script, "--db", db], {
+          env: { SHORT_TOKEN: token },
+        })
+        yield* session.type("hi\n")
+        yield* session.end
+        expect(yield* session.exit).toBe(0)
+        expect(linesOf(session.out())).toEqual([
+          "> hi",
+          "[tool call] [redacted] {}",
+          "[tool result] [redacted] error: The model called [redacted], which prompt leaky does not offer. It offers reveal.",
+          "done",
+          "> ",
+        ])
+        for (const text of [session.out(), session.err()]) expect(text).not.toContain(token)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
     "a silent message never prints, and a human-side message the chat did not send prints as elsewhere (O4, O7)",
     () =>
       Effect.gen(function* () {
