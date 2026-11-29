@@ -146,7 +146,10 @@ function serialize(messages: readonly Message[], redact: (text: string) => strin
   const includeText = entry?.includeTextResponse !== false
   for (const message of messages) {
     if (message.role === "tool") {
-      if (includeResult[message.tool_status ?? "success"]) parts.push(message.content ?? "")
+      if (!includeResult[message.tool_status ?? "success"]) continue
+      const { attachments, error_code, error_data } = resultOf(message)
+      parts.push(message.content ?? "")
+      if (attachments || error_code || error_data) parts.push(JSON.stringify({ attachments, error_code, error_data }))
       continue
     }
     if (includeText && message.content && message.prompt) parts.push(message.content)
@@ -444,6 +447,7 @@ export const promptStep = Effect.fnUntraced(function* (
   counter.inFlight++
   const response = yield* Effect.gen(function* () {
     if (initialize) yield* initialize
+    if (thread.promptCallback?.pastDeadline) return undefined
     const request = yield* assembleRequest(side, thread)
     if (!request) return undefined
     const completed = yield* callModel(
@@ -454,7 +458,7 @@ export const promptStep = Effect.fnUntraced(function* (
         pending: thread.pending,
         scope: side.toolContext.scope,
         step: counter.step,
-        stopped: () => run.stopAtBoundary() !== undefined,
+        stopped: () => run.stopAtBoundary() !== undefined || thread.promptCallback?.pastDeadline === true,
         waitForStop: run.waitForStop,
         record: (detail: string) => record("call", detail),
         toolChoice: turn.prompt.value.toolChoice,
