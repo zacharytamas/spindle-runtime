@@ -169,6 +169,15 @@ describe("spindle run", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
+  it.effect("redacts another agent's instance credential before printing a setup error", () =>
+    Effect.gen(function* () {
+      const token = "other-agent-setup-token"
+      const { err } = yield* run(["assistant", "-m", "hi", "--script", `@${token}.json`], { REGION_HINT: token })
+      expect(err.join("\n")).toContain("[redacted].json")
+      expect(err.join("\n")).not.toContain(token)
+    }),
+  )
+
   it.effect("learns the secret set before it prints a setup error about the database or the script", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
