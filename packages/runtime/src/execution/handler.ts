@@ -96,7 +96,7 @@ const receive = Effect.fnUntraced(function* (scope: ToolScope<HandlerSideValue>,
     if (forced) return
     if (entry.kind === "tool") {
       yield* runQueuedTool(scope, thread, entry)
-      yield* thread.run.settledCallbacks
+      if (!thread.run.turns.handoff) yield* thread.run.settledCallbacks
     } else yield* deliverQueued(thread, entry)
   }
 })
@@ -180,7 +180,7 @@ export const handlerTurn = Effect.fnUntraced(function* (
   if (run.stopAtBoundary()) return run.abortEnd
   if (run.turns.handoff || !message) return handlerEnd(thread, forced)
   const error = yield* executeHandler(scope, thread, message)
-  yield* run.settledCallbacks
+  if (!run.turns.handoff) yield* run.settledCallbacks
   const writes = deliveries.finish(peer, !error)
   for (const { message } of writes)
     yield* thread.observe({ type: "message", message: copyMessage(message), handlerOutput: true })
