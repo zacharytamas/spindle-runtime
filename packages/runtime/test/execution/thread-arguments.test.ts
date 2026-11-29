@@ -25,19 +25,8 @@ import { ThreadStore } from "../../src/store/ThreadStore.ts"
 import { registryOf } from "../spindle-driver.ts"
 import { inMemory } from "../store/contract-fixtures.ts"
 
-interface CreateThreadOptions {
-  readonly arguments?: Readonly<Record<string, unknown>>
-  readonly secrets?: Set<string>
-}
-
-const createThreadWithArgs = (agentId: string, args: unknown, secrets?: Set<string>) =>
-  (createThread as (agentId: string, options?: Set<string> | CreateThreadOptions) => ReturnType<typeof createThread>)(
-    agentId,
-    {
-      arguments: args as Readonly<Record<string, unknown>>,
-      ...(secrets ? { secrets } : {}),
-    },
-  )
+const createThreadWithArgs = (agentId: string, args: unknown) =>
+  createThread(agentId, { arguments: args as Readonly<Record<string, unknown>> })
 
 const makeLayer = (
   setup: Setup & { readonly handlers?: Readonly<Record<string, HandlerDefinition>> },
