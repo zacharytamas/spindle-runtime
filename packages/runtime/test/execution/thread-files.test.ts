@@ -72,7 +72,7 @@ for (const context of ["at rest", "tool"] as const) {
           ["\ud800", /surrogate|UTF-?16|well.formed/i],
           ["a\udfff", /surrogate|UTF-?16|well.formed/i],
           [`/${"é".repeat(128)}`, /255|segment.*long/i],
-          [`${longestPath}x`, /4096|path.*long/i],
+          ["/".concat("x".repeat(240)).repeat(17), /is longer than 4096 UTF-8 bytes/],
         ]
         for (const [path, reason] of invalid) await expect(state.writeFile(path, "bad", text)).rejects.toThrow(reason)
         expect((await state.getFileStats()).fileCount).toBe(3)
@@ -148,6 +148,45 @@ for (const context of ["at rest", "tool"] as const) {
         }
       }))
 
+    it("rule 1: writeFile accepts an ArrayBuffer with an independent prototype", () =>
+      check(async (state) => {
+        const bytes = Uint8Array.of(3, 0, 255)
+        Object.setPrototypeOf(bytes.buffer, Object.create(null))
+        await state.writeFile("foreign", bytes.buffer, mime)
+        expect(await state.readFile("foreign")).toEqual(Uint8Array.of(3, 0, 255).buffer)
+      }))
+
+    it("storage rule 1: writeFile refuses an oversized buffer before copying it", () =>
+      check(async (state) => {
+        const data = new ArrayBuffer(256 * MiB + 1)
+        // ArrayBuffer.slice asks for the species constructor when it allocates the copy.
+        Object.defineProperty(data, "constructor", {
+          get() {
+            throw new Error("tried to allocate an oversized copy")
+          },
+        })
+        await expect(state.writeFile("too-large", data, mime)).rejects.toThrow(/256\s*MiB|268435456/i)
+        expect(await state.statFile("too-large")).toBeNull()
+      }))
+
+    it("rule 5: writeFile stores the options it validated and reads each getter once", () =>
+      check(async (state) => {
+        const reads = { width: 0, height: 0, metadata: 0 }
+        await state.writeFile("image", "x", "image/png", {
+          get width() {
+            return ++reads.width === 1 ? 4 : -1
+          },
+          get height() {
+            return ++reads.height === 1 ? 3 : -1
+          },
+          get metadata() {
+            return { revision: ++reads.metadata }
+          },
+        })
+        expect(await state.statFile("image")).toMatchObject({ width: 4, height: 3, metadata: { revision: 1 } })
+        expect(reads).toEqual({ width: 1, height: 1, metadata: 1 })
+      }))
+
     it("rule 5: invalid metadata, MIME type and dimensions do not replace a valid file", () =>
       check(async (state) => {
         const original = await state.writeFile("kept", "kept", text)
@@ -216,6 +255,16 @@ for (const context of ["at rest", "tool"] as const) {
         expect((await stream.next()).done).toBe(true)
         expect(first.value.data.length).toBe(MiB)
         expect(first.value.data.every((byte) => byte === 97)).toBe(true)
+      }))
+
+    it("rule 10: aborting a pending next yields no chunk", () =>
+      check(async (state) => {
+        await state.writeFile("small", "x", text)
+        const abort = new AbortController()
+        const stream = await iterator(state, "small", { signal: abort.signal })
+        const pending = stream.next()
+        abort.abort()
+        expect((await pending).done).toBe(true)
       }))
 
     for (const change of ["replace", "move", "delete"] as const) {
@@ -316,6 +365,32 @@ for (const context of ["at rest", "tool"] as const) {
         for (const [glob, paths] of cases) expect(await state.findFiles(glob), glob).toEqual({ paths })
       }))
 
+    it("rule 15: braces without a top-level comma and unclosed braces are literal", () =>
+      check(async (state) => {
+        for (const path of ["name", "{name}", "{open", "{ax}", "{ay}"]) await state.writeFile(path, "x", text)
+        expect(await state.findFiles("{name}")).toEqual({ paths: ["/{name}"] })
+        expect(await state.findFiles("{open")).toEqual({ paths: ["/{open"] })
+        expect(await state.findFiles("{a{x,y}}")).toEqual({ paths: ["/{ax}", "/{ay}"] })
+      }))
+
+    it("rule 15: shell bracket expressions recognize POSIX character classes", () =>
+      check(async (state) => {
+        for (const path of [" ", "!", "5", "F", "G", "a", "z"]) await state.writeFile(path, "x", text)
+        const cases = {
+          digit: ["/5"],
+          alpha: ["/F", "/G", "/a", "/z"],
+          alnum: ["/5", "/F", "/G", "/a", "/z"],
+          upper: ["/F", "/G"],
+          lower: ["/a", "/z"],
+          space: ["/ "],
+          punct: ["/!"],
+          xdigit: ["/5", "/F", "/a"],
+        }
+        for (const [name, paths] of Object.entries(cases))
+          expect(await state.findFiles(`[[:${name}:]]`), name).toEqual({ paths })
+        expect(await state.findFiles("[z[:digit:]]")).toEqual({ paths: ["/5", "/z"] })
+      }))
+
     it("rule 15: recursive wildcards match names that hold a line terminator", () =>
       check(async (state) => {
         await state.writeFile("/a\nb/file.txt", "x", text)
@@ -355,6 +430,50 @@ for (const context of ["at rest", "tool"] as const) {
 }
 
 describe("Thread file ownership", () => {
+  it("section 4: an expired tool handle checks its lifetime before file arguments", async () => {
+    let retained: ThreadState | undefined
+    await withHandle("tool", async (state) => {
+      retained = state
+    })
+    expect.assert(retained !== undefined)
+    const state = retained
+    for (const call of [
+      () => state.statFile(".."),
+      () => state.writeFile("p", "x", ""),
+      () => state.renameFile("p", "a/b"),
+      () => state.grepFiles("["),
+    ]) {
+      expect(await attempt(call)).toBe("HandleExpired")
+    }
+  })
+
+  it("rule 18: a superseded tool cannot read thumbnails", async () => {
+    const entered = gate()
+    const release = gate()
+    const results: string[] = []
+    const holder = defineTool({
+      description: "Read after peer recovery",
+      execute: async (state: ThreadState) => {
+        entered.release()
+        await release.opened
+        results.push(await attempt(() => state.statFile("p")), await attempt(() => state.getFileThumbnail("p")))
+        return ok("done")
+      },
+    })
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "holder", arguments: {} }] }, { text: "done" }])
+    await usingPeer(spindleDriver, { provider, tools: { holder } }, async (session, id, peer) => {
+      const running = quiet(session.send(id, "go"))
+      try {
+        await entered.opened
+        await peer.forceRecover(id)
+      } finally {
+        release.release()
+        await running
+      }
+      expect(results).toEqual(["FlowEnded", "FlowEnded"])
+    })
+  })
+
   it("rule 10; failure 8: an iterator opened by a tool refuses its next step after the handle expires", async () => {
     let saved: AsyncIterator<FileChunk> | undefined
     const probe = defineTool({

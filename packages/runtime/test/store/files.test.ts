@@ -45,6 +45,40 @@ describe("Thread file store", () => {
     }).pipe(Effect.provide(inMemory)),
   )
 
+  it.effect("path rule 3: the store refuses moving or removing an empty root", () =>
+    inStore(function* () {
+      const files = yield* FileStore
+      const { id } = yield* newThread()
+      const root = parseFilePath("/")
+      const refused = { _tag: "Failure", failure: { _tag: "FileRefused" } }
+      expect(yield* Effect.result(files.moveFile(id, root, path, external))).toMatchObject(refused)
+      expect(yield* Effect.result(files.rmdirFile(id, root, external))).toMatchObject(refused)
+      expect(yield* files.statFile(id, root, external)).toMatchObject({ path: "/", isDirectory: true })
+    }),
+  )
+
+  it.effect("performance guard 4: move searches descendants by an indexed path range", () =>
+    inStore(function* () {
+      const sql = yield* SqlClient
+      const files = yield* FileStore
+      const { id } = yield* newThread()
+      yield* files.writeFile(id, parseFilePath("dir/file"), Uint8Array.of(1), mime, undefined, external)
+      let descendant: Statement.Statement<unknown> | undefined
+      const observe: Statement.Transformer = (statement) => {
+        if (/^\s*SELECT\s+max\(/i.test(statement.compile()[0])) descendant = statement
+        return Effect.succeed(statement)
+      }
+      yield* files
+        .moveFile(id, parseFilePath("dir"), path, external)
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observe))
+      expect.assert(descendant !== undefined, "move did not query descendant path lengths")
+      const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${descendant}`
+      const details = plan.map((row) => row.detail)
+      expect(details).toContainEqual(expect.stringMatching(/path>\? AND path<\?/i))
+      expect(details).not.toContainEqual(expect.stringMatching(/SCAN files\b|\(thread_id=\?\)/i))
+    }),
+  )
+
   it.effect("rules 1, 4, 10: replace keeps creation microseconds, versions identical bytes and drops old chunks", () =>
     inStore(function* () {
       const files = yield* FileStore
