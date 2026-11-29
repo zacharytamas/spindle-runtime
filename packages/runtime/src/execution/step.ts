@@ -1,6 +1,6 @@
 import type { LLMProviderInterface, Message, ProviderRequest } from "@standardagents/spec"
-import { type Context, Effect, Fiber, Result } from "effect"
-import { Registry } from "../registry/Registry.ts"
+import { type Context, Effect, Fiber } from "effect"
+import type { Registry } from "../registry/Registry.ts"
 import { toJson } from "../store/json.ts"
 import { MessageStore } from "../store/MessageStore.ts"
 import type { Queued, Thread } from "../store/model.ts"
@@ -16,9 +16,10 @@ import { type HandlerCall, HandlerDeliveries, handlerTurn } from "./handler.ts"
 import { type History, makeHistory } from "./history.ts"
 import { agentHooks } from "./hooks.ts"
 import type { WriteContext } from "./messages.ts"
-import { learnPromptSecrets, prepareSide, promptRunner, promptSecrets, promptStep } from "./prompt-tool.ts"
+import { prepareSides, promptSecrets } from "./prepare-sides.ts"
+import { initMessage, prepareSide, promptRunner, promptStep } from "./prompt-tool.ts"
 import { mapStrings, redactor } from "./redact.ts"
-import { stopToolOutcome } from "./response.ts"
+import { observedMessage, sessionUpdates, stopToolOutcome } from "./response.ts"
 import { stopReason } from "./stop-rules.ts"
 import type { ThreadControl } from "./thread-state.ts"
 import { makeToolScope } from "./tool-scope.ts"
@@ -28,10 +29,12 @@ import {
   type AgentSides,
   type AutomatedSide,
   type HandlerSideValue,
+  handoffFromThread,
+  isAgentTool,
   loadAgent,
   otherSide,
   type PromptSideValue,
-  prepareSideValue,
+  SetupError,
   type SideValue,
 } from "./turn.ts"
 
@@ -118,17 +121,6 @@ export interface RunOutcome {
   readonly modelCalls: ReadonlyArray<ModelCall>
 }
 
-export const prepareSides = Effect.fn("prepareSides")(function* (agent: AgentSides["agent"], secrets: Secrets) {
-  const a = yield* Effect.result(prepareSideValue(agent, "a"))
-  const b = yield* Effect.result(prepareSideValue(agent, "b"))
-  const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
-  for (const turn of prompts) {
-    for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)
-  }
-  yield* learnPromptSecrets(prompts, secrets, agent)
-  return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
-})
-
 function stepLog(threadId: string, run: Execution, secrets: Secrets, options: ExecutionOptions) {
   const flowId = run.flowId
   const handlerCalls: Array<HandlerCall> = []
@@ -136,7 +128,12 @@ function stepLog(threadId: string, run: Execution, secrets: Secrets, options: Ex
   const modelCalls: Array<ModelCall> = []
   const pending: Array<Fiber.Fiber<void>> = []
   const redact = redactor(secrets.values)
-  const observe = (event: ExecutionEvent) => (options.observe === undefined ? Effect.void : options.observe(event))
+  const observe = (event: ExecutionEvent) =>
+    options.observe?.(
+      event.type === "message" && secrets.values.size
+        ? { ...event, message: observedMessage(event.message, redact) }
+        : event,
+    ) ?? Effect.void
   // Only the text a tool, a provider, or a model wrote is redacted, never a field that the runtime reads back.
   const redactError = <E extends { readonly message: string; readonly upstream?: string }>(error: E): E => ({
     ...error,
@@ -206,6 +203,11 @@ const afterStep = Effect.fnUntraced(function* (
   const { calls, results, response } = step
   const progress = { text: response.content, calls, sideSteps, totalSteps: run.steps }
   const natural = stopReason(progress, side.turn.config, stepCap)
+  for (const update of sessionUpdates(side.turn, calls)) yield* thread.record("session", update)
+  if (natural === "session_stop" || natural === "session_fail") {
+    run.stopSession(natural)
+    return run.abortEnd
+  }
   if (natural === undefined && run.turns.pending === undefined) return undefined
   if (sides[otherSide(side.turn.side)].kind === "handler") {
     yield* run.settledCallbacks
@@ -244,9 +246,11 @@ const promptTurn = Effect.fnUntraced(function* (
     if (run.stopAtBoundary()) return run.abortEnd
     const prompted = yield* drainQueue(side, thread)
     if (run.stopAtBoundary()) return run.abortEnd
+    if (run.turns.handoff) return idle("handoff")
     if (steps === 0 && !handoff && !prompted) return idle("awaiting_human", true)
     const step = yield* promptStep(side, thread, options)
     if (step === "max_total_steps") return idle(step)
+    if (run.turns.handoff && !run.stopAtBoundary()) return idle("handoff")
     if (!step || run.stopAtBoundary()) return run.abortEnd
     const boundary = yield* afterStep(side, thread, step, ++steps, options)
     if (boundary) return boundary
@@ -299,11 +303,11 @@ const advance = Effect.fnUntraced(function* (
   head: Queued | undefined,
   agentEntry: boolean,
 ) {
-  const { run, sides } = thread
-  const entry = queueRecipient(sides, undefined)
+  const { run } = thread
+  const entry = queueRecipient(thread.sides, undefined)
   const promptEntry = agentEntry && entry.kind === "prompt"
   if (agentEntry && !promptEntry && (!head || head.kind === "agent")) return idle("handler_idle", true)
-  run.turns.active = promptEntry ? entry : queueRecipient(sides, head)
+  run.turns.active = promptEntry ? entry : queueRecipient(thread.sides, head)
   let reason = promptEntry ? "run_agent" : "queue"
   while (true) {
     if (run.stopAtBoundary()) return run.abortEnd
@@ -311,6 +315,14 @@ const advance = Effect.fnUntraced(function* (
     const boundary: End | { next: SideValue; reason: string } = yield* takeTurn(thread, active, reason, options)
     run.turns.pending = undefined
     yield* thread.record("stop", boundary.reason)
+    const transfer = run.turns.handoff
+    if (transfer && !run.stopAtBoundary()) {
+      thread = yield* transferredScope(thread, transfer, options)
+      const target = queueRecipient(thread.sides, undefined)
+      run.turns.active = target
+      reason = "handoff"
+      continue
+    }
     if (!("next" in boundary)) return boundary
     if (
       boundary.reason !== "force_turn" &&
@@ -329,28 +341,82 @@ const advance = Effect.fnUntraced(function* (
   }
 })
 
+const transferredScope = Effect.fnUntraced(function* (
+  source: ThreadScope,
+  transfer: NonNullable<Execution["turns"]["handoff"]>,
+  options: ExecutionOptions,
+) {
+  const { turns } = source.run
+  turns.handoff = undefined
+  turns.pending = undefined
+  turns.agents.clear()
+  turns.scopes.clear()
+  turns.handlerScopes.clear()
+  const stored = yield* (yield* ThreadStore).getThread(source.thread.id)
+  const start = (yield* (yield* MessageStore).latestMessageSeq(stored.id)) + 1
+  const thread = yield* agentScope(
+    { ...source, thread: stored, secrets: transfer.secrets, executionStartSeq: start },
+    transfer.sides,
+    options,
+  )
+  turns.agentName = stored.agentId
+  turns.agents.set(stored.agentId, thread)
+  const target = queueRecipient(thread.sides, undefined)
+  if (target.kind !== "human" && (transfer.entry?.initUserMessageProperty || transfer.entry?.initAttachmentsProperty)) {
+    thread.deliveries.begin(target.side === "a" ? "user" : "assistant")
+    yield* initMessage(
+      { turn: target, write: thread.delivery },
+      thread,
+      transfer.entry,
+      transfer.args,
+      (yield* thread.history.read).rows,
+      false,
+    )
+    thread.deliveries.finish(target, true)
+  }
+  return thread
+})
+
 const prepareAgentScope = Effect.fnUntraced(function* (
   base: Omit<ThreadScope, "delivery" | "sides">,
   name: string,
-  admitted: boolean,
   options: ExecutionOptions,
 ) {
-  // Admission already resolved visibility. A packed private agent can be the durable target.
-  const from = admitted
-    ? (yield* Registry).definitions.find((d) => d.kind === "agent" && d.qualifiedName === name)
-    : undefined
-  const agent = yield* loadAgent(name, from)
+  const agent = yield* loadAgent(name, true)
   const secrets: Secrets = { ...base.secrets, agentText: new Set(), declaredText: new Set() }
   const scoped = { ...base, secrets }
   const sides = yield* prepareSides(agent, secrets)
-  const { hooks } = yield* makeToolScope(scoped, { kind: "agent", agent }, yield* agentHooks(agent), options)
+  if (name !== base.thread.agentId) {
+    for (const side of [sides.a, sides.b]) {
+      if (side.kind !== "prompt") continue
+      for (const { tool } of side.tools.values()) {
+        if (!isAgentTool(tool)) continue
+        const problem = yield* handoffFromThread(base.thread.agentId, agent, tool)
+        if (problem) return yield* new SetupError({ message: problem })
+      }
+    }
+  }
+  return yield* agentScope(scoped, sides, options)
+})
+
+const agentScope = Effect.fnUntraced(function* (
+  scoped: Omit<ThreadScope, "delivery" | "sides">,
+  sides: AgentSides,
+  options: ExecutionOptions,
+) {
+  const { hooks } = yield* makeToolScope(
+    scoped,
+    { kind: "agent", agent: sides.agent },
+    yield* agentHooks(sides.agent),
+    options,
+  )
   const delivery: WriteContext = {
-    threadId: base.thread.id,
+    threadId: scoped.thread.id,
     hooks,
-    secrets,
+    secrets: scoped.secrets,
     call: undefined,
-    history: base.history,
-    origin: { kind: "flow", flowId: base.run.flowId },
+    history: scoped.history,
+    origin: { kind: "flow", flowId: scoped.run.flowId },
   }
   return { ...scoped, delivery, sides }
 })
@@ -405,7 +471,9 @@ export const prepareSteps = Effect.fnUntraced(function* (
       head = yield* store.nextQueued(threadId, run)
     }
     const name = entry?.agentName ?? run.turns.agentName ?? base.thread.agentId
-    const scope = run.turns.agents.get(name) ?? (yield* prepareAgentScope(base, name, !!entry, options))
+    const scope =
+      run.turns.agents.get(name) ??
+      (yield* prepareAgentScope({ ...base, thread: yield* (yield* ThreadStore).getThread(threadId) }, name, options))
     run.turns.agentName = name
     run.turns.agents.set(name, scope)
     return yield* advance(scope, options, head, !!entry)

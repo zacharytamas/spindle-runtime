@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { executeHandoff } from "./handoff.ts"
 import type { HookScope, HookSet } from "./hooks.ts"
 import type { WriteContext } from "./messages.ts"
 import type { ExecutionOptions, ThreadScope } from "./step.ts"
@@ -37,6 +38,9 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
   }
   const toolContext: ToolContext<T> = {
     execution: thread.run,
+    thread: thread.thread,
+    handoff: executeHandoff,
+    generation: thread.run.turns.generation,
     ...nested,
     secrets: thread.secrets,
     scope: yield* Effect.scope,

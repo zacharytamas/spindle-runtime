@@ -13,16 +13,20 @@ import { toJson } from "../store/json.ts"
 import type { KeyNotWellFormed, NewMessage } from "../store/model.ts"
 import { isAttachmentRef } from "../store/schema.ts"
 import type { Stores } from "../store/sqlite.ts"
+import { ThreadStore } from "../store/ThreadStore.ts"
 import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { type EnvScope, learnVariable, lookupEnv, type Secrets } from "./env.ts"
+import type { executeHandoff } from "./handoff.ts"
 import type { commitMessage, WriteContext } from "./messages.ts"
 import { isPlain } from "./redact.ts"
 import {
   type AutomatedSide,
   type Callable,
   type FunctionTool,
+  handoffFromThread,
+  isAgentTool,
   isFunctionTool,
   type Loaded,
   lookupCallable,
@@ -42,6 +46,10 @@ export type PromptError = Effect.Error<ReturnType<typeof commitMessage>> | Resul
 
 export type ToolEnvironment = AutomatedSide | { readonly kind: "agent"; readonly agent: AutomatedSide["agent"] }
 export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
+  readonly thread: import("../store/model.ts").Thread
+  readonly handoff: typeof executeHandoff
+  readonly generation: number
+  readonly expired?: () => boolean
   readonly callerMessage?: Message | undefined
   readonly promptPath?: readonly string[] | undefined
   readonly runPrompt?: (
@@ -126,7 +134,7 @@ const isNewAttachment = (value: unknown): value is { name: string; data: string 
 const skipped = Symbol("skipped")
 
 export const learnToolVariables = Effect.fnUntraced(function* (scope: EnvScope, tool: Callable, secrets: Secrets) {
-  const variables = tool.value.variables ?? []
+  const variables = isAgentTool(tool) ? [] : (tool.value.variables ?? [])
   const declaredText = new Set(secrets.declaredText)
   for (const { type, name } of variables) {
     if (type === "secret") secrets.names.add(name)
@@ -162,6 +170,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
   onExecute?: () => void,
   writeCall?: WriteContext["call"],
 ) {
+  if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, onExecute)
   if (!isFunctionTool(tool)) {
     if (!context.callerMessage || !context.runPrompt)
       return toolFailure("A prompt tool requires a stored caller message for its parent_id")
@@ -296,11 +305,18 @@ export const queueTarget = Effect.fn("queueTarget")(function* (
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
   name: string,
+  threadId: string,
+  source?: ToolEnvironment["agent"],
 ) {
   const target = yield* lookupCallable(name, from)
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
   if (outside !== undefined) return yield* new QueueRefused({ message: outside })
   if (!target) return yield* new QueueRefused({ message: `No tool named ${name} is defined` })
+  if (isAgentTool(target)) {
+    const thread = yield* (yield* ThreadStore).getThread(threadId)
+    const problem = yield* handoffFromThread(thread.agentId, source, target)
+    if (problem) return yield* new QueueRefused({ message: problem })
+  }
   return target.qualifiedName
 })
 

@@ -85,7 +85,7 @@ const receive = Effect.fnUntraced(function* (scope: ToolScope<HandlerSideValue>,
   const peerMessage = yield* nextPeerMessage(thread, turn.side)
   if (peerMessage) return peerMessage
   const store = yield* RunStore
-  while (!thread.run.stopAtBoundary()) {
+  while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
     const entry = yield* store.nextQueued(thread.thread.id, thread.run)
     if (!entry || entry.kind === "agent" || queueRecipient(thread.sides, entry).side !== turn.side) return
     if (entry.kind === "message" && entry.message.role !== turn.role) {
@@ -185,6 +185,7 @@ export const handlerTurn = Effect.fnUntraced(function* (
   for (const { message } of writes)
     yield* thread.observe({ type: "message", message: copyMessage(message), handlerOutput: true })
   if (run.stopAtBoundary()) return run.abortEnd
+  if (run.turns.handoff) return handlerEnd(thread, forced)
   const end = yield* run.completeTurn(thread.thread.id, undefined, sides.agent.value.maxSessionTurns, turnCap)
   if (end) return end
   return handlerHandoff(thread, turn, peer, !error, writes.length > 0)

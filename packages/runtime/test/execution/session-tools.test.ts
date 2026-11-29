@@ -507,12 +507,18 @@ describe("Session tools (M2b-4)", () => {
         const nonCallMessages = (yield* storedMessages(statusThread.id)).messages.filter((m) => m.tool_calls === null)
         const statusSurface = {
           outcome: outcomeSurface(statusRes.outcome),
-          observed: observed.filter((e) => e.type !== "message" || e.message.tool_calls === null),
+          observed: observed.filter(
+            (e) => e.type !== "request" && (e.type !== "message" || e.message.tool_calls === null),
+          ),
           nonCallMessages,
         }
         expect(holding(statusSurface, "phase-sync [redacted]").length).toBeGreaterThan(0)
         expect(holding(statusSurface, "unrelated-status-extra")).toEqual([])
-        expect(holding(statusSurface, secretStatus)).toEqual([])
+        expect(holding({ statusSurface, observed, requests: localStatusProvider.requests }, secretStatus)).toEqual([])
+        const replay = localStatusProvider.requests[1]?.messages.flatMap((message) =>
+          "toolCalls" in message ? (message.toolCalls ?? []) : [],
+        )
+        expect(replay?.[0]?.arguments).toEqual({ status: "phase-sync [redacted]", extra: "unrelated-status-extra" })
         expect(holding(logs, secretStatus)).toEqual([])
 
         // 4. Qualified packed tool names match offered short names for sessionStatus, sessionStop, and sessionFail

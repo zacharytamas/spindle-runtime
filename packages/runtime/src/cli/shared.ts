@@ -3,10 +3,11 @@ import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Opti
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
 import { loadThreadSecrets, newSecrets, type Secrets } from "../execution/env.ts"
+import { prepareSides } from "../execution/prepare-sides.ts"
 import { redactor } from "../execution/redact.ts"
-import { type ExecutionEvent, prepareSides } from "../execution/step.ts"
+import type { ExecutionEvent } from "../execution/step.ts"
 import { layer as supervisorLayer } from "../execution/ThreadSupervisor.ts"
-import { loadAgent, lookup, otherSide, roleOf, senderSide } from "../execution/turn.ts"
+import { assignedAgent, loadAgent, lookup, otherSide, roleOf, senderSide } from "../execution/turn.ts"
 import { decodeScript, scriptedProvider } from "../providers/script.ts"
 import { issue } from "../registry/definition.ts"
 import { Registry } from "../registry/Registry.ts"
@@ -220,7 +221,7 @@ export const withProject = <A, E, R>(
             Effect.catchTag("ThreadNotFound", () => fail(`no thread ${target.thread} in ${filename}`)),
           )).agentId
     return yield* Effect.gen(function* () {
-      const definition = yield* lookup("agent", agent, undefined)
+      const definition = "agent" in target ? yield* lookup("agent", agent, undefined) : yield* assignedAgent(agent)
       if (definition) yield* Effect.ignore(prepareSides(definition, known))
       if ("agent" in target) yield* prepareDatabase
       const { issues } = yield* validate
@@ -229,7 +230,7 @@ export const withProject = <A, E, R>(
         yield* Console.error(`${issue.code} ${issue.file}${issue.path === "" ? "" : `:${issue.path}`} ${issue.message}`)
       if (errors.length) return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)
       const toolTimeout = yield* toolTimeoutFor(toolTimeouts)
-      const side = otherSide(senderSide(yield* loadAgent(agent)))
+      const side = otherSide(senderSide(yield* loadAgent(agent, !("agent" in target))))
       const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined
       const role = roleOf(side)
       const supervisor = supervisorLayer({

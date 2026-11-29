@@ -464,7 +464,13 @@ function toolMethods(
             return yield* new InvalidArguments({
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
-          const target = yield* queueTarget(state.caller, state.from, toolName)
+          const target = yield* queueTarget(
+            state.caller,
+            state.from,
+            toolName,
+            state.thread.id,
+            state.execution?.toolContext.turn.agent,
+          )
           const encoded = toJson(given)
           if (typeof encoded !== "string") return yield* new ValueNotJson({ field: "queued arguments", ...encoded })
           const plain = JSON.parse(encoded)
@@ -503,7 +509,7 @@ function toolMethods(
         if (owner.stopAtBoundary()) return notRun
         const result = await runPromise(
           invokeTool(
-            { ...toolContext, deadlineNanos },
+            { ...toolContext, deadlineNanos, expired: () => origin.kind === "handle" && origin.expired() },
             state.from,
             state.caller,
             toolName,

@@ -122,10 +122,10 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
     if (found._tag === "Found") return found.definition
     report(code, path, describe(kind, read(), found) + suffix)
   }
-  const tool = (name: string, search: "first" | "all"): Resolution => {
+  const tool = (name: string, search: "first" | "all", source = from): Resolution => {
     let match: Resolution = { _tag: "Missing" }
     for (const kind of ["tool", "prompt", "agent"] as const) {
-      const result = resolve(kind, name)
+      const result = registry.resolve(kind, name, source)
       if (match._tag === "Missing" || (match._tag === "Hidden" && result._tag === "Found")) match = result
       if (match._tag === "Found" && search === "first") break
     }
@@ -139,7 +139,18 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
     })
 
   const hasPackage = (id: string) => someIndex(registry.packages, (pkg) => pkg.signature.packageId === id)
-  return { definition, report, resolve, reference, tool, describe, snakeCase, hookList, edgesTo, hasPackage }
+  return {
+    definition,
+    report,
+    resolve,
+    reference,
+    tool,
+    describe,
+    snakeCase,
+    hookList,
+    edgesTo,
+    hasPackage,
+  }
 }
 
 type Site = ReturnType<typeof site>
@@ -181,6 +192,22 @@ const checkRelationshipOptions = (at: Site, relationship: Shape, path: string) =
     invalid("immediate.scopedEnv", "an array of strings")
 }
 
+const checkHandoffSurface = (at: Site, agent: Shape, sideKey: string, prompt: Definition) => {
+  if (!Predicate.isObject(prompt.value) || !Array.isArray(prompt.value.tools)) return
+  const peerKey = sideKey === "sideA" ? "sideB" : "sideA"
+  const peer = agent[peerKey]
+  for (const entry of prompt.value.tools) {
+    const name = typeof entry === "string" ? entry : entry?.name
+    if (typeof name !== "string") continue
+    const match = at.tool(name, "first", namespaceOf(prompt))
+    if (match._tag !== "Found" || match.definition.kind !== "agent" || !Predicate.isObject(match.definition.value))
+      continue
+    const target = match.definition.value[peerKey]
+    if (!(Predicate.isObject(peer) && peer.human === true && Predicate.isObject(target) && target.human === true))
+      at.report("agent_side_invalid", `${sideKey}.prompt`, `Handoff to ${name} requires a matching human side`)
+  }
+}
+
 const checkAgent = (at: Site, agent: unknown) => {
   for (const issue of validateAgentDefinition(agent)) at.report(issue.code, issue.path, issue.message, issue.severity)
   if (!Predicate.isObject(agent)) return
@@ -204,6 +231,13 @@ const checkAgent = (at: Site, agent: unknown) => {
           `stopTool names a tool in missing package ${packageId}`,
         )
     }
+    for (const key of ["sessionStop", "sessionFail", "sessionStatus"]) {
+      const binding = side[key]
+      if (!Predicate.isObject(binding) || typeof binding.name !== "string") continue
+      const [pkg] = parseQualifiedName(binding.name)
+      if (pkg && !at.hasPackage(pkg))
+        at.report("agent_stop_tool_missing", `${sideKey}.${key}`, `${key} names a tool in missing package ${pkg}`)
+    }
     if (backing === "human") {
       for (const key of Object.keys(side)) {
         if (HUMAN_SIDE_KEYS.includes(key) || REPORTED_BY_SPEC_PACKAGE.includes(key)) continue
@@ -215,10 +249,11 @@ const checkAgent = (at: Site, agent: unknown) => {
       }
     }
     let toolsOfSide: Array<string> = []
-    if (backing === "prompt" && hasName(side, "prompt"))
-      toolsOfSide = toolNames(
-        at.reference("prompt", () => side.prompt, "agent_prompt_undefined", `${sideKey}.prompt`)?.value,
-      )
+    if (backing === "prompt" && hasName(side, "prompt")) {
+      const prompt = at.reference("prompt", () => side.prompt, "agent_prompt_undefined", `${sideKey}.prompt`)
+      toolsOfSide = toolNames(prompt?.value)
+      if (prompt) checkHandoffSurface(at, agent, sideKey, prompt)
+    }
     if (backing === "handler" && hasName(side, "handler"))
       at.reference("handler", () => side.handler, "agent_handler_undefined", `${sideKey}.handler`)
     if (backing === "human" || !Array.isArray(side.subagents)) continue

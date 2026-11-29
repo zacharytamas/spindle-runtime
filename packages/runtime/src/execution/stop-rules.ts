@@ -9,12 +9,26 @@ export interface StepFacts {
 }
 
 interface StopRule {
-  readonly reason: "stop_tool" | "stop_on_response" | "max_side_steps" | "max_total_steps"
+  readonly reason:
+    | "session_stop"
+    | "session_fail"
+    | "stop_tool"
+    | "stop_on_response"
+    | "max_side_steps"
+    | "max_total_steps"
   readonly applies: (step: StepFacts, side: PromptSide, stepCap: number) => boolean
 }
 
-// Runtime section 6 and Agents section 4 order the rules. The session bindings come first and arrive with M2.
+// Runtime section 6 and Agents section 4 order the rules.
 const STOP_RULES: ReadonlyArray<StopRule> = [
+  {
+    reason: "session_stop",
+    applies: (step, side) => someIndex(step.calls, (call) => call.name === side.sessionStop?.name),
+  },
+  {
+    reason: "session_fail",
+    applies: (step, side) => someIndex(step.calls, (call) => call.name === side.sessionFail?.name),
+  },
   {
     reason: "stop_tool",
     applies: (step, side) =>

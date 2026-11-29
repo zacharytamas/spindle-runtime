@@ -2,9 +2,9 @@ import { ConfigProvider, Duration, Effect, FileSystem, Layer, Logger, ManagedRun
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
 import type {
+  DriverRunOutcome,
   LoadOptions,
   Project,
-  RunOutcome,
   RuntimeDriver,
   RuntimeSession,
   StoredThread,
@@ -169,7 +169,7 @@ const openSession = (
           }),
         )
         .then(
-          (delivery): RunOutcome =>
+          (delivery): DriverRunOutcome =>
             delivery.outcome ?? {
               status: delivery.status.state === "failed" ? "failed" : "idle",
               reason: delivery.status.reason ?? "",

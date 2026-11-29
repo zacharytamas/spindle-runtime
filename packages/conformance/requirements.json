@@ -8821,5 +8821,35 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Inside a sub-prompt: `['my_prompt', 'sub_prompt']`"
+	},
+	{
+		"id": "specification:threads:d8529075",
+		"page": "specification:threads",
+		"line": 27,
+		"section": "1.1 Agent Assignment",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| Manual handoff | Queue a tool call to an agent to trigger handoff programmatically |"
+	},
+	{
+		"id": "specification:threads/execution-state:2972d69f",
+		"page": "specification:threads/execution-state",
+		"line": 39,
+		"section": "2.1 Prompt Path",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "After handoff: `['new_agent_prompt']`"
+	},
+	{
+		"id": "specification:agents:1ad27348",
+		"page": "specification:agents",
+		"line": 119,
+		"section": "4. Stop Semantics",
+		"level": "SHOULD",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Runtime stop evaluation order for prompt-backed sides: session-level terminal bindings (`sessionStop` / `sessionFail`)"
 	}
 ]

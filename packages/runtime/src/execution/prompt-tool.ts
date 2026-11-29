@@ -1,41 +1,23 @@
 import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
 import { Context, Duration, Effect, Predicate, Scope } from "effect"
-import { providerFor, resolveConfig } from "../providers/config.ts"
+import { providerFor } from "../providers/config.ts"
 import { parseJson } from "../store/json.ts"
 import type { HistoryRow } from "../store/model.ts"
 import { assembleRequest, promptScope, validatedArguments } from "./assemble.ts"
 import { callModel, type ModelResponse } from "./call.ts"
 import { Callback } from "./callback.ts"
-import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "./env.ts"
 import type { History } from "./history.ts"
 import { observeHooks, turnHooks } from "./hooks.ts"
 import { commitMessage } from "./messages.ts"
+import { learnPromptSecrets, promptSecrets } from "./prepare-sides.ts"
 import { mapStrings } from "./redact.ts"
 import { argumentsOf, reasoningSource, responseCalls, responseMessage } from "./response.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "./step.ts"
 import { makeThreadState } from "./thread-state.ts"
 import { completeCall, hookCall, streamedHooks } from "./tool-lifecycle.ts"
 import { makeToolScope } from "./tool-scope.ts"
-import {
-  failed,
-  resultOf,
-  runToolCall,
-  scopeFor,
-  storedResult,
-  type ToolCall,
-  type ToolContext,
-  toolFailure,
-} from "./tools.ts"
-import {
-  type AgentSides,
-  type AutomatedSide,
-  isFunctionTool,
-  otherSide,
-  type PromptSideValue,
-  preparePrompt,
-  roleOf,
-  SetupError,
-} from "./turn.ts"
+import { failed, resultOf, runToolCall, storedResult, type ToolCall, type ToolContext, toolFailure } from "./tools.ts"
+import { type AutomatedSide, otherSide, type PromptSideValue, preparePrompt, roleOf, SetupError } from "./turn.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -96,8 +78,8 @@ function attachmentRefs(value: unknown, rows: readonly HistoryRow[]): Attachment
     )
 }
 
-const initMessage = Effect.fnUntraced(function* (
-  side: SideScope,
+export const initMessage = Effect.fnUntraced(function* (
+  side: Pick<import("./step.ts").ToolScope, "write" | "turn">,
   thread: ThreadScope,
   entry: SubpromptConfig | undefined,
   input: Readonly<Record<string, unknown>>,
@@ -165,7 +147,7 @@ const runNestedSteps = Effect.fnUntraced(function* (
   entry: SubpromptConfig | undefined,
   initialize: ReturnType<typeof initMessage> | undefined,
 ) {
-  while (!thread.run.stopAtBoundary()) {
+  while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
     thread.counter.step++
     const step = yield* promptStep(side, thread, options, initialize)
     initialize = undefined
@@ -240,53 +222,6 @@ export function promptRunner(
         )
     })
 }
-
-// Before the first request, and before spindle run prints a line, the execution learns every secret value that the
-// turn can resolve: the provider config's, each value of a name marked secret, and the instance value of each
-// variable that the prompt or one of its tools declares.
-export const promptSecrets = (turn: PromptSideValue, shared: Secrets): Secrets => {
-  const local = { ...shared, declaredText: new Set<string>() }
-  registerVariables(local, turn.prompt.value.variables ?? [])
-  for (const { tool } of turn.tools.values()) {
-    if (isFunctionTool(tool)) registerVariables(local, tool.value.variables ?? [])
-  }
-  return local
-}
-
-const secretScopes = (turn: PromptSideValue, shared: Secrets) => {
-  const local = promptSecrets(turn, shared)
-  return [
-    { secrets: local, scope: promptScope(turn), variables: turn.prompt.value.variables ?? [] },
-    ...[...turn.tools.values()].map(({ tool, entry }) => {
-      const variables = tool.value.variables ?? []
-      if (isFunctionTool(tool)) return { secrets: local, scope: scopeFor(turn, entry), variables }
-      const child = { ...shared, declaredText: new Set<string>() }
-      registerVariables(child, variables)
-      return {
-        secrets: child,
-        scope: { agent: turn.agent.value.env, toolEntry: entry?.env, prompt: tool.value.env },
-        variables,
-      }
-    }),
-  ]
-}
-
-const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseSucceed(read, () => undefined)
-
-export const learnPromptSecrets = Effect.fnUntraced(function* (
-  prompts: readonly PromptSideValue[],
-  secrets: Secrets,
-  agent: AgentSides["agent"],
-) {
-  const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
-  for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
-  if (!prompts.length) learnDefaults(secrets, { agent: agent.value.env, toolEntry: undefined, prompt: undefined })
-  for (const { secrets: local, variables, scope } of scopes) {
-    learnDefaults(local, scope)
-    const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
-    for (const name of names) yield* learnVariable(scope, name, local)
-  }
-})
 
 export const prepareSide = Effect.fnUntraced(function* (
   thread: ThreadScope,
@@ -449,7 +384,7 @@ export const promptStep = Effect.fnUntraced(function* (
     if (initialize) yield* initialize
     if (thread.promptCallback?.pastDeadline) return undefined
     const request = yield* assembleRequest(side, thread)
-    if (!request) return undefined
+    if (!request || run.turns.handoff) return undefined
     const completed = yield* callModel(
       {
         provider,
@@ -458,7 +393,8 @@ export const promptStep = Effect.fnUntraced(function* (
         pending: thread.pending,
         scope: side.toolContext.scope,
         step: counter.step,
-        stopped: () => run.stopAtBoundary() !== undefined || thread.promptCallback?.pastDeadline === true,
+        stopped: () =>
+          run.stopAtBoundary() !== undefined || thread.promptCallback?.pastDeadline === true || !!run.turns.handoff,
         waitForStop: run.waitForStop,
         record: (detail: string) => record("call", detail),
         toolChoice: turn.prompt.value.toolChoice,

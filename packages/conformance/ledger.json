@@ -338,15 +338,16 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:d80e4c71": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S19 counts maxSteps per side and per turn and exposes the counters to tools",
 			"packages/runtime/test/conformance.test.ts > step loop > S20 evaluates stopTool, then stopOnResponse, then maxSteps when more than one rule matches",
 			"packages/runtime/test/conformance.test.ts > sides > T07 (rules 14, §3) stops an uncapped prompt x prompt loop at stepCap when neither model stops",
-			"packages/runtime/test/conformance.test.ts > sides > T05 (rules 9, 10, 11) enforces maxSessionTurns on prompt x prompt, counts multi-step turns as one, keeps queued work pending, and resets"
+			"packages/runtime/test/conformance.test.ts > sides > T05 (rules 9, 10, 11) enforces maxSessionTurns on prompt x prompt, counts multi-step turns as one, keeps queued work pending, and resets",
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
 		],
-		"reason": "Prompt turns enforce side, session, and runtime step limits. Session lifecycle tools arrive in M2b."
+		"reason": ""
 	},
 	"infrastructure:runtime:f448a4e6": {
 		"status": "covered",
@@ -547,9 +548,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:fc8c359f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > exposes an agent in prompt.tools with toolDescription and requiredSchema JSON Schema, transfers thread ownership durably with history preserved and promptPath reset, and rejects duplicate offered names"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:c8fcd64f": {
@@ -559,9 +562,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:022219f5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:60822bc8": {
@@ -1166,14 +1171,15 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:7b5d1f06": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S20 evaluates stopTool, then stopOnResponse, then maxSteps when more than one rule matches",
 			"packages/runtime/test/conformance.test.ts > sides > T07 (rules 14, §3) stops an uncapped prompt x prompt loop at stepCap when neither model stops",
-			"packages/runtime/test/conformance.test.ts > sides > T08 (rule 14) checks stepCap last so stopTool, stopOnResponse, maxSteps, and maxSessionTurns win on the same step"
+			"packages/runtime/test/conformance.test.ts > sides > T08 (rule 14) checks stepCap last so stopTool, stopOnResponse, maxSteps, and maxSessionTurns win on the same step",
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
 		],
-		"reason": "Prompt turns apply forceTurn and stop rules before the runtime step cap. Session lifecycle tools arrive in M2b."
+		"reason": ""
 	},
 	"infrastructure:runtime:43d5659d": {
 		"status": "covered",
@@ -2100,12 +2106,14 @@
 		"reason": ""
 	},
 	"specification:prompts:59cc8ad5": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > step loop > S05 sends the native model id and the offered function tools, and runs two returned calls in order"
+			"packages/runtime/test/conformance.test.ts > step loop > S05 sends the native model id and the offered function tools, and runs two returned calls in order",
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > exposes an agent in prompt.tools with toolDescription and requiredSchema JSON Schema, transfers thread ownership durably with history preserved and promptPath reset, and rejects duplicate offered names",
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > prompt.tools exposes prompt definitions with toolDescription, requiredSchema JSON Schema + .describe(), empty schema when omitted, and rejects duplicate offered names"
 		],
-		"reason": "Function tools are offered and run. Sub-prompts and handoff agents arrive with M2b."
+		"reason": ""
 	},
 	"specification:prompts:5522b650": {
 		"status": "covered",
@@ -2726,10 +2734,13 @@
 		"reason": ""
 	},
 	"specification:threads:6a8e34ca": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > shares state.stopSession() session-end semantics on prompt x human (resets session_turns, keeps queued work pending, leaves thread open, unlike stopTool)",
+			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest"
+		],
+		"reason": "Root sessions end with their thread addressable and history intact. Parent notifications and registry updates belong to M3b."
 	},
 	"specification:threads:7c070519": {
 		"status": "covered",
@@ -3808,18 +3819,20 @@
 			"packages/runtime/test/conformance.test.ts > sides > T10 (rules 14, 15) forceTurn targeting a human side settles forced_human_turn, yields to maxSessionTurns, and is ignored by stop()",
 			"packages/runtime/test/conformance.test.ts > sides > T05 (rules 9, 10, 11) enforces maxSessionTurns on prompt x prompt, counts multi-step turns as one, keeps queued work pending, and resets",
 			"packages/runtime/test/conformance.test.ts > handlers > HD01 (rules 1, 2, 4, 5, 19, 20, 22, 32) delivers full persisted Messages on handler x human and human x handler with zero steps, empty promptPath, and no auto-reply",
-			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest"
+			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest",
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
 		],
-		"reason": "Handler delivery reports handler_idle and root stopSession reports state_stop_session. Session tools arrive in M2b and client handling of unknown codes in M5."
+		"reason": "Runtime idle reasons include session_stop and state_stop_session. Handling unknown codes in clients belongs to M5."
 	},
 	"specification:threads/execution-state:7029c151": {
 		"status": "partial",
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R16 settles each run with the stop reason code that applies",
-			"packages/runtime/test/cli/queue.test.ts > spindle across processes > a process killed in a model call leaves a thread that live observers settle as lost while another thread runs on"
+			"packages/runtime/test/cli/queue.test.ts > spindle across processes > a process killed in a model call leaves a thread that live observers settle as lost while another thread runs on",
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
 		],
-		"reason": "The runtime settles with step_error, fatal_error, and execution_lost where they apply. The clause for clients belongs to the Thread Client API in M5, and session tools and their terminal reasons arrive in M2b."
+		"reason": "Runtime failure reasons include session_fail. Handling unknown codes in clients belongs to M5."
 	},
 	"specification:threads/execution-state:37e4432c": {
 		"status": "covered",
@@ -4170,24 +4183,30 @@
 		"reason": ""
 	},
 	"specification:tools:dc9a10a7": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S16 answers a call to an unoffered or unknown tool with an error result and enforces uses in invokeTool",
-			"packages/runtime/test/conformance.test.ts > queue > Q10 lets queueTool and invokeTool reach a target an omitted or listing uses allows, and refuses an empty or other list"
+			"packages/runtime/test/conformance.test.ts > queue > Q10 lets queueTool and invokeTool reach a target an omitted or listing uses allows, and refuses an empty or other list",
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > supports manual handoffs via queueTool and invokeTool across at-rest handles, tools, and hooks, enforcing uses and SecretInArguments",
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > direct invokeTool and chained function-tool invokeTool reach prompt tools and enforce uses",
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > queueTool targets prompt tools from tools (enforcing uses and SecretInArguments), hooks, and at-rest handles with synthetic caller parentage"
 		],
-		"reason": "A tool invokes and queues a function tool by name, with and without uses. Prompts and agents as targets arrive with M2b."
+		"reason": ""
 	},
 	"specification:tools:a403d2a5": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects packages with missing metadata, dependencies, entry agents, or parent hook copies",
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects malformed tools, handlers, and effects",
 			"packages/runtime/test/conformance.test.ts > step loop > S16 answers a call to an unoffered or unknown tool with an error result and enforces uses in invokeTool",
-			"packages/runtime/test/conformance.test.ts > queue > Q10 lets queueTool and invokeTool reach a target an omitted or listing uses allows, and refuses an empty or other list"
+			"packages/runtime/test/conformance.test.ts > queue > Q10 lets queueTool and invokeTool reach a target an omitted or listing uses allows, and refuses an empty or other list",
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > supports manual handoffs via queueTool and invokeTool across at-rest handles, tools, and hooks, enforcing uses and SecretInArguments",
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > direct invokeTool and chained function-tool invokeTool reach prompt tools and enforce uses",
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > queueTool targets prompt tools from tools (enforcing uses and SecretInArguments), hooks, and at-rest handles with synthetic caller parentage"
 		],
-		"reason": "M1-2 checks the uses of packed tools at load, and Q10 shows that queueTool throws and invokeTool returns an error result for a function tool outside a supplied uses list, that an empty list permits none, and that an omitted list permits any. A prompt or an agent that a uses list names becomes a target in M2b, which owes the rule for those targets."
+		"reason": ""
 	},
 	"specification:tools:462ec47b": {
 		"status": "deferred",
@@ -5299,21 +5318,27 @@
 		"reason": ""
 	},
 	"specification:agents:8fb03a6e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > distinguishes single-side turn completion from two-sided session termination across prompt x prompt and prompt x handler, enforces side-scoped bindings, resets session_turns, keeps queued work pending, and never terminates the thread"
+		],
 		"reason": ""
 	},
 	"specification:agents:cda6e847": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > distinguishes single-side turn completion from two-sided session termination across prompt x prompt and prompt x handler, enforces side-scoped bindings, resets session_turns, keeps queued work pending, and never terminates the thread"
+		],
 		"reason": ""
 	},
 	"specification:agents:2f2416ed": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > extracts and redacts messageProperty for sessionStop, sessionFail, and sessionStatus, and matches both local and qualified packed tool names"
+		],
 		"reason": ""
 	},
 	"specification:agents:266d6af4": {
@@ -5376,9 +5401,11 @@
 		"reason": ""
 	},
 	"specification:agents:6e269b7f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > rejects agents without exposeAsTool: true or without a matching human side at setup, invokeTool, and queueTool"
+		],
 		"reason": ""
 	},
 	"specification:agents:d6567ce8": {
@@ -5396,15 +5423,19 @@
 		"reason": "Only the packer consumes optional author metadata. Spindle loads definitions and does not pack them."
 	},
 	"specification:agents:e7466e70": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > extracts and redacts messageProperty for sessionStop, sessionFail, and sessionStatus, and matches both local and qualified packed tool names"
+		],
 		"reason": ""
 	},
 	"specification:agents:050c4e51": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > extracts and redacts messageProperty for sessionStop, sessionFail, and sessionStatus, and matches both local and qualified packed tool names"
+		],
 		"reason": ""
 	},
 	"specification:agents:38b9d170": {
@@ -5430,15 +5461,19 @@
 		"reason": ""
 	},
 	"specification:agents:5585bfa6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > exposes an agent in prompt.tools with toolDescription and requiredSchema JSON Schema, transfers thread ownership durably with history preserved and promptPath reset, and rejects duplicate offered names"
+		],
 		"reason": ""
 	},
 	"specification:agents:a9937a20": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > rejects agents without exposeAsTool: true or without a matching human side at setup, invokeTool, and queueTool"
+		],
 		"reason": ""
 	},
 	"specification:agents:2d27cbb9": {
@@ -6826,16 +6861,18 @@
 		"reason": ""
 	},
 	"specification:threads/execution-state:7a032a6c": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > queue > Q11 lets the model call in flight finish when stop is called, then runs no tool and no step and settles idle",
 			"packages/runtime/test/conformance.test.ts > queue > Q12 lets a running tool finish after stop, runs no later call, and starts a send that waited only after it settles",
 			"packages/runtime/test/conformance.test.ts > queue > Q18 does not run a queued tool whose started hook or create hook calls stop, and stores one result that says so",
 			"packages/runtime/test/conformance.test.ts > queue > Q19 does not retry a model attempt that was cut off after stop was called",
-			"packages/runtime/test/conformance.test.ts > queue > Q21 keeps the result of a call that a stop left unstarted an error that says it did not run, whatever a hook returns"
+			"packages/runtime/test/conformance.test.ts > queue > Q21 keeps the result of a call that a stop left unstarted an error that says it did not run, whatever a hook returns",
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > shares state.stopSession() session-end semantics on prompt x human (resets session_turns, keeps queued work pending, leaves thread open, unlike stopTool)",
+			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest"
 		],
-		"reason": "Q11 and Q12 show that stop ends the current execution loop at the next boundary. A session and stopSession arrive in M2b, which owes the rule that stop alone does not end a session."
+		"reason": ""
 	},
 	"specification:threads/execution-state:ff3ed10f": {
 		"status": "partial",
@@ -7084,6 +7121,30 @@
 		"milestone": "M2b",
 		"tests": [
 			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > durable parentage uses renamed final caller ID, tracks multi-level depth and promptPath, enforces maxDepth, blocks open-caller deletion, locks nested parent_id/depth against hook tampering, and preserves nested messages after post-completion caller deletion"
+		],
+		"reason": ""
+	},
+	"specification:threads:d8529075": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > supports manual handoffs via queueTool and invokeTool across at-rest handles, tools, and hooks, enforcing uses and SecretInArguments"
+		],
+		"reason": ""
+	},
+	"specification:threads/execution-state:2972d69f": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > supports packed entry agent handoffs, multi-hop chained handoffs with promptPath reset at each hop, and human-on-side-A handoffs"
+		],
+		"reason": ""
+	},
+	"specification:agents:1ad27348": {
+		"status": "covered",
+		"milestone": "M2b",
+		"tests": [
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
 		],
 		"reason": ""
 	}

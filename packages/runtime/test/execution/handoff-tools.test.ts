@@ -86,6 +86,70 @@ const storedMessages = (threadId: string) =>
 
 describe("Agent handoff tools (M2b-4)", () => {
   it.effect(
+    "a competing handoff cannot replace the committed owner and a private target remains usable on the next run",
+    () => {
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "race", name: "route", arguments: {} }] },
+        { text: "Private target ready." },
+        { text: "Private target resumed." },
+      ])
+      const receipts: string[] = []
+      const live = makeLayer({
+        provider,
+        packages: [
+          {
+            packageId: "help",
+            entryAgents: ["entry"],
+            models: [defineModel({ name: "model", model: "test", provider: provider.factory })],
+            tools: {
+              route: defineTool({
+                description: "Try two transfers from the same side",
+                uses: ["private_agent"],
+                execute: async (state: ThreadState) => {
+                  const results = await Promise.all([1, 2].map((value) => state.invokeTool("private_agent", { value })))
+                  receipts.push(...results.map((result) => result.status))
+                  return ok("routed")
+                },
+              }),
+            },
+            prompts: [
+              definePrompt({
+                name: "router",
+                model: "model",
+                prompt: "Route.",
+                toolDescription: "Route",
+                tools: ["route"],
+              }),
+              definePrompt({ name: "worker", model: "model", prompt: "Work.", toolDescription: "Work" }),
+            ],
+            agents: [
+              defineAgent({ name: "entry", sideA: { prompt: "router" }, sideB: { human: true } }),
+              defineAgent({
+                name: "private_agent",
+                exposeAsTool: true,
+                toolDescription: "Transfer",
+                sideA: { prompt: "worker" },
+                sideB: { human: true },
+              }),
+            ],
+          },
+        ],
+      })
+      return Effect.gen(function* () {
+        expect((yield* Effect.flip(createThread("help/private_agent")))._tag).toBe("SetupError")
+        const thread = yield* createThread("help/entry")
+        expect((yield* sendMessage(thread.id, "route")).outcome?.reason).toBe("stop_on_response")
+        expect(receipts.toSorted()).toEqual(["error", "success"])
+        const owner = yield* ThreadStore.use((store) => store.getThread(thread.id))
+        expect(owner.agentId).toBe("help/private_agent")
+        expect(owner.arguments).toEqual({ value: receipts.indexOf("success") + 1 })
+        expect((yield* sendMessage(thread.id, "continue")).outcome?.reason).toBe("stop_on_response")
+        expect(provider.requests).toHaveLength(3)
+      }).pipe(Effect.provide(live))
+    },
+  )
+
+  it.effect(
     "exposes an agent in prompt.tools with toolDescription and requiredSchema JSON Schema, transfers thread ownership durably with history preserved and promptPath reset, and rejects duplicate offered names",
     () => {
       const billingObservations: Array<{
@@ -293,7 +357,6 @@ describe("Agent handoff tools (M2b-4)", () => {
       const live = makeLayer({
         provider: triageProvider,
         models: [
-          defineModel({ name: "closer_model", provider: closerProvider.factory, model: "closer-v1" }),
           defineModel({ name: "side_a_triage_model", provider: sideATriageProvider.factory, model: "side-a-triage" }),
           defineModel({
             name: "side_a_billing_model",
@@ -302,13 +365,6 @@ describe("Agent handoff tools (M2b-4)", () => {
           }),
         ],
         tools: {
-          record_close: defineTool({
-            description: "Records closer promptPath",
-            execute: async (state: ThreadState) => {
-              seenPaths.push([...(state.execution?.promptPath ?? [])])
-              return ok("recorded closer")
-            },
-          }),
           probe_side_a: defineTool({
             description: "Records side and promptPath on human-on-side-A target",
             execute: async (state: ThreadState) => {
@@ -323,14 +379,6 @@ describe("Agent handoff tools (M2b-4)", () => {
           tools: ["pack/specialist"],
         },
         prompts: [
-          definePrompt({
-            name: "closer_prompt",
-            toolDescription: "Closer prompt",
-            model: "closer_model",
-            prompt: "Close the issue.",
-            includeChat: true,
-            tools: ["record_close"],
-          }),
           definePrompt({
             name: "triage_b",
             toolDescription: "Triage on side B",
@@ -354,13 +402,6 @@ describe("Agent handoff tools (M2b-4)", () => {
         },
         agents: [
           defineAgent({
-            name: "closer",
-            exposeAsTool: true,
-            toolDescription: "Final closer agent",
-            sideA: { prompt: "closer_prompt" },
-            sideB: { human: true },
-          }),
-          defineAgent({
             name: "triage_human_a",
             sideA: { human: true },
             sideB: { prompt: "triage_b" },
@@ -374,6 +415,39 @@ describe("Agent handoff tools (M2b-4)", () => {
           }),
         ],
         packages: [
+          {
+            packageId: "closing",
+            entryAgents: ["closer"],
+            models: [defineModel({ name: "closer_model", provider: closerProvider.factory, model: "closer-v1" })],
+            tools: {
+              record_close: defineTool({
+                description: "Records closer promptPath",
+                execute: async (state: ThreadState) => {
+                  seenPaths.push([...(state.execution?.promptPath ?? [])])
+                  return ok("recorded closer")
+                },
+              }),
+            },
+            prompts: [
+              definePrompt({
+                name: "closer_prompt",
+                toolDescription: "Closer prompt",
+                model: "closer_model",
+                prompt: "Close the issue.",
+                includeChat: true,
+                tools: ["record_close"],
+              }),
+            ],
+            agents: [
+              defineAgent({
+                name: "closer",
+                exposeAsTool: true,
+                toolDescription: "Final closer agent",
+                sideA: { prompt: "closer_prompt" },
+                sideB: { human: true },
+              }),
+            ],
+          },
           {
             packageId: "pack",
             entryAgents: ["specialist"],
@@ -394,7 +468,7 @@ describe("Agent handoff tools (M2b-4)", () => {
                 model: "spec_model",
                 prompt: "Run pack work then hand off to closer.",
                 includeChat: true,
-                tools: ["record_pack", "closer"],
+                tools: ["record_pack", "closing/closer"],
               }),
             ],
             agents: [
@@ -414,8 +488,8 @@ describe("Agent handoff tools (M2b-4)", () => {
         const chained = yield* createThread("triage")
         const chainedRes = yield* sendMessage(chained.id, "Escalate through specialist to closer")
         expect(chainedRes.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        expect((yield* ThreadStore.use((s) => s.getThread(chained.id))).agentId).toBe("closer")
-        expect(seenPaths.slice(0, 2)).toEqual([["pack/specialist_prompt"], ["closer_prompt"]])
+        expect((yield* ThreadStore.use((s) => s.getThread(chained.id))).agentId).toBe("closing/closer")
+        expect(seenPaths.slice(0, 2)).toEqual([["pack/specialist_prompt"], ["closing/closer_prompt"]])
         const chainedHistory = (yield* storedMessages(chained.id)).messages
         expect(chainedHistory.some((m) => m.content === "Escalate through specialist to closer")).toBe(true)
         expect(chainedHistory.some((m) => m.content === "Closed cleanly.")).toBe(true)
@@ -909,7 +983,8 @@ describe("Agent handoff tools (M2b-4)", () => {
         // Flow fencing: superseded/terminated flow cannot mutate threads.agent_id
         const started = gate()
         const proceed = gate()
-        let lateResult: unknown
+        const attempted = gate()
+        let lateError: unknown
         const fenceProvider = new ScriptedProvider([
           { toolCalls: [{ id: "c_slow", name: "slow_handoff", arguments: {} }] },
         ])
@@ -923,7 +998,13 @@ describe("Agent handoff tools (M2b-4)", () => {
               execute: async (state: ThreadState) => {
                 started.release()
                 await proceed.opened
-                lateResult = await state.invokeTool("billing", {})
+                try {
+                  await state.invokeTool("billing", {})
+                } catch (error) {
+                  lateError = error
+                } finally {
+                  attempted.release()
+                }
                 return ok("after-late")
               },
             }),
@@ -959,7 +1040,8 @@ describe("Agent handoff tools (M2b-4)", () => {
           yield* Fiber.await(sendFiber)
           expect((yield* ThreadStore.use((s) => s.getThread(thread.id))).agentId).toBe("triage")
           expect(fenceBilling.requests).toHaveLength(0)
-          expect(lateResult).toBeDefined()
+          yield* Effect.promise(() => attempted.opened)
+          expect(lateError).toMatchObject({ _tag: "ExecutionEnded" })
         }).pipe(Effect.provide(fenceLayer))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )

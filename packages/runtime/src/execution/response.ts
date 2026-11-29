@@ -1,4 +1,4 @@
-import type { ToolResult } from "@standardagents/spec"
+import type { Message, ToolResult } from "@standardagents/spec"
 import { parseJson } from "../store/json.ts"
 import type { NewMessage } from "../store/model.ts"
 import type { ModelResponse } from "./call.ts"
@@ -68,6 +68,41 @@ export const responseMessage = (
       ...(Object.keys(extra).length === 0 ? {} : { tool_call_extra: extra }),
       ...(response.reasoningDetails === undefined ? {} : { reasoning_source: reasoningSource(turn) }),
     },
+  }
+}
+
+// The observation is a display copy. Keep the envelope keys intact even when a secret
+// is literally "arguments", and redact nested JSON after decoding its escapes.
+export function observedMessage(message: Message, redact: (text: string) => string): Message {
+  const copy = mapStrings(message, redact)
+  if (message.metadata) copy.metadata = mapStrings(message.metadata, redact, redact)
+  if (message.tool_calls) {
+    const calls = parseJson(message.tool_calls)
+    if (Array.isArray(calls))
+      copy.tool_calls = JSON.stringify(
+        calls.map((call) => {
+          const args = call?.function?.arguments
+          const projected = mapStrings(call, redact)
+          if (typeof args === "string") {
+            const parsed = parseJson(args)
+            if (parsed !== undefined) projected.function.arguments = JSON.stringify(mapStrings(parsed, redact, redact))
+          }
+          return projected
+        }),
+      )
+  }
+  return copy
+}
+
+export function* sessionUpdates(turn: PromptSideValue, calls: readonly ToolCall[]) {
+  for (const call of calls) {
+    if (call.problem) continue
+    for (const key of ["sessionStatus", "sessionStop", "sessionFail"] as const) {
+      const binding = turn.config[key]
+      if (binding?.name !== call.name) continue
+      const text = binding.messageProperty === undefined ? undefined : call.arguments?.[binding.messageProperty]
+      yield typeof text === "string" ? `${key} ${text}` : key
+    }
   }
 }
 

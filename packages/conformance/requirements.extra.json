@@ -1744,5 +1744,24 @@
     "section": "2.1 Prompt Path",
     "level": "MUST",
     "text": "Inside a sub-prompt: `['my_prompt', 'sub_prompt']`"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.1 Agent Assignment",
+    "level": "MUST",
+    "text": "| Manual handoff | Queue a tool call to an agent to trigger handoff programmatically |"
+  },
+  {
+    "page": "specification:threads/execution-state",
+    "section": "2.1 Prompt Path",
+    "level": "MUST",
+    "text": "After handoff: `['new_agent_prompt']`"
+  },
+  {
+    "page": "specification:agents",
+    "section": "4. Stop Semantics",
+    "level": "SHOULD",
+    "lead": "Runtime stop evaluation order for prompt-backed sides:",
+    "text": "session-level terminal bindings (`sessionStop` / `sessionFail`)"
   }
 ]

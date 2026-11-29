@@ -69,7 +69,7 @@ export interface ModelCall {
 }
 
 // Why a run stopped. Durable run status arrives in M1-6, so until then this is the public observation.
-export interface RunOutcome {
+export interface DriverRunOutcome {
   readonly status: "idle" | "failed"
   readonly reason: string
   readonly steps: number
@@ -145,10 +145,10 @@ export interface RuntimeSession {
   readonly logs: () => ReadonlyArray<string>
   // Delivers a message from the human side and resolves when the run that takes it settles. When another session runs
   // the thread, the outcome is the run status once that session lets the thread rest, with no steps.
-  readonly send: (threadId: string, content: string, options?: SendOptions) => Promise<RunOutcome>
+  readonly send: (threadId: string, content: string, options?: SendOptions) => Promise<DriverRunOutcome>
   // Resolves with the outcome of the run that this session executes for the thread once it settles, or with
   // undefined at once when this session executes none, as after a queueMessage that another session took.
-  readonly settled: (threadId: string) => Promise<RunOutcome | undefined>
+  readonly settled: (threadId: string) => Promise<DriverRunOutcome | undefined>
   // Opens another session on the same database with its own claims, as a second process would.
   readonly peer: () => Promise<RuntimeSession>
   // Reads every message of a thread, oldest first and silent ones included, on a connection the run does not use.

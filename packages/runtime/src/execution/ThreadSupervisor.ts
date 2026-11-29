@@ -372,7 +372,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         send: (threadId, content, options = {}) =>
           Effect.gen(function* () {
             const thread = yield* threadStore.getThread(threadId)
-            const agent = yield* loadAgent(thread.agentId)
+            const agent = yield* loadAgent(thread.agentId, true)
             const message: QueueMessageInput = { role: roleOf(senderSide(agent)), content }
             return yield* Effect.acquireUseRelease(
               admit(threadId, { kind: "message", message }, options, external, true),
