@@ -262,6 +262,17 @@ describe("ThreadState", () => {
       await expect(Reflect.apply(state.queueMessage, state, [{ role: "system", content: "go" }])).rejects.toMatchObject(
         { _tag: "QueueRefused" },
       )
+      for (const metadata of [
+        new Date(0),
+        new Map(),
+        new (class {
+          label = "sample"
+        })(),
+      ]) {
+        await expect(
+          Reflect.apply(state.queueMessage, state, [{ role: "user", content: "go", metadata }]),
+        ).rejects.toMatchObject({ _tag: "QueueRefused" })
+      }
       expect(() => Reflect.apply(state.queueTool, state, ["noop", null])).toThrow(
         expect.objectContaining({ _tag: "InvalidArguments" }),
       )
@@ -314,7 +325,7 @@ describe("ThreadState", () => {
   it.effect(
     "classifies prompt and tool-entry values using secret names from either side before the first request",
     () => {
-      const providerA = new ScriptedProvider([])
+      const providerA = new ScriptedProvider([{ text: "done" }])
       const providerB = new ScriptedProvider([])
       Object.assign(providerB.factory, { configSlots: { apiKey: { type: "secret", defaultEnv: "MODEL_KEY" } } })
       const setup = dualProject({
@@ -333,11 +344,13 @@ describe("ThreadState", () => {
       return Effect.gen(function* () {
         const { id } = yield* createThread("pair")
         const secrets = new Set<string>()
-        const { outcome } = yield* sendMessage(id, "go", { secrets, retries: 0 })
+        const { outcome } = yield* sendMessage(id, "go", { secrets, retries: 0, stepCap: 1 })
         expect(secrets.has("prompt-marker")).toBe(true)
         expect(secrets.has("entry-marker")).toBe(true)
-        expect(outcome?.error?.message).toContain("holds a secret value")
-        expect(providerA.requests).toHaveLength(0)
+        expect(providerA.requests[0]?.messages[0]).toEqual({ role: "system", content: "System text with [redacted]" })
+        expect(outcome).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 1 })
+        expect(providerB.requests).toHaveLength(0)
+        expect(providerA.requests).toHaveLength(1)
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     },
   )

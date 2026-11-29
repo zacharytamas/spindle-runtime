@@ -1,11 +1,9 @@
-import { someIndex } from "../untrusted.ts"
-
 const REDACTED = "[redacted]"
 
 const eligible = (secret: string) => secret.trim() !== "" && [...secret].length >= 8
 
 // Preserve tab, LF and non-ASCII controls. Remove DEL and the bidirectional formatting characters.
-const sanitize = (value: string) => {
+export const sanitize = (value: string) => {
   let clean = ""
   for (const ch of value.replace(/\r\n?/g, "\n")) {
     if ((ch < " " && ch !== "\t" && ch !== "\n") || /[\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(ch)) continue
@@ -28,9 +26,6 @@ export const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<stri
   }
   return [...patterns].sort((a, b) => b.length - a.length)
 }
-
-export const hasEligibleSecret = (text: string, secrets: ReadonlySet<string>) =>
-  someIndex(secretPatterns(secrets), (pattern) => text.includes(pattern))
 
 export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {
   for (const pattern of secretPatterns(secrets)) text = text.replaceAll(pattern, REDACTED)

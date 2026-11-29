@@ -23,7 +23,6 @@ import {
   ValueNotJson,
   type WriteOrigin,
 } from "../store/model.ts"
-import { isAttachmentRef } from "../store/schema.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
 import { someIndex } from "../untrusted.ts"
@@ -31,7 +30,7 @@ import type { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { type EnvScope, instanceEnv, learnRow, lookupEnv, type Secrets } from "./env.ts"
 import { copyMessage, type History } from "./history.ts"
-import { type HookCall, HookExpired, type HookScope } from "./hooks.ts"
+import { type HookCall, HookExpired, type HookFailed, type HookScope } from "./hooks.ts"
 import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "./messages.ts"
 import { isPlain, mapStrings, redactor, secretPatterns } from "./redact.ts"
 import type { InvalidOption } from "./ThreadSupervisor.ts"
@@ -40,9 +39,9 @@ import {
   failed,
   invokeTool,
   notRun,
+  projectAttachment,
   QueueRefused,
   queueTarget,
-  redactAttachment,
   type ToolContext,
 } from "./tools.ts"
 import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "./turn.ts"
@@ -59,6 +58,7 @@ type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | Han
 export type AdmissionError = WriteError | ValueNotJson | InvalidOption
 
 export interface DirectCall {
+  readonly deadlineNanos?: bigint | undefined
   readonly from: Definition | undefined
   readonly name: string
   readonly args: Record<string, unknown>
@@ -115,30 +115,27 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
     if (typeof input.content !== "string") return yield* refuse("takes content that is a string")
     if (input.silent !== undefined && typeof input.silent !== "boolean")
       return yield* refuse("takes silent as a boolean")
-    if (input.metadata !== undefined && !Predicate.isObject(input.metadata))
-      return yield* refuse("takes metadata as an object")
+    if (input.metadata !== undefined && !isRecord(input.metadata)) return yield* refuse("takes metadata as an object")
     const attachments: ReadonlyArray<unknown> = input.attachments === undefined ? [] : input.attachments
     if (!Array.isArray(attachments)) return yield* refuse("takes attachments as an array")
-    for (const item of attachments)
-      if (!isAttachmentRef(item))
+    const redact = redactor(secrets.values)
+    const refs: AttachmentRef[] = []
+    for (const item of attachments) {
+      const ref = projectAttachment(item, redact)
+      if (!ref)
         return yield* refuse(
           Predicate.isObject(item) && typeof item.data === "string"
             ? "cannot store a new file in this version of Spindle. The thread file system arrives in M3, so pass a reference to a stored file."
             : "takes attachments that are references to stored files",
         )
-    const redact = redactor(secrets.values)
+      refs.push(ref)
+    }
     return {
       role: input.role,
       content: redact(input.content),
       ...(input.silent === undefined ? {} : { silent: input.silent }),
       ...(input.metadata === undefined ? {} : { metadata: redactMetadata(input.metadata, redact) }),
-      ...(attachments.length === 0
-        ? {}
-        : {
-            attachments: attachments.map((item) =>
-              redactAttachment(item as Record<string, unknown>, redact),
-            ) as Array<AttachmentRef>,
-          }),
+      ...(refs.length === 0 ? {} : { attachments: refs }),
     } satisfies QueueMessageInput
   })
 
@@ -230,7 +227,7 @@ const stateBridge = (state: StateContext) => {
   const { call } = state
   const owner = state.execution?.run
   const expired = () =>
-    call?.expired === true
+    call?.pastDeadline === true
       ? new HookExpired({ hook: call.hook, position: call.position })
       : state.callback?.pastDeadline || (state.callback ?? call)?.finished
         ? new HandleExpired()
@@ -317,12 +314,18 @@ function messageMethods(
   const threadId = state.thread.id
   const write = {
     threadId,
-    hooks: state.hooks,
+    hooks: {
+      ...state.hooks,
+      get deadlineNanos() {
+        return (state.call ?? state.callback)?.deadlineNanos
+      },
+    },
     secrets: state.secrets,
     call: state.call ?? state.writeCall,
     history: state.execution?.history,
     origin,
   }
+  const writeFailure = (error: HookFailed) => Effect.fail(state.callback?.pastDeadline ? new HandleExpired() : error)
   return {
     getMessages: messageQuery(messageStore, threadId, run),
     getMessage: (id) =>
@@ -342,7 +345,10 @@ function messageMethods(
           ...(silent !== undefined && { silent }),
           ...(metadata !== undefined && { metadata }),
           status: "completed",
-        }).pipe(Effect.map((inserted) => inserted.message)),
+        }).pipe(
+          Effect.catchTag("HookFailed", writeFailure),
+          Effect.map((inserted) => inserted.message),
+        ),
       )
     },
     updateMessage: async (id, updates) => {
@@ -351,7 +357,7 @@ function messageMethods(
       const patch = { ...updates }
       if (patch.content !== undefined && typeof patch.content !== "string") return invalid("content must be a string")
       if (patch.metadata !== undefined && !isRecord(patch.metadata)) return invalid("metadata must be an object")
-      return run(updateMessage(write, id, patch))
+      return run(updateMessage(write, id, patch).pipe(Effect.catchTag("HookFailed", writeFailure)))
     },
     deleteMessage: (id) =>
       typeof id === "string"
@@ -475,10 +481,14 @@ function toolMethods(
       if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
       if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
       check()
+      const deadlineNanos = (state.call ?? state.callback)?.deadlineNanos
       const writeCall = state.call ?? state.writeCall
       if (!state.execution)
         return runPromise(
-          state.control.direct({ name: toolName, args, from: state.from, writeCall, secrets: state.secrets }, origin),
+          state.control.direct(
+            { name: toolName, args, from: state.from, deadlineNanos, writeCall, secrets: state.secrets },
+            origin,
+          ),
         )
       const { run: owner, toolContext } = state.execution
       const release = owner.track(`tool ${toolName}`)
@@ -487,7 +497,7 @@ function toolMethods(
         if (owner.stopAtBoundary()) return notRun
         const result = await runPromise(
           invokeTool(
-            toolContext,
+            { ...toolContext, deadlineNanos },
             state.from,
             state.caller,
             toolName,
@@ -558,6 +568,14 @@ function unavailableMethods(check: () => void) {
   }
 }
 
+function freezeArguments<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) freezeArguments(child)
+    Object.freeze(value)
+  }
+  return value
+}
+
 export const makeThreadState = (state: StateContext): ThreadState => {
   const bridge = stateBridge(state)
   const { run, runPromise, origin, check } = bridge
@@ -579,7 +597,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     get terminated() {
       return terminated
     },
-    arguments: structuredClone(state.thread.arguments) as Record<string, unknown>,
+    arguments: freezeArguments(structuredClone(state.thread.arguments)) as Record<string, unknown>,
     context: state.context,
     execution:
       state.execution === undefined
@@ -621,6 +639,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     setStatus: (status) => (typeof status === "string" ? run(Effect.void) : invalid("setStatus takes a string")),
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.
     terminate: async () => {
+      if (state.call?.pastDeadline) throw new HookExpired({ hook: state.call.hook, position: state.call.position })
       if (state.callback?.pastDeadline) throw new HandleExpired()
       terminated = await runPromise(state.control.terminate(origin))
     },

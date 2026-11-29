@@ -1,6 +1,12 @@
 import { Clock, Duration, Effect, Fiber, Option, type Scope } from "effect"
 
 export class Callback {
+  deadlineNanos: bigint | undefined
+
+  constructor(parentDeadline?: bigint) {
+    this.deadlineNanos = parentDeadline
+  }
+
   #finished = false
   #expired = false
   #overdue: (() => boolean) | undefined
@@ -8,9 +14,6 @@ export class Callback {
 
   get finished() {
     return this.#finished
-  }
-  get expired() {
-    return this.#expired
   }
 
   get pastDeadline() {
@@ -20,19 +23,20 @@ export class Callback {
   within<A, E>(effect: Effect.Effect<A, E>, timeout: Duration.Duration, onTimeout: () => E, toolScope?: Scope.Scope) {
     const bounded = Effect.gen({ self: this }, function* () {
       const clock = yield* Clock.Clock
-      const millis = Duration.toMillis(timeout)
+      const start = yield* clock.monotonicTimeNanos
+      const own = Duration.isFinite(timeout) ? start + Duration.toNanosUnsafe(timeout) : undefined
+      if (own !== undefined && (this.deadlineNanos === undefined || own < this.deadlineNanos)) this.deadlineNanos = own
+      const deadline = this.deadlineNanos
+      if (deadline === undefined) return yield* effect
+      if (deadline <= start) {
+        this.expire()
+        return yield* Effect.fail(onTimeout())
+      }
+      const overdue = () => clock.monotonicTimeNanosUnsafe() >= deadline
+      this.#overdue = overdue
       const work = Effect.asSome(Effect.result(effect))
-      // Hooks keep their wall-clock overrun check. A tool also checks its elapsed time at each handle write.
-      const now = toolScope
-        ? () => Number(clock.monotonicTimeNanosUnsafe()) / 1e6
-        : () => clock.currentTimeMillisUnsafe()
-      const started = now()
-      const overdue = () => now() - started > millis
-      if (toolScope) this.#overdue = overdue
-      // Arm a tool's timer before execute can block and then return a pending promise.
-      const timer = Effect.as(clock.sleep(timeout), Option.none())
+      const timer = Effect.as(clock.sleep(Duration.nanos(deadline - start)), Option.none())
       const result = yield* toolScope ? Effect.raceFirst(timer, work) : Effect.raceFirst(work, timer)
-      this.#overdue = undefined
       if (Option.isNone(result) || overdue()) {
         this.expire()
         return yield* Effect.fail(onTimeout())

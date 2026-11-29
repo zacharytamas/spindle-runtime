@@ -2145,17 +2145,20 @@
 		"reason": ""
 	},
 	"specification:prompts:d263e879": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M2b",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S26 keeps secrets out of the system prompt and hands them only to the tool that asks",
-			"packages/runtime/test/conformance.test.ts > step loop > S26d fails before any request when a secret variable or a secret value reaches the finished system prompt",
+			"packages/runtime/test/conformance.test.ts > step loop > S26d refuses secret variable interpolation and redacts a literal secret value in the finished system prompt",
 			"packages/runtime/test/conformance.test.ts > step loop > S26e treats every instance value as secret, so a text variable from the instance never reaches the system prompt",
 			"packages/runtime/test/cli/run.test.ts > spindle run > fails before any request when a prompt declares the endpoint key as a text variable",
-			"packages/runtime/test/conformance.test.ts > hooks > H22 redacts the text a hook writes into the thread and fails a run whose system prompt a hook gives a secret",
-			"packages/runtime/test/conformance.test.ts > hooks > H22b redacts a write with the secrets that its hooks learned before the write was stored"
+			"packages/runtime/test/conformance.test.ts > hooks > H22 redacts the text a hook writes into the thread and redacts a secret a hook adds to the system prompt",
+			"packages/runtime/test/conformance.test.ts > hooks > H22b redacts a write with the secrets that its hooks learned before the write was stored",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 7: refuses argument interpolation when the key shares a name with a secret-marked prompt variable, tool variable, or provider config",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 9: sanitizes CRLF, CR, ASCII controls, and Unicode BiDi overrides in interpolated argument strings while preserving tab and LF",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rules 10, 11: redacts known secrets in argument strings before sanitization and catches secrets learned later in filter_messages that match only after sanitization"
 		],
-		"reason": "A system prompt interpolates only declared text variables whose value a definition supplies. The run fails before a request when a declaration or the provider config marks an interpolated name secret, when an interpolated value comes from the instance environment, or when the finished prompt holds a secret value the execution knows by then. An instance value that nothing declares is checked only after a tool reads it. No untrusted input reaches a system prompt before M2b adds thread arguments to interpolation, so the sanitizing half waits for M2b."
+		"reason": ""
 	},
 	"specification:prompts:97e0539c": {
 		"status": "covered",
@@ -2262,10 +2265,15 @@
 		"reason": "These apply to the requiredSchema of a prompt called as a tool, which M2b adds."
 	},
 	"specification:prompts:61b7d2b3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M2b",
-		"tests": [],
-		"reason": "No user input reaches a prompt in M1-4. M2b adds thread arguments to prompt interpolation."
+		"tests": [
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rules 3, 6: validates stored original arguments with safeParseAsync on every render without double-transforming, works in included prompts and side B, and restricts interpolation to top-level own keys",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rules 4, 5: prompt without requiredSchema interpolates no thread arguments, and requiredSchema failure at render fails with SetupError before observe and dispatch",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 8: stringifies non-string validated arguments with JSON.stringify and falls through undefined optionals to declared text env or empty string",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 9: sanitizes CRLF, CR, ASCII controls, and Unicode BiDi overrides in interpolated argument strings while preserving tab and LF"
+		],
+		"reason": ""
 	},
 	"specification:prompts:06ac343e": {
 		"status": "covered",
@@ -2568,7 +2576,7 @@
 			"packages/runtime/test/cli/run.test.ts > spindle run > learns the secret set before it prints a setup error about the database or the script",
 			"packages/runtime/test/cli/run.test.ts > spindle run > redacts the endpoint key and an eight-code-point token from every printed line and the database",
 			"packages/runtime/test/cli/run.test.ts > spindle run > redacts an eight-code-point secret from every line it prints, the summary line included",
-			"packages/runtime/test/conformance.test.ts > hooks > H22 redacts the text a hook writes into the thread and fails a run whose system prompt a hook gives a secret",
+			"packages/runtime/test/conformance.test.ts > hooks > H22 redacts the text a hook writes into the thread and redacts a secret a hook adds to the system prompt",
 			"packages/runtime/test/conformance.test.ts > hooks > H22b redacts a write with the secrets that its hooks learned before the write was stored",
 			"packages/runtime/test/cli/chat.test.ts > spindle chat > a secret prints as [redacted] in a typed line, a reply, call arguments, and a provider error, and the stored text keeps it (F12)"
 		],
@@ -5818,12 +5826,14 @@
 		"reason": ""
 	},
 	"specification:threads:e1c56064": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/store/threads.test.ts > ThreadStore > threads > createThread stores the agent, the parent, and the arguments, and starts idle with since 0"
+			"packages/runtime/test/store/threads.test.ts > ThreadStore > threads > createThread stores the agent, the parent, and the arguments, and starts idle with since 0",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 1: createThread validates arguments against side A requiredSchema, persists caller original plain JSON, and rejects invalid or non-plain arguments without creating a thread",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 2: ThreadState.arguments is deep-frozen across every entry path"
 		],
-		"reason": "The store keeps the arguments a thread was created with. M2b owes exposing them read-only on ThreadState.arguments on every run, and the arguments supplied when a thread is invoked."
+		"reason": ""
 	},
 	"specification:threads:357c07d0": {
 		"status": "covered",
@@ -6575,11 +6585,13 @@
 	},
 	"specification:threads:e6e64d26": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > step loop > S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state"
+			"packages/runtime/test/conformance.test.ts > step loop > S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 1: createThread validates arguments against side A requiredSchema, persists caller original plain JSON, and rejects invalid or non-plain arguments without creating a thread",
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 2: ThreadState.arguments is deep-frozen across every entry path"
 		],
-		"reason": "S28 shows the empty arguments of a thread created without any. Thread arguments arrive in M2b and subagent arguments in M3b, and each owes its part."
+		"reason": "Subagent invocation arguments await M3b."
 	},
 	"specification:threads:31e057f3": {
 		"status": "covered",

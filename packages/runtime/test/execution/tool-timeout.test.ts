@@ -587,7 +587,7 @@ for (const fail of [false, true])
     },
   )
 
-it.effect("concurrent nested tools keep their own handles and deadlines past sibling and parent timeouts", () => {
+it.effect("concurrent nested tools expire at their own or their parent deadline", () => {
   const short = waitingTool()
   const long = waitingTool()
   let shortResult: Promise<ToolResult>
@@ -624,14 +624,15 @@ it.effect("concurrent nested tools keep their own handles and deadlines past sib
     yield* Effect.promise(() => long.state().setValue("long", "sibling timed out"))
     yield* TestClock.adjust("5 millis")
     expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(timeout)
-    yield* TestClock.adjust("9 millis")
-    yield* Effect.promise(() => long.state().setValue("long", "parent timed out"))
-    yield* TestClock.adjust("1 millis")
+    yield* Effect.promise(() =>
+      expect(long.state().setValue("long", "parent timed out")).rejects.toMatchObject({ _tag: "HandleExpired" }),
+    )
+    yield* TestClock.adjust("10 millis")
     yield* Effect.promise(() =>
       expect(long.state().setValue("long", "late")).rejects.toMatchObject({ _tag: "HandleExpired" }),
     )
     expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
-    expect(yield* ThreadStore.use((store) => store.getValue(id, "long"))).toBe("parent timed out")
+    expect(yield* ThreadStore.use((store) => store.getValue(id, "long"))).toBe("sibling timed out")
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
@@ -644,7 +645,7 @@ it.effect("concurrent nested tools keep their own handles and deadlines past sib
 })
 
 for (const deadline of ["general", "inner", "outer"] as const)
-  it.effect(`uses each nested callback's own deadline with a ${deadline} limit`, () => {
+  it.effect(`bounds each nested callback with the ${deadline} limit`, () => {
     const { inner, live } = nestedFixture({ awaitInner: deadline === "outer" })
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -665,7 +666,7 @@ for (const deadline of ["general", "inner", "outer"] as const)
       expect((yield* supervisor.status(id)).state).toBe("running")
       yield* TestClock.adjust("1 millis")
       if (deadline === "outer") {
-        expect((yield* supervisor.status(id)).state).toBe("running")
+        expect((yield* supervisor.status(id)).state).toBe("idle")
         expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(timeout)
         inner.leave.release()
       }

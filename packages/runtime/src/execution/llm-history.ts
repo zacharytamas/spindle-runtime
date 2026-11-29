@@ -12,7 +12,7 @@ const parts = Schema.Union([
   Schema.Struct({ type: Schema.Literal("file"), data: string, mediaType: string, filename: optionalString }),
 ])
 const isPart = Schema.is(parts)
-const isDetail = Schema.is(
+export const isDetail = Schema.is(
   Schema.Struct({
     type: Schema.Literals(["text", "summary", "encrypted"]),
     id: optionalString,
@@ -21,6 +21,41 @@ const isDetail = Schema.is(
     format: optionalString,
   }),
 )
+const unchanged = (text: string) => text
+
+export function projectPart(part: ContentPart, redact = unchanged): ContentPart {
+  const type = part.type
+  if (type === "text") return { type, text: redact(part.text) }
+  if (type === "image_url") {
+    const { url, detail } = part.image_url
+    return { type, image_url: { url: redact(url), ...(detail !== undefined && { detail }) } }
+  }
+  const mediaType = redact(part.mediaType)
+  let data = part.data
+  if (/^data:/i.test(data)) {
+    const comma = data.indexOf(",")
+    data = comma < 0 ? redact(data) : redact(data.slice(0, comma)) + data.slice(comma)
+  }
+  if (type === "image") return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
+  return { type, data, mediaType, ...(part.filename !== undefined && { filename: redact(part.filename) }) }
+}
+
+export function projectDetail(
+  { type, text, data, id, format }: ProviderReasoningDetail,
+  redact = unchanged,
+): ProviderReasoningDetail {
+  return {
+    type,
+    ...(text !== undefined && { text: redact(text) }),
+    ...(data !== undefined && { data }),
+    ...(id !== undefined && { id }),
+    ...(format !== undefined && { format }),
+  }
+}
+
+const projectContent = (content: string | ContentPart[]) =>
+  typeof content === "string" ? content : content.map((part) => projectPart(part))
+
 const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
 const jsonRecord = Schema.declare(
   (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
@@ -99,21 +134,24 @@ export const fromLLMMessage = (message: RequestMessage): ProviderMessage => {
     case "system":
       return { role: "system", content: message.content }
     case "user":
-      return { role: "user", content: message.content }
+      return { role: "user", content: projectContent(message.content) }
     case "assistant":
       return {
         role: "assistant",
         content: message.content ?? null,
         ...(Array.isArray(message.tool_calls) ? { toolCalls: message.tool_calls.map(callFrom) } : {}),
         ...(message.reasoning_content === undefined ? {} : { reasoning: message.reasoning_content }),
-        ...(Array.isArray(message.reasoning_details) ? { reasoningDetails: message.reasoning_details } : {}),
+        ...(Array.isArray(message.reasoning_details)
+          ? { reasoningDetails: message.reasoning_details.map((d) => projectDetail(d)) }
+          : {}),
       }
     default:
       return {
         role: "tool",
         toolCallId: message.tool_call_id,
         toolName: message.name ?? "",
-        content: message.tool_status === "error" ? { type: "error", error: message.content } : message.content,
+        content:
+          message.tool_status === "error" ? { type: "error", error: message.content } : projectContent(message.content),
       }
   }
 }

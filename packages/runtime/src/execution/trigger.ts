@@ -1,14 +1,16 @@
 import { Effect } from "effect"
 import type { Registry } from "../registry/Registry.ts"
+import { toJson } from "../store/json.ts"
 import type { Thread } from "../store/model.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
+import { validatedArguments } from "./assemble.ts"
 import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { agentHooks, type HookScope, type HookSet, observeHooks } from "./hooks.ts"
 import { type ExecutionOptions, prepareSides } from "./step.ts"
 import { ThreadSupervisor } from "./ThreadSupervisor.ts"
 import { makeThreadState } from "./thread-state.ts"
-import { lookup } from "./turn.ts"
+import { lookup, SetupError } from "./turn.ts"
 
 // Hooks section 1.3 and Execution State section 1: an operation at rest has no active prompt, so the agent's hooks
 // apply, and state.execution is null. A state that writes text for user code learns the turn's secrets first.
@@ -50,13 +52,24 @@ export const stateAtRest = (threadId: string) =>
 // Hooks section 1.1: after_thread_created runs after the thread exists and before any message reaches it.
 export const createThread = (
   agentId: string,
-  secrets?: Set<string>,
+  options?: Set<string> | { readonly secrets?: Set<string>; readonly arguments?: Readonly<Record<string, unknown>> },
   reportCreated?: (id: string) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
+    const secrets = options instanceof Set ? options : options?.secrets
+    const input = options instanceof Set || options?.arguments === undefined ? {} : options.arguments
+    const encoded = toJson(input)
+    if (typeof encoded !== "string" || !encoded.startsWith("{"))
+      return yield* new SetupError({ message: "Thread arguments must be a plain JSON object" })
+    const args: Record<string, unknown> = JSON.parse(encoded)
+    const agent = yield* lookup("agent", agentId, undefined)
+    if (agent?.value.sideA?.prompt) {
+      const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
+      if (prompt) yield* validatedArguments(prompt, args)
+    }
     return yield* Effect.acquireUseRelease(
-      store.createThread({ agentId }),
+      store.createThread({ agentId, arguments: args }),
       (thread) =>
         Effect.gen(function* () {
           const rest = yield* atRest(thread, { learn: false, ...(secrets ? { secrets } : {}) })

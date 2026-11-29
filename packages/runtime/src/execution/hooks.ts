@@ -87,7 +87,6 @@ export const TEXT_FIELDS = [
   "reasoning_content",
   "reasoning_details",
   "prompt",
-  "parent_id",
 ] as const
 
 const isText = (value: unknown) => value === undefined || value === null || typeof value === "string"
@@ -109,6 +108,7 @@ const isMessage = (value: unknown): value is Message =>
   everyIndex(TEXT_FIELDS, (field) => isText(value[field])) &&
   oneOf(value.tool_status, ["success", "error", null]) &&
   oneOf(value.status, ["pending", "completed", "failed", null]) &&
+  isText(value.parent_id) &&
   optional(value.depth, isCount) &&
   optional(value.silent, (silent) => typeof silent === "boolean") &&
   optional(value.attachments, (list) => list === null || (Array.isArray(list) && everyIndex(list, isAttachmentRef))) &&
@@ -122,10 +122,17 @@ const acceptMessage = (returned: unknown, current: Message): Message | typeof IN
   if (!Predicate.isObject(value)) return INVALID
   const metadata = metadataOf(value.metadata)
   if (metadata === INVALID) return INVALID
-  const message = { ...value, metadata }
+  const message = {
+    ...value,
+    metadata,
+    parent_id: value.parent_id === undefined ? current.parent_id : value.parent_id,
+    depth: value.depth === undefined ? current.depth : value.depth,
+  }
   return isMessage(message) &&
     isSafeId(message.id) &&
     message.role === current.role &&
+    message.parent_id === current.parent_id &&
+    message.depth === current.depth &&
     (message.tool_calls ?? null) === current.tool_calls &&
     (current.role !== "tool" || message.tool_call_id === current.tool_call_id)
     ? message
@@ -258,6 +265,7 @@ export interface HookCall extends Callback {
 }
 
 export interface HookScope {
+  readonly deadlineNanos?: bigint | undefined
   readonly execution?: Execution
   readonly set: HookSet
   readonly stateFor: (hook: SelectedHook, call: HookCall) => ThreadState
@@ -335,6 +343,11 @@ export class HookFailed extends Data.TaggedError("HookFailed")<{
   }
 }
 
+const timeoutProblem = (call: HookCall, scope: HookScope, timeout: Duration.Duration) =>
+  scope.deadlineNanos !== undefined && scope.deadlineNanos === call.deadlineNanos
+    ? "did not settle within its inherited deadline"
+    : `did not settle within ${Duration.format(timeout)}`
+
 const invoke = Effect.fnUntraced(function* (
   scope: HookScope,
   hook: SelectedHook,
@@ -347,9 +360,7 @@ const invoke = Effect.fnUntraced(function* (
     try: () => (scope.execution ? scope.execution.call(call, `hook ${hook.id}`, execute) : call.invoke(execute)),
     catch: () => "threw an error",
   })
-  const result = yield* Effect.result(
-    call.within(work, timeout, () => `did not settle within ${Duration.format(timeout)}`),
-  )
+  const result = yield* Effect.result(call.within(work, timeout, () => timeoutProblem(call, scope, timeout)))
   return result._tag === "Failure" ? { problem: result.failure } : { value: result.success }
 })
 
@@ -383,7 +394,11 @@ const pipeline = <V, E = never>(
     const transform = typeof contract === "string" ? undefined : contract
     let current = initial
     for (const hook of hooks) {
-      const call = Object.assign(new Callback(), { hook: hook.id, position, depth: (options.depth ?? 0) + 1 })
+      const call = Object.assign(new Callback(scope.deadlineNanos), {
+        hook: hook.id,
+        position,
+        depth: (options.depth ?? 0) + 1,
+      })
       const returned = yield* invoke(
         scope,
         hook,
@@ -402,7 +417,8 @@ const pipeline = <V, E = never>(
       if (problem === undefined) {
         if (!transform) continue
         const next = accept(transform, returned.value, current)
-        if (next === INVALID) problem = `returned a value that is not ${transform.expects}`
+        if (call.pastDeadline) problem = timeoutProblem(call, scope, timeout)
+        else if (next === INVALID) problem = `returned a value that is not ${transform.expects}`
         else {
           problem = options.check ? yield* options.check(next, current, hook.id) : undefined
           if (problem === undefined) {
@@ -411,7 +427,7 @@ const pipeline = <V, E = never>(
           }
         }
       }
-      const late = call.expired
+      const late = call.pastDeadline
         ? " Its ThreadState refuses every later call, and Spindle cannot undo what it does after this point by other means."
         : ""
       const where = typeof contract === "string" ? contract : contract.where
