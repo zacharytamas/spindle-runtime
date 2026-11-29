@@ -31,7 +31,7 @@ const definition = (kind: Kind, name: string, value: unknown, pkg?: Package): De
   value,
 })
 
-interface PackedInput {
+export interface PackedInput {
   readonly packageId: string
   readonly entryAgents?: ReadonlyArray<string>
   readonly agents?: Project["agents"]

@@ -21,21 +21,12 @@ import { createThread, sendMessage, stateAtRest } from "../../src/execution/trig
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { registryOf } from "../spindle-driver.ts"
+import { type PackedInput, registryOf } from "../spindle-driver.ts"
 import { inMemory } from "../store/contract-fixtures.ts"
 
 type ExtendedSetup = Setup & {
   readonly handlers?: Readonly<Record<string, unknown>>
-  readonly packages?: ReadonlyArray<{
-    readonly packageId: string
-    readonly entryAgents?: ReadonlyArray<string>
-    readonly agents?: Project["agents"]
-    readonly prompts?: Project["prompts"]
-    readonly models?: Project["models"]
-    readonly tools?: Project["tools"]
-    readonly hooks?: Project["hooks"]
-    readonly handlers?: Readonly<Record<string, unknown>>
-  }>
+  readonly packages?: ReadonlyArray<PackedInput>
 }
 
 const makeLayer = (
