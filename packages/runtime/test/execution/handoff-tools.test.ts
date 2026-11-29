@@ -253,6 +253,52 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
+  it.effect("refuses a nested handoff during the callback wait after stopTool", () => {
+    const held = gate()
+    const entered = gate()
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "launch", arguments: {} }] }])
+    let handoffStatus: string | undefined
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go", { onHold: () => Effect.sync(held.release) })
+      expect(outcome?.reason).toBe("stop_tool")
+      expect(handoffStatus).toBe("error")
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("assistant")
+      expect((yield* storedMessages(thread.id)).messages.map((m) => m.content)).not.toContain("target input")
+      expect(provider.requests).toHaveLength(1)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          side: { stopTool: "launch" },
+          prompt: { tools: ["launch", { name: "target", initUserMessageProperty: "note" }] },
+          tools: {
+            launch: defineTool({
+              description: "Launch nested work",
+              execute: async (state: ThreadState) => {
+                void state.invokeTool("nested", {})
+                await entered.opened
+                return ok("launched")
+              },
+            }),
+            nested: defineTool({
+              description: "Hand off after the turn ends",
+              execute: async (state: ThreadState) => {
+                entered.release()
+                await held.opened
+                const result = await state.invokeTool("target", { note: "target input" })
+                handoffStatus = result.status
+                return result
+              },
+            }),
+          },
+          agents: [target],
+          prompts: [worker],
+        }),
+      ),
+    )
+  })
+
   it.effect("finishes the streamed call once when its start hook hands off", () => {
     const done: Array<[string, string]> = []
     let ran = false
