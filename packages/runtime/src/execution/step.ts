@@ -197,9 +197,9 @@ const afterStep = Effect.fnUntraced(function* (
   step: Exclude<Effect.Success<ReturnType<typeof promptStep>>, undefined | string>,
   sideSteps: number,
   options: ExecutionOptions,
+  stepCap: number,
 ) {
   const { run, sides } = thread
-  const stepCap = options.stepCap ?? 1000
   const { calls, results, response } = step
   const progress = { text: response.content, calls, sideSteps, totalSteps: run.steps }
   const natural = stopReason(progress, side.turn.config, stepCap)
@@ -239,6 +239,7 @@ const promptTurn = Effect.fnUntraced(function* (
   handoff: boolean,
 ) {
   const { run, record } = thread
+  const stepCap = options.stepCap ?? 1000
   let steps = 0
   while (true) {
     thread.counter.step++
@@ -253,7 +254,7 @@ const promptTurn = Effect.fnUntraced(function* (
     if (step) steps++
     if (run.turns.handoff) break
     if (!step) return run.abortEnd
-    const boundary = yield* afterStep(side, thread, step, steps, options)
+    const boundary = yield* afterStep(side, thread, step, steps, options, stepCap)
     if (boundary) return boundary
     yield* record("stop", "continue")
   }
@@ -266,6 +267,7 @@ const promptTurn = Effect.fnUntraced(function* (
     )
     if (end) return end
   }
+  if (run.steps >= stepCap) return idle("max_total_steps")
   return idle("handoff")
 })
 
