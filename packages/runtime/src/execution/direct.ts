@@ -56,7 +56,10 @@ export function directExecution(call: DirectCall) {
       }
       return yield* Effect.gen(function* () {
         yield* Effect.ignore(
-          Effect.flatMap(handoffEntryEnv(thread, thread.agentId), (env) => prepareSides(agent, base.secrets, env)),
+          Effect.flatMap(
+            Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
+            (env) => prepareSides(agent, base.secrets, env),
+          ),
         )
         const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
         result = yield* invokeTool(

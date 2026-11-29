@@ -31,7 +31,10 @@ const atRest = (thread: Thread, options: { readonly learn: boolean; readonly sec
     const secrets = yield* loadThreadSecrets(thread.id, known)
     if (agent && learn)
       yield* Effect.ignore(
-        Effect.flatMap(handoffEntryEnv(thread, thread.agentId), (env) => prepareSides(agent, secrets, env)),
+        Effect.flatMap(
+          Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
+          (env) => prepareSides(agent, secrets, env),
+        ),
       )
     const base = {
       thread,

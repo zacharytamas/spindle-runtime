@@ -116,12 +116,13 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
       ? (found.definition as Loaded<PromptDefinition>)
       : undefined
   const entry = (prompt?.value.tools ?? []).find(
-    (candidate): candidate is ToolEntry => Predicate.isObject(candidate) && candidate.name === reference.tool,
+    (candidate): candidate is string | ToolEntry =>
+      candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),
   )
   const target = prompt && entry && (yield* lookupCallable(reference.tool, prompt))
   if (!target || !isAgentTool(target) || target.qualifiedName !== thread.agentId)
     return yield* new SetupError({
       message: `Thread ${thread.id} was handed off by ${reference.prompt}'s entry for ${reference.tool}, which no longer exists`,
     })
-  return entry?.env
+  return Predicate.isString(entry) ? undefined : entry?.env
 })

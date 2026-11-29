@@ -237,8 +237,9 @@ export const withProject = <A, E, R>(
       const ownerDefinition = owner === undefined ? requested : yield* assignedAgent(owner)
       if (ownerDefinition)
         yield* Effect.ignore(
-          Effect.flatMap(stored ? handoffEntryEnv(stored, stored.agentId) : Effect.undefined, (env) =>
-            prepareSides(ownerDefinition, known, env),
+          Effect.flatMap(
+            stored ? Effect.orElseSucceed(handoffEntryEnv(stored, stored.agentId), () => undefined) : Effect.undefined,
+            (env) => prepareSides(ownerDefinition, known, env),
           ),
         )
       const assigned = !("agent" in target) || (!requested && owner === agent)
