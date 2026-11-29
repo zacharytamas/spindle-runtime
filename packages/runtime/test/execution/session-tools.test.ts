@@ -14,13 +14,10 @@ import { holding, ok, stubTool } from "../../../conformance/src/scenarios/harnes
 import { forceTool } from "../../../conformance/src/scenarios/sides/fixtures.ts"
 import type { ExecutionEvent, RunOutcome } from "../../src/execution/step.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
 import { makeLayer } from "../spindle-driver.ts"
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
+import { storedMessages } from "../store/contract-fixtures.ts"
 
 // Observable lifecycle surface of a RunOutcome, excluding raw provider model/handler telemetry.
 const outcomeSurface = (outcome: RunOutcome | undefined) => {

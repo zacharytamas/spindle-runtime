@@ -18,9 +18,7 @@ import { createThread, sendMessage, stateAtRest } from "../../src/execution/trig
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { external } from "../../src/store/model.ts"
 import { makeLayer } from "../spindle-driver.ts"
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
+import { storedMessages } from "../store/contract-fixtures.ts"
 
 describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", () => {
   it("§4 rule 5: removes parent_id from TEXT_FIELDS", () => {

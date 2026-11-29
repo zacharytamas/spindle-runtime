@@ -29,7 +29,7 @@ import { MessageStore } from "../../src/store/MessageStore.ts"
 import { ThreadNotFound } from "../../src/store/model.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { registryOf } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
+import { inMemory, storedMessages } from "../store/contract-fixtures.ts"
 
 const makeLayer = (
   setup: Setup,
@@ -53,9 +53,6 @@ const makeLayer = (
     ),
     ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
   )
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
 
 const waitForOrSettled = <A, E>(entered: ReturnType<typeof gate>, fiber: Fiber.Fiber<A, E>, label: string) =>
   Effect.raceFirst(

@@ -20,9 +20,7 @@ import { ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { makeLayer } from "../spindle-driver.ts"
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
+import { storedMessages } from "../store/contract-fixtures.ts"
 
 describe("Prompt tools and requiredSchema (M2b-3)", () => {
   it.effect(

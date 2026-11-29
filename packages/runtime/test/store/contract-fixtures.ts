@@ -1,5 +1,6 @@
 import { Effect, FileSystem, Layer } from "effect"
 import { PlatformLive, SqliteLive } from "#platform"
+import { MessageStore } from "../../src/store/MessageStore.ts"
 import type { NewMessage } from "../../src/store/model.ts"
 import { layer } from "../../src/store/sqlite.ts"
 
@@ -9,6 +10,9 @@ export const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provid
 export const claim = { holder: "fixture", flowId: "fixture-flow" }
 
 export const inMemory = storeAt(":memory:")
+
+export const storedMessages = (threadId: string) =>
+  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
 
 export const withDatabaseFile = <A, E, R>(use: (filename: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {

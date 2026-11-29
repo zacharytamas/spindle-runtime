@@ -30,10 +30,7 @@ import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
 import { type ExtendedSetup, makeLayer } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
-
-const storedMessages = (threadId: string) =>
-  MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
+import { inMemory, storedMessages } from "../store/contract-fixtures.ts"
 
 describe("Agent handoff tools (M2b-4)", () => {
   const target = defineAgent({
