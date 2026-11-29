@@ -37,6 +37,25 @@ M1c was planned as four pull requests and took seven: five of code (#26 to #30),
 - The bots and two reading reviews raised 21 findings. Eighteen were true, two were false, and one was declined. Eight of the true ones were in the two changes that manage a lifetime, and the reading reviews found five of those before any bot did.
 - Two pull requests each added migration `0005`. Independent pull requests still meet in the ledger, the migrations, and `thread-state.ts`.
 
+## What M2a cost
+
+M2a was planned as three pull requests and took five: its design note and plan (#34), three of code (#36 to #38), and the closing entry this file now records, which it shares with M2b. #34 merged on 2026-11-27. The code was opened from 2026-11-27 20:31 to 2026-11-28 00:23 and merged on 2026-11-28 between 11:22 and 14:11 (US Eastern). Two pull requests landed beside it without belonging to it: #39 turned two repeated bot findings into lint rules, and #41 strengthened test assertions.
+
+- Tests went from 685 to 794, as #38 reported. Covered statements went from 368 to 402. All 31 M2a statements are covered: the 20 the design note names, two M1 partials it closes, and nine curated from the pages it read. The ninth found-while-reading statement, `forceTurn('b')`, sits in a fenced example that the curation script cannot quote, and a prose sentence on the same page covers it.
+- After each build, #36 took two fix rounds with 15 commits, #37 took three rounds with 10, and #38 took two rounds with 4. Bots and the operator raised 23 review threads, and all were resolved.
+- Two rules from M1 were broken again. Cause 2 came back: where a turn starts, and when a waiting sender reclaims the thread, were settled in #36's fix rounds by three commits to the design note. Rule 3 broke too: four pull requests were open on 2026-11-28 at 10:15, and #38 was force-pushed ten times as the branches below it changed.
+- The tests came first in each pull request and held. #37 and #38 record the reason for every test the builder changed. No reading review or behavior audit is recorded for any of the three.
+
+## What M2b cost
+
+M2b was planned as four pull requests and took six: the revised secrets note and plan (#33), four of code (#40, #42, #43, #45), and the closing entry it shares with M2a. The first failing tests were committed on 2026-11-28 at 11:35 and #45 merged on 2026-11-29 at 02:27 (US Eastern), about fifteen hours for the code.
+
+- Tests went from 794 to 983 on `main` at `630d374`. Covered statements went from 402 to 443. Of the 24 statements the plan names, 21 are covered, `specification:threads:4e919532` is partial for M3b, and two are deferred until at-rest encryption has a key boundary. Of the 7 M1 partials it upgrades, 5 are covered and 2 stay partial, for the Users page and M3b.
+- #40 took five fix commits after its reading review. #42 took one round, after review found that a request observer could change the messages the provider received. #43 took four rounds, and its independent verifier found the defects behind the last two.
+- #45 took seven fix rounds. Three of them fixed secret leaks that only independent verification found, each a value printed or sent in plain text after a handoff. All three had one cause: a second classifier, written by hand to learn secrets across the registry, that drifted from what a real run classifies. The fix was to delete it and route discovery through the same runtime preparation that an execution uses. The other rounds fixed handoff boundaries that reading reviews and the milestone review found, and one CLI regression that #45 had introduced.
+- Rule 3 broke again: four pull requests were open from 2026-11-28 at 20:11 (US Eastern), when #45 opened above #42 and #43.
+- The milestone review found two older defects that this close-out fixes, each with a failing test first: agents that `runAgent` queues in one flow shared their secret names, and handler delivery reloaded a message by its id instead of its sequence.
+
 ## Rules for the next milestones
 
 1. **The structure bar is part of the build brief.** A brief names the modules a feature may touch, the state it may share, and the size a function may reach. Fallow and the Effect checker now enforce part of this in CI.
@@ -103,7 +122,7 @@ Not in M1c: the Ctrl-C limit of `spindle chat` under a blocked pipe, and the lon
 - **What it changes.** Request assembly gains inputs that a user wrote. `envType` returns `secret` for every source today.
 - **Before it starts.** The design note on secrets is revised for typed values, and design questions 1 to 4 and 6 below are decided.
 
-M2b used four implementation pull requests, matching the four planned. The first failing-first commit and publication of the fourth implementation both fell on November 28, 2026 (one calendar day, US Eastern). This measures implementation through PR publication and excludes the earlier design work and time awaiting merge.
+M2b is closed. Its cost is recorded in "What M2b cost" above.
 
 ### M3a, the thread filesystem
 
