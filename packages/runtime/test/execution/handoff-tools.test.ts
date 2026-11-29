@@ -99,6 +99,34 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
+  it.effect("keeps the handoff owner without starting its handler at the shared step cap", () => {
+    const received: string[] = []
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: { note: "hello" } }] }])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go", { stepCap: 1 })
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
+      expect(outcome?.reason).toBe("max_total_steps")
+      expect(received).toEqual([])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: [{ name: "target", initUserMessageProperty: "note" }] },
+          agents: [defineAgent({ ...target, sideA: { handler: "receiver" } })],
+          handlers: {
+            receiver: defineHandler({
+              description: "Receive the handoff",
+              execute: async (_state, message) => {
+                received.push(message.content ?? "")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
   it("preserves observed identifiers while redacting structured payloads", () => {
     const value = "assistant"
     const redact = redactor(new Set([value, "completed", "function"]))
