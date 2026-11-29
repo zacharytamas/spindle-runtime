@@ -1,0 +1,1 @@
+{ "responses": [{ "toolCalls": [{ "name": "search_tree", "arguments": {} }] }, { "text": "done" }] }

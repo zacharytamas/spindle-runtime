@@ -1,0 +1,1 @@
+{ "responses": [{ "toolCalls": [{ "name": "write_read", "arguments": {} }] }, { "text": "done" }] }
