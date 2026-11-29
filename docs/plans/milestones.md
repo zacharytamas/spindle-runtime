@@ -129,6 +129,7 @@ M2b is closed. Its cost is recorded in "What M2b cost" above.
 - **Scope.** The Filesystem page, Runtime sections 7 and 8 for files, and a tool result that carries a new file.
 - **What it changes.** An attachment's path is stored as given today, and a new file is refused with a message that names this milestone.
 - **Open.** Where the files live, and whether a file write joins the SQLite transaction that stores its message.
+- **Before it starts.** `docs/design/thread-files.md` answers both open questions. Files live in the thread's SQLite database, so a file write joins its message's transaction. `docs/plans/m3a-thread-files.md` is the build plan. The note proposes moving the 15 attachment-copying statements to M3b, because no child thread exists before it, and the operator can overrule that.
 
 ### M3b, subagents
 
