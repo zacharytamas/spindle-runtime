@@ -25,7 +25,7 @@ Both commands take --fixture <name> and --agent <name>. The defaults are step-lo
 has bench_hooks, which adds a no-op hook at each of the thirteen hook positions. --seed <n> stores n earlier
 messages in the thread before the run, and --steps <n> stops the run after n steps instead of 200.
 
-Run pnpm build first, because #platform resolves to dist outside Vitest.`
+Each child runs with --conditions=spindle-source, so the probe times the source and needs no build.`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string, fallback: string) => {
@@ -106,7 +106,7 @@ const interleaved = () => {
   for (let round = 1; round <= rounds; round++)
     for (const runtime of round % 2 === 1 ? (["node", "bun"] as const) : (["bun", "node"] as const)) {
       const probe = ["run", "--fixture", fixture, "--agent", agent, "--seed", String(seed), "--steps", String(cap)]
-      const child = spawnSync(runtime, [import.meta.filename, ...probe], {
+      const child = spawnSync(runtime, ["--conditions=spindle-source", import.meta.filename, ...probe], {
         encoding: "utf8",
       })
       const line = child.stdout.trim().split("\n").at(-1) ?? ""

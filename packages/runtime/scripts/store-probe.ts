@@ -68,9 +68,13 @@ interface Child {
 }
 
 const spawnProbe = (subcommand: string, flags: Array<string>, runtime = platformName): Child => {
-  const child = spawn(runtimeCommand(runtime), [import.meta.filename, subcommand, ...flags], {
-    stdio: ["ignore", "pipe", "pipe"],
-  })
+  const child = spawn(
+    runtimeCommand(runtime),
+    ["--conditions=spindle-source", import.meta.filename, subcommand, ...flags],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  )
   const lines: Array<string> = []
   const waiters: Array<() => void> = []
   let buffer = ""
