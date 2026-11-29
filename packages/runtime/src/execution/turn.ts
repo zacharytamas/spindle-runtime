@@ -133,7 +133,7 @@ function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>
     return `Handoff to ${target.qualifiedName} needs a matching human side`
 }
 
-export const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
+const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
   const side = target.value.sideA?.human ? target.value.sideB : target.value.sideA
   if (typeof side?.prompt === "string") return yield* lookup("prompt", side.prompt, target)
 })

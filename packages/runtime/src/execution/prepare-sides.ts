@@ -3,7 +3,15 @@ import { resolveConfig } from "../providers/config.ts"
 import { promptScope } from "./assemble.ts"
 import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "./env.ts"
 import { scopeFor } from "./tools.ts"
-import { type AgentSides, isAgentTool, isFunctionTool, type PromptSideValue, prepareSideValue } from "./turn.ts"
+import {
+  type AgentSides,
+  type AutomatedSide,
+  isAgentTool,
+  isFunctionTool,
+  type PromptSideValue,
+  preparePrompt,
+  prepareSideValue,
+} from "./turn.ts"
 
 // Before the first request, and before spindle run prints a line, the execution learns every secret value that the
 // turn can resolve: the provider config's, each value of a name marked secret, and the instance value of each
@@ -39,7 +47,7 @@ const secretScopes = (turn: PromptSideValue, shared: Secrets) => {
 
 const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseSucceed(read, () => undefined)
 
-export const learnPromptSecrets = Effect.fnUntraced(function* (
+const learnPromptSecrets = Effect.fnUntraced(function* (
   prompts: readonly PromptSideValue[],
   secrets: Secrets,
   agent: AgentSides["agent"],
@@ -53,6 +61,18 @@ export const learnPromptSecrets = Effect.fnUntraced(function* (
     const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
     for (const name of names) yield* learnVariable(scope, name, local)
   }
+})
+
+export const preparePromptTool = Effect.fnUntraced(function* (
+  owner: Pick<AutomatedSide, "agent" | "side">,
+  prompt: PromptSideValue["prompt"],
+  shared: Secrets,
+  entryEnv?: PromptSideValue["entryEnv"],
+) {
+  const turn = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entryEnv)
+  const secrets = promptSecrets(turn, shared)
+  yield* learnPromptSecrets([turn], secrets, owner.agent)
+  return { turn, secrets }
 })
 
 export const prepareSides = Effect.fn("prepareSides")(function* (

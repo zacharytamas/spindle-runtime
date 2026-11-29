@@ -9,7 +9,7 @@ import { Callback } from "./callback.ts"
 import type { History } from "./history.ts"
 import { observeHooks, turnHooks } from "./hooks.ts"
 import { commitMessage } from "./messages.ts"
-import { learnPromptSecrets, promptSecrets } from "./prepare-sides.ts"
+import { preparePromptTool } from "./prepare-sides.ts"
 import { mapStrings } from "./redact.ts"
 import { argumentsOf, reasoningSource, responseCalls, responseMessage, sessionUpdates } from "./response.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "./step.ts"
@@ -17,7 +17,7 @@ import { makeThreadState } from "./thread-state.ts"
 import { completeCall, hookCall, streamedHooks } from "./tool-lifecycle.ts"
 import { makeToolScope } from "./tool-scope.ts"
 import { failed, resultOf, runToolCall, storedResult, type ToolCall, type ToolContext, toolFailure } from "./tools.ts"
-import { type AutomatedSide, otherSide, type PromptSideValue, preparePrompt, roleOf, SetupError } from "./turn.ts"
+import { type AutomatedSide, otherSide, type PromptSideValue, roleOf, SetupError } from "./turn.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -182,9 +182,7 @@ export function promptRunner(
       if (depth > limit) return toolFailure(`Prompt depth ${depth} exceeds the limit of ${limit}`)
       const callback = new Callback(inherited)
       const work = Effect.gen(function* () {
-        const turn = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entry?.env)
-        const secrets = promptSecrets(turn, outer.secrets)
-        yield* learnPromptSecrets([turn], secrets, owner.agent)
+        const { turn, secrets } = yield* preparePromptTool(owner, prompt, outer.secrets, entry?.env)
         const parsed = yield* validatedArguments(prompt, args)
         const { rows } = yield* outer.history.read
         const parentRow = rows.find((row) => row.message.id === caller.id)

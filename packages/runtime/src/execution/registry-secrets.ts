@@ -1,70 +1,58 @@
-import type { ModelDefinition, PromptDefinition, PromptToolConfig } from "@standardagents/spec"
 import { Effect } from "effect"
-import { resolveConfig } from "../providers/config.ts"
 import { Registry } from "../registry/Registry.ts"
-import { instanceEnv, learnRecord, newSecrets, registerVariables, type Secrets, variablesOf } from "./env.ts"
-import { prepareSides } from "./prepare-sides.ts"
-import {
-  type Callable,
-  handoffPrompt,
-  isAgentTool,
-  isFunctionTool,
-  type Loaded,
-  lookup,
-  lookupCallable,
-} from "./turn.ts"
+import { instanceEnv, newSecrets, type Secrets, variablesOf } from "./env.ts"
+import { preparePromptTool, prepareSides } from "./prepare-sides.ts"
+import { isAgentTool, isFunctionTool, type PromptSideValue } from "./turn.ts"
+
+// Speculative invocations share redaction values, not declarations learned by sibling calls.
+const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names) })
+
+const learnEntries = Effect.fnUntraced(function* (turn: PromptSideValue, secrets: Secrets) {
+  for (const { tool, entry } of turn.tools.values()) {
+    if (!entry?.env) continue
+    if (isAgentTool(tool)) yield* Effect.ignoreCause(prepareSides(tool, newSecrets(secrets.values), entry.env))
+    else if (!isFunctionTool(tool))
+      yield* Effect.ignoreCause(preparePromptTool(turn, tool, forPrompt(secrets), entry.env))
+  }
+})
 
 // Redaction follows values across owners. Interpolation and envType still use the active owner's declarations.
 export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secrets) {
   const { definitions } = yield* Registry
-  const models = new Map<Loaded<ModelDefinition>, Set<string>>()
-  const prompts = new Map<Loaded<PromptDefinition>, Secrets>()
-  const entries: Array<{ owner: Secrets; tool: Callable | undefined; env: NonNullable<PromptToolConfig["env"]> }> = []
+  const prompts = new Set<PromptSideValue["prompt"]>()
   const instanceNames = new Set<string>()
-  const readInstance = (name: string) => Effect.orElseSucceed(instanceEnv(name), () => undefined)
   for (const definition of definitions) {
-    if (definition.kind === "model") {
-      const model = definition as Loaded<ModelDefinition>
-      if (!model.value?.provider) continue
-      const local = newSecrets(secrets.values)
-      yield* resolveConfig(model, local, readInstance)
-      models.set(model, local.names)
-      for (const name of local.names) instanceNames.add(name)
-    } else if (definition.kind === "tool" && isFunctionTool(definition)) {
+    if (definition.kind === "prompt" && definition.value) prompts.add(definition as PromptSideValue["prompt"])
+    if (definition.kind === "tool" && isFunctionTool(definition))
       for (const variable of variablesOf(definition.value.variables)) instanceNames.add(variable.name)
-    }
-  }
-  for (const definition of definitions) {
-    if (definition.kind !== "prompt") continue
-    const prompt = definition as Loaded<PromptDefinition>
-    if (!prompt.value) continue
-    const local = newSecrets(secrets.values)
-    prompts.set(prompt, local)
-    const model = typeof prompt.value.model === "string" && (yield* lookup("model", prompt.value.model, prompt))
-    if (model) for (const name of models.get(model) ?? []) local.names.add(name)
-    registerVariables(local, variablesOf(prompt.value.variables))
-    for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
-      const name = typeof entry === "string" ? entry : entry?.name
-      if (typeof name !== "string") continue
-      const tool = yield* lookupCallable(name, prompt)
-      if (isFunctionTool(tool)) registerVariables(local, variablesOf(tool.value.variables))
-      if (typeof entry === "object" && "env" in entry && entry.env) entries.push({ owner: local, tool, env: entry.env })
-    }
-    learnRecord(local, "prompt", prompt.value.env)
-    for (const name of local.names) instanceNames.add(name)
-    for (const name of local.declaredText) instanceNames.add(name)
-  }
-  // Active preparation classifies each agent's defaults. Its values are shared and its declarations are not. A
-  // definition is validated only after this scan, so one that preparation cannot read adds nothing.
-  for (const definition of definitions)
-    if (isAgentTool(definition)) yield* Effect.ignoreCause(prepareSides(definition, newSecrets(secrets.values)))
-  for (const { owner, tool, env } of entries) {
-    const target = tool && isAgentTool(tool) ? yield* handoffPrompt(tool) : tool
-    const scope = isFunctionTool(target) ? owner : target && prompts.get(target)
-    learnRecord(scope || newSecrets(secrets.values), "toolEntry", env)
   }
   for (const name of instanceNames) {
-    const value = yield* readInstance(name)
+    const value = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
     if (value !== undefined) secrets.values.add(value)
+  }
+  for (const agent of definitions) {
+    if (!isAgentTool(agent)) continue
+    const local = newSecrets(secrets.values)
+    const sides = yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
+    if (!sides) continue
+    for (const side of [sides.a, sides.b]) {
+      if (side.kind !== "prompt") continue
+      yield* learnEntries(side, local)
+      prompts.delete(side.prompt)
+    }
+    const owner = sides.a.kind === "human" ? sides.b : sides.a
+    if (!prompts.size || owner.kind === "human") continue
+    // A by-name candidate has no known caller. Don't classify one agent's defaults under another agent's prompt.
+    const { env: _, ...withoutDefaults } = agent.value
+    const caller = { agent: { ...agent, value: withoutDefaults }, side: owner.side }
+    for (const prompt of prompts) {
+      const nested = yield* Effect.catchCause(
+        preparePromptTool(caller, prompt, newSecrets(secrets.values)),
+        () => Effect.undefined,
+      )
+      if (!nested) continue
+      yield* learnEntries(nested.turn, nested.secrets)
+      prompts.delete(prompt)
+    }
   }
 })

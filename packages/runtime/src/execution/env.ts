@@ -85,7 +85,7 @@ function secretDefault(secrets: Secrets, name: string, source: keyof EnvScope) {
 
 const sources = ["agent", "toolEntry", "prompt"] as const
 
-export function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord) {
+function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord) {
   if (!Predicate.isObject(record)) return
   for (const [name, value] of Object.entries(record)) {
     if (typeof value === "string" && secretDefault(secrets, name, source)) secrets.values.add(value)
