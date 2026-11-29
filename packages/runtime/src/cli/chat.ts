@@ -43,7 +43,7 @@ const messageLines = (message: Message, chat: Conversation, own: boolean) => {
   if (chat.known.values.size) message = observedMessage(message, redactor(chat.known.values))
   const content = message.content ?? ""
   if (message.role === "tool") {
-    const label = `[tool result] ${escapeControls(String(message.name))}`
+    const label = `[tool result] ${chat.clean(String(message.name))}`
     const text = chat.clean(content).replaceAll(/[\n\u2028\u2029]/g, " ")
     if (message.tool_status !== "success") return [`${label} error: ${text}`]
     if (!text) return [`${label} ok`]
@@ -53,7 +53,7 @@ const messageLines = (message: Message, chat: Conversation, own: boolean) => {
   if (isModelMessage(message, chat.role))
     return [
       ...(content ? [chat.clean(content)] : []),
-      ...toolCallsOf(message).map((call) => escapeControls(toolCallLine(call))),
+      ...toolCallsOf(message).map((call) => escapeControls(toolCallLine(call, chat.clean))),
     ]
   return message.role === "user" || message.role === "assistant" ? [chat.clean(`[elsewhere] ${content}`)] : []
 }

@@ -28,6 +28,7 @@ const printer =
     modelRole: Message["role"],
     options: { readonly trace: boolean; readonly dumpRequests: boolean },
     printMessage: typeof note,
+    clean: (text: string) => string,
   ) =>
   (event: ExecutionEvent): Effect.Effect<void> => {
     const print = (line: string) => Console.log(line)
@@ -38,11 +39,13 @@ const printer =
     }
     const message = event.message
     if (message.role === "tool")
-      return printMessage(`[tool result] ${message.name} ${message.tool_status}: ${message.content ?? ""}`)
+      return printMessage(
+        `[tool result] ${clean(String(message.name))} ${message.tool_status}: ${message.content ?? ""}`,
+      )
     if (!event.handlerOutput && !isModelMessage(message, modelRole)) return Effect.void
     return Effect.gen(function* () {
       if (message.content !== null && message.content !== "") yield* printMessage(message.content)
-      for (const call of toolCallsOf(message)) yield* printMessage(toolCallLine(call))
+      for (const call of toolCallsOf(message)) yield* printMessage(toolCallLine(call, clean))
     })
   }
 
@@ -111,7 +114,7 @@ export const deliver = (args: DeliveryArgs, target: { readonly agent: string } |
             )
           if (delivery.stillQueued) yield* note(stillQueued)
         }),
-      (role) => printer(role, args, printMessage),
+      (role) => printer(role, args, printMessage, clean),
     )
     return Option.isSome(args.hookTimeout)
       ? run.pipe(Effect.provideService(HookTimeout, Duration.millis(args.hookTimeout.value * 1000)))

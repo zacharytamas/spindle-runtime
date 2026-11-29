@@ -28,7 +28,8 @@ export const holdNote = (threadId: string, operation: string, clean: (text: stri
 
 export const note = (text: string) => Console.error(`spindle: ${text}`)
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
-export const toolCallLine = (call: ProviderToolCallPart) => `[tool call] ${call.name} ${JSON.stringify(call.arguments)}`
+export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) => string) =>
+  `[tool call] ${redact(call.name)} ${JSON.stringify(call.arguments)}`
 export const requestText = ({ signal: _, ...request }: ProviderRequest) => JSON.stringify(request, null, 2)
 
 export class CommandFailed extends Data.TaggedError("CommandFailed") {
