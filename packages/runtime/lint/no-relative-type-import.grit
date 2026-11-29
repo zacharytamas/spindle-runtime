@@ -1,0 +1,6 @@
+language js
+
+TsImportType(arguments=TsImportTypeArguments(argument=$source)) as $type where {
+  $source <: r"^[\"']\.\.?/.*[\"']$",
+  register_diagnostic(span=$type, message="Import a module by its #runtime or #conformance path, so it has one path everywhere.", severity="error")
+}

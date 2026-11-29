@@ -14,6 +14,12 @@ You are the owner and long-term maintainer of this codebase. The spec decides wh
 
 Core code imports Effect services only. Only platform adapters under `packages/runtime/src/platform/` and tooling under `packages/runtime/scripts/` may import `@effect/platform-node`, `@effect/platform-bun`, `@effect/sql-sqlite-node`, `@effect/sql-sqlite-bun`, a `node:` module, `bun`, or a `bun:` module, and only they may use the `process`, `Bun`, and `Buffer` globals. Biome enforces this rule for `packages/runtime`. Other code gets the platform module through the `#platform` import, which picks `bun.ts` under Bun and `node.ts` everywhere else.
 
+## Import every module by one path
+
+Import a module by its package path and never by a relative path. `#runtime/execution/call.ts` names `packages/runtime/src/execution/call.ts`, `#runtime/test/…` and `#runtime/scripts/…` name the runtime's `test` and `scripts` folders, and `#conformance/…` names `packages/conformance/src`. Biome rejects a relative import everywhere except `packages/conformance/fixtures`, which holds agent projects that Spindle loads as user code.
+
+A `#runtime` path resolves to `src` only under the `spindle-source` condition and resolves to `dist` otherwise. Pass `--conditions=spindle-source` to every process that runs a source file, and spawn `platformName` instead of `node`, because Bun's test runner puts a `node` shim on the path that drops the flag.
+
 ## Run the checks
 
 - `pnpm check` runs Biome, the Effect language service type check, Vitest, the requirement check, and the ledger check. `bun --bun run check` runs the same steps under Bun.

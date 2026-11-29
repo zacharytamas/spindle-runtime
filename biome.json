@@ -39,7 +39,7 @@
       ]
     },
     {
-      "includes": ["**", "!packages/runtime/src/platform/**"],
+      "includes": ["**", "!packages/conformance/fixtures/**"],
       "linter": {
         "rules": {
           "style": {
@@ -48,13 +48,32 @@
               "options": {
                 "patterns": [
                   {
-                    "group": [
-                      "./**/src/platform",
-                      "./**/src/platform/**",
-                      "../**/src/platform",
-                      "../**/src/platform/**"
-                    ],
+                    "group": ["./**", "../**"],
+                    "message": "Import a module by its #runtime or #conformance path, so it has one path everywhere."
+                  },
+                  {
+                    "group": ["#runtime/platform/**"],
                     "message": "Use #platform to select the adapter for the current runtime."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/runtime/src/platform/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["./**", "../**"],
+                    "message": "Import a module by its #runtime or #conformance path, so it has one path everywhere."
                   }
                 ]
               }
@@ -73,11 +92,12 @@
               "options": {
                 "patterns": [
                   {
+                    "group": ["./**", "../**"],
+                    "message": "Import a module by its #runtime or #conformance path, so it has one path everywhere."
+                  },
+                  {
                     "group": [
-                      "./**/platform",
-                      "./**/platform/**",
-                      "../**/platform",
-                      "../**/platform/**",
+                      "#runtime/platform/**",
                       "node:*",
                       "node:*/**",
                       "bun",
@@ -109,6 +129,10 @@
           }
         }
       }
+    },
+    {
+      "includes": ["**", "!packages/conformance/fixtures/**"],
+      "plugins": ["./packages/runtime/lint/no-relative-type-import.grit"]
     }
   ]
 }
