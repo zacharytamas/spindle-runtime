@@ -492,8 +492,6 @@ function toolMethods(
       const args = input === undefined && state.caller ? {} : input
       if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
       if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
-      if (state.execution && state.execution.toolContext.generation !== state.execution.run.turns.generation)
-        return notRun
       check()
       const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
       const writeCall = state.call ?? state.writeCall
