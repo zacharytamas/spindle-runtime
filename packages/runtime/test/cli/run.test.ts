@@ -13,7 +13,7 @@ import { RunStore } from "../../src/store/RunStore.ts"
 import { layer as sqliteStore } from "../../src/store/sqlite.ts"
 import { registryOf } from "../spindle-driver.ts"
 import { storeAt } from "../store/contract-fixtures.ts"
-import { until } from "./processes.ts"
+import { query, until } from "./processes.ts"
 
 const invoke = (
   subcommand: "run" | "send",
@@ -484,6 +484,44 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(sent.exit)).toBe(true)
       expect(sent.out).toEqual(["reply [redacted]"])
       expect([...sent.out, ...sent.err].join("\n")).not.toContain(token)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("redacts a thread_env text row during spindle send when the thread owner's prompt declares it secret", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" })
+      const files = {
+        "agents/models/plain.ts":
+          'export default { name: "plain", provider: () => { throw new Error("unused") }, model: "x" }',
+        "agents/prompts/main.ts":
+          'export default { name: "main", toolDescription: "Main", model: "plain", prompt: "Hi.", variables: [{ name: "REGION", type: "secret", required: false, description: "Region" }] }',
+        "agents/agents/main.ts": 'export default { name: "main", sideA: { prompt: "main" }, sideB: { human: true } }',
+      }
+      for (const [file, text] of Object.entries(files)) {
+        yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
+        yield* fs.writeFileString(path.join(root, file), text)
+      }
+      const db = path.join(root, "run.db")
+      const value = "eu-west-owner-7731"
+      const reply = path.join(root, "reply.json")
+      yield* fs.writeFileString(reply, JSON.stringify({ responses: [{ text: `reply ${value}` }] }))
+      const first = yield* run(["main", "-m", "hi", "--script", reply, "--db", db], {}, root)
+      expect(Exit.isSuccess(first.exit)).toBe(true)
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      yield* query(db, "INSERT INTO thread_env VALUES (?, 'REGION', ?, 'text')", [threadId, value])
+
+      const missing = path.join(root, `${value}.json`)
+      const preStep = yield* invoke("send", [threadId, "-m", "hi", "--script", missing, "--db", db], {}, root)
+      expect(Exit.isFailure(preStep.exit)).toBe(true)
+      expect(preStep.err.join("\n")).toContain("[redacted].json")
+      expect([...preStep.out, ...preStep.err].join("\n")).not.toContain(value)
+
+      const sent = yield* invoke("send", [threadId, "-m", "again", "--script", reply, "--db", db], {}, root)
+      expect(Exit.isSuccess(sent.exit)).toBe(true)
+      expect(sent.out).toEqual(["reply [redacted]"])
+      expect([...sent.out, ...sent.err].join("\n")).not.toContain(value)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 

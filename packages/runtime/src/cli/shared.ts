@@ -3,11 +3,12 @@ import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Opti
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
 import { loadThreadSecrets, newSecrets, type Secrets } from "../execution/env.ts"
+import { prepareSides } from "../execution/prepare-sides.ts"
 import { redactor } from "../execution/redact.ts"
 import { learnRegistrySecrets } from "../execution/registry-secrets.ts"
 import type { ExecutionEvent } from "../execution/step.ts"
 import { layer as supervisorLayer } from "../execution/ThreadSupervisor.ts"
-import { isAgentTool, loadAgent, lookup, otherSide, roleOf, senderSide } from "../execution/turn.ts"
+import { assignedAgent, isAgentTool, loadAgent, lookup, otherSide, roleOf, senderSide } from "../execution/turn.ts"
 import { decodeScript, scriptedProvider } from "../providers/script.ts"
 import { issue } from "../registry/definition.ts"
 import { Registry } from "../registry/Registry.ts"
@@ -229,9 +230,14 @@ export const withProject = <A, E, R>(
       const requested = "agent" in target ? yield* lookup("agent", target.agent, undefined) : undefined
       yield* prepareDatabase
       const agent = "agent" in target ? target.agent : (yield* ownerOf(target.thread)).agentId
-      const assigned =
-        !("agent" in target) ||
-        (!requested && target.resume !== undefined && (yield* ownerOf(target.resume)).agentId === agent)
+      const owner = !("agent" in target)
+        ? agent
+        : target.resume === undefined
+          ? undefined
+          : (yield* ownerOf(target.resume)).agentId
+      const ownerDefinition = owner === undefined ? requested : yield* assignedAgent(owner)
+      if (ownerDefinition) yield* Effect.ignore(prepareSides(ownerDefinition, known))
+      const assigned = !("agent" in target) || (!requested && owner === agent)
       const { issues } = yield* validate
       const errors = issues.filter((issue) => issue.severity === "error")
       for (const issue of errors)
