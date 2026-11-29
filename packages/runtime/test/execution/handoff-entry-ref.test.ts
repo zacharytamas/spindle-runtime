@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
+import { defineAgent, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -179,4 +179,44 @@ describe("Handoff entry reference", () => {
       }),
     ),
   )
+
+  it.effect("keeps the owner's entry queue out of a queued agent's request", () => {
+    const provider = new ScriptedProvider([
+      call("billing"),
+      { text: "Ready." },
+      call("ask_helper"),
+      { text: "Here." },
+      { text: "Here." },
+    ])
+    const helper = new ScriptedProvider([{ text: "Checked." }])
+    const live = makeLayer({
+      ...setup(provider, "b-queue"),
+      agents: [billing, defineAgent({ name: "helper", sideA: { prompt: "helper_prompt" }, sideB: { human: true } })],
+      prompts: [
+        { ...worker, tools: ["ask_helper"] },
+        { ...worker, name: "helper_prompt", model: "helper_model", env: { QUEUE: "c-queue" } },
+      ],
+      models: [defineModel({ name: "helper_model", model: "helper", provider: helper.factory })],
+      tools: {
+        ask_helper: defineTool({
+          description: "Ask the helper to check the queue",
+          execute: async (state: ThreadState) => {
+            await state.runAgent("helper")
+            return ok("Queued.")
+          },
+        }),
+      },
+    })
+    return Effect.gen(function* () {
+      const id = yield* transfer
+      const second = yield* sendMessage(id, "Ask the helper")
+      expect(second.outcome?.reason, second.outcome?.error?.message).toBe("stop_on_response")
+      expect(helper.requests[0]?.messages[0]).toEqual({ role: "system", content: "c-queue" })
+
+      const nextRequest = provider.requests.length
+      const third = yield* sendMessage(id, "Back to billing")
+      expect(third.outcome?.reason, third.outcome?.error?.message).toBe("stop_on_response")
+      expect(provider.requests[nextRequest]?.messages[0]).toEqual({ role: "system", content: "b-queue" })
+    }).pipe(Effect.provide(live))
+  })
 })
