@@ -1,0 +1,184 @@
+import type { FileChunk, ThreadState } from "@standardagents/spec"
+import { Context, Effect, Predicate, Result } from "effect"
+import { FileStore } from "../store/FileStore.ts"
+import { type FilePath, globMatcher, parent, root, segmentProblem, toFilePath } from "../store/file-path.ts"
+import { invalid, type WriteOrigin } from "../store/model.ts"
+import type { Stores } from "../store/sqlite.ts"
+import { describeCause } from "../untrusted.ts"
+import { isPlain } from "./redact.ts"
+
+// The members of the state and the bridge that the file methods use, so this module needs nothing from
+// thread-state.ts.
+interface FileContext {
+  readonly thread: { readonly id: string }
+  readonly services: Context.Context<Stores>
+}
+
+interface FileBridge {
+  readonly run: <A, E>(effect: Effect.Effect<A, E, Stores>) => Promise<A>
+  readonly origin: WriteOrigin
+}
+
+type FileMember =
+  | "writeFile"
+  | "readFile"
+  | "readFileStream"
+  | "statFile"
+  | "readdirFile"
+  | "unlinkFile"
+  | "mkdirFile"
+  | "rmdirFile"
+  | "moveFile"
+  | "renameFile"
+  | "getFileStats"
+  | "grepFiles"
+  | "findFiles"
+  | "getFileThumbnail"
+
+const utf8 = new TextEncoder()
+
+// Design note section 3 rule 3: the root always exists, so no method may write, remove or move it.
+const at = <A>(method: string, input: unknown, use: (path: FilePath) => Promise<A>, changes = false): Promise<A> => {
+  if (typeof input !== "string") return invalid(`${method} takes a string path`)
+  const path = toFilePath(input)
+  if (Result.isFailure(path)) return invalid(`${method}: ${path.failure}`)
+  if (changes && path.success === root) return invalid(`${method} cannot change the root directory`)
+  return use(path.success)
+}
+
+const isDimension = (value: unknown) => value === undefined || (Number.isSafeInteger(value) && Number(value) > 0)
+
+// Rule 1: the bytes are copied before writeFile returns its promise, so a caller that reuses its buffer changes
+// nothing that is stored. Rule 5 checks the options.
+const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
+  if (typeof mimeType !== "string" || mimeType === "") return "writeFile takes a nonempty string mimeType"
+  if (options !== undefined && !Predicate.isObject(options)) return "writeFile takes an options object"
+  const { metadata, width, height } = options ?? {}
+  if (metadata !== undefined && !(Predicate.isObject(metadata) && isPlain(metadata)))
+    return "writeFile metadata must be an object"
+  if (!isDimension(width) || !isDimension(height)) return "writeFile width and height must be positive integers"
+  if (typeof data === "string") return utf8.encode(data)
+  if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0))
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
+  return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+}
+
+function fileWrites(
+  files: Context.Service.Shape<typeof FileStore>,
+  threadId: string,
+  { run, origin }: FileBridge,
+): Pick<ThreadState, "writeFile" | "mkdirFile" | "unlinkFile" | "rmdirFile" | "moveFile" | "renameFile"> {
+  return {
+    writeFile: async (input, data, mimeType, options) => {
+      const bytes = writeArguments(data, mimeType, options)
+      if (typeof bytes === "string") return invalid(bytes)
+      return at(
+        "writeFile",
+        input,
+        (path) => run(files.writeFile(threadId, path, bytes, mimeType, options, origin)),
+        true,
+      )
+    },
+    // Rule 6: the root is a directory that already exists, so mkdirFile("/") returns it.
+    mkdirFile: async (input) => at("mkdirFile", input, (path) => run(files.mkdirFile(threadId, path, origin))),
+    unlinkFile: async (input) => at("unlinkFile", input, (path) => run(files.unlinkFile(threadId, path, origin)), true),
+    rmdirFile: async (input) => at("rmdirFile", input, (path) => run(files.rmdirFile(threadId, path, origin)), true),
+    moveFile: async (source, destination) =>
+      at(
+        "moveFile",
+        source,
+        (from) => at("moveFile", destination, (to) => run(files.moveFile(threadId, from, to, origin)), true),
+        true,
+      ),
+    renameFile: async (input, newName) => {
+      if (typeof newName !== "string") return invalid("renameFile takes a string name")
+      if (newName.includes("/")) return invalid("renameFile takes a bare name, without a / separator")
+      const problem = segmentProblem(newName)
+      if (problem !== undefined) return invalid(`renameFile name ${JSON.stringify(newName)} ${problem}`)
+      return at(
+        "renameFile",
+        input,
+        (path) => {
+          const directory = parent(path)
+          const destination = (directory === root ? `/${newName}` : `${directory}/${newName}`) as FilePath
+          return run(files.moveFile(threadId, path, destination, origin))
+        },
+        true,
+      )
+    },
+  }
+}
+
+function fileReads(
+  files: Context.Service.Shape<typeof FileStore>,
+  threadId: string,
+  { run, origin }: FileBridge,
+): Pick<ThreadState, "readFile" | "readFileStream" | "statFile" | "readdirFile" | "getFileThumbnail"> {
+  // Rule 10: each step is one read through the bridge, so an expired handle or a changed file throws on the next step.
+  async function* chunks(path: FilePath, contentId: string, totalChunks: number, signal: AbortSignal | undefined) {
+    for (let index = 0; index < totalChunks; index++) {
+      if (signal?.aborted) return
+      const data = await run(files.readChunk(threadId, path, contentId, index, origin))
+      yield { data, index, totalChunks, isLast: index === totalChunks - 1 } satisfies FileChunk
+    }
+  }
+  return {
+    readFile: async (input) => at("readFile", input, (path) => run(files.readFile(threadId, path, origin))),
+    statFile: async (input) => at("statFile", input, (path) => run(files.statFile(threadId, path, origin))),
+    readdirFile: async (input) =>
+      at("readdirFile", input, async (path) => ({ entries: await run(files.readdirFile(threadId, path, origin)) })),
+    readFileStream: async (input, options) => {
+      if (options !== undefined && !Predicate.isObject(options))
+        return invalid("readFileStream takes an options object")
+      const signal: unknown = options?.signal
+      if (signal !== undefined && !(signal instanceof AbortSignal))
+        return invalid("readFileStream takes signal as an AbortSignal")
+      return at("readFileStream", input, async (path) => {
+        const opened = await run(files.openStream(threadId, path, origin))
+        return opened && chunks(path, opened.contentId, opened.totalChunks, signal)
+      })
+    },
+    // Rule 18: Spindle has no image decoder, and the package documents null as "not available".
+    getFileThumbnail: async (input) => at("getFileThumbnail", input, () => run(Effect.succeed(null))),
+  }
+}
+
+function fileSearches(
+  files: Context.Service.Shape<typeof FileStore>,
+  threadId: string,
+  { run, origin }: FileBridge,
+): Pick<ThreadState, "getFileStats" | "grepFiles" | "findFiles"> {
+  return {
+    getFileStats: () => run(files.getFileStats(threadId, origin)),
+    grepFiles: async (pattern) => {
+      if (typeof pattern !== "string") return invalid("grepFiles takes a string pattern")
+      let compiled: RegExp
+      try {
+        compiled = new RegExp(pattern)
+      } catch (cause) {
+        return invalid(`grepFiles takes a valid regular expression pattern: ${describeCause(cause)}`)
+      }
+      return run(files.grepFiles(threadId, compiled, origin))
+    },
+    findFiles: async (pattern) => {
+      if (typeof pattern !== "string") return invalid("findFiles takes a string glob pattern")
+      let matcher: RegExp
+      try {
+        matcher = globMatcher(pattern)
+      } catch (cause) {
+        return invalid(`findFiles takes a valid glob pattern: ${describeCause(cause)}`)
+      }
+      return { paths: await run(files.findFiles(threadId, matcher, origin)) }
+    },
+  }
+}
+
+// Design note section 4. Each method checks its arguments before any store call.
+export function fileMethods(state: FileContext, bridge: FileBridge): Pick<ThreadState, FileMember> {
+  const files = Context.get(state.services, FileStore)
+  return {
+    ...fileWrites(files, state.thread.id, bridge),
+    ...fileReads(files, state.thread.id, bridge),
+    ...fileSearches(files, state.thread.id, bridge),
+  }
+}

@@ -16,6 +16,8 @@ import { MessageStore } from "../store/MessageStore.ts"
 import {
   FlowEnded,
   HandleExpired,
+  InvalidArguments,
+  invalid,
   type Thread,
   type ThreadBusy,
   type ThreadNotFound,
@@ -34,6 +36,7 @@ import { type HookCall, HookExpired, type HookFailed, type HookScope } from "./h
 import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "./messages.ts"
 import { isPlain, mapStrings, redactor, secretPatterns } from "./redact.ts"
 import type { InvalidOption } from "./ThreadSupervisor.ts"
+import { fileMethods } from "./thread-files.ts"
 import {
   describe,
   failed,
@@ -101,9 +104,6 @@ class SecretInArguments extends Data.TaggedError("SecretInArguments") {
   }
 }
 
-class InvalidArguments extends Data.TaggedError("InvalidArguments")<{ readonly message: string }> {}
-
-const invalid = (message: string): Promise<never> => Promise.reject(new InvalidArguments({ message }))
 const isRecord = (value: unknown) => Predicate.isObject(value) && isPlain(value)
 
 // Messages section 4. A queued message is user code's text, so it is redacted before the queue stores it. A new file
@@ -553,20 +553,6 @@ function unavailableMethods(check: () => void) {
     getUserValue: unavailableAsync("getUserValue", "the Users page, which is a Draft"),
     setUserValue: unavailableAsync("setUserValue", "the Users page, which is a Draft"),
     listUserValues: unavailableAsync("listUserValues", "the Users page, which is a Draft"),
-    writeFile: unavailableAsync("writeFile", "M3"),
-    readFile: unavailableAsync("readFile", "M3"),
-    readFileStream: unavailableAsync("readFileStream", "M3"),
-    statFile: unavailableAsync("statFile", "M3"),
-    readdirFile: unavailableAsync("readdirFile", "M3"),
-    unlinkFile: unavailableAsync("unlinkFile", "M3"),
-    mkdirFile: unavailableAsync("mkdirFile", "M3"),
-    rmdirFile: unavailableAsync("rmdirFile", "M3"),
-    moveFile: unavailableAsync("moveFile", "M3"),
-    renameFile: unavailableAsync("renameFile", "M3"),
-    getFileStats: unavailableAsync("getFileStats", "M3"),
-    grepFiles: unavailableAsync("grepFiles", "M3"),
-    findFiles: unavailableAsync("findFiles", "M3"),
-    getFileThumbnail: unavailableAsync("getFileThumbnail", "M3"),
     decide: unavailableAsync("decide", "M4"),
     runCode: unavailable("runCode", "M5"),
     skills: {
@@ -625,6 +611,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
+    ...fileMethods(state, bridge),
     runAgent: async (name) => {
       if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
       return run(
