@@ -329,8 +329,8 @@ export class Execution {
         return proposed
       }
       const notificationError = yield* this.#waitForCallbacks(notify)
+      if (interrupted && this.#sessionEnd) return this.#sessionEnd
       return (
-        this.#sessionEnd ??
         (this.directSide && this.#stop && proposed.status === "idle" ? this.abortEnd : undefined) ??
         (this.#stopSession ? this.abortEnd : notificationError ? failure(notificationError) : proposed)
       )
