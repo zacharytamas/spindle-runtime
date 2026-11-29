@@ -12,7 +12,7 @@ const chunkBytes = MiB
 export const transactionBytes = 256 * MiB
 const directoryMime = "inode/directory"
 
-export interface PendingFile {
+interface PendingFile {
   readonly path: FilePath
   readonly bytes: Uint8Array
   readonly mimeType: string
@@ -60,7 +60,8 @@ const matchingLines = (text: string, pattern: RegExp) => {
   return matches
 }
 
-export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
+// The gates of design note section 4. The readEnv gate and the write fence differ only in what they refuse.
+const gates = ({ sql, selectRun }: Database) => {
   const guard = (threadId: string, origin: WriteOrigin) =>
     Effect.flatMap(selectRun(threadId), (row) => {
       const refusal = authorize(threadId, row, origin)
@@ -87,7 +88,11 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
       if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
       return yield* body
     }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), unyielding)
+  return { fenced, readable }
+}
 
+// Row lookups that every group of methods shares, inside the transaction a gate opened.
+const lookups = ({ sql, threadRows }: Database) => {
   const entry = (threadId: string, path: FilePath) =>
     path === root
       ? Effect.map(threadRows<{ created_at: number }>(threadId, "created_at"), ([thread]) =>
@@ -126,24 +131,16 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
       ? Effect.void
       : sql`DELETE FROM file_chunks WHERE content_id = ${contentId}
           AND NOT EXISTS (SELECT 1 FROM files WHERE content_id = ${contentId})`
+  return { entry, directory, ensureParents, dropContent }
+}
 
-  const bytesOf = (contentId: string | null, size: number) =>
-    Effect.map(
-      sql<{ data: Uint8Array }>`SELECT data FROM file_chunks WHERE content_id = ${contentId} ORDER BY idx`,
-      (rows) => {
-        const bytes = new Uint8Array(size)
-        let at = 0
-        for (const { data } of rows) {
-          bytes.set(data, at)
-          at += data.length
-        }
-        return bytes.buffer
-      },
-    )
+type FileQueries = Pick<Database, "sql"> & ReturnType<typeof gates> & ReturnType<typeof lookups>
 
-  // Writes one file inside the caller's transaction. The caller holds the fence and the byte limit. Outside a
-  // transaction a failure would leave its directories and chunks behind, so that call is a defect.
-  const writePending = (threadId: string, file: PendingFile) =>
+// Writes one file inside the caller's transaction. The caller holds the fence and the byte limit. Outside a
+// transaction a failure would leave its directories and chunks behind, so that call is a defect.
+const pendingWriter =
+  ({ sql, entry, ensureParents, dropContent }: FileQueries) =>
+  (threadId: string, file: PendingFile) =>
     Effect.gen(function* () {
       if (Option.isNone(yield* Effect.serviceOption(sql.transactionService)))
         return yield* Effect.die("writePending runs only inside a transaction")
@@ -178,7 +175,10 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
       return toFileRecord(written)
     })
 
-  const move = (threadId: string, source: FilePath, destination: FilePath) =>
+// moveFile: the rows below the source move with it, in the caller's transaction.
+const mover =
+  ({ sql, entry, ensureParents }: FileQueries) =>
+  (threadId: string, source: FilePath, destination: FilePath) =>
     Effect.gen(function* () {
       const moved = yield* entry(threadId, source)
       if (moved === undefined) return yield* refuse(source, "does not exist, so it cannot be moved")
@@ -208,6 +208,9 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
       return toFileRecord(record)
     })
 
+const fileWrites = (q: FileQueries) => {
+  const { sql, fenced, directory, ensureParents } = q
+  const writePending = pendingWriter(q)
   return {
     writePending,
 
@@ -240,7 +243,13 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
         }),
       )
     }),
+  }
+}
 
+const fileRemovals = (q: FileQueries) => {
+  const { sql, fenced, entry, directory, dropContent } = q
+  const move = mover(q)
+  return {
     unlinkFile: Effect.fn("FileStore.unlinkFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {
       yield* fenced(
         threadId,
@@ -278,7 +287,25 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
     ) {
       return yield* fenced(threadId, origin, move(threadId, source, destination))
     }),
+  }
+}
 
+const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
+  const bytesOf = (contentId: string | null, size: number) =>
+    Effect.map(
+      sql<{ data: Uint8Array }>`SELECT data FROM file_chunks WHERE content_id = ${contentId} ORDER BY idx`,
+      (rows) => {
+        const bytes = new Uint8Array(size)
+        let at = 0
+        for (const { data } of rows) {
+          bytes.set(data, at)
+          at += data.length
+        }
+        return bytes.buffer
+      },
+    )
+
+  return {
     statFile: (threadId: string, path: FilePath, origin: WriteOrigin) =>
       readable(
         threadId,
@@ -309,81 +336,96 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
           return rows.map(toFileRecord)
         }),
       ),
+  }
+}
 
-    // Rule 10: a stream opens on one content id and reads one chunk per step while the path still holds it.
-    openStream: (threadId: string, path: FilePath, origin: WriteOrigin) =>
-      readable(
-        threadId,
-        origin,
-        Effect.flatMap(entry(threadId, path), (row) =>
-          row === undefined
-            ? Effect.succeed(null)
-            : row.is_directory === 1 || row.content_id === null
-              ? refuse(path, "is a directory, so it has no bytes to read")
-              : Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) }),
-        ),
+const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
+  // Rule 10: a stream opens on one content id and reads one chunk per step while the path still holds it.
+  openStream: (threadId: string, path: FilePath, origin: WriteOrigin) =>
+    readable(
+      threadId,
+      origin,
+      Effect.flatMap(entry(threadId, path), (row) =>
+        row === undefined
+          ? Effect.succeed(null)
+          : row.is_directory === 1 || row.content_id === null
+            ? refuse(path, "is a directory, so it has no bytes to read")
+            : Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) }),
       ),
+    ),
 
-    readChunk: (threadId: string, path: FilePath, contentId: string, index: number, origin: WriteOrigin) =>
-      readable(
-        threadId,
-        origin,
-        Effect.gen(function* () {
-          const [current] = yield* sql<{ content_id: string | null }>`SELECT content_id FROM files
-            WHERE thread_id = ${threadId} AND path = ${path}`
-          const [chunk] = yield* sql<{ data: Uint8Array }>`SELECT data FROM file_chunks
-            WHERE content_id = ${contentId} AND idx = ${index}`
-          if (current?.content_id !== contentId || chunk === undefined)
-            return yield* refuse(path, "changed while it was being read")
-          return chunk.data
-        }),
-      ),
+  readChunk: (threadId: string, path: FilePath, contentId: string, index: number, origin: WriteOrigin) =>
+    readable(
+      threadId,
+      origin,
+      Effect.gen(function* () {
+        const [current] = yield* sql<{ content_id: string | null }>`SELECT content_id FROM files
+          WHERE thread_id = ${threadId} AND path = ${path}`
+        const [chunk] = yield* sql<{ data: Uint8Array }>`SELECT data FROM file_chunks
+          WHERE content_id = ${contentId} AND idx = ${index}`
+        if (current?.content_id !== contentId || chunk === undefined)
+          return yield* refuse(path, "changed while it was being read")
+        return chunk.data
+      }),
+    ),
+})
 
-    findFiles: (threadId: string, matcher: RegExp, origin: WriteOrigin) =>
-      readable(
-        threadId,
-        origin,
-        Effect.map(
-          sql<{
-            path: string
-          }>`SELECT path FROM files WHERE thread_id = ${threadId} AND is_directory = 0 ORDER BY path`,
-          (rows) => rows.map((row) => row.path).filter((path) => matcher.test(path)),
-        ),
+const fileSearches = ({ sql, readable }: FileQueries) => ({
+  findFiles: (threadId: string, matcher: RegExp, origin: WriteOrigin) =>
+    readable(
+      threadId,
+      origin,
+      Effect.map(
+        sql<{
+          path: string
+        }>`SELECT path FROM files WHERE thread_id = ${threadId} AND is_directory = 0 ORDER BY path`,
+        (rows) => rows.map((row) => row.path).filter((path) => matcher.test(path)),
       ),
+    ),
 
-    grepFiles: (threadId: string, pattern: RegExp, origin: WriteOrigin) =>
-      readable(
-        threadId,
-        origin,
-        Effect.map(
-          sql<{ path: string; data: Uint8Array }>`SELECT f.path, c.data FROM files AS f
-            JOIN file_chunks AS c ON c.content_id = f.content_id
-            WHERE f.thread_id = ${threadId} AND f.is_directory = 0 ORDER BY f.path, c.idx`,
-          (rows) => {
-            const texts = new Map<string, Array<Uint8Array>>()
-            for (const { path, data } of rows) texts.set(path, [...(texts.get(path) ?? []), data])
-            const results: Array<GrepResult> = []
-            for (const [path, chunks] of texts) {
-              const text = decoded(chunks)
-              const matches = text === undefined ? [] : matchingLines(text, pattern)
-              if (matches.length > 0) results.push({ path, matches })
-            }
-            return results
-          },
-        ),
+  grepFiles: (threadId: string, pattern: RegExp, origin: WriteOrigin) =>
+    readable(
+      threadId,
+      origin,
+      Effect.map(
+        sql<{ path: string; data: Uint8Array }>`SELECT f.path, c.data FROM files AS f
+          JOIN file_chunks AS c ON c.content_id = f.content_id
+          WHERE f.thread_id = ${threadId} AND f.is_directory = 0 ORDER BY f.path, c.idx`,
+        (rows) => {
+          const texts = new Map<string, Array<Uint8Array>>()
+          for (const { path, data } of rows) texts.set(path, [...(texts.get(path) ?? []), data])
+          const results: Array<GrepResult> = []
+          for (const [path, chunks] of texts) {
+            const text = decoded(chunks)
+            const matches = text === undefined ? [] : matchingLines(text, pattern)
+            if (matches.length > 0) results.push({ path, matches })
+          }
+          return results
+        },
       ),
+    ),
 
-    getFileStats: (threadId: string, origin: WriteOrigin) =>
-      readable(
-        threadId,
-        origin,
-        Effect.map(
-          sql<FileStats>`SELECT coalesce(sum(is_directory = 0), 0) AS fileCount,
-              coalesce(sum(is_directory), 0) AS directoryCount, coalesce(sum(size), 0) AS totalSize
-            FROM files WHERE thread_id = ${threadId}`,
-          (rows) => rows[0] ?? { fileCount: 0, directoryCount: 0, totalSize: 0 },
-        ),
+  getFileStats: (threadId: string, origin: WriteOrigin) =>
+    readable(
+      threadId,
+      origin,
+      Effect.map(
+        sql<FileStats>`SELECT coalesce(sum(is_directory = 0), 0) AS fileCount,
+            coalesce(sum(is_directory), 0) AS directoryCount, coalesce(sum(size), 0) AS totalSize
+          FROM files WHERE thread_id = ${threadId}`,
+        (rows) => rows[0] ?? { fileCount: 0, directoryCount: 0, totalSize: 0 },
       ),
+    ),
+})
+
+export const makeFileStore = (db: Database) => {
+  const queries: FileQueries = { sql: db.sql, ...gates(db), ...lookups(db) }
+  return {
+    ...fileWrites(queries),
+    ...fileRemovals(queries),
+    ...fileReads(queries),
+    ...fileStreams(queries),
+    ...fileSearches(queries),
   }
 }
 
