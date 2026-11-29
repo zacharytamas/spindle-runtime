@@ -16,16 +16,16 @@ Files live in the thread's SQLite database, in two new tables. This settles the 
 
 **Why not a directory on disk.** `spindle run` and `spindle chat` keep a thread in `:memory:` unless `--db` names a file, so no directory exists to write into. A second durable store also needs its own crash recovery against SQLite. A file written just before a crash, whose message was never committed, leaves an orphan. A message committed before its file leaves a reference to nothing. Disk files would also add Effect's `FileSystem` to the services that `ThreadState` runs with, which today are only `Registry` and the stores.
 
-**Measured.** A throwaway probe wrote and read BLOB chunks through `SqliteLive` on Node (`node:sqlite`) and on Bun, with a file database and `synchronous = FULL`. It ran once per runtime on an arm64 Mac, so treat differences smaller than about 2x as noise. Every read returned a `Uint8Array` equal to the bytes written, on both runtimes.
+**Measured.** A throwaway probe wrote and read random bytes as BLOB chunks through `SqliteLive` on Node (`node:sqlite`) and on Bun, with a file database and `synchronous = FULL`. Every read returned `Uint8Array` chunks whose concatenated sha256 equaled the written bytes' sha256, for all twelve size and chunk pairs on both runtimes. Two failure cases left nothing behind on both runtimes. A transaction that failed after 50 of 100 chunks, and a process that sent itself SIGKILL after 50 of 100 chunks, each left zero chunk rows and zero message rows. After the kill, `PRAGMA integrity_check` returned `ok`. The probe ran twice per runtime on an arm64 Mac, and the table gives the second run. Write times moved by up to 1.6x between runs, so treat differences smaller than about 2x as noise. The probe does not test power loss or a disk that fills.
 
 | Chunk | File | Node write | Bun write | Node read | Bun read |
 |---|---|---|---|---|---|
-| 256 KiB | 100 MiB | 656 ms | 324 ms | 26 ms | 27 ms |
-| 1 MiB | 10 MiB | 33 ms | 40 ms | 2 ms | 4 ms |
-| 1 MiB | 100 MiB | 353 ms | 311 ms | 21 ms | 23 ms |
-| 4 MiB | 100 MiB | 259 ms | 246 ms | 28 ms | 27 ms |
+| 256 KiB | 100 MiB | 425 ms | 316 ms | 25 ms | 24 ms |
+| 1 MiB | 10 MiB | 33 ms | 36 ms | 2 ms | 2 ms |
+| 1 MiB | 100 MiB | 410 ms | 315 ms | 22 ms | 21 ms |
+| 4 MiB | 100 MiB | 251 ms | 187 ms | 29 ms | 26 ms |
 
-A 1 MiB chunk writes within about 1.4x of a 4 MiB chunk and holds a quarter of the memory per streamed chunk. A write holds SQLite's write lock for its whole transaction, and the driver's 5-second `busy_timeout` only bounds how long other writers wait. Spindle therefore refuses more than 256 MiB of new bytes in one transaction, counted over every file the transaction writes, before it takes the lock. The probe puts that near one second of writing.
+A 1 MiB chunk wrote within about 1.7x of a 4 MiB chunk, inside the noise, and holds a quarter of the memory per streamed chunk. A write holds SQLite's write lock for its whole transaction, and the driver's 5-second `busy_timeout` only bounds how long other writers wait. Spindle therefore refuses more than 256 MiB of new bytes in one transaction, counted over every file the transaction writes, before it takes the lock. The probe puts that near one second of writing.
 
 ## 2. Whether a file write joins its message's transaction
 

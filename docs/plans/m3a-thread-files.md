@@ -116,7 +116,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [ ] Metric. Median time per step of `step-probe` with no file activity, at trunk and head. Median write and read time of a 100 MiB file at head, which trunk cannot do.
 - [ ] Probe. `node packages/runtime/scripts/step-probe.ts interleaved --rounds 3` in each worktree, alternating trunk and head, and `store-probe files-bench --rounds 3` at head on Node and on Bun.
 - [ ] Baseline. Record the trunk step median first.
-- [ ] Rule. Head's step median may exceed trunk's by no more than the spread of the three trunk rounds. A 100 MiB write must finish under 2 seconds and a read under 200 ms on both runtimes, against the note's measured 353 ms and 21 ms.
+- [ ] Rule. Head's step median may exceed trunk's by no more than the spread of the three trunk rounds. A 100 MiB write must finish under 2 seconds and a read under 200 ms on both runtimes, against the note's measured 315 to 410 ms and 21 to 22 ms.
 
 **Review gate.** None. The pull request changes no interaction.
 
@@ -257,7 +257,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 ## Appendix A. Prototype evidence
 
-- **SQLite BLOB chunks on both runtimes.** A throwaway probe, `packages/runtime/scripts/blob-probe.ts`, ran on 2026-11-29 from `d7155ef` with `node --conditions=spindle-source` and `bun --conditions=spindle-source`, and was deleted after the run. It wrote 64 KiB to 100 MiB files in 256 KiB, 1 MiB, and 4 MiB chunks through `SqliteLive` with `synchronous = FULL`. Every read on Node and on Bun returned a `Uint8Array` equal to the bytes written. The timings are in design note section 1. One run per runtime, so differences under 2x are noise.
+- **SQLite BLOB chunks on both runtimes.** A throwaway probe, `packages/runtime/scripts/blob-probe.ts`, ran twice on 2026-11-29 from `d7155ef` with `node --conditions=spindle-source` and `bun --conditions=spindle-source`, and was deleted after the runs. Its first version checked one byte in every 4096 and the total length, and timed only committed transactions. The second version, whose numbers the note gives, wrote random 64 KiB to 100 MiB files in 256 KiB, 1 MiB, and 4 MiB chunks through `SqliteLive` with `synchronous = FULL`. Every read on Node and on Bun matched the written bytes by sha256. A transaction failed after 50 of 100 chunks and a process killed with SIGKILL after 50 of 100 chunks each left zero rows, and `PRAGMA integrity_check` returned `ok` after the kill. Two runs per runtime, so differences under 2x are noise. Power loss and a full disk stay untested.
 - **Glob matching.** `path.posix.matchesGlob` on Node 26.13 and Bun 1.4.5 returned different answers for `a/.h.json` against `**/*.json`, false on Node and true on Bun. That settled design note rule 15.
 - **Unproven.** That real chat completions endpoints accept a tool result's images in the following `user` message, rule 29. M3a-3's live lanes use a fake endpoint, so the owner also runs lane 1 once against a real vision endpoint when the operator supplies one, and records the result.
 - **Unproven.** The cost of rule 30's join with many stored images. M3a-3's perf box measures one image.
