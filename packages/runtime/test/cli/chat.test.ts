@@ -436,6 +436,48 @@ describe("spindle chat", () => {
   )
 
   it.live(
+    "redacts a thread_env text row that the owner's prompt declares secret when resuming chat",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const files = {
+          "agents/models/plain.ts":
+            'export default { name: "plain", provider: () => { throw new Error("unused") }, model: "x" }',
+          "agents/prompts/main.ts":
+            'export default { name: "main", toolDescription: "Main", model: "plain", prompt: "Hi.", variables: [{ name: "REGION", type: "secret", required: false, description: "Region" }] }',
+          "agents/agents/main.ts": 'export default { name: "main", sideA: { prompt: "main" }, sideB: { human: true } }',
+        }
+        const fs = yield* FileSystem.FileSystem
+        for (const [file, text] of Object.entries(files)) {
+          yield* fs.makeDirectory(at(file.slice(0, file.lastIndexOf("/"))), { recursive: true })
+          yield* write(at(file), text)
+        }
+        const value = "eu-west-owner-4417"
+        const reply = at("reply.json")
+        yield* write(reply, JSON.stringify({ responses: [{ text: `reply ${value}` }, { text: `again ${value}` }] }))
+        const made = yield* spindleWith(gate, ["run", "main", "-m", "hi", "--dir", gate, "--db", db, "--script", reply])
+        expect(yield* made.exit).toBe(0)
+        const thread = yield* threadOf(made)
+        yield* query(db, "INSERT INTO thread_env VALUES (?, 'REGION', ?, 'text')", [thread, value])
+        const resume = ["main", "--dir", gate, "--db", db, "--thread", thread]
+
+        const failed = yield* chat(gate, [...resume, "--script", at(`${value}.json`)])
+        yield* failed.end
+        expect(yield* failed.exit).toBe(1)
+        expect(failed.err()).toContain(at("[redacted].json"))
+        expect(failed.out() + failed.err()).not.toContain(value)
+
+        const session = yield* chat(gate, [...resume, "--script", reply])
+        yield* session.type("again\n")
+        yield* session.end
+        expect(yield* session.exit).toBe(0)
+        expect(session.out()).toContain("reply [redacted]")
+        expect(session.out() + session.err()).not.toContain(value)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
     "--thread fails before the prompt for a missing thread, a terminated thread, and no --db (O15, F02)",
     () =>
       Effect.gen(function* () {

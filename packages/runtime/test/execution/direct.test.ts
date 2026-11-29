@@ -182,6 +182,54 @@ it("a tool queued with side a after runAgent drains on a helper whose side a is 
   )
 })
 
+it("an agent queued by runAgent interpolates its own text variable that the queuing agent declares secret", async () => {
+  const switchAgent = defineTool({
+    description: "Queues the helper agent",
+    execute: async (state: ThreadState) => {
+      await state.runAgent("helper")
+      return ok("queued")
+    },
+  })
+  const helperProvider = new ScriptedProvider([{ text: "helper done" }])
+  const helper = promptAgent("helper", helperProvider)
+  const region = { name: "REGION", description: "Region", required: false } as const
+  await usingDirectPeer(
+    spindleDriver,
+    {
+      provider: new ScriptedProvider([
+        { toolCalls: [{ id: "c1", name: "switch_agent", arguments: {} }] },
+        { text: "alpha done" },
+      ]),
+      tools: { switch_agent: switchAgent },
+      prompts: [
+        definePrompt({
+          name: "assistant",
+          toolDescription: "Main prompt",
+          model: "scripted",
+          prompt: "Main prompt.",
+          tools: ["switch_agent"],
+          variables: [{ ...region, type: "secret" }],
+        }),
+        definePrompt({
+          ...helper.prompt,
+          prompt: [
+            { type: "text", content: "Region " },
+            { type: "env", property: "REGION" },
+          ],
+          variables: [{ ...region, type: "text" }],
+        }),
+      ],
+      models: [helper.model],
+      agents: [defineAgent({ ...helper.agent, env: { REGION: "eu-west-1" } })],
+    },
+    async (owner, thread) => {
+      const outcome = await owner.send(thread, "go")
+      expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+      expect(helperProvider.requests[0]?.messages[0]).toEqual({ role: "system", content: "Region eu-west-1" })
+    },
+  )
+})
+
 it("delivers all buffered handler messages before switching to a queued runAgent", async () => {
   const seenByOriginal: Array<string> = []
   const seenByHelper: Array<string> = []

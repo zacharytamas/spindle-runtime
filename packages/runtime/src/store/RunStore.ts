@@ -263,9 +263,9 @@ export const makeRunStore = ({ sql, selectRun, runRows, openCalls, deliveryCurso
     ),
 
     advanceDelivery: Effect.fn("RunStore.advanceDelivery")(
-      function* (threadId: string, flowId: string, side: "a" | "b", seq: number, messageId: string) {
+      function* (threadId: string, flowId: string, side: "a" | "b", seq: number) {
         const [message] =
-          yield* sql<MessageRow>`SELECT ${sql.literal(messageColumns)} FROM messages WHERE thread_id = ${threadId} AND id = ${messageId}`
+          yield* sql<MessageRow>`SELECT ${sql.literal(messageColumns)} FROM messages WHERE thread_id = ${threadId} AND seq = ${seq}`
         if (message === undefined) {
           const row = yield* selectRun(threadId)
           const refusal = authorize(threadId, row, { kind: "flow", flowId })

@@ -166,6 +166,14 @@ export const makeMessageStore = ({ sql, selectRun, runRows, openCalls, deliveryC
       unyielding,
     ),
 
+    messageAt: Effect.fn("MessageStore.messageAt")(
+      (threadId: string, seq: number) =>
+        Effect.map(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`seq = ${seq}`])), (rows) =>
+          rows[0] === undefined ? null : toMessage(rows[0]),
+        ),
+      unyielding,
+    ),
+
     updateMessage: Effect.fn("MessageStore.updateMessage")(
       function* (threadId: string, messageId: string, updates: MessageUpdates, origin: WriteOrigin) {
         yield* guardWrite(threadId, origin)
