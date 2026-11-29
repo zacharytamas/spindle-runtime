@@ -19,19 +19,20 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
   input: unknown,
   onExecute?: () => void,
 ) {
+  const run = context.execution
+  if (!run.running) return undefined
   const problem = yield* handoffFromThread(context.thread.agentId, context.turn.agent, target)
   if (problem) return toolFailure(problem)
   const encoded = toJson(input)
   if (typeof encoded !== "string" || !encoded.startsWith("{"))
     return toolFailure("Handoff arguments must be a JSON object")
   const args: Record<string, unknown> = JSON.parse(encoded)
-  const run = context.execution
   const callback = new Callback(context.deadlineNanos)
   const expired = () =>
     !!(
       callback.pastDeadline ||
       context.expired?.() ||
-      run.ended ||
+      !run.running ||
       run.signal.aborted ||
       run.stopAtBoundary() ||
       run.turns.sessionTerminal ||

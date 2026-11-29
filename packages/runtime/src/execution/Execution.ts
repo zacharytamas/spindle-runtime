@@ -176,6 +176,9 @@ export class Execution {
       return this.#sessionEnd
     }).pipe(Effect.uninterruptible)
   }
+  get running() {
+    return this.#phase === "running"
+  }
   get ended() {
     return this.#phase === "ended"
   }
