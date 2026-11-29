@@ -245,16 +245,28 @@ const promptTurn = Effect.fnUntraced(function* (
     if (run.stopAtBoundary()) return run.abortEnd
     const prompted = yield* drainQueue(side, thread)
     if (run.stopAtBoundary()) return run.abortEnd
-    if (run.turns.handoff) return idle("handoff")
+    if (run.turns.handoff) break
     if (steps === 0 && !handoff && !prompted) return idle("awaiting_human", true)
     const step = yield* promptStep(side, thread, options)
     if (step === "max_total_steps") return idle(step)
-    if (run.turns.handoff && !run.stopAtBoundary()) return idle("handoff")
-    if (!step || run.stopAtBoundary()) return run.abortEnd
-    const boundary = yield* afterStep(side, thread, step, ++steps, options)
+    if (run.stopAtBoundary()) return run.abortEnd
+    if (step) steps++
+    if (run.turns.handoff) break
+    if (!step) return run.abortEnd
+    const boundary = yield* afterStep(side, thread, step, steps, options)
     if (boundary) return boundary
     yield* record("stop", "continue")
   }
+  if (steps > 0) {
+    const end = yield* run.completeTurn(
+      thread.thread.id,
+      side.view,
+      thread.sides.agent.value.maxSessionTurns,
+      options.turnCap ?? 1000,
+    )
+    if (end) return end
+  }
+  return idle("handoff")
 })
 
 const prepareHandler = Effect.fnUntraced(function* (

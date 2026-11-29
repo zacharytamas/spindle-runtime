@@ -521,6 +521,31 @@ describe("Agent handoff tools (M2b-4)", () => {
   )
 
   for (const cap of ["session", "execution"]) {
+    it.effect(`counts the handing-off prompt before the ${cap} turn limit`, () => {
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "transfer", name: "target", arguments: {} }] },
+        { text: "Unexpected target step" },
+      ])
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(thread.id, "go", { turnCap: 1 })
+        expect(outcome?.reason).toBe(cap === "session" ? "max_session_turns" : "max_total_turns")
+        expect(provider.requests).toHaveLength(1)
+        const stored = yield* (yield* ThreadStore).getThread(thread.id)
+        expect(stored.agentId).toBe("target")
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            agents: [target],
+            prompts: [worker],
+            prompt: { tools: ["target"] },
+            agent: cap === "session" ? { maxSessionTurns: 1 } : {},
+          }),
+        ),
+      )
+    })
+
     it.effect(`counts the handing-off handler before the ${cap} turn limit`, () => {
       const provider = new ScriptedProvider([{ text: "Unexpected target step" }])
       return Effect.gen(function* () {
