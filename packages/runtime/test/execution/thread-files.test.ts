@@ -316,6 +316,14 @@ for (const context of ["at rest", "tool"] as const) {
         for (const [glob, paths] of cases) expect(await state.findFiles(glob), glob).toEqual({ paths })
       }))
 
+    it("rule 15: recursive wildcards match names that hold a line terminator", () =>
+      check(async (state) => {
+        await state.writeFile("/a\nb/file.txt", "x", text)
+        await state.writeFile("/c\u2028d", "x", text)
+        expect(await state.findFiles("**/*.txt")).toEqual({ paths: ["/a\nb/file.txt"] })
+        expect(await state.findFiles("**")).toEqual({ paths: ["/a\nb/file.txt", "/c\u2028d"] })
+      }))
+
     it("rule 16: grep matches UTF-8 bytes regardless of MIME, skips undecodable files and reports CRLF line numbers", () =>
       check(async (state) => {
         await state.writeFile("z", "first\r\nerr\r\nthird\r\nerror\r\n", mime)

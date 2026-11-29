@@ -67,8 +67,8 @@ const syntax = /[\\^$.*+?()[\]{}|/]/gu
 export const globMatcher = (pattern: string): RegExp => {
   let depth = 0
   const piece = (token: string): string => {
-    if (token === "**/") return "(?:.*/)?"
-    if (token === "**") return ".*"
+    if (token === "**/") return "(?:[\\s\\S]*/)?"
+    if (token === "**") return "[\\s\\S]*"
     if (token === "*") return "[^/]*"
     if (token === "?") return "[^/]"
     if (token === "{") {
