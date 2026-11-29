@@ -204,8 +204,7 @@ export const argumentWatcher = (key: string) => {
 export interface StreamedCalls {
   readonly progressArgument: (toolName: string) => string | undefined
   readonly started: (call: StreamedCall, progress: string | undefined) => Effect.Effect<void>
-  // The calls of an attempt that failed or that the loop rejected. They started and never run.
-  readonly abandoned: (calls: ReadonlyArray<StreamedCall>) => Effect.Effect<void>
+  readonly abandoned: (calls: Iterable<StreamedCall>) => Effect.Effect<void>
 }
 
 // A call without a progress argument starts when its name is known. A call with one starts when that argument is

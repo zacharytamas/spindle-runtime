@@ -415,7 +415,10 @@ export const promptStep = Effect.fnUntraced(function* (
       },
       request,
     )
-    if (side.toolContext.generation !== run.turns.generation) return undefined
+    if (side.toolContext.generation !== run.turns.generation) {
+      if (completed && streamed) yield* streamed.abandoned(completed.calls.values())
+      return undefined
+    }
     if (completed) run.recordStep(turn.side)
     return completed
   }).pipe(
