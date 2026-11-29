@@ -10,6 +10,7 @@ import type { ThreadScope, ToolScope } from "./step.ts"
 import {
   describe,
   notRun,
+  type PromptError,
   ResultUnreadable,
   resultOf,
   storedResult,
@@ -17,7 +18,7 @@ import {
   type ToolOutcome,
   unstorableResult,
 } from "./tools.ts"
-import type { PromptSideValue } from "./turn.ts"
+import { isFunctionTool, type PromptSideValue } from "./turn.ts"
 
 export const hookCall = (call: { readonly id: string; readonly name: string }, args: string): HookToolCall => ({
   id: call.id,
@@ -35,19 +36,27 @@ export const callStarted = (
 export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): StreamedCalls | undefined =>
   countHooks(hooks, "tool_call_started") > 0 || countHooks(hooks, "tool_call_done") > 0
     ? {
-        progressArgument: (name) => turn.tools.get(name)?.tool.value.progressArgument,
+        progressArgument: (name) => {
+          const tool = turn.tools.get(name)?.tool
+          return isFunctionTool(tool) ? tool.value.progressArgument : undefined
+        },
         started: (call, progress) => callStarted(hooks, call, progress),
         abandoned: (calls) =>
           Effect.forEach(
             calls,
             (call) =>
-              observeHooks(hooks, "tool_call_done", [
-                hookCall(call, call.argumentsText),
-                {
-                  status: "error",
-                  error: "Spindle did not run this call, because the model response that held it failed.",
-                },
-              ]),
+              observeHooks(
+                hooks,
+                "tool_call_done",
+                [
+                  hookCall(call, call.argumentsText),
+                  {
+                    status: "error",
+                    error: "Spindle did not run this call, because the model response that held it failed.",
+                  },
+                ],
+                { cleanup: true },
+              ),
             { concurrency: 1, discard: true },
           ),
       }
@@ -60,7 +69,8 @@ export const completeCall = (
   { run, record, observe }: ThreadScope,
   callerSeq: number,
   call: ToolCall,
-  outcome: Effect.Effect<ToolOutcome | undefined, never, Registry | Stores>,
+  outcome: Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>,
+  onDoneHook?: () => void,
 ) =>
   Effect.gen(function* () {
     const { hooks } = write
@@ -107,7 +117,10 @@ export const completeCall = (
     yield* record("persist-results", `${call.id} ${stored.tool_status}`)
     yield* observe({ type: "message", message: stored })
     // Hooks section 5.5: tool_call_done sees the result as the store holds it, after every hook and redaction.
-    yield* observeHooks(hooks, "tool_call_done", [toolCall, resultOf(stored)])
+    yield* observeHooks(hooks, "tool_call_done", [toolCall, resultOf(stored)], {
+      cleanup: true,
+      ...(onDoneHook && { onInvoke: onDoneHook }),
+    })
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
     return stored.tool_status == null ? final : { ...final, status: stored.tool_status }
   })

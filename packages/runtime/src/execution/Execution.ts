@@ -10,6 +10,7 @@ import type { Callback } from "./callback.ts"
 import { CLOSING } from "./run-status.ts"
 import type { ExecutionOptions, RunOutcome, SideScope, ThreadScope, ToolScope } from "./step.ts"
 import { atRuntimeCap } from "./stop-rules.ts"
+import type { PromptError } from "./tools.ts"
 import { type HandlerSideValue, type PromptSideValue, SetupError, type Side, type SideValue } from "./turn.ts"
 
 export interface ExecutionWork {
@@ -101,6 +102,7 @@ export class Execution {
   #completedTurns = 0
   #stopSession: Side | undefined
   #sessionEnd: End | undefined
+  #promptFailure: PromptError | undefined
 
   readonly #onTake: ((seq: number, run: Execution) => void) | undefined
 
@@ -184,6 +186,17 @@ export class Execution {
   }
   get waitingOn() {
     return this.#phase === "holding" || this.#phase === "waiting" ? this.#pending.values().next().value : undefined
+  }
+
+  // invokeTool crosses a user Promise boundary. A tool can catch that rejection,
+  // so the owning execution must also receive the storage or ownership failure.
+  failPrompt(error: PromptError) {
+    this.#promptFailure ??= error
+    this.cancel("displace")
+  }
+
+  get promptFailure() {
+    return this.#promptFailure
   }
 
   cancel(mode: "hold" | "exit" | "displace") {
@@ -301,7 +314,8 @@ export class Execution {
       while (true) {
         const exit = yield* Effect.exit(Effect.interruptible(advance))
         const interrupted = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
-        const proposed = yield* this.#proposeEnd(exit, interrupted, notify)
+        const boundary = yield* this.#proposeEnd(exit, interrupted, notify)
+        const proposed = this.#promptFailure ? failure(Cause.fail(this.#promptFailure), true) : boundary
         const end: End = proposed instanceof FlowEnded ? settledAs[proposed.why] : proposed
         const { settlement, phase } = yield* this.#settle(store, threadId, proposed, stepCap)
         if (settlement === "continue") continue

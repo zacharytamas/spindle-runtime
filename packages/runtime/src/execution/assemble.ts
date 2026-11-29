@@ -23,7 +23,7 @@ import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Sid
 
 export const promptScope = (turn: PromptSideValue): EnvScope => ({
   agent: turn.agent.value.env,
-  toolEntry: undefined,
+  toolEntry: turn.entryEnv,
   prompt: turn.prompt.value.env,
 })
 
@@ -502,11 +502,14 @@ const sameButId = (stored: Message, returned: Message) => {
 
 // No fiber may insert between taking the persisted snapshot and starting filter_messages.
 const requestHistory = Effect.fnUntraced(
-  function* (history: History, view: HistoryView, hooks: HookScope) {
+  function* (history: History, view: HistoryView, hooks: HookScope, nested: boolean) {
     const hasFilter = countHooks(hooks, "filter_messages") > 0
-    if (!hasFilter && !view.includeChat && !view.includePastTools) return yield* history.since(view.turnStartSeq)
-    const { rows } = yield* history.read
-    const total = rows.length
+    const snapshotRows =
+      !hasFilter && !view.includeChat && !view.includePastTools
+        ? yield* history.since(view.turnStartSeq)
+        : yield* history.read
+    const rows = nested ? snapshotRows.rows : snapshotRows.rows.filter((row) => !row.message.depth)
+    const total = "total" in snapshotRows ? snapshotRows.total : rows.length
     if (!hasFilter) return { rows, total }
     const snapshot = rows.map((row) => row.message)
     const filtered = yield* transformHooks(hooks, "filter_messages", [], snapshot, {
@@ -546,7 +549,7 @@ const requestHistory = Effect.fnUntraced(
 )
 
 export const assembleRequest = Effect.fnUntraced(function* (
-  { turn, view, write: { hooks } }: SideScope,
+  { turn, view, write: { hooks, parent } }: SideScope,
   { history, secrets, run, record, observe, thread }: ThreadScope,
 ) {
   // Runtime section 4 orders the seven steps of an assembly.
@@ -554,7 +557,7 @@ export const assembleRequest = Effect.fnUntraced(function* (
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
-  const { rows: historyRows, total } = yield* requestHistory(history, view, hooks)
+  const { rows: historyRows, total } = yield* requestHistory(history, view, hooks, !!parent)
   yield* record("assemble", `snapshot, ${total} messages`)
   yield* record("assemble", `filter_messages, ${countHooks(hooks, "filter_messages")} hooks`)
   const transformed = toProviderMessages(historyRows, view)

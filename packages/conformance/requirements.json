@@ -8761,5 +8761,65 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "For a handler-backed side, a turn is a single handler invocation — no context assembly, no model call, no step loop — with exactly-once, in-order delivery per thread."
+	},
+	{
+		"id": "specification:prompts:acb15c66",
+		"page": "specification:prompts",
+		"line": 129,
+		"section": "3.3 Sub-Prompt Tool Configuration",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When a prompt is used as a tool by another prompt, the caller can configure how results are returned. These options only apply to sub-prompts, not to regular function tools."
+	},
+	{
+		"id": "specification:prompts:148ba7a4",
+		"page": "specification:prompts",
+		"line": 158,
+		"section": "3.3 Sub-Prompt Tool Configuration",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `includeTextResponse` | `boolean` | `true` | Include the sub-prompt's text response in the result string |"
+	},
+	{
+		"id": "specification:prompts:65eb92ad",
+		"page": "specification:prompts",
+		"line": 159,
+		"section": "3.3 Sub-Prompt Tool Configuration",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `includeToolCalls` | `boolean` | `true` | Serialize tool calls made by the sub-prompt (and their results) into the result string |"
+	},
+	{
+		"id": "specification:prompts:b93f48b2",
+		"page": "specification:prompts",
+		"line": 160,
+		"section": "3.3 Sub-Prompt Tool Configuration",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `includeErrors` | `boolean` | `true` | Serialize any errors from the sub-prompt into the result string |"
+	},
+	{
+		"id": "specification:prompts:10497f3c",
+		"page": "specification:prompts",
+		"line": 161,
+		"section": "3.3 Sub-Prompt Tool Configuration",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `initUserMessageProperty` | `string` | - | Use this argument property as the initial user message when invoking the sub-prompt or agent |"
+	},
+	{
+		"id": "specification:threads/execution-state:5fbab8e1",
+		"page": "specification:threads/execution-state",
+		"line": 38,
+		"section": "2.1 Prompt Path",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Inside a sub-prompt: `['my_prompt', 'sub_prompt']`"
 	}
 ]

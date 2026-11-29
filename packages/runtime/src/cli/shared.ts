@@ -157,7 +157,7 @@ export const deliveryFlags = {
 const toolTimeoutFor = Effect.fnUntraced(function* (values: ReadonlyArray<string>) {
   if (values.length === 0) return undefined
   const { definitions } = yield* Registry
-  const names = new Set(definitions.filter((d) => d.kind === "tool").map((d) => d.qualifiedName))
+  const names = new Set(definitions.filter((d) => d.kind === "tool" || d.kind === "prompt").map((d) => d.qualifiedName))
   const named = new Map<string, Duration.Duration>()
   let general: Duration.Duration | undefined
   for (const value of values) {

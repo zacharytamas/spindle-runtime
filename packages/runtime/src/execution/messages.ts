@@ -20,6 +20,7 @@ import { mapStrings, redactor } from "./redact.ts"
 import { projectAttachment } from "./tools.ts"
 
 export interface WriteContext {
+  readonly parent?: { readonly parent_id: string; readonly depth: number } | undefined
   readonly threadId: string
   readonly hooks: HookScope
   readonly secrets: Secrets
@@ -110,6 +111,7 @@ const redactField = (
 }
 
 interface WritePolicy {
+  readonly onStored?: ((seq: number) => void) | undefined
   readonly fields?: ReadonlyArray<(typeof FIELDS)[number]>
   readonly keepErrorCode?: boolean
   readonly finish?: (message: Message) => Message
@@ -129,7 +131,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
 ) {
   const store = yield* MessageStore
   const depth = yield* depthOf(write)
-  const original = messageOf(draft, crypto.randomUUID(), yield* nowMicros)
+  const original = messageOf({ ...draft, ...write.parent }, crypto.randomUUID(), yield* nowMicros)
   const redact = redactor(write.secrets.values)
   let owner: string | undefined
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
@@ -201,12 +203,13 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     }),
   )
   const seq = policy.dequeue
-  const inserted = yield* seq === undefined
-    ? storeMessage
-    : storeMessage.pipe(
-        Effect.tap(() => Effect.sync(() => write.hooks.execution?.recordTaken(seq))),
+  const onStored = seq === undefined ? policy.onStored : () => write.hooks.execution?.recordTaken(seq)
+  const inserted = yield* onStored
+    ? storeMessage.pipe(
+        Effect.tap((row) => Effect.sync(() => onStored(row.seq))),
         Effect.uninterruptible,
       )
+    : storeMessage
   return yield* after(inserted)
 })
 

@@ -79,8 +79,8 @@ export const makeRunStore = ({ sql, selectRun, runRows, openCalls, deliveryCurso
   }, unyielding)
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
-      const callers = yield* sql<Pick<MessageRow, "tool_calls" | "parent_id" | "prompt"> & { seq: number }>`
-          SELECT seq, tool_calls, CAST(parent_id AS BLOB) AS parent_id, CAST(coalesce(result_prompt, prompt) AS BLOB) AS prompt FROM messages
+      const callers = yield* sql<Pick<MessageRow, "tool_calls" | "parent_id" | "prompt" | "depth"> & { seq: number }>`
+          SELECT seq, depth, tool_calls, CAST(parent_id AS BLOB) AS parent_id, CAST(coalesce(result_prompt, prompt) AS BLOB) AS prompt FROM messages
           WHERE thread_id = ${threadId} AND flow_id = ${flowId} AND tool_calls IS NOT NULL
           ORDER BY seq`
       for (const caller of callers) {
@@ -101,6 +101,7 @@ export const makeRunStore = ({ sql, selectRun, runRows, openCalls, deliveryCurso
                 content: closing,
                 prompt: text(caller.prompt),
                 parent_id: text(caller.parent_id),
+                depth: caller.depth,
               },
               { attachments: null, metadata: "{}" },
             ),

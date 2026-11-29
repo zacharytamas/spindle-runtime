@@ -20,7 +20,12 @@ export class Callback {
     return this.#expired || this.#overdue?.() === true
   }
 
-  within<A, E>(effect: Effect.Effect<A, E>, timeout: Duration.Duration, onTimeout: () => E, toolScope?: Scope.Scope) {
+  within<A, E, R, T>(
+    effect: Effect.Effect<A, E, R>,
+    timeout: Duration.Duration,
+    onTimeout: () => T,
+    toolScope?: Scope.Scope,
+  ) {
     const bounded = Effect.gen({ self: this }, function* () {
       const clock = yield* Clock.Clock
       const start = yield* clock.monotonicTimeNanos
@@ -46,10 +51,16 @@ export class Callback {
     // The tool's execution scope outlives interruption of its step, so an abort can still wait for this deadline.
     return toolScope
       ? bounded.pipe(Effect.forkIn(toolScope, { startImmediately: true }), Effect.flatMap(Fiber.join))
-      : bounded
+      : bounded.pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              if (this.pastDeadline) this.expire()
+            }),
+          ),
+        )
   }
 
-  private expire() {
+  expire() {
     this.#expired = true
     this.#release?.()
     this.#release = undefined

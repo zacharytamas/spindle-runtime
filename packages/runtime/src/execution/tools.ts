@@ -1,21 +1,33 @@
-import type { AttachmentRef, Message, PromptToolConfig, ThreadState, ToolResult } from "@standardagents/spec"
+import type {
+  AttachmentRef,
+  Message,
+  PromptDefinition,
+  PromptToolConfig,
+  ThreadState,
+  ToolResult,
+} from "@standardagents/spec"
 import { Data, Duration, Effect, Predicate, Result, type Scope } from "effect"
 import type { Definition } from "../registry/definition.ts"
-import type { NewMessage } from "../store/model.ts"
+import type { Registry } from "../registry/Registry.ts"
+import { toJson } from "../store/json.ts"
+import type { KeyNotWellFormed, NewMessage } from "../store/model.ts"
 import { isAttachmentRef } from "../store/schema.ts"
+import type { Stores } from "../store/sqlite.ts"
 import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
 import { type EnvScope, learnVariable, lookupEnv, type Secrets } from "./env.ts"
-import type { WriteContext } from "./messages.ts"
+import type { commitMessage, WriteContext } from "./messages.ts"
 import { isPlain } from "./redact.ts"
 import {
   type AutomatedSide,
+  type Callable,
   type FunctionTool,
   isFunctionTool,
   type Loaded,
-  lookup,
+  lookupCallable,
   type PromptSideValue,
+  type ToolEntry,
 } from "./turn.ts"
 
 export interface ToolCall {
@@ -26,8 +38,19 @@ export interface ToolCall {
   readonly problem: string | undefined
 }
 
+export type PromptError = Effect.Error<ReturnType<typeof commitMessage>> | ResultUnreadable | KeyNotWellFormed
+
 export type ToolEnvironment = AutomatedSide | { readonly kind: "agent"; readonly agent: AutomatedSide["agent"] }
 export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
+  readonly callerMessage?: Message | undefined
+  readonly promptPath?: readonly string[] | undefined
+  readonly runPrompt?: (
+    prompt: Loaded<PromptDefinition>,
+    entry: ToolEntry | undefined,
+    args: Record<string, unknown>,
+    caller: Message,
+    deadline?: bigint,
+  ) => Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>
   readonly secrets: Secrets
   readonly deadlineNanos?: bigint | undefined
   readonly scope: Scope.Scope
@@ -40,6 +63,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     callback: Callback,
     writeCall: WriteContext["call"],
     secrets?: Secrets,
+    callerMessage?: Message,
   ) => ThreadState
 }
 
@@ -66,7 +90,7 @@ export const failed = (error: string): ToolResult => ({ status: "error", error }
 
 export const scopeFor = (turn: ToolEnvironment, entry: PromptToolConfig | undefined): EnvScope => ({
   agent: turn.agent.value.env,
-  toolEntry: entry?.env,
+  toolEntry: turn.kind === "prompt" && turn.entryEnv ? { ...turn.entryEnv, ...entry?.env } : entry?.env,
   prompt: turn.kind === "prompt" ? turn.prompt.value.env : undefined,
 })
 
@@ -101,11 +125,7 @@ const isNewAttachment = (value: unknown): value is { name: string; data: string 
 
 const skipped = Symbol("skipped")
 
-export const learnToolVariables = Effect.fnUntraced(function* (
-  scope: EnvScope,
-  tool: Loaded<FunctionTool>,
-  secrets: Secrets,
-) {
+export const learnToolVariables = Effect.fnUntraced(function* (scope: EnvScope, tool: Callable, secrets: Secrets) {
   const variables = tool.value.variables ?? []
   const declaredText = new Set(secrets.declaredText)
   for (const { type, name } of variables) {
@@ -136,12 +156,23 @@ export const toolFailure = (message: string): ToolOutcome => ({ originalStatus: 
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.
 export const executeTool = Effect.fn("executeTool")(function* (
   context: ToolContext,
-  tool: Loaded<FunctionTool>,
-  entry: PromptToolConfig | undefined,
+  tool: Callable,
+  entry: ToolEntry | undefined,
   input: unknown,
   onExecute?: () => void,
   writeCall?: WriteContext["call"],
 ) {
+  if (!isFunctionTool(tool)) {
+    if (!context.callerMessage || !context.runPrompt)
+      return toolFailure("A prompt tool requires a stored caller message for its parent_id")
+    if (!Predicate.isObject(input) || Array.isArray(input))
+      return toolFailure("A prompt tool requires an object of arguments")
+    const encoded = toJson(input)
+    if (typeof encoded !== "string") return toolFailure("Prompt arguments must be plain JSON data")
+    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
+    onExecute?.()
+    return yield* context.runPrompt(tool, entry, JSON.parse(encoded), context.callerMessage, context.deadlineNanos)
+  }
   const name = tool.qualifiedName
   const scope = scopeFor(context.turn, entry)
   const setup = yield* Effect.result(
@@ -189,7 +220,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     args = parsed.success.data
   }
   const callback = active
-  const state = context.stateFor(tool, entry, callback, writeCall, localSecrets)
+  const state = context.stateFor(tool, entry, callback, writeCall, localSecrets, context.callerMessage)
   const work = Effect.tryPromise({
     try: () =>
       context.execution.call(callback, `tool ${name}`, () => {
@@ -252,33 +283,24 @@ const outsideUses = Effect.fnUntraced(function* (
   const uses = caller.value.uses
   if (uses === undefined || uses === null) return undefined
   for (const entry of uses)
-    if (entry === name || (target !== undefined && (yield* lookup("tool", entry, caller)) === target)) return undefined
+    if (entry === name || (target !== undefined && (yield* lookupCallable(entry, caller)) === target)) return undefined
   return `Tool ${caller.qualifiedName} does not list ${name} in uses`
-})
-
-const notAFunctionTool = Effect.fnUntraced(function* (name: string, from: Definition | undefined, method: string) {
-  const other =
-    (yield* lookup("prompt", name, from)) !== undefined || (yield* lookup("agent", name, from)) !== undefined
-  return other
-    ? `${name} is a prompt or an agent. In this version of Spindle, ${method} reaches function tools only.`
-    : `No tool named ${name} is defined`
 })
 
 export class QueueRefused extends Data.TaggedError("QueueRefused")<{ readonly message: string }> {}
 
 // Tools section 2.1: queueTool throws for a target outside a supplied uses list. It also throws for a name that
-// resolves to no function tool, so that nothing is queued that could never run. The result is the target's qualified
+// resolves to no callable definition, so that nothing is queued that could never run. The result is the target's qualified
 // name, which finds the same definition when the queue is drained.
 export const queueTarget = Effect.fn("queueTarget")(function* (
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
   name: string,
 ) {
-  const target = yield* lookup("tool", name, from)
+  const target = yield* lookupCallable(name, from)
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
   if (outside !== undefined) return yield* new QueueRefused({ message: outside })
-  if (!isFunctionTool(target))
-    return yield* new QueueRefused({ message: yield* notAFunctionTool(name, from, "queueTool") })
+  if (!target) return yield* new QueueRefused({ message: `No tool named ${name} is defined` })
   return target.qualifiedName
 })
 
@@ -292,10 +314,10 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   onExecute: () => void,
   writeCall?: WriteContext["call"],
 ) {
-  const target = yield* lookup("tool", name, from)
+  const target = yield* lookupCallable(name, from)
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
   if (outside !== undefined) return failed(outside)
-  if (!isFunctionTool(target)) return failed(yield* notAFunctionTool(name, from, "invokeTool"))
+  if (!target) return failed(`No tool named ${name} is defined`)
   const entry =
     context.turn.kind === "prompt"
       ? [...context.turn.tools.values()].find((exposed) => exposed.tool === target)?.entry
