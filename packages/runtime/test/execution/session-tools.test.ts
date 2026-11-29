@@ -7,49 +7,17 @@ import {
   defineTool,
   type ThreadState,
 } from "@standardagents/spec"
-import { ConfigProvider, Effect, Layer, Logger } from "effect"
+import { Effect } from "effect"
 import { z } from "zod"
-import type { Project } from "../../../conformance/src/RuntimeDriver.ts"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { holding, ok, project, type Setup, stubTool } from "../../../conformance/src/scenarios/harness.ts"
+import { holding, ok, stubTool } from "../../../conformance/src/scenarios/harness.ts"
 import { forceTool } from "../../../conformance/src/scenarios/sides/fixtures.ts"
 import type { ExecutionEvent, RunOutcome } from "../../src/execution/step.ts"
-import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { type PackedInput, registryOf } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
-
-type ExtendedSetup = Setup & {
-  readonly handlers?: Readonly<Record<string, unknown>>
-  readonly packages?: ReadonlyArray<PackedInput>
-}
-
-const makeLayer = (
-  setup: ExtendedSetup,
-  options: {
-    readonly instanceEnv?: Readonly<Record<string, string>>
-    readonly logs?: Array<string>
-  } = {},
-) => {
-  const { handlers, packages, ...rest } = setup
-  const proj = project(rest)
-  const full = {
-    ...proj,
-    ...(handlers ? { handlers } : {}),
-    ...(packages ? { packages } : {}),
-  } as Project
-  return Layer.mergeAll(
-    registryOf(full),
-    Layer.provideMerge(supervisorLayer(), inMemory),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
-    options.logs
-      ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
-      : Layer.empty,
-  )
-}
+import { makeLayer } from "../spindle-driver.ts"
 
 const storedMessages = (threadId: string) =>
   MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))

@@ -9,6 +9,7 @@ import type {
   RuntimeSession,
   StoredThread,
 } from "../../conformance/src/RuntimeDriver.ts"
+import { project, type Setup } from "../../conformance/src/scenarios/harness.ts"
 import { appendMessages } from "../scripts/store-fixtures.ts"
 import { HookTimeout } from "../src/execution/hooks.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../src/execution/ThreadSupervisor.ts"
@@ -20,6 +21,7 @@ import { validate } from "../src/registry/validate.ts"
 import { MessageStore } from "../src/store/MessageStore.ts"
 import { RunStore } from "../src/store/RunStore.ts"
 import { layer as storeLayer } from "../src/store/sqlite.ts"
+import { inMemory } from "./store/contract-fixtures.ts"
 
 const definition = (kind: Kind, name: string, value: unknown, pkg?: Package): Definition => ({
   kind,
@@ -81,6 +83,44 @@ export const registryOf = (project: Project) => {
     issues: [],
     ...definitionIndex(definitions, packages, []),
   })
+}
+
+export type ExtendedSetup = Setup & {
+  readonly handlers?: Readonly<Record<string, unknown>>
+  readonly packages?: ReadonlyArray<PackedInput>
+}
+
+const buildProject = (setup: ExtendedSetup): Project => {
+  const { handlers, packages, ...rest } = setup
+  const proj = project(rest)
+  return {
+    ...proj,
+    ...(handlers ? { handlers } : {}),
+    ...(packages ? { packages } : {}),
+  } as Project
+}
+
+export const makeLayer = (
+  setup: ExtendedSetup,
+  options: {
+    readonly instanceEnv?: Readonly<Record<string, string>>
+    readonly logs?: Array<string>
+    readonly stores?: typeof inMemory
+    readonly filename?: string
+  } = {},
+) => {
+  const db =
+    options.filename === undefined
+      ? (options.stores ?? inMemory)
+      : Layer.fresh(storeLayer.pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))))
+  return Layer.mergeAll(
+    registryOf(buildProject(setup)),
+    Layer.provideMerge(supervisorLayer(), db),
+    ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
+    options.logs
+      ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
+      : Layer.empty,
+  )
 }
 
 type Row = Record<string, unknown>

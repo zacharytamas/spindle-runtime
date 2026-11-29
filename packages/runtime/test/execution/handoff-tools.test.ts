@@ -10,76 +10,27 @@ import {
   type ThreadState,
   type ToolArgs,
 } from "@standardagents/spec"
-import { ConfigProvider, Effect, Fiber, FileSystem, Layer, Logger, Path } from "effect"
+import { Effect, Fiber, FileSystem, Layer, Path } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { PlatformLive, SqliteLive } from "#platform"
+import { PlatformLive } from "#platform"
 import trap from "../../../conformance/fixtures/invalid/throwing-getter/agents/tools/trap.ts"
-import type { Project } from "../../../conformance/src/RuntimeDriver.ts"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import {
-  attempt,
-  callsOf,
-  gate,
-  history,
-  holding,
-  ok,
-  project,
-  type Setup,
-} from "../../../conformance/src/scenarios/harness.ts"
+import { attempt, callsOf, gate, history, holding, ok } from "../../../conformance/src/scenarios/harness.ts"
 import { appendMessages } from "../../scripts/store-fixtures.ts"
 import { redactor } from "../../src/execution/redact.ts"
 import { observedMessage } from "../../src/execution/response.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
+import { ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
 import { notRun } from "../../src/execution/tools.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { Registry } from "../../src/registry/Registry.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
-import { layer as storeLayer } from "../../src/store/sqlite.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { type PackedInput, registryOf } from "../spindle-driver.ts"
+import { type ExtendedSetup, makeLayer } from "../spindle-driver.ts"
 import { inMemory } from "../store/contract-fixtures.ts"
-
-type ExtendedSetup = Setup & {
-  readonly handlers?: Readonly<Record<string, unknown>>
-  readonly packages?: ReadonlyArray<PackedInput>
-}
-
-const buildProject = (setup: ExtendedSetup): Project => {
-  const { handlers, packages, ...rest } = setup
-  const proj = project(rest)
-  return {
-    ...proj,
-    ...(handlers ? { handlers } : {}),
-    ...(packages ? { packages } : {}),
-  } as Project
-}
-
-const makeLayer = (
-  setup: ExtendedSetup,
-  options: {
-    readonly instanceEnv?: Readonly<Record<string, string>>
-    readonly logs?: Array<string>
-    readonly stores?: typeof inMemory
-    readonly filename?: string
-  } = {},
-) => {
-  const db =
-    options.filename === undefined
-      ? (options.stores ?? inMemory)
-      : Layer.fresh(storeLayer.pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))))
-  return Layer.mergeAll(
-    registryOf(buildProject(setup)),
-    Layer.provideMerge(supervisorLayer(), db),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
-    options.logs
-      ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
-      : Layer.empty,
-  )
-}
 
 const storedMessages = (threadId: string) =>
   MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
