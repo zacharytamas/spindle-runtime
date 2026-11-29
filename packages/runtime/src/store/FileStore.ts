@@ -183,8 +183,9 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
         return yield* refuse(destination, `is ${source} itself or below it, so ${source} cannot move there`)
       if ((yield* entry(threadId, destination)) !== undefined)
         return yield* refuse(destination, "already exists, and moveFile does not overwrite")
-      // SQLite counts characters where JavaScript counts UTF-16 units, so every offset comes from SQLite's length().
-      const below = sql`thread_id = ${threadId} AND substr(path, 1, length(${source}) + 1) = ${source} || '/'`
+      // An indexed range on the (thread_id, path) key: '0' is the code point after '/', so the range holds exactly the
+      // paths that start with source/.
+      const below = sql`thread_id = ${threadId} AND path > ${source} || '/' AND path < ${source} || '0'`
       const [longest] = yield* sql<{ bytes: number }>`SELECT max(length(CAST(path AS BLOB))) AS bytes FROM files
         WHERE ${below} OR (thread_id = ${threadId} AND path = ${source})`
       const rewritten = (longest?.bytes ?? 0) - byteLength(source) + byteLength(destination)
