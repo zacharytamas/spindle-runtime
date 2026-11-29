@@ -6869,6 +6869,7 @@
 			"packages/runtime/test/conformance.test.ts > queue > Q18 does not run a queued tool whose started hook or create hook calls stop, and stores one result that says so",
 			"packages/runtime/test/conformance.test.ts > queue > Q19 does not retry a model attempt that was cut off after stop was called",
 			"packages/runtime/test/conformance.test.ts > queue > Q21 keeps the result of a call that a stop left unstarted an error that says it did not run, whatever a hook returns",
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()",
 			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > shares state.stopSession() session-end semantics on prompt x human (resets session_turns, keeps queued work pending, leaves thread open, unlike stopTool)",
 			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest"
 		],

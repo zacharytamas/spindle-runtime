@@ -133,12 +133,14 @@ describe("Session tools (M2b-4)", () => {
         },
       ])
       const coopStopProviderA = new ScriptedProvider([
+        { text: "First turn of the session." },
         {
           toolCalls: [
             { id: "c1", name: "coop_stop", arguments: {} },
             { id: "c2", name: "approve", arguments: { summary: "must yield to stop()" } },
           ],
         },
+        { text: "Second turn of the same session." },
       ])
       const providerB = new ScriptedProvider([{ text: "B must never run" }])
 
@@ -221,12 +223,12 @@ describe("Session tools (M2b-4)", () => {
           }),
           defineAgent({
             name: "pair_coop",
-            maxSessionTurns: 1,
+            maxSessionTurns: 2,
             sideA: {
               prompt: "prompt_coop",
               sessionStop: { name: "approve", messageProperty: "summary" },
             },
-            sideB: { prompt: "prompt_b" },
+            sideB: { human: true },
           }),
         ],
       })
@@ -245,8 +247,12 @@ describe("Session tools (M2b-4)", () => {
         expect(failStatus).toMatchObject({ state: "failed", reason: "session_fail" })
 
         const tCoop = yield* createThread("pair_coop")
-        const rCoop = yield* sendMessage(tCoop.id, "go", { stepCap: 1 })
-        expect(rCoop.outcome).toMatchObject({ status: "idle", reason: "aborted", steps: 1 })
+        const rCoop1 = yield* sendMessage(tCoop.id, "first")
+        expect(rCoop1.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+        const rCoop2 = yield* sendMessage(tCoop.id, "go", { stepCap: 1 })
+        expect(rCoop2.outcome).toMatchObject({ status: "idle", reason: "aborted", steps: 1 })
+        const rCoop3 = yield* sendMessage(tCoop.id, "again")
+        expect(rCoop3.outcome).toMatchObject({ status: "idle", reason: "max_session_turns" })
 
         expect(providerB.requests).toHaveLength(0)
       }).pipe(Effect.provide(live))
