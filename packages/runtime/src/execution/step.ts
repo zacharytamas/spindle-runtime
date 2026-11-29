@@ -328,14 +328,15 @@ const advance = Effect.fnUntraced(function* (
     const boundary: End | { next: SideValue; reason: string } = yield* takeTurn(thread, active, reason, options)
     run.turns.pending = undefined
     yield* thread.record("stop", boundary.reason)
-    if ("status" in boundary && atRuntimeCap(boundary.reason)) return boundary
+    const capped = "status" in boundary && atRuntimeCap(boundary.reason)
     if (run.turns.handoff && !run.stopAtBoundary()) {
       do {
         thread = yield* transferredScope(thread, run.turns.handoff, options)
       } while (run.turns.handoff && !run.stopAtBoundary())
       reason = "handoff"
-      continue
+      if (!capped) continue
     }
+    if (capped) return boundary
     if (!("next" in boundary)) return boundary
     if (
       boundary.reason !== "force_turn" &&
