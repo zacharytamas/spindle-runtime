@@ -40,7 +40,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
   if (run.turns.sessionTerminal) return toolFailure("The session is ending before this handoff.")
   const secrets = { ...newSecrets(new Set(context.secrets.values)), threadEnv: context.secrets.threadEnv }
   const work = Effect.gen(function* () {
-    const sides = yield* prepareSides(target, secrets)
+    const sides = yield* prepareSides(target, secrets, entry?.env)
     yield* agentHooks(target)
     const active = sides.a.kind === "human" ? sides.b : sides.a
     if (active.kind === "human") return toolFailure("Handoff needs an automated side")

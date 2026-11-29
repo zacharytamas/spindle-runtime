@@ -128,7 +128,7 @@ describe("Agent handoff tools (M2b-4)", () => {
                 { type: "text", content: "/" },
                 { type: "env", property: "MODE" },
                 { type: "text", content: "/" },
-                { type: "env", property: "KEY" },
+                { type: "text", content: env.KEY },
               ],
             }),
           ],

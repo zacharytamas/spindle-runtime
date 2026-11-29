@@ -99,7 +99,7 @@ export const failed = (error: string): ToolResult => ({ status: "error", error }
 
 export const scopeFor = (turn: ToolEnvironment, entry: PromptToolConfig | undefined): EnvScope => ({
   agent: turn.agent.value.env,
-  toolEntry: turn.kind === "prompt" && turn.entryEnv ? { ...turn.entryEnv, ...entry?.env } : entry?.env,
+  toolEntry: turn.kind !== "agent" && turn.entryEnv ? { ...turn.entryEnv, ...entry?.env } : entry?.env,
   prompt: turn.kind === "prompt" ? turn.prompt.value.env : undefined,
 })
 

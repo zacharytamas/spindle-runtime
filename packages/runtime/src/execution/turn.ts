@@ -68,6 +68,7 @@ export interface HandlerSideValue extends SideIdentity {
   readonly kind: "handler"
   readonly agent: Loaded<AgentDefinition>
   readonly config: HandlerSide
+  readonly entryEnv?: PromptToolConfig["env"]
   readonly handler: Loaded<HandlerDefinition>
 }
 
@@ -254,7 +255,11 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
   return resolved
 })
 
-export const prepareSideValue = Effect.fn("prepareSideValue")(function* (agent: Loaded<AgentDefinition>, side: Side) {
+export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
+  agent: Loaded<AgentDefinition>,
+  side: Side,
+  entryEnv?: PromptToolConfig["env"],
+) {
   const config = side === "a" ? agent.value.sideA : agent.value.sideB
   if (!hasBacking(config))
     return yield* new SetupError({ message: `Agent ${agent.qualifiedName} must define a backing for both sides` })
@@ -270,14 +275,14 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* (agent: 
       return yield* new SetupError({
         message: `Agent ${agent.qualifiedName} needs a handler defined with defineHandler() for ${config.handler}`,
       })
-    return { kind: "handler", agent, side, role, config, handler } satisfies HandlerSideValue
+    return { kind: "handler", agent, side, role, config, handler, entryEnv } satisfies HandlerSideValue
   }
   const prompt = yield* lookup("prompt", config.prompt, agent)
   if (prompt === undefined)
     return yield* new SetupError({
       message: `Agent ${agent.qualifiedName} names prompt ${config.prompt}, which is not defined`,
     })
-  return yield* preparePrompt(agent, side, config, prompt)
+  return yield* preparePrompt(agent, side, config, prompt, entryEnv)
 })
 
 export const preparePrompt = Effect.fnUntraced(function* (

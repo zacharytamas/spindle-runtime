@@ -43,10 +43,11 @@ export const learnPromptSecrets = Effect.fnUntraced(function* (
   prompts: readonly PromptSideValue[],
   secrets: Secrets,
   agent: AgentSides["agent"],
+  entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
   for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
-  if (!prompts.length) learnDefaults(secrets, { agent: agent.value.env, toolEntry: undefined, prompt: undefined })
+  if (!prompts.length) learnDefaults(secrets, { agent: agent.value.env, toolEntry: entryEnv, prompt: undefined })
   for (const { secrets: local, variables, scope } of scopes) {
     learnDefaults(local, scope)
     const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
@@ -54,13 +55,17 @@ export const learnPromptSecrets = Effect.fnUntraced(function* (
   }
 })
 
-export const prepareSides = Effect.fn("prepareSides")(function* (agent: AgentSides["agent"], secrets: Secrets) {
-  const a = yield* Effect.result(prepareSideValue(agent, "a"))
-  const b = yield* Effect.result(prepareSideValue(agent, "b"))
+export const prepareSides = Effect.fn("prepareSides")(function* (
+  agent: AgentSides["agent"],
+  secrets: Secrets,
+  entryEnv?: PromptSideValue["entryEnv"],
+) {
+  const a = yield* Effect.result(prepareSideValue(agent, "a", entryEnv))
+  const b = yield* Effect.result(prepareSideValue(agent, "b", entryEnv))
   const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
   for (const turn of prompts) {
     for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)
   }
-  yield* learnPromptSecrets(prompts, secrets, agent)
+  yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
   return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
 })
