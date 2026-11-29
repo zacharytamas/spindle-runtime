@@ -37,7 +37,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     const definition =
       candidates.find(isFunctionTool) ??
       candidates.find((candidate) => candidate.kind === "prompt" && Object.hasOwn(candidate, "value")) ??
-      candidates.find(isAgentTool)
+      (entry.toolKind === "agent" ? candidates.find(isAgentTool) : undefined)
     const tool =
       definition?.kind === "prompt" || definition?.kind === "agent"
         ? (definition as Callable)
