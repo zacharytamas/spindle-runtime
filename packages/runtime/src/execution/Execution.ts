@@ -1,4 +1,4 @@
-import { Cause, Deferred, Effect, Exit, type Fiber, Latch, Scheduler, type Scope } from "effect"
+import { Cause, Deferred, Effect, Exit, type Fiber, Latch, Scheduler, type Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import type { Registry } from "../registry/Registry.ts"
 import { FlowEnded, type ThreadNotFound } from "../store/model.ts"
@@ -57,8 +57,35 @@ function failure(cause: Cause.Cause<{ readonly message: string }>, direct = fals
   return { status: "failed", reason: direct || e instanceof SetupError ? "fatal_error" : "step_error", error }
 }
 
+class AgentGeneration {
+  readonly retired = Latch.makeUnsafe()
+  readonly drained = Latch.makeUnsafe(true)
+  #prompts = 0
+
+  trackPrompt() {
+    this.#prompts++
+    this.drained.closeUnsafe()
+    return () => {
+      if (--this.#prompts === 0) this.drained.openUnsafe()
+    }
+  }
+}
+
 // A scope is local to this execution and to the resolved side of its agent.
 class TurnController {
+  readonly transferLock = Semaphore.makeUnsafe(1)
+  // Once a terminal binding starts, later siblings may finish but cannot replace the owner.
+  sessionTerminal = false
+  generation = new AgentGeneration()
+  handoff:
+    | {
+        sides: ThreadScope["sides"]
+        secrets: ThreadScope["secrets"]
+        args: Record<string, unknown>
+        entry: import("./turn.ts").ToolEntry | undefined
+        previous: AgentGeneration
+      }
+    | undefined
   agentName: string | undefined
   readonly agents = new Map<string, ThreadScope>()
   active: SideValue | undefined
@@ -66,12 +93,21 @@ class TurnController {
   readonly handlerScopes = new Map<HandlerSideValue, ToolScope<HandlerSideValue>>()
   readonly scopes = new Map<PromptSideValue, SideScope>()
 
+  retire() {
+    const previous = this.generation
+    this.generation = new AgentGeneration()
+    previous.retired.openUnsafe()
+    return previous
+  }
+
   takeTarget() {
     const target = this.pending
     this.pending = undefined
     return target
   }
 }
+
+type SessionReason = "session_stop" | "session_fail" | "state_stop_session"
 
 export class Execution {
   readonly flowId: string
@@ -100,7 +136,7 @@ export class Execution {
   #fiber?: Fiber.Fiber<RunOutcome, SqlError | ThreadNotFound>
   #tookEntry = false
   #completedTurns = 0
-  #stopSession: Side | undefined
+  #stopSession: { side: Side; reason: SessionReason } | undefined
   #sessionEnd: End | undefined
   #promptFailure: PromptError | undefined
 
@@ -147,14 +183,18 @@ export class Execution {
     return this.#stop === undefined && !this.#stopSession ? undefined : this.abortEnd
   }
   get stoppedBy() {
-    return this.#stop === "user" ? undefined : (this.#stop ?? this.#stopSession)
+    return this.#stop === "user" ? undefined : (this.#stop ?? this.#stopSession?.side)
   }
-  stopSession() {
-    this.#stopSession = this.currentSide
+  stopSession(reason: SessionReason = "state_stop_session") {
+    this.#stopSession = { side: this.currentSide, reason }
     this.#stopRequested.openUnsafe()
   }
   get abortEnd() {
-    if (this.#stop === undefined && this.#stopSession) return { status: "idle", reason: "state_stop_session" } as const
+    if (this.#stop === undefined && this.#stopSession)
+      return {
+        status: this.#stopSession.reason === "session_fail" ? ("failed" as const) : ("idle" as const),
+        reason: this.#stopSession.reason,
+      }
     return { status: "idle", reason: this.#stop === "user" ? "aborted_by_user" : "aborted" } as const
   }
   requestStop(by: Side | "user" = "user") {
@@ -289,8 +329,8 @@ export class Execution {
         return proposed
       }
       const notificationError = yield* this.#waitForCallbacks(notify)
+      if (interrupted && this.#sessionEnd) return this.#sessionEnd
       return (
-        this.#sessionEnd ??
         (this.directSide && this.#stop && proposed.status === "idle" ? this.abortEnd : undefined) ??
         (this.#stopSession ? this.abortEnd : notificationError ? failure(notificationError) : proposed)
       )

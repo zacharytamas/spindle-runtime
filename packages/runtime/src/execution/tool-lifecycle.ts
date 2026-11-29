@@ -74,9 +74,13 @@ export const completeCall = (
 ) =>
   Effect.gen(function* () {
     const { hooks } = write
-    const result = run.stopAtBoundary() ? undefined : yield* outcome
+    const result = run.stopAtBoundary() || run.turns.handoff ? undefined : yield* outcome
     const skipped = result === undefined
-    const returned = result?.result ?? notRun
+    const returned =
+      result?.result ??
+      (run.turns.handoff
+        ? { status: "error" as const, error: "Spindle did not run this call because a handoff transferred the thread." }
+        : notRun)
     const toolCall = hookCall(call, argumentsOf(call))
     const branched = skipped
       ? returned

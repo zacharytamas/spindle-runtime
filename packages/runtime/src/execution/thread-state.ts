@@ -79,9 +79,8 @@ export interface ThreadControl {
     secrets: Secrets,
     origin: WriteOrigin,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
-  // The target is the qualified name of a function tool that queueTarget allowed.
   readonly queueTool: (
-    target: string,
+    target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" },
     args: Record<string, unknown>,
     origin: WriteOrigin,
     side?: "a" | "b" | null,
@@ -192,7 +191,7 @@ const executionState = (
       return record.run.sideBSteps
     },
     get stopped() {
-      return record.run.stopAtBoundary() !== undefined
+      return record.run.stopAtBoundary() !== undefined || record.toolContext.generation !== record.run.turns.generation
     },
     get messageHistory() {
       return readHistory()
@@ -237,7 +236,7 @@ const stateBridge = (state: StateContext) => {
         ? new HandleExpired()
         : owner?.ended === true
           ? new ExecutionEnded({ flowId: owner.flowId })
-          : owner?.signal.aborted
+          : owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation
             ? new HandleExpired()
             : undefined
   const check = () => {
@@ -464,7 +463,13 @@ function toolMethods(
             return yield* new InvalidArguments({
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
-          const target = yield* queueTarget(state.caller, state.from, toolName)
+          const target = yield* queueTarget(
+            state.caller,
+            state.from,
+            toolName,
+            state.thread.id,
+            state.execution?.toolContext.turn.agent,
+          )
           const encoded = toJson(given)
           if (typeof encoded !== "string") return yield* new ValueNotJson({ field: "queued arguments", ...encoded })
           const plain = JSON.parse(encoded)
@@ -503,7 +508,7 @@ function toolMethods(
         if (owner.stopAtBoundary()) return notRun
         const result = await runPromise(
           invokeTool(
-            { ...toolContext, deadlineNanos },
+            { ...toolContext, deadlineNanos, expired: () => origin.kind === "handle" && origin.expired() },
             state.from,
             state.caller,
             toolName,

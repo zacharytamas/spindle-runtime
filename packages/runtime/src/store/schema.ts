@@ -213,7 +213,7 @@ export const queuePayload = (entry: QueueEntry): unknown =>
     ? entry.message
     : entry.kind === "agent"
       ? { agentName: entry.agentName }
-      : { toolName: entry.toolName, args: entry.args, ...(entry.side !== undefined && { side: entry.side }) }
+      : { toolName: entry.toolName, toolKind: entry.toolKind, args: entry.args, side: entry.side }
 
 const attachment = Schema.Struct({
   type: Schema.Literal("file"),
@@ -256,6 +256,7 @@ const isQueueMessage = (value: unknown): value is QueueMessageInput => matchesMe
 const isQueueTool = Schema.is(
   Schema.Struct({
     toolName: Schema.String,
+    toolKind: Schema.optionalKey(Schema.Literals(["tool", "prompt", "agent"])),
     args: record,
     side: Schema.optionalKey(Schema.NullOr(Schema.Literals(["a", "b"]))),
   }),
@@ -278,6 +279,7 @@ export const decodeQueued = (row: QueueRow): Queued | undefined => {
       ...position,
       kind: "tool",
       toolName: payload.toolName,
+      ...(payload.toolKind !== undefined && { toolKind: payload.toolKind }),
       args: payload.args,
       ...(payload.side !== undefined && { side: payload.side }),
     }

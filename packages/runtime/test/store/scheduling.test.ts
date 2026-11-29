@@ -24,6 +24,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         transaction: threads.transaction(sql`SELECT 1`),
         createThread: threads.createThread({ agentId: "assistant" }),
         getThread: threads.getThread(id),
+        setAgent: threads.setAgent(agentRun.id, "target", {}, { flowId: claim.flowId, expired: () => false }),
         setEnv: threads.setEnv(id, "MODE", "testing", "text", external),
         getEnv: threads.getEnv(id, "MODE"),
         listEnv: threads.listEnv(id),

@@ -268,6 +268,7 @@ export interface HookCall extends Callback {
 export interface HookScope {
   readonly deadlineNanos?: bigint | undefined
   readonly execution?: Execution
+  readonly onInterrupt?: (call: Callback) => Effect.Effect<void>
   readonly set: HookSet
   readonly stateFor: (hook: SelectedHook, call: HookCall) => ThreadState
 }
@@ -373,7 +374,10 @@ const invoke = Effect.fnUntraced(function* (
         Effect.andThen(Effect.yieldNow, Effect.fail("did not settle during timeout cleanup")),
       ).pipe(Effect.ensuring(Effect.sync(() => call.expire())))
     : call.within(work, timeout, () => timeoutProblem(call, scope, timeout))
-  const result = yield* Effect.result(bounded)
+  const { onInterrupt } = scope
+  const result = yield* Effect.result(
+    onInterrupt && !call.cleanup ? Effect.onInterrupt(bounded, () => onInterrupt(call)) : bounded,
+  )
   return result._tag === "Failure" ? { problem: result.failure } : { value: result.success }
 })
 

@@ -1,41 +1,23 @@
 import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
 import { Context, Duration, Effect, Predicate, Scope } from "effect"
-import { providerFor, resolveConfig } from "../providers/config.ts"
+import { providerFor } from "../providers/config.ts"
 import { parseJson } from "../store/json.ts"
 import type { HistoryRow } from "../store/model.ts"
 import { assembleRequest, promptScope, validatedArguments } from "./assemble.ts"
 import { callModel, type ModelResponse } from "./call.ts"
 import { Callback } from "./callback.ts"
-import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "./env.ts"
 import type { History } from "./history.ts"
 import { observeHooks, turnHooks } from "./hooks.ts"
 import { commitMessage } from "./messages.ts"
+import { preparePromptTool } from "./prepare-sides.ts"
 import { mapStrings } from "./redact.ts"
-import { argumentsOf, reasoningSource, responseCalls, responseMessage } from "./response.ts"
+import { argumentsOf, reasoningSource, responseCalls, responseMessage, sessionUpdates } from "./response.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "./step.ts"
 import { makeThreadState } from "./thread-state.ts"
 import { completeCall, hookCall, streamedHooks } from "./tool-lifecycle.ts"
 import { makeToolScope } from "./tool-scope.ts"
-import {
-  failed,
-  resultOf,
-  runToolCall,
-  scopeFor,
-  storedResult,
-  type ToolCall,
-  type ToolContext,
-  toolFailure,
-} from "./tools.ts"
-import {
-  type AgentSides,
-  type AutomatedSide,
-  isFunctionTool,
-  otherSide,
-  type PromptSideValue,
-  preparePrompt,
-  roleOf,
-  SetupError,
-} from "./turn.ts"
+import { failed, resultOf, runToolCall, storedResult, type ToolCall, type ToolContext, toolFailure } from "./tools.ts"
+import { type AutomatedSide, otherSide, type PromptSideValue, roleOf, SetupError } from "./turn.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -96,8 +78,8 @@ function attachmentRefs(value: unknown, rows: readonly HistoryRow[]): Attachment
     )
 }
 
-const initMessage = Effect.fnUntraced(function* (
-  side: SideScope,
+export const initMessage = Effect.fnUntraced(function* (
+  side: Pick<import("./step.ts").ToolScope, "write" | "turn">,
   thread: ThreadScope,
   entry: SubpromptConfig | undefined,
   input: Readonly<Record<string, unknown>>,
@@ -165,7 +147,7 @@ const runNestedSteps = Effect.fnUntraced(function* (
   entry: SubpromptConfig | undefined,
   initialize: ReturnType<typeof initMessage> | undefined,
 ) {
-  while (!thread.run.stopAtBoundary()) {
+  while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
     thread.counter.step++
     const step = yield* promptStep(side, thread, options, initialize)
     initialize = undefined
@@ -191,16 +173,16 @@ export function promptRunner(
   path: readonly string[],
   scope: Scope.Scope,
 ): NonNullable<ToolContext["runPrompt"]> {
+  const generation = outer.run.turns.generation
   return (prompt, entry, args, caller, inherited) =>
     Effect.gen(function* () {
+      if (generation !== outer.run.turns.generation) return undefined
       const depth = (caller.depth ?? 0) + 1
       const limit = yield* MaxPromptDepth
       if (depth > limit) return toolFailure(`Prompt depth ${depth} exceeds the limit of ${limit}`)
       const callback = new Callback(inherited)
       const work = Effect.gen(function* () {
-        const turn = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entry?.env)
-        const secrets = promptSecrets(turn, outer.secrets)
-        yield* learnPromptSecrets([turn], secrets, owner.agent)
+        const { turn, secrets } = yield* preparePromptTool(owner, prompt, outer.secrets, entry?.env)
         const parsed = yield* validatedArguments(prompt, args)
         const { rows } = yield* outer.history.read
         const parentRow = rows.find((row) => row.message.id === caller.id)
@@ -223,6 +205,7 @@ export function promptRunner(
         const initialize = initMessage(side, thread, entry, parsed ?? args, rows, !!outer.durableHistory)
         return yield* runNestedSteps(side, thread, options, entry, initialize)
       }).pipe(Scope.provide(scope))
+      const release = generation.trackPrompt()
       return yield* callback
         .within(
           work.pipe(
@@ -236,57 +219,12 @@ export function promptRunner(
         )
         .pipe(
           Effect.catchTag("SetupError", (e) => Effect.succeed(toolFailure(outer.redact(e.message)))),
+          Effect.raceFirst(Effect.as(generation.retired.await, toolFailure("The source agent handed off the thread."))),
+          Effect.ensuring(Effect.sync(release)),
           Effect.ensuring(Effect.sync(() => callback.expire())),
         )
     })
 }
-
-// Before the first request, and before spindle run prints a line, the execution learns every secret value that the
-// turn can resolve: the provider config's, each value of a name marked secret, and the instance value of each
-// variable that the prompt or one of its tools declares.
-export const promptSecrets = (turn: PromptSideValue, shared: Secrets): Secrets => {
-  const local = { ...shared, declaredText: new Set<string>() }
-  registerVariables(local, turn.prompt.value.variables ?? [])
-  for (const { tool } of turn.tools.values()) {
-    if (isFunctionTool(tool)) registerVariables(local, tool.value.variables ?? [])
-  }
-  return local
-}
-
-const secretScopes = (turn: PromptSideValue, shared: Secrets) => {
-  const local = promptSecrets(turn, shared)
-  return [
-    { secrets: local, scope: promptScope(turn), variables: turn.prompt.value.variables ?? [] },
-    ...[...turn.tools.values()].map(({ tool, entry }) => {
-      const variables = tool.value.variables ?? []
-      if (isFunctionTool(tool)) return { secrets: local, scope: scopeFor(turn, entry), variables }
-      const child = { ...shared, declaredText: new Set<string>() }
-      registerVariables(child, variables)
-      return {
-        secrets: child,
-        scope: { agent: turn.agent.value.env, toolEntry: entry?.env, prompt: tool.value.env },
-        variables,
-      }
-    }),
-  ]
-}
-
-const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseSucceed(read, () => undefined)
-
-export const learnPromptSecrets = Effect.fnUntraced(function* (
-  prompts: readonly PromptSideValue[],
-  secrets: Secrets,
-  agent: AgentSides["agent"],
-) {
-  const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
-  for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
-  if (!prompts.length) learnDefaults(secrets, { agent: agent.value.env, toolEntry: undefined, prompt: undefined })
-  for (const { secrets: local, variables, scope } of scopes) {
-    learnDefaults(local, scope)
-    const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
-    for (const name of names) yield* learnVariable(scope, name, local)
-  }
-})
 
 export const prepareSide = Effect.fnUntraced(function* (
   thread: ThreadScope,
@@ -364,8 +302,9 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
     const stored = rows.find((row) => row.callerSeq === seq && row.message.tool_call_id === call.id)
     let message = stored?.message
     if (!message) {
+      const reason = side.toolContext.generation !== thread.run.turns.generation ? "handed off" : "timed out"
       const result = failed(
-        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} timed out before this call's result was stored.`),
+        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`),
       )
       const inserted = yield* commitMessage({ ...side.write, callerSeq: seq }, storedResult(side.turn, call, result))
       message = inserted.message
@@ -403,7 +342,9 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
     const results: Array<ToolResult> = []
     for (const call of calls) {
       // A call after a stop request never runs. It still gets a result, so that the next request is valid.
-      const skipped = run.stopAtBoundary()
+      const skipped = !!(run.stopAtBoundary() || run.turns.handoff)
+      const updates = skipped ? [] : [...sessionUpdates(turn, call)]
+      for (const update of updates) if (update.key !== "sessionStatus") run.turns.sessionTerminal = true
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
       results.push(
         yield* completeCall(
@@ -419,12 +360,15 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       )
       completed++
       invoked = 0
+      if (!run.stopAtBoundary()) for (const update of updates) yield* record("session", update.detail)
     }
     return { calls, results }
   })
   return yield* work.pipe(
     Effect.onInterrupt(() =>
-      callerSeq !== undefined && completed < calls.length && thread.promptCallback?.pastDeadline
+      callerSeq !== undefined &&
+      completed < calls.length &&
+      (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
         ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), invoked).pipe(
             Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
           )
@@ -449,7 +393,7 @@ export const promptStep = Effect.fnUntraced(function* (
     if (initialize) yield* initialize
     if (thread.promptCallback?.pastDeadline) return undefined
     const request = yield* assembleRequest(side, thread)
-    if (!request) return undefined
+    if (!request || side.toolContext.generation !== run.turns.generation) return undefined
     const completed = yield* callModel(
       {
         provider,
@@ -458,7 +402,10 @@ export const promptStep = Effect.fnUntraced(function* (
         pending: thread.pending,
         scope: side.toolContext.scope,
         step: counter.step,
-        stopped: () => run.stopAtBoundary() !== undefined || thread.promptCallback?.pastDeadline === true,
+        stopped: () =>
+          run.stopAtBoundary() !== undefined ||
+          thread.promptCallback?.pastDeadline === true ||
+          side.toolContext.generation !== run.turns.generation,
         waitForStop: run.waitForStop,
         record: (detail: string) => record("call", detail),
         toolChoice: turn.prompt.value.toolChoice,
@@ -466,6 +413,10 @@ export const promptStep = Effect.fnUntraced(function* (
       },
       request,
     )
+    if (side.toolContext.generation !== run.turns.generation) {
+      if (completed && streamed) yield* streamed.abandoned(completed.calls.values())
+      return undefined
+    }
     if (completed) run.recordStep(turn.side)
     return completed
   }).pipe(

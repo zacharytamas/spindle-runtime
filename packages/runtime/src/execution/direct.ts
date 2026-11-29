@@ -8,8 +8,10 @@ import type { End, Execution } from "./Execution.ts"
 import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { makeHistory } from "./history.ts"
 import { agentHooks } from "./hooks.ts"
+import { prepareSides } from "./prepare-sides.ts"
+import { learnRegistrySecrets } from "./registry-secrets.ts"
 import { CLOSING } from "./run-status.ts"
-import { type ExecutionOptions, prepareSides, type RunOutcome } from "./step.ts"
+import type { ExecutionOptions, RunOutcome } from "./step.ts"
 import type { DirectCall, ThreadControl } from "./thread-state.ts"
 import { makeToolScope } from "./tool-scope.ts"
 import { failed, invokeTool, notRun } from "./tools.ts"
@@ -27,10 +29,12 @@ export function directExecution(call: DirectCall) {
           flowId: run.flowId,
           why: thread.terminated !== null ? "terminated" : "superseded",
         })
-      const agent = yield* loadAgent(thread.agentId)
+      const agent = yield* loadAgent(thread.agentId, true)
       run.directSide = agent.value.sideA.human ? "b" : "a"
       const services = yield* Effect.context<Registry | Stores>()
-      const secrets = yield* loadThreadSecrets(threadId, newSecrets(call.secrets?.values ?? options.secrets), {
+      const known = newSecrets(call.secrets?.values ?? options.secrets)
+      yield* learnRegistrySecrets(known)
+      const secrets = yield* loadThreadSecrets(threadId, known, {
         kind: "flow",
         flowId: run.flowId,
       })

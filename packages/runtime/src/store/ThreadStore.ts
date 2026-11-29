@@ -48,6 +48,22 @@ export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
       unyielding,
     ),
 
+    setAgent: Effect.fn("ThreadStore.setAgent")(
+      function* (
+        threadId: string,
+        agentId: string,
+        args: Record<string, unknown>,
+        owner: { flowId: string; expired: () => boolean },
+      ) {
+        const refusal = authorize(threadId, yield* selectRun(threadId), { kind: "handle", terminated: null, ...owner })
+        if (refusal) return yield* refusal
+        const encoded = yield* json("handoff arguments", args)
+        yield* sql`UPDATE threads SET agent_id = ${stored(agentId)}, arguments = ${encoded} WHERE id = ${threadId}`
+      },
+      sql.withTransaction,
+      unyielding,
+    ),
+
     getThread: Effect.fn("ThreadStore.getThread")(function* (threadId: string) {
       return toThread(yield* requireThread(threadId, yield* threadRows<ThreadRow>(threadId, threadColumns)))
     }, unyielding),

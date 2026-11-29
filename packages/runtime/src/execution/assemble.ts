@@ -53,12 +53,11 @@ function declaresArgument(schema: unknown, property: string): boolean {
   return schema instanceof ZodUnion && someIndex(schema.options, (branch) => declaresArgument(branch, property))
 }
 
-const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
+export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   turn: PromptSideValue,
   secrets: Secrets,
-  args: Readonly<Record<string, unknown>>,
+  validated: Readonly<Record<string, unknown>> | undefined,
 ) {
-  const validated = yield* validatedArguments(turn.prompt, args)
   const root = turn.prompt
   const variables = root.value.variables ?? []
   const scope = promptScope(turn)
@@ -553,7 +552,7 @@ export const assembleRequest = Effect.fnUntraced(function* (
   { history, secrets, run, record, observe, thread }: ThreadScope,
 ) {
   // Runtime section 4 orders the seven steps of an assembly.
-  const rendered = yield* renderSystemPrompt(turn, secrets, thread.arguments)
+  const rendered = yield* renderSystemPrompt(turn, secrets, yield* validatedArguments(turn.prompt, thread.arguments))
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
@@ -571,7 +570,7 @@ export const assembleRequest = Effect.fnUntraced(function* (
   const messages = view.includeReasoning ? prefiltered : prefiltered.map(withoutReasoning)
   yield* record("assemble", `prefilter_llm_history, ${countHooks(hooks, "prefilter_llm_history")} hooks`)
   const beforeRequest = run.stopAtBoundary()
-  if (beforeRequest) return undefined
+  if (beforeRequest || run.turns.handoff) return undefined
   const request = buildRequest(turn, system, messages, run.signal)
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })

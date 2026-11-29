@@ -252,7 +252,14 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             Effect.asVoid(admit(threadId, { kind: "message", message }, {}, origin)),
           ),
         queueTool: (target, args, origin, side = null) =>
-          Effect.asVoid(admit(threadId, { kind: "tool", toolName: target, args, side }, {}, origin)),
+          Effect.asVoid(
+            admit(
+              threadId,
+              { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side },
+              {},
+              origin,
+            ),
+          ),
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
       })
@@ -372,7 +379,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         send: (threadId, content, options = {}) =>
           Effect.gen(function* () {
             const thread = yield* threadStore.getThread(threadId)
-            const agent = yield* loadAgent(thread.agentId)
+            const agent = yield* loadAgent(thread.agentId, true)
             const message: QueueMessageInput = { role: roleOf(senderSide(agent)), content }
             return yield* Effect.acquireUseRelease(
               admit(threadId, { kind: "message", message }, options, external, true),

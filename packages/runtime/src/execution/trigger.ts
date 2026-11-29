@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import type { Registry } from "../registry/Registry.ts"
+import { Registry } from "../registry/Registry.ts"
 import { toJson } from "../store/json.ts"
 import type { Thread } from "../store/model.ts"
 import type { Stores } from "../store/sqlite.ts"
@@ -7,10 +7,12 @@ import { ThreadStore } from "../store/ThreadStore.ts"
 import { validatedArguments } from "./assemble.ts"
 import { loadThreadSecrets, newSecrets } from "./env.ts"
 import { agentHooks, type HookScope, type HookSet, observeHooks } from "./hooks.ts"
-import { type ExecutionOptions, prepareSides } from "./step.ts"
+import { prepareSides } from "./prepare-sides.ts"
+import { learnRegistrySecrets } from "./registry-secrets.ts"
+import type { ExecutionOptions } from "./step.ts"
 import { ThreadSupervisor } from "./ThreadSupervisor.ts"
 import { makeThreadState } from "./thread-state.ts"
-import { lookup, SetupError } from "./turn.ts"
+import { assignedAgent, lookup, SetupError } from "./turn.ts"
 
 // Hooks section 1.3 and Execution State section 1: an operation at rest has no active prompt, so the agent's hooks
 // apply, and state.execution is null. A state that writes text for user code learns the turn's secrets first.
@@ -18,14 +20,16 @@ const atRest = (thread: Thread, options: { readonly learn: boolean; readonly sec
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
     const supervisor = yield* ThreadSupervisor
-    const agent = yield* lookup("agent", thread.agentId, undefined)
+    const agent = yield* assignedAgent(thread.agentId)
     const set: HookSet =
       agent === undefined
         ? { source: { kind: "agent", agentName: thread.agentId }, byPosition: new Map() }
         : yield* agentHooks(agent)
-    const secrets = yield* loadThreadSecrets(thread.id, newSecrets(options.secrets))
-    // A turn that cannot be prepared fails in its run with its own message. What it learned before that still counts.
-    if (agent && (options.learn || set.byPosition.size > 0)) yield* Effect.ignore(prepareSides(agent, secrets))
+    const known = newSecrets(options.secrets)
+    const learn = options.learn || set.byPosition.size > 0
+    if (learn) yield* learnRegistrySecrets(known)
+    const secrets = yield* loadThreadSecrets(thread.id, known)
+    if (agent && learn) yield* Effect.ignore(prepareSides(agent, secrets))
     const base = {
       thread,
       services,
@@ -64,6 +68,8 @@ export const createThread = (
       return yield* new SetupError({ message: "Thread arguments must be a plain JSON object" })
     const args: Record<string, unknown> = JSON.parse(encoded)
     const agent = yield* lookup("agent", agentId, undefined)
+    if (!agent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
+      return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
     if (agent?.value.sideA?.prompt) {
       const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
       if (prompt) yield* validatedArguments(prompt, args)

@@ -588,10 +588,10 @@ describe("ThreadStore", () => {
             Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
           )
           expect(capturedSideA).toEqual([
-            { toolName: "noop", args: { who: "a" }, side: "a" },
-            { toolName: "noop", args: { who: "rest" }, side: null },
+            { toolName: "noop", toolKind: "tool", args: { who: "a" }, side: "a" },
+            { toolName: "noop", toolKind: "tool", args: { who: "rest" }, side: null },
           ])
-          expect(capturedSideB.at(-1)).toEqual({ toolName: "noop", args: { who: "b" }, side: "b" })
+          expect(capturedSideB.at(-1)).toEqual({ toolName: "noop", toolKind: "tool", args: { who: "b" }, side: "b" })
 
           // Verify prompt side B also records side: "b" in queue payload.
           const enteredPromptB = gate()
@@ -628,7 +628,9 @@ describe("ThreadStore", () => {
             Effect.ensuring(Effect.sync(releasePromptB.release)),
             Effect.provide(Layer.merge(registryOf(dual), Layer.provideMerge(supervisorLayer(), inMemory))),
           )
-          expect(promptBPayloads).toEqual([{ toolName: "noop", args: { who: "prompt-b" }, side: "b" }])
+          expect(promptBPayloads).toEqual([
+            { toolName: "noop", toolKind: "tool", args: { who: "prompt-b" }, side: "b" },
+          ])
         }),
     )
 

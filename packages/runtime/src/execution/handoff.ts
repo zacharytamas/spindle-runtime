@@ -1,0 +1,102 @@
+import type { AgentDefinition } from "@standardagents/spec"
+import { Duration, Effect, Result } from "effect"
+import { providerConfig } from "../providers/config.ts"
+import { toJson } from "../store/json.ts"
+import { ThreadStore } from "../store/ThreadStore.ts"
+import { renderSystemPrompt, validatedArguments } from "./assemble.ts"
+import { Callback } from "./callback.ts"
+import { newSecrets } from "./env.ts"
+import { agentHooks, turnHooks } from "./hooks.ts"
+import { prepareSides, promptSecrets } from "./prepare-sides.ts"
+import { redactor } from "./redact.ts"
+import { type ToolContext, type ToolOutcome, toolFailure } from "./tools.ts"
+import { handoffFromThread, type Loaded, SetupError, type ToolEntry } from "./turn.ts"
+
+export const executeHandoff = Effect.fn("executeHandoff")(function* (
+  context: ToolContext,
+  target: Loaded<AgentDefinition>,
+  entry: ToolEntry | undefined,
+  input: unknown,
+  onExecute?: () => void,
+) {
+  const run = context.execution
+  if (run.waitingOn !== undefined) return undefined
+  const problem = yield* handoffFromThread(context.thread.agentId, context.turn.agent, target)
+  if (problem) return toolFailure(problem)
+  const encoded = toJson(input)
+  if (typeof encoded !== "string" || !encoded.startsWith("{"))
+    return toolFailure("Handoff arguments must be a JSON object")
+  const args: Record<string, unknown> = JSON.parse(encoded)
+  const callback = new Callback(context.deadlineNanos)
+  const expired = () =>
+    !!(
+      callback.pastDeadline ||
+      context.expired?.() ||
+      run.ended ||
+      run.waitingOn !== undefined ||
+      run.signal.aborted ||
+      run.stopAtBoundary() ||
+      run.turns.sessionTerminal ||
+      context.generation !== run.turns.generation
+    )
+  if (run.turns.sessionTerminal) return toolFailure("The session is ending before this handoff.")
+  const secrets = {
+    ...newSecrets(new Set(context.secrets.values)),
+    threadEnv: context.secrets.threadEnv,
+  }
+  const work = Effect.gen(function* () {
+    const sides = yield* prepareSides(target, secrets, entry?.env)
+    yield* agentHooks(target)
+    const active = sides.a.kind === "human" ? sides.b : sides.a
+    if (active.kind === "human") return toolFailure("Handoff needs an automated side")
+    const validated = active.kind === "prompt" ? yield* validatedArguments(active.prompt, args) : undefined
+    if (active.kind === "prompt") {
+      if (!context.providerOverride) yield* providerConfig(active.model, secrets)
+      yield* turnHooks(active)
+      yield* renderSystemPrompt(active, promptSecrets(active, secrets), validated)
+    }
+    if (expired()) return undefined
+    const store = yield* ThreadStore
+    yield* store.setAgent(context.thread.id, target.qualifiedName, args, { flowId: run.flowId, expired }).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          for (const value of secrets.values) context.secrets.values.add(value)
+          run.turns.handoff = {
+            sides,
+            secrets: { ...secrets, values: context.secrets.values },
+            args: validated ?? args,
+            entry,
+            previous: run.turns.retire(),
+          }
+          onExecute?.()
+        }),
+      ),
+      Effect.uninterruptible,
+      run.turns.transferLock.withPermits(1),
+    )
+    return {
+      originalStatus: "success",
+      result: { status: "success", result: `Transferred to ${target.qualifiedName}` },
+    } satisfies ToolOutcome
+  })
+  const outcome = yield* Effect.result(
+    callback.within(
+      work,
+      context.toolTimeout?.(target.qualifiedName) ?? Duration.infinity,
+      () => new SetupError({ message: `Handoff to ${target.qualifiedName} timed out` }),
+      context.scope,
+    ),
+  )
+  if (Result.isSuccess(outcome)) return outcome.success
+  const error = outcome.failure
+  if (
+    error._tag === "FlowEnded" ||
+    error._tag === "ThreadTerminated" ||
+    error._tag === "ThreadNotFound" ||
+    error._tag === "SqlError"
+  ) {
+    run.failPrompt(error)
+    return yield* error
+  }
+  return toolFailure(redactor(secrets.values)(error.message))
+})

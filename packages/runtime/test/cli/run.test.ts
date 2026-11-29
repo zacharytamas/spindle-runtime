@@ -13,7 +13,7 @@ import { RunStore } from "../../src/store/RunStore.ts"
 import { layer as sqliteStore } from "../../src/store/sqlite.ts"
 import { registryOf } from "../spindle-driver.ts"
 import { storeAt } from "../store/contract-fixtures.ts"
-import { until } from "./processes.ts"
+import { query, until } from "./processes.ts"
 
 const invoke = (
   subcommand: "run" | "send",
@@ -25,7 +25,8 @@ const invoke = (
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
-    const project = yield* path.fromFileUrl(new URL(`../../../conformance/fixtures/${fixture}`, import.meta.url))
+    const fixtures = yield* path.fromFileUrl(new URL("../../../conformance/fixtures/", import.meta.url))
+    const project = path.resolve(fixtures, fixture)
     const out: Array<string> = []
     const err: Array<string> = []
     const capture = {
@@ -169,6 +170,15 @@ describe("spindle run", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
+  it.effect("redacts another agent's instance credential before printing a setup error", () =>
+    Effect.gen(function* () {
+      const token = "other-agent-setup-token"
+      const { err } = yield* run(["assistant", "-m", "hi", "--script", `@${token}.json`], { REGION_HINT: token })
+      expect(err.join("\n")).toContain("[redacted].json")
+      expect(err.join("\n")).not.toContain(token)
+    }),
+  )
+
   it.effect("learns the secret set before it prints a setup error about the database or the script", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -204,6 +214,78 @@ describe("spindle run", () => {
         "step 1 stop             stop_tool",
       ])
       expect(err).toEqual([expect.stringMatching(/^spindle: idle \(stop_tool\) after 1 step, thread /)])
+    }),
+  )
+
+  it.effect("redacts a secret that a model uses as an unknown tool name in the call and result labels", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" })
+      const token = "vault_key_8812"
+      const script = path.join(dir, "secret-name.json")
+      yield* fs.writeFileString(
+        script,
+        JSON.stringify({ responses: [{ toolCalls: [{ name: token, arguments: {} }] }, { text: "done" }] }),
+      )
+      const db = path.join(dir, "run.db")
+      const { exit, out, err } = yield* run(["leaky", "-m", "hi", "--script", script, "--db", db], {
+        SHORT_TOKEN: token,
+      })
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(out).toEqual([
+        "[tool call] [redacted] {}",
+        "[tool result] [redacted] error: The model called [redacted], which prompt leaky does not offer. It offers reveal.",
+        "done",
+      ])
+      expect([...out, ...err].join("\n")).not.toContain(token)
+      const rows = yield* storedMessages(db, err)
+      const call = JSON.parse(rows[1]?.tool_calls ?? "[]")[0]
+      expect(call.function.name).toBe(token)
+      expect(rows[2]).toMatchObject({
+        role: "tool",
+        name: token,
+        tool_call_id: call.id,
+        content: "The model called [redacted], which prompt leaky does not offer. It offers reveal.",
+      })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("prints the validator's diagnostic for an unused prompt whose tools are not an array", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" })
+      const files = {
+        "agents/models/plain.ts":
+          'export default { name: "plain", provider: () => { throw new Error("unused") }, model: "x" }',
+        "agents/prompts/main.ts":
+          'export default { name: "main", toolDescription: "Main", model: "plain", prompt: "Hi." }',
+        "agents/prompts/broken.ts":
+          'export default { name: "broken", toolDescription: "Broken", model: "plain", prompt: "Hi.", tools: {} }',
+        "agents/agents/main.ts": 'export default { name: "main", sideA: { prompt: "main" }, sideB: { human: true } }',
+      }
+      for (const [file, text] of Object.entries(files)) {
+        yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
+        yield* fs.writeFileString(path.join(root, file), text)
+      }
+      const { exit, out, err } = yield* run(["main", "-m", "hi"], {}, root)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(out).toEqual([])
+      expect(err).toEqual([
+        "prompt_tool_undefined agents/prompts/broken.ts:tools tools must be an array",
+        `spindle: ${root} has 1 definition error`,
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("prints the validator's diagnostic for a throwing tool getter", () =>
+    Effect.gen(function* () {
+      const { exit, err } = yield* run(["main", "-m", "hi"], {}, "invalid/throwing-getter")
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(err).toContain(
+        "definition_load_failed agents/tools/trap.ts The tool threw while Spindle checked it. The execute getter of trap throws",
+      )
     }),
   )
 
@@ -402,6 +484,44 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(sent.exit)).toBe(true)
       expect(sent.out).toEqual(["reply [redacted]"])
       expect([...sent.out, ...sent.err].join("\n")).not.toContain(token)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("redacts a thread_env text row during spindle send when the thread owner's prompt declares it secret", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" })
+      const files = {
+        "agents/models/plain.ts":
+          'export default { name: "plain", provider: () => { throw new Error("unused") }, model: "x" }',
+        "agents/prompts/main.ts":
+          'export default { name: "main", toolDescription: "Main", model: "plain", prompt: "Hi.", variables: [{ name: "REGION", type: "secret", required: false, description: "Region" }] }',
+        "agents/agents/main.ts": 'export default { name: "main", sideA: { prompt: "main" }, sideB: { human: true } }',
+      }
+      for (const [file, text] of Object.entries(files)) {
+        yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
+        yield* fs.writeFileString(path.join(root, file), text)
+      }
+      const db = path.join(root, "run.db")
+      const value = "eu-west-owner-7731"
+      const reply = path.join(root, "reply.json")
+      yield* fs.writeFileString(reply, JSON.stringify({ responses: [{ text: `reply ${value}` }] }))
+      const first = yield* run(["main", "-m", "hi", "--script", reply, "--db", db], {}, root)
+      expect(Exit.isSuccess(first.exit)).toBe(true)
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      yield* query(db, "INSERT INTO thread_env VALUES (?, 'REGION', ?, 'text')", [threadId, value])
+
+      const missing = path.join(root, `${value}.json`)
+      const preStep = yield* invoke("send", [threadId, "-m", "hi", "--script", missing, "--db", db], {}, root)
+      expect(Exit.isFailure(preStep.exit)).toBe(true)
+      expect(preStep.err.join("\n")).toContain("[redacted].json")
+      expect([...preStep.out, ...preStep.err].join("\n")).not.toContain(value)
+
+      const sent = yield* invoke("send", [threadId, "-m", "again", "--script", reply, "--db", db], {}, root)
+      expect(Exit.isSuccess(sent.exit)).toBe(true)
+      expect(sent.out).toEqual(["reply [redacted]"])
+      expect([...sent.out, ...sent.err].join("\n")).not.toContain(value)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 

@@ -103,6 +103,8 @@ Not in M1c: the Ctrl-C limit of `spindle chat` under a blocked pipe, and the lon
 - **What it changes.** Request assembly gains inputs that a user wrote. `envType` returns `secret` for every source today.
 - **Before it starts.** The design note on secrets is revised for typed values, and design questions 1 to 4 and 6 below are decided.
 
+M2b used four implementation pull requests, matching the four planned. The first failing-first commit and publication of the fourth implementation both fell on November 28, 2026 (one calendar day, US Eastern). This measures implementation through PR publication and excludes the earlier design work and time awaiting merge.
+
 ### M3a, the thread filesystem
 
 - **Scope.** The Filesystem page, Runtime sections 7 and 8 for files, and a tool result that carries a new file.

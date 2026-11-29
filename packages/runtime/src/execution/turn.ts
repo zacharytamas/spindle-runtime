@@ -13,7 +13,7 @@ import type {
   ToolArgs,
   VariableDefinition,
 } from "@standardagents/spec"
-import { isHandler } from "@standardagents/spec"
+import { isHandler, parseQualifiedName } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
 import { type Definition, type Kind, namespaceOf } from "../registry/definition.ts"
 import { Registry } from "../registry/Registry.ts"
@@ -39,7 +39,7 @@ export interface FunctionTool {
   readonly progressArgument?: string
 }
 
-export type Callable = Loaded<FunctionTool> | Loaded<PromptDefinition>
+export type Callable = Loaded<FunctionTool> | Loaded<PromptDefinition> | Loaded<AgentDefinition>
 export type ToolEntry = PromptToolConfig & SubpromptConfig
 
 export interface ExposedTool {
@@ -68,6 +68,7 @@ export interface HandlerSideValue extends SideIdentity {
   readonly kind: "handler"
   readonly agent: Loaded<AgentDefinition>
   readonly config: HandlerSide
+  readonly entryEnv?: PromptToolConfig["env"]
   readonly handler: Loaded<HandlerDefinition>
 }
 
@@ -110,19 +111,57 @@ export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   const registry = yield* Registry
   const resolution = registry.resolve(kind, name, from === undefined ? { type: "global" } : namespaceOf(from))
   if (resolution._tag !== "Found" || !Object.hasOwn(resolution.definition, "value")) return undefined
-  return resolution.definition as Loaded<Values[K]>
+  return resolution.definition as Loaded<Values[K]> & { readonly kind: K }
 })
 
 export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {
   const tool = yield* lookup("tool", name, from)
-  return isFunctionTool(tool) ? tool : yield* lookup("prompt", name, from)
+  return isFunctionTool(tool) ? tool : ((yield* lookup("prompt", name, from)) ?? (yield* lookup("agent", name, from)))
+})
+
+export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition> =>
+  tool.kind === "agent" && Object.hasOwn(tool, "value")
+
+function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>) {
+  if (target.value.exposeAsTool !== true) return `Agent ${target.qualifiedName} does not set exposeAsTool`
+  if (
+    !(
+      (source.sideA?.human === true && target.value.sideA?.human === true) ||
+      (source.sideB?.human === true && target.value.sideB?.human === true)
+    )
+  )
+    return `Handoff to ${target.qualifiedName} needs a matching human side`
+}
+
+const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
+  const side = target.value.sideA?.human ? target.value.sideB : target.value.sideA
+  if (typeof side?.prompt === "string") return yield* lookup("prompt", side.prompt, target)
+})
+
+// Durable owners and admitted queue entries were resolved at their original visibility boundary.
+export const assignedAgent = Effect.fnUntraced(function* (name: string) {
+  const [packageId] = parseQualifiedName(name)
+  const registry = yield* Registry
+  const match = registry.resolve("agent", name, packageId ? { type: "packed", packageId } : { type: "global" })
+  if (match._tag === "Found" && Object.hasOwn(match.definition, "value"))
+    return match.definition as Loaded<AgentDefinition>
+})
+
+export const handoffFromThread = Effect.fnUntraced(function* (
+  ownerName: string,
+  source: Loaded<AgentDefinition> | undefined,
+  target: Loaded<AgentDefinition>,
+) {
+  const owner = source?.qualifiedName === ownerName ? source : yield* assignedAgent(ownerName)
+  if (!owner) return "Handoff needs an assigned agent"
+  return handoffProblem(owner.value, target) ?? (source && handoffProblem(source.value, target))
 })
 
 const hasBacking = (side: AgentDefinition["sideA"] | undefined) =>
   side && (side.human === true || typeof side.prompt === "string" || typeof side.handler === "string")
 
-export const loadAgent = Effect.fn("loadAgent")(function* (agentName: string, from?: Definition) {
-  const agent = yield* lookup("agent", agentName, from)
+export const loadAgent = Effect.fn("loadAgent")(function* (agentName: string, assigned = false) {
+  const agent = assigned ? yield* assignedAgent(agentName) : yield* lookup("agent", agentName, undefined)
   if (agent === undefined) return yield* new SetupError({ message: `No agent named ${agentName} is defined` })
   for (const side of [agent.value.sideA, agent.value.sideB]) {
     if (!hasBacking(side))
@@ -145,31 +184,34 @@ const parametersOf = (args: ToolArgs | null): Record<string, unknown> => {
 const exposedTools = Effect.fn("exposedTools")(function* (
   prompt: Loaded<PromptDefinition>,
   model: Loaded<ModelDefinition>,
+  agent: Loaded<AgentDefinition>,
 ) {
   const tools = new Map<string, ExposedTool>()
   for (const entry of prompt.value.tools ?? []) {
     const name = typeof entry === "string" ? entry : entry.name
     const tool = yield* lookupCallable(name, prompt)
     if (!tool) {
-      const other =
-        (yield* lookup("agent", name, prompt)) !== undefined
-          ? "an agent handoff"
-          : (model.value.providerTools ?? []).includes(name)
-            ? "a provider tool"
-            : undefined
+      const other = (model.value.providerTools ?? []).includes(name) ? "a provider tool" : undefined
       return yield* new SetupError({
         message:
           other === undefined
             ? `Prompt ${prompt.qualifiedName} lists tool ${name}, which is not a defined tool or prompt`
-            : `Prompt ${prompt.qualifiedName} lists ${name}, which is ${other}. This version of Spindle runs function tools and prompt tools.`,
+            : `Prompt ${prompt.qualifiedName} lists ${name}, which is ${other}. Spindle does not run provider tools.`,
       })
     }
     if (tools.has(tool.name))
       return yield* new SetupError({
         message: `Prompt ${prompt.qualifiedName} lists two tools named ${tool.name}`,
       })
+    const problem = isAgentTool(tool) && handoffProblem(agent.value, tool)
+    if (problem) return yield* new SetupError({ message: problem })
+    const schema = isFunctionTool(tool)
+      ? tool.value.args
+      : isAgentTool(tool)
+        ? (yield* handoffPrompt(tool))?.value.requiredSchema
+        : tool.value.requiredSchema
     const parameters = yield* Effect.try({
-      try: () => parametersOf((isFunctionTool(tool) ? tool.value.args : tool.value.requiredSchema) ?? null),
+      try: () => parametersOf(schema ?? null),
       catch: (cause) =>
         new SetupError({
           message: `The arguments of tool ${tool.qualifiedName} have no JSON Schema form: ${describeCause(cause)}`,
@@ -199,13 +241,25 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
   agent: Loaded<AgentDefinition>,
   tools: ReadonlyMap<string, ExposedTool>,
 ) {
-  if (config.stopTool === undefined) return config
-  const target = yield* lookupCallable(config.stopTool, agent)
-  const exposed = [...tools.values()].find((tool) => tool.tool === target)
-  return exposed === undefined ? config : { ...config, stopTool: exposed.name }
+  const resolved = { ...config }
+  for (const key of ["stopTool", "sessionStop", "sessionFail", "sessionStatus"] as const) {
+    const binding = config[key]
+    if (!binding) continue
+    const target = yield* lookupCallable(typeof binding === "string" ? binding : binding.name, agent)
+    const offered = [...tools.values()].find((tool) => tool.tool === target)
+    if (!offered && key !== "stopTool") delete resolved[key]
+    else if (offered && key === "stopTool") resolved.stopTool = offered.name
+    else if (offered && key !== "stopTool" && typeof binding !== "string")
+      resolved[key] = { ...binding, name: offered.name }
+  }
+  return resolved
 })
 
-export const prepareSideValue = Effect.fn("prepareSideValue")(function* (agent: Loaded<AgentDefinition>, side: Side) {
+export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
+  agent: Loaded<AgentDefinition>,
+  side: Side,
+  entryEnv?: PromptToolConfig["env"],
+) {
   const config = side === "a" ? agent.value.sideA : agent.value.sideB
   if (!hasBacking(config))
     return yield* new SetupError({ message: `Agent ${agent.qualifiedName} must define a backing for both sides` })
@@ -221,14 +275,14 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* (agent: 
       return yield* new SetupError({
         message: `Agent ${agent.qualifiedName} needs a handler defined with defineHandler() for ${config.handler}`,
       })
-    return { kind: "handler", agent, side, role, config, handler } satisfies HandlerSideValue
+    return { kind: "handler", agent, side, role, config, handler, entryEnv } satisfies HandlerSideValue
   }
   const prompt = yield* lookup("prompt", config.prompt, agent)
   if (prompt === undefined)
     return yield* new SetupError({
       message: `Agent ${agent.qualifiedName} names prompt ${config.prompt}, which is not defined`,
     })
-  return yield* preparePrompt(agent, side, config, prompt)
+  return yield* preparePrompt(agent, side, config, prompt, entryEnv)
 })
 
 export const preparePrompt = Effect.fnUntraced(function* (
@@ -244,7 +298,7 @@ export const preparePrompt = Effect.fnUntraced(function* (
     return yield* new SetupError({
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
-  const tools = yield* exposedTools(prompt, model)
+  const tools = yield* exposedTools(prompt, model, agent)
   if (prompt.value.toolChoice === "required" && tools.size === 0)
     return yield* new SetupError({
       message: `Prompt ${prompt.qualifiedName} sets toolChoice to required but lists no tools`,

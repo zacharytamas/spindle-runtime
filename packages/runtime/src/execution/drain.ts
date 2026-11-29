@@ -10,7 +10,7 @@ import { mapStrings } from "./redact.ts"
 import type { SideScope, ThreadScope, ToolScope } from "./step.ts"
 import { callStarted, completeCall, hookCall } from "./tool-lifecycle.ts"
 import { executeTool, learnToolVariables, scopeFor, type ToolCall, toolFailure } from "./tools.ts"
-import { type AgentSides, type Callable, isFunctionTool, otherSide, roleOf } from "./turn.ts"
+import { type AgentSides, type Callable, isAgentTool, isFunctionTool, otherSide, roleOf } from "./turn.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
 // references through.
@@ -29,16 +29,25 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     const registry = yield* Registry
     const { turn, toolContext, write } = side
     const { record, observe, redact } = thread
-    const candidates = registry.definitions.filter((candidate) => candidate.qualifiedName === entry.toolName)
+    const candidates = registry.definitions.filter(
+      (candidate) =>
+        candidate.qualifiedName === entry.toolName &&
+        (entry.toolKind === undefined || entry.toolKind === candidate.kind),
+    )
     const definition =
       candidates.find(isFunctionTool) ??
-      candidates.find((candidate) => candidate.kind === "prompt" && Object.hasOwn(candidate, "value"))
+      candidates.find((candidate) => candidate.kind === "prompt" && Object.hasOwn(candidate, "value")) ??
+      (entry.toolKind === "agent" ? candidates.find(isAgentTool) : undefined)
     const tool =
-      definition?.kind === "prompt" ? (definition as Callable) : isFunctionTool(definition) ? definition : undefined
+      definition?.kind === "prompt" || definition?.kind === "agent"
+        ? (definition as Callable)
+        : isFunctionTool(definition)
+          ? definition
+          : undefined
     const exposed =
       turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
     const name = exposed?.name ?? definition?.name ?? entry.toolName
-    if (tool) {
+    if (tool && !isAgentTool(tool)) {
       const scope = scopeFor(turn, exposed?.entry)
       if (isFunctionTool(tool)) yield* learnToolVariables(scope, tool, thread.secrets)
       else {
@@ -127,7 +136,7 @@ export const drainQueue = Effect.fnUntraced(function* (side: SideScope, thread: 
   const runStore = yield* RunStore
   let drained = false
   let prompted = false
-  while (!run.stopAtBoundary()) {
+  while (!run.stopAtBoundary() && !run.turns.handoff) {
     const entry = yield* runStore.nextQueued(delivery.threadId, { flowId: run.flowId })
     if (entry === undefined || entry.kind === "agent" || queueRecipient(thread.sides, entry).side !== side.turn.side)
       break

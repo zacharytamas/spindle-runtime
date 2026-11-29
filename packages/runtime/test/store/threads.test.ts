@@ -8,12 +8,31 @@ import { external } from "../../src/store/model.ts"
 import { RunStore } from "../../src/store/RunStore.ts"
 import { ThreadStore } from "../../src/store/ThreadStore.ts"
 
-import { inMemory, storeAt, withDatabaseFile } from "./contract-fixtures.ts"
+import { claim, inMemory, storeAt, withDatabaseFile } from "./contract-fixtures.ts"
 
 const epochDate = new Date(0)
 
 describe("ThreadStore", () => {
   describe("threads", () => {
+    it.effect("setAgent atomically replaces arguments and refuses expired handles and displaced flows", () =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const runs = yield* RunStore
+        const { id } = yield* store.createThread({ agentId: "source" })
+        yield* runs.claimDirect(id, claim)
+        const owner = { flowId: claim.flowId, expired: () => false }
+        yield* store.setAgent(id, "target", { ticket: 42 }, owner)
+        yield* store.setAgent(id, "target", { ticket: 42 }, owner)
+        expect((yield* Effect.flip(store.setAgent(id, "stale", {}, { ...owner, flowId: "other" })))._tag).toBe(
+          "FlowEnded",
+        )
+        expect((yield* Effect.flip(store.setAgent(id, "expired", {}, { ...owner, expired: () => true })))._tag).toBe(
+          "HandleExpired",
+        )
+        expect((yield* Effect.flip(store.setAgent(id, "bad", { ticket: BigInt(0) }, owner)))._tag).toBe("ValueNotJson")
+        expect(yield* store.getThread(id)).toMatchObject({ agentId: "target", arguments: { ticket: 42 } })
+      }).pipe(Effect.provide(inMemory)),
+    )
     it.effect("createThread stores the agent, the parent, and the arguments, and starts idle with since 0", () =>
       Effect.gen(function* () {
         const store = yield* ThreadStore

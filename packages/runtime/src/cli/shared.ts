@@ -3,10 +3,12 @@ import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Opti
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
 import { loadThreadSecrets, newSecrets, type Secrets } from "../execution/env.ts"
+import { prepareSides } from "../execution/prepare-sides.ts"
 import { redactor } from "../execution/redact.ts"
-import { type ExecutionEvent, prepareSides } from "../execution/step.ts"
+import { learnRegistrySecrets } from "../execution/registry-secrets.ts"
+import type { ExecutionEvent } from "../execution/step.ts"
 import { layer as supervisorLayer } from "../execution/ThreadSupervisor.ts"
-import { loadAgent, lookup, otherSide, roleOf, senderSide } from "../execution/turn.ts"
+import { assignedAgent, isAgentTool, loadAgent, lookup, otherSide, roleOf, senderSide } from "../execution/turn.ts"
 import { decodeScript, scriptedProvider } from "../providers/script.ts"
 import { issue } from "../registry/definition.ts"
 import { Registry } from "../registry/Registry.ts"
@@ -27,7 +29,8 @@ export const holdNote = (threadId: string, operation: string, clean: (text: stri
 
 export const note = (text: string) => Console.error(`spindle: ${text}`)
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
-export const toolCallLine = (call: ProviderToolCallPart) => `[tool call] ${call.name} ${JSON.stringify(call.arguments)}`
+export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) => string) =>
+  `[tool call] ${redact(call.name)} ${JSON.stringify(call.arguments)}`
 export const requestText = ({ signal: _, ...request }: ProviderRequest) => JSON.stringify(request, null, 2)
 
 export class CommandFailed extends Data.TaggedError("CommandFailed") {
@@ -48,6 +51,7 @@ export const commandErrors =
 interface Output {
   secrets: Set<string>
   clean: (text: string) => string
+  printMessage: typeof note
   identify: typeof note
 }
 
@@ -66,7 +70,8 @@ export const withOutput = <A, E, R>(body: (output: Output) => Effect.Effect<A, E
     const logger = Logger.make(({ message }) =>
       console.error(`spindle: ${Array.isArray(message) ? message.join(" ") : message}`),
     )
-    return body({ secrets, clean, identify }).pipe(
+    const printMessage = (text: string) => Effect.sync(() => current.log(escapeText(text)))
+    return body({ secrets, clean, identify, printMessage }).pipe(
       commandErrors(identify),
       Effect.provide(Logger.layer([logger])),
       Effect.provideService(Console.Console, console),
@@ -157,7 +162,11 @@ export const deliveryFlags = {
 const toolTimeoutFor = Effect.fnUntraced(function* (values: ReadonlyArray<string>) {
   if (values.length === 0) return undefined
   const { definitions } = yield* Registry
-  const names = new Set(definitions.filter((d) => d.kind === "tool" || d.kind === "prompt").map((d) => d.qualifiedName))
+  const names = new Set(
+    definitions
+      .filter((d) => d.kind === "tool" || d.kind === "prompt" || (isAgentTool(d) && d.value.exposeAsTool === true))
+      .map((d) => d.qualifiedName),
+  )
   const named = new Map<string, Duration.Duration>()
   let general: Duration.Duration | undefined
   for (const value of values) {
@@ -211,25 +220,31 @@ export const withProject = <A, E, R>(
       database = Layer.succeedContext(stores)
       known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(stores))
     })
-    if (!("agent" in target)) yield* prepareDatabase
-    const agent =
-      "agent" in target
-        ? target.agent
-        : (yield* ThreadStore.use((store) => store.getThread(target.thread)).pipe(
-            Effect.provide(database),
-            Effect.catchTag("ThreadNotFound", () => fail(`no thread ${target.thread} in ${filename}`)),
-          )).agentId
+    const ownerOf = (id: string) =>
+      ThreadStore.use((store) => store.getThread(id)).pipe(
+        Effect.provide(database),
+        Effect.catchTag("ThreadNotFound", () => fail(`no thread ${id} in ${filename}`)),
+      )
     return yield* Effect.gen(function* () {
-      const definition = yield* lookup("agent", agent, undefined)
-      if (definition) yield* Effect.ignore(prepareSides(definition, known))
-      if ("agent" in target) yield* prepareDatabase
+      yield* learnRegistrySecrets(known)
+      const requested = "agent" in target ? yield* lookup("agent", target.agent, undefined) : undefined
+      yield* prepareDatabase
+      const agent = "agent" in target ? target.agent : (yield* ownerOf(target.thread)).agentId
+      const owner = !("agent" in target)
+        ? agent
+        : target.resume === undefined
+          ? undefined
+          : (yield* ownerOf(target.resume)).agentId
+      const ownerDefinition = owner === undefined ? requested : yield* assignedAgent(owner)
+      if (ownerDefinition) yield* Effect.ignore(prepareSides(ownerDefinition, known))
+      const assigned = !("agent" in target) || (!requested && owner === agent)
       const { issues } = yield* validate
       const errors = issues.filter((issue) => issue.severity === "error")
       for (const issue of errors)
         yield* Console.error(`${issue.code} ${issue.file}${issue.path === "" ? "" : `:${issue.path}`} ${issue.message}`)
       if (errors.length) return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)
       const toolTimeout = yield* toolTimeoutFor(toolTimeouts)
-      const side = otherSide(senderSide(yield* loadAgent(agent)))
+      const side = otherSide(senderSide(yield* loadAgent(agent, assigned)))
       const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined
       const role = roleOf(side)
       const supervisor = supervisorLayer({

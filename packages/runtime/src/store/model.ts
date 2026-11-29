@@ -51,6 +51,7 @@ export type QueueEntry =
       readonly kind: "tool"
       readonly side?: "a" | "b" | null
       readonly toolName: string
+      readonly toolKind?: "tool" | "prompt" | "agent"
       readonly args: Readonly<Record<string, unknown>>
     }
 

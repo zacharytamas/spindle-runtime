@@ -1,4 +1,4 @@
-const PHASES = ["drain", "assemble", "call", "persist-response", "tools", "persist-results", "stop"] as const
+const PHASES = ["drain", "assemble", "call", "persist-response", "tools", "persist-results", "session", "stop"] as const
 
 export type Phase = (typeof PHASES)[number]
 

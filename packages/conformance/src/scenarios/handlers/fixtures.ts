@@ -11,9 +11,9 @@ import {
   type ThreadState,
 } from "@standardagents/spec"
 import type {
+  DriverRunOutcome,
   LoadOptions,
   Project,
-  RunOutcome,
   RuntimeDriver,
   RuntimeSession,
   SendOptions,
@@ -39,7 +39,7 @@ export interface HandlerSendOptions extends SendOptions {
   readonly turnCap?: number
 }
 
-export interface HandlerRunOutcome extends RunOutcome {
+export interface HandlerRunOutcome extends DriverRunOutcome {
   readonly handlerCalls?: ReadonlyArray<HandlerCall>
 }
 

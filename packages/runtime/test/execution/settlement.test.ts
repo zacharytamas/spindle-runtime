@@ -449,7 +449,7 @@ it.live("rule 63: a missing handler with a queued tool ahead of the send returns
   return Effect.gen(function* () {
     const { id } = yield* createThread("pair")
     const supervisor = yield* ThreadSupervisor
-    yield* supervisor.control(id).queueTool("work", {}, { kind: "external" })
+    yield* supervisor.control(id).queueTool({ qualifiedName: "work", kind: "tool" }, {}, { kind: "external" })
     yield* supervisor.settled(id)
     const delivery = yield* supervisor.send(id, "hello")
     expect(delivery).toMatchObject({

@@ -1,7 +1,7 @@
 import { defineTool, type Message, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import type { RunOutcome } from "../../RuntimeDriver.ts"
+import type { DriverRunOutcome } from "../../RuntimeDriver.ts"
 import { ScriptedProvider } from "../../ScriptedProvider.ts"
 import { firstToolResult, ok, runTurn, type Scenario, shape, stubTool, toolResults, using } from "../harness.ts"
 
@@ -105,7 +105,7 @@ export const S18b: Scenario = {
         }),
       }
       const provider = new ScriptedProvider([{ toolCalls: [{ id: "c_finish", name: "finish", arguments: {} }] }])
-      let outcome: RunOutcome | undefined
+      let outcome: DriverRunOutcome | undefined
       let stored: Message | undefined
       await using(
         driver,

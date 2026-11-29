@@ -361,6 +361,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
     "a queued prompt that failed to load closes its synthetic call and the next prompt redacts its own default",
     () => {
       const sensitive = "queued-private-default"
+      const env: Record<string, string> = {}
       let breakPrompt: () => void
       const provider = new ScriptedProvider([
         { toolCalls: [{ id: "schedule", name: "schedule", arguments: {} }] },
@@ -398,7 +399,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 model: "scripted",
                 toolDescription: "answer",
                 prompt: "answer",
-                env: { TOKEN: sensitive },
+                env,
               }),
             ],
             tools: {
@@ -407,6 +408,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 execute: async (state: ThreadState) => {
                   state.queueTool("broken", {})
                   state.queueTool("private_prompt", { copied: sensitive })
+                  env.TOKEN = sensitive
                   breakPrompt()
                   return ok("scheduled")
                 },
