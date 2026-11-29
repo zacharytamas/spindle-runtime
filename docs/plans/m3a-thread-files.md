@@ -1,120 +1,289 @@
-# Thread files and attachments (M3a)
+# Thread files and attachments (M3a) plan
 
-Written on 2026-11-29, from `main` at `d7155ef`. The scope comes from `docs/plans/milestones.md`, and the design rules come from `docs/design/thread-files.md`.
+M3a gives every Spindle thread a durable file tree, so tools and hooks can write, read, stream, move, and search files through `ThreadState`, and a tool's new file reaches storage instead of being dropped. A model that accepts images receives recent image attachments as image content. Agent authors and anyone who points Spindle at a vision model see the change.
 
-M3a closes when the 8 statements that section 11 of the design note settles are out of `planned`, the 15 attachment-copying statements carry milestone `M3b` with a reason that names the child thread, and every partial statement that section 11 lists has been updated.
+The rule the program enforces is `docs/design/thread-files.md`. A file write joins the transaction of the message or queue entry that names it, and nothing reaches a provider or a path that the note does not allow.
+
+The pull requests run in order. M3a-1 builds the file store and the `ThreadState` file methods. M3a-2 stores attachments that are new files. M3a-3 sends images in requests.
 
 ## How to read this
 
-- A box is checked only when the thing it names is true on `main`.
-- The seven rules of `docs/plans/milestones.md` apply. The ones that shape this plan are short stacks, tests before the build, a structure bar in every brief, and review depth by risk.
-- The three code pull requests run in order, and each starts from `main` after the one before it lands. M3a-2 and M3a-3 both need M3a-1's store. M3a-3 does not need M3a-2, but the two change `assemble.ts` and `tools.ts` near each other, so they do not run side by side.
+One box is one unit of work. Every box names the evidence that checks it. A nested box is a sub-step of the box above it. Check a box only when its evidence exists, a file, a log line, a transcript, a test run, or a SHA. The body is a how-to. The appendices explain and record.
+
+The program runs `playbooks/autopilot-stack.md` from the poteto-mode skill, because the work is sequenced and the operator lands every pull request. Rule 3 of `docs/plans/milestones.md` keeps the stack one link deep. Each code pull request starts from `main` after the one before it lands. All three stop at stack-ready for the operator.
+
+Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
 ## Program checklist
 
-### Order and limits
+### Arm the program
 
-- [ ] At most three pull requests are open at a time. The design pull request lands first. Each code pull request is based on `main` and starts when the one before it has landed.
-- [ ] Only M3a-1 adds a SQLite migration. Before writing it, the builder checks `packages/runtime/src/store/migrations/` on `main` and takes the next number, `0012` at the time of writing.
-- [ ] A pull request that lands after another is rebased onto `main` by its owner or by the root. `ledger.json`, `DIVERGENCES.md`, `thread-state.ts`, and `assemble.ts` are the shared merge points.
+- [ ] State the protocol and this plan to the operator, then stop. Start execution only on the operator's explicit go.
+- [ ] Read these at program start. Re-read them at every tick.
+  - [ ] `git show origin/main:docs/plans/m3a-thread-files.md` and `git show origin/main:docs/design/thread-files.md`, after the design pull request lands.
+  - [ ] `~/.agents/skills/poteto-mode/playbooks/autopilot-stack.md` and `~/.agents/skills/poteto-mode/playbooks/autopilot-full.md`.
+  - [ ] `~/.agents/skills/swarm/SKILL.md`.
+  - [ ] `~/.claude/plugins/marketplaces/cursor-plugins/cursor-team-kit/skills/control-cli/SKILL.md`.
+  - [ ] `~/.agents/skills/poteto-mode/playbooks/opening-a-pr.md` and `~/.agents/skills/poteto-mode/playbooks/shipping.md`.
+  - [ ] `~/.agents/skills/benchmark-checklist/SKILL.md`, before any perf box.
+- [ ] On the operator's go, arm the audit tick as `/loop 1h` with the tick prompt below. Never leave the cadence to memory.
+- [ ] Use this tick prompt, verbatim. "Re-read the execution playbook. Audit the operation against it and fix drift in this tick. Probe every active lane and judge progress by side effects only. Stand down a stuck lane and dispatch its replacement now. Then post a short status message to the operator in chat only when the audit found a tracked change that no earlier status message reported, such as a PR opened, a code-ready head, a round launched or closed, a verdict, a stack-ready link, a stuck agent and the action taken, a blocker added or cleared, or a decision only the operator can make. Name every such change and nothing else. Do not repeat a table, the merged list, or an unchanged blocker. If the audit found none, end the turn with no reply text."
+- [ ] On the operator's hold or stand-down, send every owner a zero-writes order at once.
 
-### Roles
+### Spawn owners
 
-- [ ] Claude Opus 5.5 builds. GPT-6.2 Astra writes the failing tests that come before each build and reads what the risk of the change calls for. Each pull request names both, so the roles stay checkable.
-- [ ] The Astra writer commits failing tests first, from `docs/design/thread-files.md` and the spec text. The Opus builder implements until they pass, and records in the pull request the reason for any test it changes.
-- [ ] Every brief is committed under `docs/plans/briefs/` before its build starts. Each names the modules the pull request may touch, the shared state it may change, and a cap of 60 lines per function.
-- [ ] Every brief carries the clean-room rule, the Effect v4 rule, the platform-folder rule, the light-check rule, and the rule that no process is left behind.
+- [ ] Spawn one owner per pull request with the full lifecycle the execution playbook names. Claude Opus 5.5 builds. GPT-6.2 Astra commits the failing tests first and reads the build afterwards. Each pull request body names both.
+- [ ] Commit each owner's brief under `docs/plans/briefs/` before its build starts. The brief names the modules the pull request may touch, the shared state it may change, and a cap of 60 lines per function. It carries the clean-room rule, the Effect v4 rule, the platform-folder rule, the light-check rule, and the rule that no process is left behind.
+- [ ] Follow this dependency graph. Each pull request branches from `main` after its parent lands.
+  - [ ] M3a-1 is first, after the design pull request lands.
+  - [ ] M3a-2 after M3a-1.
+  - [ ] M3a-3 after M3a-2. It needs only M3a-1's store, but it edits `assemble.ts` and `tools.ts` beside M3a-2.
+- [ ] Hold the file boundaries. Each pull request touches only the paths its **Files.** block lists, plus tests.
+- [ ] Hold the review gate. No pull request changes an interaction, so none waits for a screenshot review. The operator still lands each one.
 
-### Checks, for every pull request
+### PR mechanics, for every PR
 
-- [ ] One test file while iterating. The full `pnpm check` and `bun --bun run check` once at the end.
-- [ ] `pnpm fallow` reports no issue.
-- [ ] A pull request that adds a curated statement to `requirements.extra.json` refreshes `requirements.json` with `node scripts/spec-requirements.mjs --refresh` in the same commit.
-- [ ] The ledger changes only for the statements the pull request names.
-- [ ] An independent verifier, which did not write the code, passes the exact head before merge. A new head gets a new verdict.
-- [ ] Bot threads are read against the head, answered, and resolved before the root reports the pull request ready.
+- [ ] Resolve the forge once. Default to `gh`. If `command -v origin` succeeds and Origin can resolve the repository, use `origin pr` for every PR operation. Record any fallback to `gh`. Never require `gt`.
+- [ ] Open the PR ready, never draft, per **Opening a PR**, with `gh pr create --base main`.
+- [ ] Iterate on one test file. Run the full `pnpm check` and `bun --bun run check` once before the PR-facing push, plus `pnpm fallow`. Push with hooks on.
+- [ ] A curated statement added to `requirements.extra.json` refreshes `requirements.json` with `node scripts/spec-requirements.mjs --refresh` in the same commit. The ledger changes only for the statements the pull request names.
+- [ ] Run `/deslop` before each commit and `/no-comments` before review.
+- [ ] Triage every bot comment per `references/bugbot-triage.md` from the poteto-mode skill.
+- [ ] Rebase onto current `main` before the code-ready report. Keep that merge base in fix rounds. Rebase again only at merge prep, on a `git merge-tree` conflict with `main`, or on a CI failure that comes from a change on `main`.
+
+### Verdict and merge, for every PR
+
+- [ ] A full swarm runs once, at the code-ready head. Another full swarm runs only for new behavior, a redesign, or a large new diff. A rebase, a merge-conflict resolution, or a minor fix gets a single verifier at the new head. Run each full swarm per `~/.agents/skills/swarm/SKILL.md`. One gates lane. The ten live lanes from the PR's **Verify, live** block. The perf lane from its **Verify, perf** block. Two or more audit lanes, each with its own focus, that read the diff and the receipts and distrust the PR body. The root audits the receipts in the stack-ready report before the verdict.
+- [ ] Clean only when every lane is `PASS`. Findings go back to the owner, including a defect that a lane filed as a note. A new head gets a fresh verdict, except for results that stay valid under the patch-id rule in `playbooks/shipping.md`.
+- [ ] The owner reports stack-ready at the verified head. The operator squash-merges it with the head SHA pinned. A head whose patch id changed after the verdict goes back to a verifier first.
+
+### Boot recipe, for every live lane
+
+Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI through `control-cli` from `cursor-team-kit`.
+
+- [ ] `git fetch origin <head-branch> && git worktree add /tmp/swarm-<pr-id>/worker-<n>/repo <head SHA>`.
+- [ ] `pnpm install --frozen-lockfile && pnpm build` in that worktree. Lanes that compare with trunk add a second worktree at `origin/main` and build it the same way.
+- [ ] Deliver input only through `node packages/runtime/dist/cli/main.js` and `bun packages/runtime/dist/cli/main.js` with `--script` (the scripted provider the CLI tests use), `node --conditions=spindle-source packages/runtime/scripts/store-probe.ts`, and, from M3a-3 on, `packages/runtime/scripts/recording-endpoint.ts`. Read state only through `sqlite3 -readonly` on the lane's `--db` file, `--dump-requests` output, and the recording endpoint's log.
+- [ ] Save every terminal transcript to `/tmp/swarm-<pr-id>/worker-<n>/<slug>.txt` and return the paths with the report. Remove the worktrees and kill every process the lane started before it reports.
 
 ## The file store and the `ThreadState` file methods (M3a-1)
 
-**Dependency.** The design pull request.
+**Depends on.** The design pull request.
 
-**Review depth.** High risk, because it adds durable state and a migration. Astra writes failing tests first, and a 30-minute Astra reading review follows the build.
+**Files.**
 
-**Modules it may touch.** `packages/runtime/src/store/migrations/0012_files.ts` (new), `packages/runtime/src/store/file-path.ts` (new), `packages/runtime/src/store/FileStore.ts` (new), `packages/runtime/src/store/sqlite.ts`, `packages/runtime/src/store/database.ts`, `packages/runtime/src/store/model.ts`, `packages/runtime/src/store/schema.ts`, `packages/runtime/src/execution/thread-files.ts` (new), `packages/runtime/src/execution/thread-state.ts`, `packages/runtime/scripts/store-probe.ts`, `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, `packages/conformance/ledger.json`, and tests.
+- [ ] Create `packages/runtime/src/store/migrations/0012_files.ts`, `packages/runtime/src/store/file-path.ts`, `packages/runtime/src/store/FileStore.ts`, and `packages/runtime/src/execution/thread-files.ts`.
+- [ ] Edit `packages/runtime/src/store/sqlite.ts`, `packages/runtime/src/store/database.ts`, `packages/runtime/src/store/model.ts`, `packages/runtime/src/store/schema.ts`, `packages/runtime/src/execution/thread-state.ts`, and `packages/runtime/scripts/store-probe.ts`.
+- [ ] Create `packages/conformance/fixtures/files/`, an agent whose tools call each file method from their arguments.
+- [ ] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`.
 
-**Shared state it may change.** New SQLite tables `files` and `file_chunks`, and the `Stores` union, which gains `FileStore`.
+**Build.**
 
-**Ledger.** Settles `specification:threads/filesystem:d68feaee`, `d3e6aa89`, `8d80337e`, and `108c7bf5` as `covered`, and `a77524c1` as `not-testable`. Advances `specification:threads:a22d57c1`. Moves the 15 statements in the design note's M3b list to `M3b`. Adds design note section 11 items 1 to 8 to `requirements.extra.json` and covers them.
-
-- [ ] Astra commits failing tests first for every rule in design note sections 3 and 4 and failure modes 1, 3, 4, 7, 8, and 9. Store tests use the fixtures in `test/store/contract-fixtures.ts`, and method tests drive `ThreadState` from a tool and from a handle at rest.
+- [ ] Astra commits failing tests first for every rule in design note sections 3 and 4, and failure modes 1, 3, 4, 7, 8, and 10. Store tests use `test/store/contract-fixtures.ts`. Method tests drive `ThreadState` from a tool and from a handle at rest.
 - [ ] Add migration `0012_files` with `files` and `file_chunks` as design note section 1 defines them, and register it in `store/sqlite.ts`.
-- [ ] Write `store/file-path.ts` as pure functions for parsing, `parent`, `name`, and the glob matcher. Nothing in it imports Effect services.
-- [ ] Write `FileStore` with fenced writes through `authorize` and reads through the gate `readEnv` uses. The content-id cleanup runs in every transaction that drops a reference. The row helpers that write a file and its chunks are exported for M3a-2's transactions.
-- [ ] Replace the fourteen `unavailableAsync` file entries in `thread-state.ts` with `execution/thread-files.ts`, and remove each method from the `methods` list in `test/execution/thread-state.test.ts`.
-- [ ] Add `store-probe` lanes `files-roundtrip` (write in one process, read and stream in a second), `files-kill-mid-write` (SIGKILL inside a write of 100 MiB, after which a new process finds no row and no chunk), and `files-cross-runtime` (write on Node and read on Bun, then the reverse).
-- [ ] Record design note section 10 items 1, 3, 4, 5, 7, and 8 in `DIVERGENCES.md`.
-- [ ] The Astra reading review checks the fence on every write, path escapes, content-id cleanup, stream behavior after a replace, and that every query names `thread_id`.
+- [ ] Write `store/file-path.ts` as pure functions for parsing, `parent`, `name`, the length limits, and the glob matcher.
+- [ ] Write `FileStore` with fenced writes that check `authorize` first and last, deferred read transactions, the cross-thread content-id cleanup, and the 256 MiB transaction limit. Export the helper that writes a pending file inside a caller's transaction, for M3a-2.
+- [ ] Add `FileStore` to the `Stores` union and replace the fourteen `unavailableAsync` file entries in `thread-state.ts` with `execution/thread-files.ts`. The member inventory in `test/execution/thread-state.test.ts` stays as it is, because the methods remain public.
+- [ ] Add `store-probe` lanes `files-roundtrip`, `files-kill-mid-write`, `files-cross-runtime`, and `files-fence`, and a `files-bench` perf command.
+- [ ] Record design note section 10 items 1, 3, 4, 5, 7, and 8 in `DIVERGENCES.md`. Settle `specification:threads/filesystem:d68feaee`, `d3e6aa89`, `8d80337e`, and `108c7bf5` as `covered` and `a77524c1` as `not-testable`. Advance `specification:threads:a22d57c1`. Move the 15 statements in the note's M3b list to `M3b`. Add and cover note section 11 items 1 to 8.
+- [ ] Astra's 30-minute reading review checks the fence on every write, path escapes, content-id cleanup across threads, stream behavior after a replace, and that every query names `thread_id`.
 
-**Live check.** The three new `store-probe` lanes pass on Node and on Bun.
+**You see.**
 
-**Perf check.** `store-probe bench-interleaved` and `step-probe interleaved` at `main` and at the head, reported in the pull request. A step that stores no file runs no new statement, so a step that slows by more than the noise of three interleaved rounds is a finding.
+- [ ] A tool in the `files` fixture that calls `state.writeFile('/notes/a.txt', 'hello', 'text/plain')` stores a result that carries the returned `FileRecord`, with `path` `/notes/a.txt`, `size` 5, and `storage` `sqlite`. On `main` the same call stores "ThreadState.writeFile is not available in this version of Spindle. It arrives with M3."
 
-## Attachments that are new files (M3a-2)
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-**Dependency.** M3a-1.
+- [ ] `packages/runtime/test/store/files.test.ts` gains the store contract for sections 1, 3, and 4. Run `pnpm vitest run packages/runtime/test/store/files.test.ts`.
+- [ ] `packages/runtime/test/execution/thread-files.test.ts` gains every method rule from a tool and from a handle at rest. Run `pnpm vitest run packages/runtime/test/execution/thread-files.test.ts`.
+- [ ] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`.
 
-**Review depth.** High risk, because it changes the transaction that stores a tool result and the queue entry. Astra writes failing tests first, and a 30-minute Astra reading review follows the build.
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on `proxied/gpt-6.2-astra:xhigh` at the PR head, per the boot recipe.
 
-**Modules it may touch.** `packages/runtime/src/execution/tools.ts`, `packages/runtime/src/execution/tool-lifecycle.ts`, `packages/runtime/src/execution/messages.ts`, `packages/runtime/src/execution/hooks.ts`, `packages/runtime/src/execution/thread-state.ts`, `packages/runtime/src/execution/prompt-tool.ts`, `packages/runtime/src/store/MessageStore.ts`, `packages/runtime/src/store/RunStore.ts`, `packages/runtime/src/store/FileStore.ts`, `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, `packages/conformance/ledger.json`, and tests.
+- [ ] Lane 1. Regression lane against trunk. Run `spindle run` on the `files` fixture with `--db` and a script that calls `writeFile` then `readFile`, at trunk and at head. Save `regression-trunk-head.txt`. Pass when the trunk transcript shows the "It arrives with M3" refusal and the head transcript shows the record and the same five bytes read back.
+- [ ] Lane 2. `store-probe files-roundtrip` on Node writes 3 files in one process and reads and streams them in a second. Save `roundtrip-node.txt`. Pass when every sha256 printed by the reader equals the writer's.
+- [ ] Lane 3. `store-probe files-roundtrip` under Bun. Save `roundtrip-bun.txt`. Pass when every sha256 printed by the reader equals the writer's.
+- [ ] Lane 4. `store-probe files-kill-mid-write --rounds 20` sends SIGKILL during a 100 MiB write. Save `kill-mid-write.txt`. Pass when every round's new process reports zero `files` rows and zero `file_chunks` rows for the killed write.
+- [ ] Lane 5. `store-probe files-cross-runtime` writes on Node and reads on Bun, then the reverse. Save `cross-runtime.txt`. Pass when both directions report equal bytes and equal records.
+- [ ] Lane 6. A fixture tool builds `/a/b/c.txt` and `/a/d.txt`, then calls `moveFile('/a', '/x/y')` and `renameFile('/x/y', 'z')`. Save `move-subtree.txt`. Pass when `readdirFile('/x/z')` lists `b` and `d.txt`, `statFile('/x/z').name` is `z`, and `statFile('/a')` is `null`.
+- [ ] Lane 7. A fixture tool calls `writeFile` with `../x`, `/a/./b`, a path holding NUL, and a 4097-byte path, and `renameFile` with `a/b`. Save `path-escapes.txt`. Pass when each call is refused with an error that names the path rule and `sqlite3` shows no new `files` row.
+- [ ] Lane 8. `store-probe files-fence` writes from a flow after another holder took the thread over. Save `fence.txt`. Pass when the write fails with `FlowEnded` and no row changes.
+- [ ] Lane 9. A fixture tool writes a 5 MiB file, opens `readFileStream`, reads two chunks, replaces the file, and reads again. Save `stream-replace.txt`. Pass when the first two chunks report `index` 0 and 1 with `totalChunks` 5 and the third read throws the "changed while it was being read" error.
+- [ ] Lane 10. A fixture tool calls `findFiles('**/*.json')`, `grepFiles('err(or)?')`, and `getFileStats()` over a seeded tree that includes a dotfile and a binary file. Save `search.txt`. Pass when the paths, line numbers, and counts equal the expected list written in the fixture's README, on Node and on Bun.
 
-**Shared state it may change.** Rows in `files` and `file_chunks` written inside the transactions of `MessageStore.insertMessage` and of the queue insert. No migration.
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-**Ledger.** Closes `specification:hooks:8e371f2b` and `specification:threads:b7c8285e`. Keeps `specification:prompts:949d0585` covered with its test updated for rule 23. Adds design note section 11 item 9.
+- [ ] Metric. Median time per step of `step-probe` with no file activity, at trunk and head. Median write and read time of a 100 MiB file at head, which trunk cannot do.
+- [ ] Probe. `node packages/runtime/scripts/step-probe.ts interleaved --rounds 3` in each worktree, alternating trunk and head, and `store-probe files-bench --rounds 3` at head on Node and on Bun.
+- [ ] Baseline. Record the trunk step median first.
+- [ ] Rule. Head's step median may exceed trunk's by no more than the spread of the three trunk rounds. A 100 MiB write must finish under 2 seconds and a read under 200 ms on both runtimes, against the note's measured 353 ms and 21 ms.
 
-- [ ] Astra commits failing tests first for design note rules 19 to 24 and failure mode 2. The tests check what the store holds after a run, including a hook that drops a new file, which must leave no file row.
-- [ ] Change `storedResult` to return the message and its pending files, and pass the pending files through `commitMessage` to `MessageStore.insertMessage`, which writes those the final attachments still name.
-- [ ] Let `queuedMessage` accept `ToolAttachment` entries and write them in the queue insert's transaction.
-- [ ] Resolve `initAttachmentsProperty` paths through `FileStore`, and delete the synthesized `application/octet-stream` fallback and its divergence entry.
-- [ ] Delete the dropped-file note in `storedResult` and the M3 refusal in `queuedMessage`. Update design note section 10 items 2, 9, and 10 in `DIVERGENCES.md`.
-- [ ] The Astra reading review checks that a crash cannot leave a result without its file or a file without its result, and that a hook's final attachments decide what is written.
+**Review gate.** None. The pull request changes no interaction.
 
-**Live check.** `spindle run` against a fake chat completions endpoint, with a fixture tool that returns a 2 MiB `ToolAttachment` and `--db` on a file. A second `spindle` process reads the thread back, and the stored reference's path holds the same bytes. Run once on Node and once on Bun.
+**Merge.**
 
-**Perf check.** `step-probe interleaved` at `main` and at the head, reported. A step whose tool returns no file must stay within the noise of three interleaved rounds.
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bot triage done.
+- [ ] Rebased onto current `main` after the verdict, patch id unchanged.
+- [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
 
-## Images in requests (M3a-3)
+## Store attachments that are new files (M3a-2)
 
-**Dependency.** M3a-1.
+**Depends on.** M3a-1.
 
-**Review depth.** Medium risk, because it reads a network-facing request shape. Astra writes failing tests first, and a 30-minute Astra reading review follows the build.
+**Files.**
 
-**Modules it may touch.** `packages/runtime/src/execution/assemble.ts`, `packages/runtime/src/execution/llm-history.ts`, `packages/runtime/src/execution/step.ts`, `packages/runtime/src/providers/openai-compatible.ts`, `packages/runtime/src/store/FileStore.ts`, `packages/runtime/src/cli/shared.ts`, `packages/runtime/src/cli/run.ts`, `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, `packages/conformance/ledger.json`, and tests.
+- [ ] Edit `packages/runtime/src/execution/tools.ts`, `packages/runtime/src/execution/tool-lifecycle.ts`, `packages/runtime/src/execution/messages.ts`, `packages/runtime/src/execution/hooks.ts`, `packages/runtime/src/execution/thread-state.ts`, `packages/runtime/src/execution/prompt-tool.ts`, `packages/runtime/src/execution/handoff.ts`, `packages/runtime/src/execution/step.ts`, and `packages/runtime/src/execution/ThreadSupervisor.ts`.
+- [ ] Edit `packages/runtime/src/store/MessageStore.ts`, `packages/runtime/src/store/RunStore.ts`, and `packages/runtime/src/store/FileStore.ts`.
+- [ ] Edit `packages/conformance/fixtures/files/` to add tools that return attachments, a secret, and a handoff entry with `initAttachmentsProperty`.
+- [ ] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`.
 
-**Shared state it may change.** None. Assembly reads `files` and `file_chunks` only.
+**Build.**
 
-**Ledger.** Settles `infrastructure:runtime:a3bd2fbf`, `specification:prompts:49f402d9`, and `specification:prompts:aac9da80` as `covered`. Closes `specification:prompts:149b9d7b` and `infrastructure:runtime:244b7d29`. Advances `specification:models:57723af5`. Adds design note section 11 item 10.
+- [ ] Astra commits failing tests first for design note rules 19 to 25 and failure modes 2, 9, and 11. The tests check what the store holds after a run, including a hook that drops a new file and a hook that rewrites a reference's size.
+- [ ] Change `storedResult` to return the message and its pending files. Pass them through `commitMessage` to `MessageStore.insertMessage`, which writes those the final attachments name and rewrites their file facts.
+- [ ] Extend the retry in `tool-lifecycle.ts` to store a result without its files when a file write is refused, per rule 21.
+- [ ] Let `queuedMessage` accept `ToolAttachment` entries, and pass pending files from `ThreadSupervisor.admit` to `RunStore.admit`, which writes them in the queue insert's transaction.
+- [ ] Resolve `initAttachmentsProperty` through `FileStore` for nested prompts and for handoffs, resolving before `setAgent` in `handoff.ts` and carrying the references to `step.ts`. Delete the synthesized `application/octet-stream` fallback.
+- [ ] Delete the dropped-file note in `storedResult` and the M3 refusal in `queuedMessage`. Record design note section 10 items 2, 9, 10, and 11. Close `specification:hooks:8e371f2b` and `specification:threads:b7c8285e`, update the test of `specification:prompts:949d0585`, and add and cover note section 11 item 9.
+- [ ] Astra's 30-minute reading review checks that no crash leaves a result without its file or a file without its result, that hooks cannot change file facts, and that a refused handoff leaves the owner unchanged.
 
-- [ ] Astra commits failing tests first for design note rules 25 to 31. The tests check what reaches the provider, using `ScriptedProvider` for assembly and a fake chat completions endpoint for the wire shape of rule 28.
-- [ ] Build the image selection of rule 25 in `assemble.ts`, reading bytes in one `FileStore` query per assembly.
-- [ ] Send a tool result's image parts in a following `user` message in `openai-compatible.ts`, in place of `[image content]`.
+**You see.**
+
+- [ ] A tool that returns a 2 MiB `ToolAttachment` named `chart.png` stores a tool result whose attachment is `{ type: 'file', path: '/attachments/<uuid>', name: 'chart.png', mimeType: 'image/png', size: 2097152 }`, and `state.readFile` on that path returns the same bytes. On `main` the result carries "Spindle dropped the new file chart.png".
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] `packages/runtime/test/execution/new-attachments.test.ts` gains rules 19 to 25. Run `pnpm vitest run packages/runtime/test/execution/new-attachments.test.ts`.
+- [ ] `packages/runtime/test/execution/prompt-tools.test.ts` and `packages/runtime/test/execution/handoff-tools.test.ts` gain the missing-path cases of rule 24. Run both files with `pnpm vitest run`.
+- [ ] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on `proxied/gpt-6.2-astra:xhigh` at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run `spindle run --script` with `--db`, with a tool that returns a 2 MiB `ToolAttachment`, at trunk and at head, then read the thread from a second process. Save `regression-trunk-head.txt`. Pass when trunk stores the dropped-file note and head stores the reference and returns bytes whose sha256 equals the tool's.
+- [ ] Lane 2. Lane 1's head run under Bun. Save `attachment-bun.txt`. Pass when the sha256 matches and the reference has the decoded size.
+- [ ] Lane 3. A `before_create_message` hook removes the attachment. Save `hook-drops.txt`. Pass when the stored result has no attachment and `sqlite3` shows no row under `/attachments`.
+- [ ] Lane 4. A `before_create_message` hook sets the reference's `size` to 1 and `name` to `renamed.png`. Save `hook-rewrites.txt`. Pass when the stored reference has the true size and the name `renamed.png`.
+- [ ] Lane 5. A tool returns an attachment whose data is not base64. Save `bad-base64.txt`. Pass when the stored result is an error whose text names the file, and no file row exists.
+- [ ] Lane 6. A fixture tool first writes a file at `/attachments`, then a second tool returns an attachment. Save `attachments-is-file.txt`. Pass when the second result is stored as an error without files and the run continues to its next step.
+- [ ] Lane 7. A tool calls `queueMessage` with a new file. Save `queue-new-file.txt`. Pass when `sqlite3` shows a queue payload with a reference and no base64, and the delivered message reads back the same bytes.
+- [ ] Lane 8. A tool returns an attachment whose name contains the fixture's secret. Save `secret-name.txt`. Pass when the stored name shows `[redacted]`, the path is `/attachments/<uuid>`, and `grep -c` for the secret in the database file is 0.
+- [ ] Lane 9. A handoff entry's `initAttachmentsProperty` names a missing path. Save `handoff-missing.txt`. Pass when the handoff call stores an error that names the path and `threads.agent_id` is unchanged.
+- [ ] Lane 10. SIGKILL the CLI while it stores a result with a 100 MiB attachment, over 10 rounds. Save `kill-mid-result.txt`. Pass when every round's next process finds neither the result message nor any new file row.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Median time per step of `step-probe` with no attachments, at trunk and head. Time to store a tool result with a 10 MiB attachment at head, which trunk cannot do.
+- [ ] Probe. `step-probe interleaved --rounds 3` alternating trunk and head, and a 10 MiB attachment run of the `files` fixture timed three times at head on Node and on Bun.
+- [ ] Baseline. Record the trunk step median first.
+- [ ] Rule. Head's step median may exceed trunk's by no more than the spread of the three trunk rounds. Storing the 10 MiB result must finish under 300 ms on both runtimes.
+
+**Review gate.** None. The pull request changes no interaction.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bot triage done.
+- [ ] Rebased onto current `main` after the verdict, patch id unchanged.
+- [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
+
+## Send images in requests (M3a-3)
+
+**Depends on.** M3a-2.
+
+**Files.**
+
+- [ ] Edit `packages/runtime/src/execution/assemble.ts`, `packages/runtime/src/execution/llm-history.ts`, `packages/runtime/src/execution/step.ts`, and `packages/runtime/src/store/FileStore.ts`.
+- [ ] Edit `packages/runtime/src/providers/openai-compatible.ts`, `packages/runtime/src/cli/shared.ts`, and `packages/runtime/src/cli/run.ts`.
+- [ ] Edit `packages/runtime/scripts/step-probe.ts` to seed an image attachment, and `packages/conformance/fixtures/files/` to add a vision model. Create `packages/runtime/scripts/recording-endpoint.ts` and list it in `.fallowrc.json` beside the other probes.
+- [ ] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`.
+
+**Build.**
+
+- [ ] Astra commits failing tests first for design note rules 26 to 32. Assembly tests read what reaches `ScriptedProvider`. Wire tests in `openai-compatible.test.ts` read the bodies its injected `fetch` receives, including two sibling calls where the first returns an image.
+- [ ] Add `packages/runtime/scripts/recording-endpoint.ts`, a chat completions server that replays a script and appends each request body to a log on arrival, for the live lanes.
+- [ ] Build rule 26's selection in `assemble.ts`, with the single join of rule 30, and skip the query when no reference is eligible.
+- [ ] Carry a tool result's image parts in `llm-history.ts` without losing its error envelope, and send them in `openai-compatible.ts` as one `user` message after the group's last result.
 - [ ] Print image data as `<N bytes>` under `--dump-requests`.
-- [ ] Record design note section 10 item 6 in `DIVERGENCES.md`.
-- [ ] The Astra reading review checks that a model without `supportsImages` never receives image bytes, that a moved or replaced file falls back to a description, and that no request carries more than `recentImageThreshold` messages' images.
+- [ ] Record design note section 10 item 6. Settle `infrastructure:runtime:a3bd2fbf` and `specification:prompts:aac9da80` as `covered` and `specification:prompts:49f402d9` as `partial`. Close `specification:prompts:149b9d7b` and `infrastructure:runtime:244b7d29`, advance `specification:models:57723af5`, and add and cover note section 11 item 10.
+- [ ] Astra's 30-minute reading review checks that a model without `supportsImages` never receives converted image bytes, that a replaced file falls back to a description, and that no message sits between a call and its results.
 
-**Live check.** `spindle run` against a fake chat completions endpoint that records each request on arrival, with a model that sets `supportsImages: true`, a tool that returns a PNG, and `recentImageThreshold: 1`. The first request after the tool carries the image in a `user` message after the tool message. A request two messages later carries the description only. The same run with `supportsImages` unset carries descriptions only. Run once on Node and once on Bun.
+**You see.**
 
-**Perf check.** `step-probe run --seed 0` and `--seed 5000` at the head, with one stored image in the seeded history. The time per step must not grow with the seed beyond the noise of three rounds.
+- [ ] With a model that sets `supportsImages: true`, the request after a tool returns a PNG carries the tool message's text, then a `user` message whose content holds `{ "type": "image_url", "image_url": { "url": "data:image/png;base64,..." } }`. On `main` the tool message carries `[image content]` or the attachment description.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] `packages/runtime/test/execution/image-context.test.ts` gains rules 26 to 31. Run `pnpm vitest run packages/runtime/test/execution/image-context.test.ts`.
+- [ ] `packages/runtime/test/providers/openai-compatible.test.ts` gains the wire shape of rule 29. Run `pnpm vitest run packages/runtime/test/providers/openai-compatible.test.ts`.
+- [ ] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on `proxied/gpt-6.2-astra:xhigh` at the PR head, per the boot recipe.
+
+- [ ] Lane 1. Regression lane against trunk. Run `spindle run` against `recording-endpoint.ts` with the vision model and a tool that returns a PNG, at trunk and at head. Save `regression-trunk-head.txt`. Pass when trunk's next request carries no base64 and head's carries the PNG's bytes in a `user` message after the tool message.
+- [ ] Lane 2. Lane 1's head run under Bun. Save `image-bun.txt`. Pass when the recorded request decodes to the PNG's sha256.
+- [ ] Lane 3. The same run with `supportsImages` unset. Save `no-vision.txt`. Pass when no recorded request contains the PNG's base64 and each carries the description.
+- [ ] Lane 4. `recentImageThreshold: 1`, then two more user messages. Save `threshold.txt`. Pass when the latest request carries the description only.
+- [ ] Lane 5. A tool replaces the PNG with different bytes of the same length before the next request. Save `replaced-file.txt`. Pass when the next request carries the description and neither version's bytes.
+- [ ] Lane 6. Two sibling calls, the first returning an image. Save `siblings.txt`. Pass when both tool messages come before the `user` message that holds the image.
+- [ ] Lane 7. A tool returns an error with an image attachment. Save `error-image.txt`. Pass when the tool message keeps the error text and the image follows in a `user` message.
+- [ ] Lane 8. Lane 1 with `--dump-requests`. Save `dump-requests.txt`. Pass when the dump shows `<N bytes>` with the true size and no base64 run longer than 64 characters.
+- [ ] Lane 9. The `sides` fixture with two prompt sides, where side A's message carries an image. Save `assistant-perspective.txt`. Pass when side A's own request shows the description in its assistant message and side B's request shows the image in a user message.
+- [ ] Lane 10. A `prefilter_llm_history` hook adds an image part with `supportsImages` unset. Save `prefilter-image.txt`. Pass when the recorded request carries the hook's image unchanged.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Median time per step at head with one eligible image in history, at seed 0 and at seed 5000, and the step median with no images at trunk and head.
+- [ ] Probe. `step-probe run --seed 0` and `--seed 5000` three times each at head with the seeded image, and `step-probe interleaved --rounds 3` alternating trunk and head with no images.
+- [ ] Baseline. Record the trunk no-image step median first.
+- [ ] Rule. The seed 5000 median may exceed the seed 0 median by no more than the ratio trunk shows for the same seeds without images. The no-image median may exceed trunk's by no more than the spread of three trunk rounds. Each image run must show the image in the provider's recorded request, or the number measured nothing.
+
+**Review gate.** None. The pull request changes no interaction. Lane 8 records the one changed output, `--dump-requests`.
+
+**Merge.**
+
+- [ ] Root's clean verdict at the exact head SHA.
+- [ ] Bot triage done.
+- [ ] Rebased onto current `main` after the verdict, patch id unchanged.
+- [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
 
 ## Close the program
 
-- [ ] Every statement that design note section 11 settles is out of `planned`, and the 15 copying statements carry `M3b`.
+- [ ] Every box above is checked with its evidence.
+- [ ] Every statement that design note section 11 settles is out of `planned`, and the 15 copying statements carry `M3b` with a reason that names the child thread.
 - [ ] Every partial statement that design note section 11 lists names its remaining milestone, or is `covered`.
 - [ ] `docs/plans/milestones.md` records what M3a cost, in pull requests and in days, against this plan's three.
+- [ ] Reply to the operator with the report the execution playbook names.
 
-## Not in M3a
+## Appendix A. Prototype evidence
 
-- Copying files between a parent thread and a child thread, and the 15 statements that describe it, owned by M3b.
-- Deleting a thread's files with the thread, owned by M5's delete route.
-- Storing a client's upload and serving `GET .../fs/{path}`, owned by M5.
-- Thumbnails, file content parts other than images, and image decoding.
-- At-rest encryption of file bytes, which waits for the same key boundary as `thread_env`.
+- **SQLite BLOB chunks on both runtimes.** A throwaway probe, `packages/runtime/scripts/blob-probe.ts`, ran on 2026-11-29 from `d7155ef` with `node --conditions=spindle-source` and `bun --conditions=spindle-source`, and was deleted after the run. It wrote 64 KiB to 100 MiB files in 256 KiB, 1 MiB, and 4 MiB chunks through `SqliteLive` with `synchronous = FULL`. Every read on Node and on Bun returned a `Uint8Array` equal to the bytes written. The timings are in design note section 1. One run per runtime, so differences under 2x are noise.
+- **Glob matching.** `path.posix.matchesGlob` on Node 26.13 and Bun 1.4.5 returned different answers for `a/.h.json` against `**/*.json`, false on Node and true on Bun. That settled design note rule 15.
+- **Unproven.** That real chat completions endpoints accept a tool result's images in the following `user` message, rule 29. M3a-3's live lanes use a fake endpoint, so the owner also runs lane 1 once against a real vision endpoint when the operator supplies one, and records the result.
+- **Unproven.** The cost of rule 30's join with many stored images. M3a-3's perf box measures one image.
+
+## Appendix B. Alternatives rejected
+
+- **A directory on disk per thread.** It has no home under `:memory:`, needs its own crash recovery against SQLite, and adds `FileSystem` to the services `ThreadState` runs with.
+- **One BLOB per file.** It forces a whole file into memory on every read and makes `readFileStream` a copy, not a stream.
+- **The attachment name in its path.** Redaction changes the name but not the path, so a secret in a name would reach storage. Review found this.
+- **Keeping a file's `id` across a replace.** A reference could then not tell a replaced file from the one it named. Review found this.
+- **`path.matchesGlob`.** Node and Bun disagree, and core code may not import `node:path`.
+- **An image decoder for thumbnails and dimensions.** It adds a dependency for one method that the package lets return `null`.
+- **`file` content parts for every attachment.** No model capability says a model accepts them.
+- **Copying files to child threads in M3a.** Nothing would call the copy before M3b.
+
+## Appendix C. Risks
+
+- **The write lock under a large transaction.** M3a-1. A 256 MiB write holds SQLite's lock near a second, by the probe. The owner watches lane 4 and the perf box, and lowers the limit if a write approaches the 5-second `busy_timeout` on either runtime.
+- **Pending files through the insert path.** M3a-2. `commitMessage` and `insertMessage` carry the M2b redaction and hook rules, and a new parameter can bypass one. The reading review and lanes 3, 4, and 8 watch this.
+- **Handoff ordering.** M3a-2. Resolving references before `setAgent` touches the ownership boundary that M2b-4 settled. The reading review checks it against `docs/design/thread-ownership.md`.
+- **Message order in requests.** M3a-3. The extra `user` message must not split a tool group, or providers reject the request and the final check refuses it. Lane 6 watches this.
+- **Shared merge points.** Every pull request edits `ledger.json` and `DIVERGENCES.md`, and M3a-2 and M3a-3 edit `assemble.ts` and `tools.ts`. Running them in order keeps conflicts to rebases.
+
+## Appendix D. Links and reading list
+
+- Read `docs/design/thread-files.md`, `docs/design/thread-ownership.md`, `docs/design/secrets.md` section 3, and `docs/design/message-invariants.md` before editing.
+- M3a-2 gets `~/.agents/skills/how/SKILL.md` before its build, because it changes two transactions and the handoff path. M3a-3 gets `~/.agents/skills/interrogate/SKILL.md` on rule 29's message order.
+- The decision trail follows `~/.agents/skills/show-me-your-work/SKILL.md` and lives in `docs/plans/trail/m3a.tsv`.
+- The spec text is pinned in `packages/conformance/spec.lock.json`, and `scripts/spec-requirements.mjs` fetches it.
