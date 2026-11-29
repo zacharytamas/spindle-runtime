@@ -17,7 +17,7 @@ import { ThreadStore } from "../store/ThreadStore.ts"
 import { describeCause } from "../untrusted.ts"
 import { Callback } from "./callback.ts"
 import type { Execution } from "./Execution.ts"
-import { type EnvScope, learnVariable, lookupEnv, type Secrets } from "./env.ts"
+import { type EnvScope, learnVariable, lookupEnv, registerVariables, type Secrets } from "./env.ts"
 import type { executeHandoff } from "./handoff.ts"
 import type { commitMessage, WriteContext } from "./messages.ts"
 import { isPlain } from "./redact.ts"
@@ -134,14 +134,14 @@ const isNewAttachment = (value: unknown): value is { name: string; data: string 
 
 const skipped = Symbol("skipped")
 
-export const learnToolVariables = Effect.fnUntraced(function* (scope: EnvScope, tool: Callable, secrets: Secrets) {
-  const variables = isAgentTool(tool) ? [] : (tool.value.variables ?? [])
-  const declaredText = new Set(secrets.declaredText)
-  for (const { type, name } of variables) {
-    if (type === "secret") secrets.names.add(name)
-    else declaredText.add(name)
-  }
-  const local: Secrets = { ...secrets, declaredText }
+export const learnToolVariables = Effect.fnUntraced(function* (
+  scope: EnvScope,
+  tool: Loaded<FunctionTool> | Loaded<PromptDefinition>,
+  secrets: Secrets,
+) {
+  const variables = tool.value.variables ?? []
+  const local: Secrets = { ...secrets, declaredText: new Set(secrets.declaredText) }
+  registerVariables(local, variables)
   for (const variable of variables) yield* learnVariable(scope, variable.name, local)
   return local
 })
