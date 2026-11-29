@@ -21,6 +21,7 @@ M2b closes when all 24 M2b ledger statements are settled (`covered`; `deferred` 
 - [ ] `M2b-1` to `M2b-3` do not use M2a's side model, even though they come after it. `M2b-4` does.
   - Not true: M2b-3's `execution/prompt-tool.ts` takes M2a's `PromptSideValue` and `AutomatedSide`.
 - [x] Only M2b-1 adds a SQLite migration. Before writing the migration file, the builder checks `packages/runtime/src/store/migrations/` on `main` and takes the next sequential migration number after M2a's migrations, `0007` to `0009`.
+  - After M2b closed, the operator approved migration `0011` on 2026-11-29 for the handoff entry reference (#48). M2b itself added only M2b-1's migration.
 - [x] A pull request that lands after another is rebased onto `main` by its owner or by the root. `ledger.json`, `DIVERGENCES.md`, and `thread-state.ts` are the shared merge points.
 
 ### Roles

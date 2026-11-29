@@ -13,6 +13,7 @@ import sessionTurns from "./migrations/0007_session_turns.ts"
 import handlerDelivery from "./migrations/0008_handler_delivery.ts"
 import queueAgent from "./migrations/0009_queue_agent.ts"
 import threadEnv from "./migrations/0010_thread_env.ts"
+import handoffEntry from "./migrations/0011_handoff_entry.ts"
 import { makeRunStore, RunStore } from "./RunStore.ts"
 import { makeThreadStore, ThreadStore } from "./ThreadStore.ts"
 
@@ -28,6 +29,7 @@ const migrate = Migrator.make({})({
     "0008_handler_delivery": handlerDelivery,
     "0009_queue_agent": queueAgent,
     "0010_thread_env": threadEnv,
+    "0011_handoff_entry": handoffEntry,
   }),
 })
 

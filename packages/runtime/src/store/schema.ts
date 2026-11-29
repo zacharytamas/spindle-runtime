@@ -50,6 +50,7 @@ export interface ThreadRow {
   readonly run_state: ThreadStatus["state"]
   readonly run_reason: Text | null
   readonly run_since: number
+  readonly handoff_entry: string | null
 }
 
 export const threadColumns = [
@@ -62,6 +63,7 @@ export const threadColumns = [
   "run_state",
   textColumn("run_reason"),
   "run_since",
+  "handoff_entry",
 ].join(", ")
 
 export const runReasonColumn = textColumn("run_reason")
@@ -80,6 +82,7 @@ export const toThread = (row: ThreadRow): Thread => ({
   createdAt: row.created_at,
   terminated: row.terminated_at,
   status: toStatus(row),
+  handoffEntry: row.handoff_entry === null ? null : JSON.parse(row.handoff_entry),
 })
 
 export type MessageRow = {

@@ -1,6 +1,6 @@
 import { Context, Effect } from "effect"
 import { authorize, type Database, json, nowMicros, requireThread, unyielding } from "./database.ts"
-import { KeyNotWellFormed, type NewThread, type ThreadEnv, type WriteOrigin } from "./model.ts"
+import { KeyNotWellFormed, type NewThread, type Thread, type ThreadEnv, type WriteOrigin } from "./model.ts"
 import {
   stored,
   type ThreadEnvRow,
@@ -54,11 +54,14 @@ export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
         agentId: string,
         args: Record<string, unknown>,
         owner: { flowId: string; expired: () => boolean },
+        handoffEntry: Thread["handoffEntry"],
       ) {
         const refusal = authorize(threadId, yield* selectRun(threadId), { kind: "handle", terminated: null, ...owner })
         if (refusal) return yield* refusal
         const encoded = yield* json("handoff arguments", args)
-        yield* sql`UPDATE threads SET agent_id = ${stored(agentId)}, arguments = ${encoded} WHERE id = ${threadId}`
+        const entry = handoffEntry && JSON.stringify(handoffEntry)
+        yield* sql`UPDATE threads SET agent_id = ${stored(agentId)}, arguments = ${encoded}, handoff_entry = ${entry}
+          WHERE id = ${threadId}`
       },
       sql.withTransaction,
       unyielding,

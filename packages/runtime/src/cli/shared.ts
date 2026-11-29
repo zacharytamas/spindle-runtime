@@ -3,7 +3,7 @@ import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Opti
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
 import { loadThreadSecrets, newSecrets, type Secrets } from "../execution/env.ts"
-import { prepareSides } from "../execution/prepare-sides.ts"
+import { handoffEntryEnv, prepareSides } from "../execution/prepare-sides.ts"
 import { redactor } from "../execution/redact.ts"
 import { learnRegistrySecrets } from "../execution/registry-secrets.ts"
 import type { ExecutionEvent } from "../execution/step.ts"
@@ -229,14 +229,18 @@ export const withProject = <A, E, R>(
       yield* learnRegistrySecrets(known)
       const requested = "agent" in target ? yield* lookup("agent", target.agent, undefined) : undefined
       yield* prepareDatabase
-      const agent = "agent" in target ? target.agent : (yield* ownerOf(target.thread)).agentId
-      const owner = !("agent" in target)
-        ? agent
-        : target.resume === undefined
-          ? undefined
-          : (yield* ownerOf(target.resume)).agentId
+      const { agent, stored } =
+        "agent" in target
+          ? { agent: target.agent, stored: target.resume === undefined ? undefined : yield* ownerOf(target.resume) }
+          : yield* Effect.map(ownerOf(target.thread), (thread) => ({ agent: thread.agentId, stored: thread }))
+      const owner = stored?.agentId
       const ownerDefinition = owner === undefined ? requested : yield* assignedAgent(owner)
-      if (ownerDefinition) yield* Effect.ignore(prepareSides(ownerDefinition, known))
+      if (ownerDefinition)
+        yield* Effect.ignore(
+          Effect.flatMap(stored ? handoffEntryEnv(stored, stored.agentId) : Effect.undefined, (env) =>
+            prepareSides(ownerDefinition, known, env),
+          ),
+        )
       const assigned = !("agent" in target) || (!requested && owner === agent)
       const { issues } = yield* validate
       const errors = issues.filter((issue) => issue.severity === "error")

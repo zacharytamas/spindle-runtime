@@ -57,7 +57,12 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     }
     if (expired()) return undefined
     const store = yield* ThreadStore
-    yield* store.setAgent(context.thread.id, target.qualifiedName, args, { flowId: run.flowId, expired }).pipe(
+    const reference =
+      entry?.env && context.turn.kind === "prompt"
+        ? { prompt: context.turn.prompt.qualifiedName, tool: entry.name }
+        : null
+    const owner = { flowId: run.flowId, expired }
+    yield* store.setAgent(context.thread.id, target.qualifiedName, args, owner, reference).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
           for (const value of secrets.values) context.secrets.values.add(value)
