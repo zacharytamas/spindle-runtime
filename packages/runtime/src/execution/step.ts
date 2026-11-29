@@ -382,7 +382,10 @@ const transferredScope = Effect.fnUntraced(function* (
   turns.agents.set(stored.agentId, thread)
   const target = queueRecipient(thread.sides, undefined)
   turns.active = target
-  if (target.kind !== "human" && (transfer.entry?.initUserMessageProperty || transfer.entry?.initAttachmentsProperty)) {
+  if (
+    target.kind !== "human" &&
+    (transfer.entry?.initUserMessageProperty !== undefined || transfer.entry?.initAttachmentsProperty !== undefined)
+  ) {
     thread.deliveries.begin(target.side === "a" ? "user" : "assistant")
     yield* initMessage(
       { turn: target, write: thread.delivery },
