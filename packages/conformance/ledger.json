@@ -2803,9 +2803,11 @@
 		"tests": [
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread",
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > lists no definition names when the registry is empty",
-			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 7–9: missing reads are empty; listings contain direct children in code-point order"
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 7–9: missing reads are empty; listings contain direct children in code-point order",
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: missing streams return null and a small file yields one final chunk",
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats"
 		],
-		"reason": "Message, thread, value, registry and file lookups return their empty values: readFile, statFile and readFileStream return null and readdirFile, findFiles and grepFiles return empty results for a missing path. Empty effect schedules (M4) and missing skills (M7) reject until those services exist."
+		"reason": "Message, thread, value, registry and file lookups return their empty values: readFile, statFile and readFileStream return null and readdirFile returns no entries for a missing path, and findFiles and grepFiles return empty results when nothing matches. Empty effect schedules (M4) and missing skills (M7) reject until those services exist."
 	},
 	"specification:threads:28e54701": {
 		"status": "partial",
@@ -7299,7 +7301,8 @@
 		"status": "covered",
 		"milestone": "M3a",
 		"tests": [
-			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats"
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats",
+			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages and getMessage never return another thread's messages"
 		],
 		"reason": ""
 	},
