@@ -252,7 +252,14 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             Effect.asVoid(admit(threadId, { kind: "message", message }, {}, origin)),
           ),
         queueTool: (target, args, origin, side = null) =>
-          Effect.asVoid(admit(threadId, { kind: "tool", toolName: target, args, side }, {}, origin)),
+          Effect.asVoid(
+            admit(
+              threadId,
+              { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side },
+              {},
+              origin,
+            ),
+          ),
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
       })

@@ -301,8 +301,7 @@ const outsideUses = Effect.fnUntraced(function* (
 export class QueueRefused extends Data.TaggedError("QueueRefused")<{ readonly message: string }> {}
 
 // Tools section 2.1: queueTool throws for a target outside a supplied uses list. It also throws for a name that
-// resolves to no callable definition, so that nothing is queued that could never run. The result is the target's qualified
-// name, which finds the same definition when the queue is drained.
+// resolves to no callable definition, so that nothing is queued that could never run.
 export const queueTarget = Effect.fn("queueTarget")(function* (
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
@@ -319,7 +318,7 @@ export const queueTarget = Effect.fn("queueTarget")(function* (
     const problem = yield* handoffFromThread(thread.agentId, source, target)
     if (problem) return yield* new QueueRefused({ message: problem })
   }
-  return target.qualifiedName
+  return target
 })
 
 // Tools section 2.1: invokeTool returns an error result for a target outside a supplied uses list.

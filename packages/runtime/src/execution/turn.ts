@@ -111,7 +111,7 @@ export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   const registry = yield* Registry
   const resolution = registry.resolve(kind, name, from === undefined ? { type: "global" } : namespaceOf(from))
   if (resolution._tag !== "Found" || !Object.hasOwn(resolution.definition, "value")) return undefined
-  return resolution.definition as Loaded<Values[K]>
+  return resolution.definition as Loaded<Values[K]> & { readonly kind: K }
 })
 
 export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {

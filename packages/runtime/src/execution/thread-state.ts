@@ -79,9 +79,8 @@ export interface ThreadControl {
     secrets: Secrets,
     origin: WriteOrigin,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
-  // The target is the qualified name of a function tool that queueTarget allowed.
   readonly queueTool: (
-    target: string,
+    target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" },
     args: Record<string, unknown>,
     origin: WriteOrigin,
     side?: "a" | "b" | null,

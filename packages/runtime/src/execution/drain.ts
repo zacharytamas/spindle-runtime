@@ -29,7 +29,11 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     const registry = yield* Registry
     const { turn, toolContext, write } = side
     const { record, observe, redact } = thread
-    const candidates = registry.definitions.filter((candidate) => candidate.qualifiedName === entry.toolName)
+    const candidates = registry.definitions.filter(
+      (candidate) =>
+        candidate.qualifiedName === entry.toolName &&
+        (entry.toolKind === undefined || entry.toolKind === candidate.kind),
+    )
     const definition =
       candidates.find(isFunctionTool) ??
       candidates.find((candidate) => candidate.kind === "prompt" && Object.hasOwn(candidate, "value")) ??

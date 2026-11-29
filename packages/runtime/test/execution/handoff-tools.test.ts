@@ -30,8 +30,8 @@ import {
 import { appendMessages } from "../../scripts/store-fixtures.ts"
 import { redactor } from "../../src/execution/redact.ts"
 import { observedMessage } from "../../src/execution/response.ts"
-import { notRun } from "../../src/execution/tools.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
+import { notRun } from "../../src/execution/tools.ts"
 import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
 import { Registry } from "../../src/registry/Registry.ts"
 import { MessageStore } from "../../src/store/MessageStore.ts"
@@ -77,7 +77,7 @@ const makeLayer = (
   const db =
     options.filename === undefined
       ? (options.stores ?? inMemory)
-      : Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: options.filename }))))
+      : Layer.fresh(storeLayer.pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))))
   return Layer.mergeAll(
     registryOf(buildProject(setup)),
     Layer.provideMerge(supervisorLayer(), db),
