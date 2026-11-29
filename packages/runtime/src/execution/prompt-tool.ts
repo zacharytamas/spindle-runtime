@@ -1,6 +1,7 @@
 import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
-import { Context, Duration, Effect, Scope } from "effect"
+import { Context, Duration, Effect, Predicate, Scope } from "effect"
 import { providerFor, resolveConfig } from "../providers/config.ts"
+import { parseJson } from "../store/json.ts"
 import type { HistoryRow } from "../store/model.ts"
 import { assembleRequest, promptScope, validatedArguments } from "./assemble.ts"
 import { callModel, type ModelResponse } from "./call.ts"
@@ -9,6 +10,7 @@ import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secr
 import type { History } from "./history.ts"
 import { observeHooks, turnHooks } from "./hooks.ts"
 import { commitMessage } from "./messages.ts"
+import { mapStrings } from "./redact.ts"
 import { argumentsOf, reasoningSource, responseCalls, responseMessage } from "./response.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "./step.ts"
 import { makeThreadState } from "./thread-state.ts"
@@ -121,7 +123,23 @@ const initMessage = Effect.fnUntraced(function* (
   yield* thread.observe({ type: "message", message })
 })
 
-function serialize(messages: readonly Message[], entry?: SubpromptConfig) {
+// Stored arguments sit two JSON escape layers deep, so they are decoded and redacted as the final check does.
+const redactedCalls = (toolCalls: string, redact: (text: string) => string) => {
+  const calls = parseJson(toolCalls)
+  if (!Array.isArray(calls)) return toolCalls
+  return JSON.stringify(
+    calls.map((call: unknown) => {
+      if (!Predicate.isObject(call) || !Predicate.isObject(call.function)) return call
+      const text = call.function.arguments
+      if (typeof text !== "string") return call
+      const args = parseJson(text)
+      const redacted = args === undefined ? redact(text) : JSON.stringify(mapStrings(args, redact, redact))
+      return { ...call, function: { ...call.function, arguments: redacted } }
+    }),
+  )
+}
+
+function serialize(messages: readonly Message[], redact: (text: string) => string, entry?: SubpromptConfig) {
   const parts: string[] = []
   const includeCalls = entry?.includeToolCalls !== false
   const includeResult = { success: includeCalls, error: entry?.includeErrors !== false }
@@ -132,9 +150,9 @@ function serialize(messages: readonly Message[], entry?: SubpromptConfig) {
       continue
     }
     if (includeText && message.content && message.prompt) parts.push(message.content)
-    if (includeCalls && message.tool_calls) parts.push(message.tool_calls)
+    if (includeCalls && message.tool_calls) parts.push(redactedCalls(message.tool_calls, redact))
   }
-  return parts.join("\n")
+  return redact(parts.join("\n"))
 }
 
 const runNestedSteps = Effect.fnUntraced(function* (
@@ -159,7 +177,7 @@ const runNestedSteps = Effect.fnUntraced(function* (
     .map((row) => row.message)
   return {
     originalStatus: "success" as const,
-    result: { status: "success" as const, result: thread.redact(serialize(messages, entry)) },
+    result: { status: "success" as const, result: serialize(messages, thread.redact, entry) },
   }
 })
 
