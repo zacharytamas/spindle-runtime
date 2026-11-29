@@ -115,6 +115,8 @@ function fileReads(
     for (let index = 0; index < totalChunks; index++) {
       if (signal?.aborted) return
       const data = await run(files.readChunk(threadId, path, contentId, index, origin))
+      // Spec section 9.4 item 6: an abort during the read stops the stream before it yields that chunk.
+      if (signal?.aborted) return
       yield { data, index, totalChunks, isLast: index === totalChunks - 1 } satisfies FileChunk
     }
   }
