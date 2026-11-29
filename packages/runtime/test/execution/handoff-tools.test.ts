@@ -11,6 +11,7 @@ import {
   type ToolArgs,
 } from "@standardagents/spec"
 import { ConfigProvider, Effect, Fiber, FileSystem, Layer, Logger, Path } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { PlatformLive, SqliteLive } from "#platform"
@@ -99,6 +100,61 @@ describe("Agent handoff tools (M2b-4)", () => {
     sideB: { human: true },
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
+
+  for (const scenario of ["authorized agent", "legacy name", "missing kind"] as const) {
+    it.effect(`delivers a queued packed callable by its ${scenario}`, () => {
+      const provider = new ScriptedProvider([{ text: "Source replied." }])
+      const packed = new ScriptedProvider([{ text: "Packed reply." }])
+      const name = "pack/target"
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        if (scenario === "authorized agent") {
+          const rest = yield* stateAtRest(thread.id)
+          rest.queueTool(name, {})
+          yield* (yield* ThreadSupervisor).settled(thread.id)
+        } else {
+          const sql = yield* SqlClient
+          const payload = JSON.stringify({
+            toolName: name,
+            args: {},
+            ...(scenario === "missing kind" && { toolKind: "tool" }),
+          })
+          yield* sql`INSERT INTO queue (thread_id, kind, payload, queued_at) VALUES (${thread.id}, 'tool', ${payload}, 1)`
+          yield* sendMessage(thread.id, "go")
+        }
+        expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe(
+          scenario === "authorized agent" ? name : "assistant",
+        )
+        const { messages } = yield* storedMessages(thread.id)
+        expect(messages.find((m) => m.role === "tool")?.tool_status).toBe(
+          scenario === "missing kind" ? "error" : "success",
+        )
+        expect(packed.requests.map((request) => request.model)).toEqual(
+          scenario === "missing kind" ? [] : [scenario === "legacy name" ? "private" : "entry"],
+        )
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            packages: [
+              {
+                packageId: "pack",
+                entryAgents: ["target"],
+                agents: [target],
+                prompts: [
+                  { ...worker, model: "entry" },
+                  { ...worker, name: "target", model: "private" },
+                ],
+                models: ["entry", "private"].map((name) =>
+                  defineModel({ name, model: name, provider: packed.factory }),
+                ),
+              },
+            ],
+          }),
+        ),
+      )
+    })
+  }
 
   for (const history of ["handoff argument", "user message"] as const)
     it.effect(
