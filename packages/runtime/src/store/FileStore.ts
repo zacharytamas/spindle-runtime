@@ -257,6 +257,8 @@ export const makeFileStore = ({ sql, selectRun, threadRows }: Database) => {
         threadId,
         origin,
         Effect.gen(function* () {
+          // Path rule 3: the root always exists. move refuses the root already, as every destination is at or below it.
+          if (path === root) return yield* refuse(path, "is the root directory, which cannot be removed")
           if ((yield* directory(threadId, path)) === undefined) return
           const [child] = yield* sql`SELECT 1 FROM files WHERE thread_id = ${threadId} AND parent = ${path} LIMIT 1`
           if (child !== undefined) return yield* refuse(path, "is a directory that is not empty")
