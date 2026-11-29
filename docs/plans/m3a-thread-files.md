@@ -193,9 +193,9 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 **Files.**
 
-- [ ] Edit `packages/runtime/src/execution/assemble.ts`, `packages/runtime/src/execution/llm-history.ts`, `packages/runtime/src/execution/step.ts`, and `packages/runtime/src/store/FileStore.ts`.
+- [ ] Edit `packages/runtime/src/execution/assemble.ts`, `packages/runtime/src/execution/llm-history.ts`, `packages/runtime/src/execution/step.ts`, `packages/runtime/src/execution/ThreadSupervisor.ts` (an optional `attachments` field on `send`), and `packages/runtime/src/store/FileStore.ts`.
 - [ ] Edit `packages/runtime/src/providers/openai-compatible.ts`, `packages/runtime/src/cli/shared.ts`, and `packages/runtime/src/cli/run.ts`.
-- [ ] Edit `packages/runtime/scripts/step-probe.ts` to seed an image attachment, and `packages/conformance/fixtures/files/` to add a vision model. Create `packages/runtime/scripts/recording-endpoint.ts` and list it in `.fallowrc.json` beside the other probes.
+- [ ] Edit `packages/runtime/scripts/step-probe.ts` to add `--image`, which attaches a stored PNG to the timed incoming message, and `packages/conformance/fixtures/files/` to add a vision model. Create `packages/runtime/scripts/recording-endpoint.ts` and list it in `.fallowrc.json` beside the other probes.
 - [ ] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`.
 
 **Build.**
@@ -234,7 +234,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
 - [ ] Metric. Median time of a single step whose request carries one eligible image, at seed 0 and at seed 5000, at head. Median time of a single step with no image, at seed 0 and at seed 5000, at trunk and at head.
-- [ ] Probe. Add `--image` to `step-probe`, which stores one PNG attachment on the newest seeded message so that the timed request selects it. On each runtime, run `step-probe run --steps 1 --seed 0` and `--seed 5000` five times each, interleaved across three setups. They are head with `--image`, head without it, and trunk without it. Each image run checks that the recorded request carries the PNG's bytes and fails if it does not.
+- [ ] Probe. Add `--image` to `step-probe`. It writes one PNG with `FileStore` before the timer starts and attaches its reference to the incoming `go` message that the timed step delivers. `ThreadSupervisor.send` gains an optional `attachments` field for this, passed into the `QueueMessageInput` that it already builds. The seeded history is identical with and without `--image`. Seed 0 has no earlier rows, and seed 5000 alternates user and assistant rows as today. The image therefore sits on the newest message, in the user perspective, at both seeds. On each runtime, run `step-probe run --steps 1 --seed 0` and `--seed 5000` five times each, interleaved across three setups. They are head with `--image`, head without it, and trunk without it. Each image run checks that the recorded request carries the PNG's bytes and fails if it does not.
 - [ ] Baseline. Record trunk's single-step medians at seed 0 and at seed 5000 first, on each runtime.
 - [ ] Rule. Gated, because this is the guard rule 6 keeps. Head's image median at seed 5000 divided by its image median at seed 0 may not exceed trunk's seed 5000 median divided by its seed 0 median by more than the spread of trunk's five rounds. Head's no-image medians against trunk's at each seed are reported, not gated.
 
