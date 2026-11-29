@@ -265,6 +265,13 @@ describe("Agent handoff tools (M2b-4)", () => {
               variables: {},
               env: { COUNT: 5 },
             } as never,
+            definePrompt({
+              name: "dispatcher",
+              model: "scripted",
+              prompt: "Route.",
+              toolDescription: "Dispatcher",
+              tools: [{ name: "odd", env: { ROUTE: "route-value-5678" } }],
+            }),
           ],
           agents: [
             { name: "odd", env: { KEY: "odd-value-1234" }, sideA: { prompt: 5 }, sideB: { human: true } } as never,
