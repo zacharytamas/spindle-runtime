@@ -32,7 +32,7 @@ export class Callback {
         this.expire()
         return yield* Effect.fail(onTimeout())
       }
-      const overdue = () => clock.monotonicTimeNanosUnsafe() > deadline
+      const overdue = () => clock.monotonicTimeNanosUnsafe() >= deadline
       this.#overdue = overdue
       const work = Effect.asSome(Effect.result(effect))
       const timer = Effect.as(clock.sleep(Duration.nanos(deadline - start)), Option.none())

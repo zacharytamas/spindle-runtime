@@ -776,4 +776,24 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         }).pipe(Effect.provide(makeLayer({ provider: nonPlainProvider, tools: declares }, { PROV_SEC: secret })))
       }),
   )
+
+  it.effect("rule 6: an observer that edits the request cannot change what the provider receives", () => {
+    const provider = new ScriptedProvider([{ text: "done" }])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      yield* sendMessage(thread.id, "go", {
+        observe: (event) =>
+          Effect.sync(() => {
+            if (event.type !== "request") return
+            const first = event.request.messages[0]
+            if (first) first.content = "tampered"
+            event.request.messages.push({ role: "tool", toolCallId: "orphan", toolName: "x", content: "x" })
+          }),
+      })
+      expect(provider.requests[0]?.messages).toEqual([
+        { role: "system", content: "You are a test assistant." },
+        { role: "user", content: "go" },
+      ])
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
 })

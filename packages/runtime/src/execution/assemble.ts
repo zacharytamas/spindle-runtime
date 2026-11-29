@@ -574,6 +574,8 @@ export const assembleRequest = Effect.fnUntraced(function* (
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
-  yield* observe({ type: "request", request })
+  // The observer gets its own copy, so that editing it cannot undo the redaction or the group check.
+  const { signal, ...data } = request
+  yield* observe({ type: "request", request: { ...structuredClone(data), ...(signal && { signal }) } })
   return request
 })

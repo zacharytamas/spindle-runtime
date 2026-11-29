@@ -1093,6 +1093,55 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
     }),
   )
 
+  it.effect("rule 7: a result read that reaches the deadline exactly counts as timed out", () =>
+    Effect.gen(function* () {
+      const baseClock = yield* Clock.Clock
+      let monoOffsetNanos = 0n
+      const controllableClock: Clock.Clock = {
+        ...baseClock,
+        monotonicTimeNanosUnsafe: () => baseClock.monotonicTimeNanosUnsafe() + monoOffsetNanos,
+        monotonicTimeNanos: Effect.sync(() => baseClock.monotonicTimeNanosUnsafe() + monoOffsetNanos),
+      }
+      let toolState: ThreadState | undefined
+      const exact = defineTool({
+        description: "Returns a result whose getter lands exactly on the tool deadline",
+        execute: async (state: ThreadState) => {
+          toolState = state
+          return Object.defineProperty({ status: "success" as const }, "result", {
+            enumerable: true,
+            get: () => {
+              monoOffsetNanos += 50_000_000n
+              return "at-deadline"
+            },
+          }) as ToolResult
+        },
+      })
+      yield* Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        yield* sendMessage(thread.id, "go")
+        const tool = (yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")
+        expect([tool?.tool_status, tool?.content]).toEqual(["error", "Tool exact timed out after 50ms"])
+        expect(yield* Effect.promise(() => attempt(() => toolState?.setValue("at-deadline", true)))).toBe(
+          "HandleExpired",
+        )
+      }).pipe(
+        Effect.provide(
+          makeFixture(
+            {
+              provider: new ScriptedProvider([
+                { toolCalls: [{ id: "exact", name: "exact", arguments: {} }] },
+                { text: "done" },
+              ]),
+              tools: { exact },
+            },
+            { toolTimeout: () => Duration.millis(50) },
+          ),
+        ),
+        Effect.provideService(Clock.Clock, controllableClock),
+      )
+    }),
+  )
+
   it.effect("rule 8: sequential writes inside a hook have no write-count cap within the deadline", () => {
     let ran = false
     const hook = defineHook({
