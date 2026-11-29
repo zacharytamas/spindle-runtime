@@ -1763,4 +1763,185 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       ),
     )
   })
+
+  it.effect(
+    "a prompt tool result names the attachments of a nested tool result and redacts a secret in their names",
+    () => {
+      const secret = "attach-secret-7731"
+      const sub = new ScriptedProvider([
+        { toolCalls: [{ id: "inner", name: "report", arguments: {} }] },
+        { text: "sub done" },
+      ])
+      const outer = new ScriptedProvider([
+        { toolCalls: [{ id: "outer", name: "sub_prompt", arguments: {} }] },
+        { text: "finished" },
+      ])
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        expect((yield* sendMessage(thread.id, "go")).outcome?.reason).toBe("stop_on_response")
+        const result = (yield* storedMessages(thread.id)).messages.find((m) => m.tool_call_id === "outer")
+        expect(result?.tool_status).toBe("success")
+        expect(result?.content).toContain("/attachments/report.pdf")
+        expect(result?.content).toContain("report [redacted].pdf")
+        expect(holding(result, secret)).toEqual([])
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider: outer,
+              prompt: { tools: [{ name: "sub_prompt", includeToolCalls: true }] },
+              models: [defineModel({ name: "sub_model", model: "sub", provider: sub.factory })],
+              prompts: [
+                definePrompt({
+                  name: "sub_prompt",
+                  toolDescription: "write a report",
+                  model: "sub_model",
+                  prompt: "report",
+                  variables: [{ name: "SUB_SEC", type: "secret", required: true, description: "Secret" }],
+                  tools: ["report"],
+                }),
+              ],
+              tools: {
+                report: defineTool({
+                  description: "report",
+                  execute: async (): Promise<ToolResult> => ({
+                    status: "success",
+                    result: "",
+                    attachments: [
+                      {
+                        type: "file",
+                        id: "report",
+                        path: "/attachments/report.pdf",
+                        name: `report ${secret}.pdf`,
+                        mimeType: "application/pdf",
+                        size: 1,
+                      },
+                    ],
+                  }),
+                }),
+              },
+            },
+            { instanceEnv: { SUB_SEC: secret } },
+          ),
+        ),
+      )
+    },
+  )
+
+  it.effect("a message a tool queues inside a nested prompt is stored after the outer tool result at depth 0", () => {
+    const sub = new ScriptedProvider([
+      { toolCalls: [{ id: "inner", name: "note", arguments: {} }] },
+      { text: "sub done" },
+    ])
+    const outer = new ScriptedProvider([
+      { toolCalls: [{ id: "outer", name: "sub_prompt", arguments: {} }] },
+      { text: "finished" },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      expect((yield* sendMessage(thread.id, "go")).outcome?.reason).toBe("stop_on_response")
+      const rows = (yield* storedMessages(thread.id)).messages
+      const resultAt = rows.findIndex((m) => m.tool_call_id === "outer")
+      const queuedAt = rows.findIndex((m) => m.content === "queued note")
+      expect(resultAt).toBeGreaterThanOrEqual(0)
+      expect(queuedAt).toBeGreaterThan(resultAt)
+      expect(rows[queuedAt]).toMatchObject({ role: "user", depth: 0, parent_id: null })
+      expect(holding(sub.requests, "queued note")).toEqual([])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider: outer,
+          prompt: { tools: ["sub_prompt"] },
+          models: [defineModel({ name: "sub_model", model: "sub", provider: sub.factory })],
+          prompts: [
+            definePrompt({
+              name: "sub_prompt",
+              toolDescription: "take a note",
+              model: "sub_model",
+              prompt: "note",
+              tools: ["note"],
+            }),
+          ],
+          tools: {
+            note: defineTool({
+              description: "note",
+              execute: async (state: ThreadState) => {
+                await state.queueMessage({ role: "user", content: "queued note" })
+                return ok("noted")
+              },
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
+  it.live("a nested prompt past its deadline sends no further model request", () => {
+    const done: Array<[string, string]> = []
+    const sub = new ScriptedProvider([
+      {
+        toolCalls: [
+          { id: "first", name: "ok", arguments: {} },
+          { id: "second", name: "ok", arguments: {} },
+        ],
+      },
+      { text: "worker done" },
+    ])
+    const outer = new ScriptedProvider([
+      { toolCalls: [{ id: "outer", name: "worker", arguments: {} }] },
+      { text: "finished" },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      expect((yield* sendMessage(thread.id, "go")).outcome?.reason).toBe("stop_on_response")
+      expect(sub.requests).toHaveLength(1)
+      const rows = (yield* storedMessages(thread.id)).messages
+      expect(rows.find((m) => m.tool_call_id === "outer")).toMatchObject({
+        depth: 0,
+        tool_status: "error",
+        content: expect.stringContaining("timed out"),
+      })
+      expect(rows.filter((m) => m.depth === 1 && m.role === "tool").map((m) => m.tool_call_id)).toEqual([
+        "first",
+        "second",
+      ])
+      expect(done).toEqual([
+        ["first", "success"],
+        ["second", "error"],
+      ])
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          {
+            provider: outer,
+            prompt: { tools: ["worker"] },
+            models: [defineModel({ name: "worker_model", model: "worker", provider: sub.factory })],
+            prompts: [
+              definePrompt({
+                name: "worker",
+                toolDescription: "work",
+                model: "worker_model",
+                prompt: "work",
+                hooks: ["busy_done"],
+                tools: ["ok"],
+              }),
+            ],
+            hooks: [
+              defineHook({
+                id: "busy_done",
+                hook: "tool_call_done",
+                execute: async (_state, call, result) => {
+                  done.push([call.id, result.status])
+                  const until = Date.now() + 150
+                  if (call.id === "first") while (Date.now() < until);
+                },
+              }),
+            ],
+            tools: { ok: defineTool({ description: "ok", execute: async () => ok("completed") }) },
+          },
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(100) : undefined) },
+        ),
+      ),
+    )
+  })
 })
