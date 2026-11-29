@@ -2,21 +2,29 @@ import type { Message, ProviderRequest, ProviderToolCallPart } from "@standardag
 import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
-import { loadThreadSecrets, newSecrets, type Secrets } from "../execution/env.ts"
-import { handoffEntryEnv, prepareSides } from "../execution/prepare-sides.ts"
-import { redactor } from "../execution/redact.ts"
-import { learnRegistrySecrets } from "../execution/registry-secrets.ts"
-import type { ExecutionEvent } from "../execution/step.ts"
-import { layer as supervisorLayer } from "../execution/ThreadSupervisor.ts"
-import { assignedAgent, isAgentTool, loadAgent, lookup, otherSide, roleOf, senderSide } from "../execution/turn.ts"
-import { decodeScript, scriptedProvider } from "../providers/script.ts"
-import { issue } from "../registry/definition.ts"
-import { Registry } from "../registry/Registry.ts"
-import { validate } from "../registry/validate.ts"
-import { ThreadTerminated } from "../store/model.ts"
-import { type Stores, layer as sqliteStore } from "../store/sqlite.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import { describeCause } from "../untrusted.ts"
+import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
+import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
+import { redactor } from "#runtime/execution/redact.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
+import type { ExecutionEvent } from "#runtime/execution/step.ts"
+import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import {
+  assignedAgent,
+  isAgentTool,
+  loadAgent,
+  lookup,
+  otherSide,
+  roleOf,
+  senderSide,
+} from "#runtime/execution/turn.ts"
+import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
+import { issue } from "#runtime/registry/definition.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { validate } from "#runtime/registry/validate.ts"
+import { ThreadTerminated } from "#runtime/store/model.ts"
+import { type Stores, layer as sqliteStore } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 // A hook always has a time limit. A tool has one only when the operator sets it. The kind is read before the
 // operation is redacted, because a secret can be the word that names the kind.

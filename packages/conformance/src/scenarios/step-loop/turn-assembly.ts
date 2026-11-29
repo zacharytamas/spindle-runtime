@@ -8,8 +8,8 @@ import {
 } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import type { RuntimeDriver } from "../../RuntimeDriver.ts"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
+import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   gate,
@@ -25,7 +25,7 @@ import {
   stubTool,
   toolResults,
   using,
-} from "../harness.ts"
+} from "#conformance/scenarios/harness.ts"
 
 const orientation = async (driver: RuntimeDriver, humanOn: "a" | "b") => {
   const { human: humanRole, model: modelRole } = rolesFor(humanOn)

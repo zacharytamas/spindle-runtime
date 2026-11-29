@@ -1,0 +1,22 @@
+language js
+
+or {
+  TsImportType(arguments=TsImportTypeArguments(argument=$source)) where {
+    $source <: r"^[\"']\.\.?/.*[\"']$",
+    $message = "Import a module by its #runtime or #conformance path, so it has one path everywhere."
+  },
+  JsImportCallExpression(arguments=JsCallArguments(args=[$source, ...])) where {
+    $source <: not JsStringLiteralExpression(),
+    $source <: not JsIdentifierExpression(),
+    $source <: not JsStaticMemberExpression(object=JsIdentifierExpression()),
+    $message = "Pass import() a quoted #runtime or #conformance path, a variable, or a variable's property. Lint cannot check a path that an expression builds."
+  },
+  or {
+    JsModuleSource(),
+    TsImportType(arguments=TsImportTypeArguments(argument=$_)),
+    JsImportCallExpression(arguments=JsCallArguments(args=[JsStringLiteralExpression(), ...]))
+  } where {
+    $import <: r"(?s).*\\.*",
+    $message = "Write a module path without escapes. Lint reads the path as written, and the runtime decodes it."
+  }
+} as $import where { register_diagnostic(span=$import, message=$message, severity="error") }

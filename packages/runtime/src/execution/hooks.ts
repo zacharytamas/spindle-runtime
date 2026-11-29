@@ -7,15 +7,15 @@ import type {
   ToolResult,
 } from "@standardagents/spec"
 import { Clock, Context, Data, Duration, Effect, Predicate, Schema } from "effect"
-import type { Definition } from "../registry/definition.ts"
-import { parseJson, toJson } from "../store/json.ts"
-import { isAttachmentRef } from "../store/schema.ts"
-import { everyIndex } from "../untrusted.ts"
-import { Callback } from "./callback.ts"
-import type { Execution } from "./Execution.ts"
-import { isRequestHistory, type RequestMessage } from "./llm-history.ts"
-import { isToolResult, readResult } from "./tools.ts"
-import { type Loaded, lookup, type PromptSideValue, SetupError } from "./turn.ts"
+import { Callback } from "#runtime/execution/callback.ts"
+import type { Execution } from "#runtime/execution/Execution.ts"
+import { isRequestHistory, type RequestMessage } from "#runtime/execution/llm-history.ts"
+import { isToolResult, readResult } from "#runtime/execution/tools.ts"
+import { type Loaded, lookup, type PromptSideValue, SetupError } from "#runtime/execution/turn.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
+import { parseJson, toJson } from "#runtime/store/json.ts"
+import { isAttachmentRef } from "#runtime/store/schema.ts"
+import { everyIndex } from "#runtime/untrusted.ts"
 
 // Hooks section 1.2 asks for a timeout and names none. One setting covers every hook call.
 export const HookTimeout = Context.Reference<Duration.Duration>("spindle/HookTimeout", {

@@ -1,9 +1,19 @@
 import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { callsOf, firstToolResult, gate, history, ok, type Scenario, SIDES, toolResults, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  callsOf,
+  firstToolResult,
+  gate,
+  history,
+  ok,
+  type Scenario,
+  SIDES,
+  toolResults,
+  using,
+} from "#conformance/scenarios/harness.ts"
 
-import { noop } from "./fixtures.ts"
+import { noop } from "#conformance/scenarios/queue/fixtures.ts"
 
 const stopOnStart = defineHook({
   hook: "tool_call_started",

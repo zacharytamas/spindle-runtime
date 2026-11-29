@@ -16,14 +16,14 @@ import {
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
-import type { Project } from "../../../conformance/src/RuntimeDriver.ts"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { holding, ok, project, type Setup } from "../../../conformance/src/scenarios/harness.ts"
-import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { registryOf } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
+import type { Project } from "#conformance/RuntimeDriver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { holding, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
+import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const createThreadWithArgs = (agentId: string, args: unknown) =>
   createThread(agentId, { arguments: args as Readonly<Record<string, unknown>> })

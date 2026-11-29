@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { nowMicros, queueHead } from "../src/store/database.ts"
-import { MessageStore } from "../src/store/MessageStore.ts"
+import { nowMicros, queueHead } from "#runtime/store/database.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type Claim,
   external,
@@ -9,10 +9,10 @@ import {
   type Queued,
   type QueueEntry,
   ThreadTerminated,
-} from "../src/store/model.ts"
-import { RunStore } from "../src/store/RunStore.ts"
-import { decodeQueued } from "../src/store/schema.ts"
-import { ThreadStore } from "../src/store/ThreadStore.ts"
+} from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { decodeQueued } from "#runtime/store/schema.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export const admitEntry = (threadId: string, entry: QueueEntry, claim: Claim) =>
   RunStore.use((store) => store.admit(threadId, entry, claim, external))

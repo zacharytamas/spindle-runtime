@@ -1,8 +1,8 @@
 import { Console, Effect, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { RunStore } from "../store/RunStore.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import { commandErrors, fail, openDatabase } from "./shared.ts"
+import { commandErrors, fail, openDatabase } from "#runtime/cli/shared.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const time = (micros: number) =>
   micros === 0 ? "0" : `${new Date(Math.floor(micros / 1000)).toISOString()} (${micros})`

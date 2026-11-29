@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineProvider, defineTool, type PromptDefinition, providerEnv, type ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { handlerOf, handlerProject } from "../../../conformance/src/scenarios/handlers/fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { handlerOf, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
 import {
   attempt,
   firstToolResult,
@@ -15,11 +15,11 @@ import {
   stubTool,
   using,
   usingPeer,
-} from "../../../conformance/src/scenarios/harness.ts"
-import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { registryOf, spindleDriver } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
+} from "#conformance/scenarios/harness.ts"
+import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const rawEnvRows = (threadId: string) =>
   SqlClient.use(

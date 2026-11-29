@@ -17,7 +17,7 @@ import {
   touch,
   until,
   whileFrozen,
-} from "./processes.ts"
+} from "#runtime/test/cli/processes.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const handlerFixture = ["--dir", new URL("../../../conformance/fixtures/handlers-crash", import.meta.url).pathname]

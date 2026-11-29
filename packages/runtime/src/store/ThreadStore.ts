@@ -1,6 +1,12 @@
 import { Context, Effect } from "effect"
-import { authorize, type Database, json, nowMicros, requireThread, unyielding } from "./database.ts"
-import { KeyNotWellFormed, type NewThread, type Thread, type ThreadEnv, type WriteOrigin } from "./model.ts"
+import { authorize, type Database, json, nowMicros, requireThread, unyielding } from "#runtime/store/database.ts"
+import {
+  KeyNotWellFormed,
+  type NewThread,
+  type Thread,
+  type ThreadEnv,
+  type WriteOrigin,
+} from "#runtime/store/model.ts"
 import {
   stored,
   type ThreadEnvRow,
@@ -9,7 +15,7 @@ import {
   threadEnvColumns,
   toThread,
   toThreadEnv,
-} from "./schema.ts"
+} from "#runtime/store/schema.ts"
 
 // A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
 const loneSurrogate = /[\uD800-\uDFFF]/u

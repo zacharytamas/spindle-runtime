@@ -1,7 +1,7 @@
 import { type AttachmentRef, defineTool } from "@standardagents/spec"
 import { z } from "zod"
-import type { RecordedRequest } from "../../ScriptedProvider.ts"
-import { history, ok, stubTool } from "../harness.ts"
+import type { RecordedRequest } from "#conformance/ScriptedProvider.ts"
+import { history, ok, stubTool } from "#conformance/scenarios/harness.ts"
 
 export const echo = defineTool({
   description: "Return the text it is given",

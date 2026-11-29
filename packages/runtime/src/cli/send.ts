@@ -1,6 +1,6 @@
 import { Argument, Command, Flag } from "effect/cli"
-import { deliver } from "./run.ts"
-import { deliveryFlags } from "./shared.ts"
+import { deliver } from "#runtime/cli/run.ts"
+import { deliveryFlags } from "#runtime/cli/shared.ts"
 
 export const sendCommand = Command.make(
   "send",

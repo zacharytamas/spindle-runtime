@@ -10,12 +10,12 @@ import type { Message } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { platformName, SqliteLive } from "#platform"
-import { MessageStore } from "../src/store/MessageStore.ts"
-import { external, type NewMessage } from "../src/store/model.ts"
-import { RunStore } from "../src/store/RunStore.ts"
-import { layer, type Stores } from "../src/store/sqlite.ts"
-import { ThreadStore } from "../src/store/ThreadStore.ts"
-import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "./store-fixtures.ts"
+import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external, type NewMessage } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { layer, type Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const USAGE = `Usage: store-probe <command> --db <file> [options]
 
@@ -68,9 +68,13 @@ interface Child {
 }
 
 const spawnProbe = (subcommand: string, flags: Array<string>, runtime = platformName): Child => {
-  const child = spawn(runtimeCommand(runtime), [import.meta.filename, subcommand, ...flags], {
-    stdio: ["ignore", "pipe", "pipe"],
-  })
+  const child = spawn(
+    runtimeCommand(runtime),
+    ["--conditions=spindle-source", import.meta.filename, subcommand, ...flags],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  )
   const lines: Array<string> = []
   const waiters: Array<() => void> = []
   let buffer = ""

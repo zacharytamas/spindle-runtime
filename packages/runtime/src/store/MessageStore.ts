@@ -1,7 +1,7 @@
 import type { GetMessagesOptions, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
-import { authorize, type Database, first, json, pending, unyielding } from "./database.ts"
+import { authorize, type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
 import {
   CallerHasOpenCalls,
   type IdentifiedMessage,
@@ -12,8 +12,8 @@ import {
   QueueEntryGone,
   type ThreadHistory,
   type WriteOrigin,
-} from "./model.ts"
-import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "./schema.ts"
+} from "#runtime/store/model.ts"
+import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "#runtime/store/schema.ts"
 
 const isCount = Schema.is(Schema.Natural)
 

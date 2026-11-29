@@ -1,17 +1,23 @@
 import { Cause, Deferred, Effect, Exit, type Fiber, Latch, Scheduler, type Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import type { Registry } from "../registry/Registry.ts"
-import { FlowEnded, type ThreadNotFound } from "../store/model.ts"
-import { RunStore } from "../store/RunStore.ts"
-import type { Stores } from "../store/sqlite.ts"
-import { describeCause } from "../untrusted.ts"
-import { ProviderFailure } from "./call.ts"
-import type { Callback } from "./callback.ts"
-import { CLOSING } from "./run-status.ts"
-import type { ExecutionOptions, RunOutcome, SideScope, ThreadScope, ToolScope } from "./step.ts"
-import { atRuntimeCap } from "./stop-rules.ts"
-import type { PromptError } from "./tools.ts"
-import { type HandlerSideValue, type PromptSideValue, SetupError, type Side, type SideValue } from "./turn.ts"
+import { ProviderFailure } from "#runtime/execution/call.ts"
+import type { Callback } from "#runtime/execution/callback.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
+import type { ExecutionOptions, RunOutcome, SideScope, ThreadScope, ToolScope } from "#runtime/execution/step.ts"
+import { atRuntimeCap } from "#runtime/execution/stop-rules.ts"
+import type { PromptError } from "#runtime/execution/tools.ts"
+import {
+  type HandlerSideValue,
+  type PromptSideValue,
+  SetupError,
+  type Side,
+  type SideValue,
+} from "#runtime/execution/turn.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
+import { FlowEnded, type ThreadNotFound } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export interface ExecutionWork {
   readonly advance: Effect.Effect<End, { readonly message: string }, Registry | Stores | Scope.Scope>
@@ -82,7 +88,7 @@ class TurnController {
         sides: ThreadScope["sides"]
         secrets: ThreadScope["secrets"]
         args: Record<string, unknown>
-        entry: import("./turn.ts").ToolEntry | undefined
+        entry: import("#runtime/execution/turn.ts").ToolEntry | undefined
         previous: AgentGeneration
       }
     | undefined

@@ -7,10 +7,16 @@ import {
   type ThreadState,
 } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { attempt, gate, ok, quiet, type Scenario, statusOf, waitForAdmission } from "../harness.ts"
-import { forceTool } from "../sides/fixtures.ts"
-import { handlerOf, handlerProject, sendWith, usingHandler, usingHandlerPeer } from "./fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  handlerOf,
+  handlerProject,
+  sendWith,
+  usingHandler,
+  usingHandlerPeer,
+} from "#conformance/scenarios/handlers/fixtures.ts"
+import { attempt, gate, ok, quiet, type Scenario, statusOf, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import { forceTool } from "#conformance/scenarios/sides/fixtures.ts"
 
 export const HD04: Scenario = {
   name: "HD04 (rules 19, 20, §3) serializes queued messages without concurrent invocation and isolates a hung handler from other threads",

@@ -1,6 +1,6 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   attempt,
   firstToolResult,
@@ -13,9 +13,9 @@ import {
   stubTool,
   toolResults,
   usingPeer,
-} from "../harness.ts"
+} from "#conformance/scenarios/harness.ts"
 
-import { contents, noop } from "./fixtures.ts"
+import { contents, noop } from "#conformance/scenarios/ownership/fixtures.ts"
 
 export const O13: Scenario = {
   name: "O13 records the flow of each message an execution writes and the caller of each tool result",

@@ -43,7 +43,9 @@ console.log(isMain({ url: import.meta.url }), isMain({ url: ${JSON.stringify(sha
       yield* fs.symlink(`${dir}/entry.mjs`, link)
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       for (const flag of ["--preserve-symlinks", "--preserve-symlinks-main"]) {
-        const output = yield* spawner.string(ChildProcess.make("node", [flag, link]))
+        const output = yield* spawner.string(
+          ChildProcess.make(platformName, ["--conditions=spindle-source", flag, link]),
+        )
         expect(output.trim(), flag).toBe("true false false")
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),

@@ -1,9 +1,8 @@
 import { Console, Effect, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { type Definition, type Issue, KINDS, pluralKind } from "../registry/definition.ts"
-import { counts, type Validation, validate } from "../registry/validate.ts"
-
-import { CommandFailed, commandErrors, commandRegistry, loadTimeoutFlag, plural } from "./shared.ts"
+import { CommandFailed, commandErrors, commandRegistry, loadTimeoutFlag, plural } from "#runtime/cli/shared.ts"
+import { type Definition, type Issue, KINDS, pluralKind } from "#runtime/registry/definition.ts"
+import { counts, type Validation, validate } from "#runtime/registry/validate.ts"
 
 const location = (issue: Issue) => (issue.path === "" ? issue.file : `${issue.file}:${issue.path}`)
 

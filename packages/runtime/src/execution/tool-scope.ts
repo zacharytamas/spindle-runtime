@@ -1,11 +1,11 @@
 import { Clock, Duration, Effect } from "effect"
-import type { Callback } from "./callback.ts"
-import { executeHandoff } from "./handoff.ts"
-import type { HookScope, HookSet } from "./hooks.ts"
-import type { WriteContext } from "./messages.ts"
-import type { ExecutionOptions, ThreadScope } from "./step.ts"
-import { makeThreadState } from "./thread-state.ts"
-import { scopeFor, type ToolContext, type ToolEnvironment } from "./tools.ts"
+import type { Callback } from "#runtime/execution/callback.ts"
+import { executeHandoff } from "#runtime/execution/handoff.ts"
+import type { HookScope, HookSet } from "#runtime/execution/hooks.ts"
+import type { WriteContext } from "#runtime/execution/messages.ts"
+import type { ExecutionOptions, ThreadScope } from "#runtime/execution/step.ts"
+import { makeThreadState } from "#runtime/execution/thread-state.ts"
+import { scopeFor, type ToolContext, type ToolEnvironment } from "#runtime/execution/tools.ts"
 
 type Shared = Pick<
   ThreadScope,

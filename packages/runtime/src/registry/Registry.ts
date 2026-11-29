@@ -1,11 +1,17 @@
 import { Context, Effect, type FileSystem, Layer, type Path, Result } from "effect"
 import { readDefinition } from "#platform"
-import { describeCause } from "../untrusted.ts"
-import { type Definition, type Issue, issue, type Kind, type Package } from "./definition.ts"
-import { loadDirectory } from "./load-directory.ts"
-import { describeImportFailure, type ImportFile, type LoadError, loadFailure, loadValue } from "./load-error.ts"
-import { loadPackages, packageDirs } from "./load-packages.ts"
-import { definitionIndex, indexName } from "./resolve.ts"
+import { type Definition, type Issue, issue, type Kind, type Package } from "#runtime/registry/definition.ts"
+import { loadDirectory } from "#runtime/registry/load-directory.ts"
+import {
+  describeImportFailure,
+  type ImportFile,
+  type LoadError,
+  loadFailure,
+  loadValue,
+} from "#runtime/registry/load-error.ts"
+import { loadPackages, packageDirs } from "#runtime/registry/load-packages.ts"
+import { definitionIndex, indexName } from "#runtime/registry/resolve.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export class Registry extends Context.Service<
   Registry,

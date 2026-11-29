@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { ProviderError, type ProviderStreamChunk } from "@standardagents/spec"
 import { Effect, Fiber, Latch } from "effect"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { type CallContext, callModel } from "../../src/execution/call.ts"
-import { Execution } from "../../src/execution/Execution.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { type CallContext, callModel } from "#runtime/execution/call.ts"
+import { Execution } from "#runtime/execution/Execution.ts"
 
 const request = { model: "m", messages: [] }
 const context = (provider: CallContext["provider"], run: Execution): CallContext => ({

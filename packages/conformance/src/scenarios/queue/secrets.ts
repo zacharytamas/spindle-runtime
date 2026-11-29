@@ -1,10 +1,21 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { callsOf, gate, history, holding, ok, quiet, type Scenario, sideOf, stubTool, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  callsOf,
+  gate,
+  history,
+  holding,
+  ok,
+  quiet,
+  type Scenario,
+  sideOf,
+  stubTool,
+  using,
+} from "#conformance/scenarios/harness.ts"
 
-import { ref } from "./fixtures.ts"
+import { ref } from "#conformance/scenarios/queue/fixtures.ts"
 
 export const Q17: Scenario = {
   name: "Q17 refuses the secret in queued tool arguments and stores a redacted queued message",

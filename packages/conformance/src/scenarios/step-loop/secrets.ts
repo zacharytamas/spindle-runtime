@@ -11,7 +11,7 @@ import {
 } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   firstToolResult,
@@ -22,7 +22,7 @@ import {
   type Setup,
   toolResults,
   using,
-} from "../harness.ts"
+} from "#conformance/scenarios/harness.ts"
 
 export const S26: Scenario = {
   name: "S26 keeps secrets out of the system prompt and hands them only to the tool that asks",

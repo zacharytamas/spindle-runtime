@@ -4,11 +4,11 @@ import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { TestClock } from "effect/testing"
 import { platformName } from "#platform"
-import { external } from "../../src/store/model.ts"
-import { RunStore } from "../../src/store/RunStore.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
+import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
-import { claim, inMemory, storeAt, withDatabaseFile } from "./contract-fixtures.ts"
+import { claim, inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const epochDate = new Date(0)
 

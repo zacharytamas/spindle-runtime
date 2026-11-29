@@ -7,10 +7,20 @@ import {
   type ThreadState,
 } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, ok, rolesFor, runTurn, type Scenario, SIDES, sideOf, stubTool, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  history,
+  ok,
+  rolesFor,
+  runTurn,
+  type Scenario,
+  SIDES,
+  sideOf,
+  stubTool,
+  using,
+} from "#conformance/scenarios/harness.ts"
 
-import { contents } from "./fixtures.ts"
+import { contents } from "#conformance/scenarios/messages/fixtures.ts"
 
 const noop = { noop: stubTool("Does nothing", "noop") }
 

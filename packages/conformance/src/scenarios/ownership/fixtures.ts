@@ -1,5 +1,5 @@
-import type { RuntimeSession } from "../../RuntimeDriver.ts"
-import { stubTool } from "../harness.ts"
+import type { RuntimeSession } from "#conformance/RuntimeDriver.ts"
+import { stubTool } from "#conformance/scenarios/harness.ts"
 
 export const noop = stubTool("Do nothing", "noop")
 

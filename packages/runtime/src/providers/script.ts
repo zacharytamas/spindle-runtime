@@ -5,7 +5,7 @@ import {
   type ProviderToolCallPart,
 } from "@standardagents/spec"
 import { Schema } from "effect"
-import { ProviderErrorCodeSchema, providerErrorCode } from "./errors.ts"
+import { ProviderErrorCodeSchema, providerErrorCode } from "#runtime/providers/errors.ts"
 
 const Call = Schema.Struct({
   id: Schema.optionalKey(Schema.String),

@@ -1,12 +1,10 @@
 import type { HookToolCall, Message, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
-import type { Registry } from "../registry/Registry.ts"
-import type { Stores } from "../store/sqlite.ts"
-import type { StreamedCalls } from "./call.ts"
-import { countHooks, type HookScope, observeHooks, transformHooks } from "./hooks.ts"
-import { commitMessage } from "./messages.ts"
-import { argumentsOf } from "./response.ts"
-import type { ThreadScope, ToolScope } from "./step.ts"
+import type { StreamedCalls } from "#runtime/execution/call.ts"
+import { countHooks, type HookScope, observeHooks, transformHooks } from "#runtime/execution/hooks.ts"
+import { commitMessage } from "#runtime/execution/messages.ts"
+import { argumentsOf } from "#runtime/execution/response.ts"
+import type { ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import {
   describe,
   notRun,
@@ -17,8 +15,10 @@ import {
   type ToolCall,
   type ToolOutcome,
   unstorableResult,
-} from "./tools.ts"
-import { isFunctionTool, type PromptSideValue } from "./turn.ts"
+} from "#runtime/execution/tools.ts"
+import { isFunctionTool, type PromptSideValue } from "#runtime/execution/turn.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
 
 export const hookCall = (call: { readonly id: string; readonly name: string }, args: string): HookToolCall => ({
   id: call.id,

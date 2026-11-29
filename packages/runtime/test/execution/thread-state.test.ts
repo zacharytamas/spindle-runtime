@@ -9,14 +9,14 @@ import {
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expectTypeOf } from "vitest"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { ok, project, stubTool, using } from "../../../conformance/src/scenarios/harness.ts"
-import { dualProject } from "../../../conformance/src/scenarios/sides/fixtures.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { registryOf, spindleDriver } from "../spindle-driver.ts"
-import { inMemory } from "../store/contract-fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ok, project, stubTool, using } from "#conformance/scenarios/harness.ts"
+import { dualProject } from "#conformance/scenarios/sides/fixtures.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const methods = [
   "getMessages",

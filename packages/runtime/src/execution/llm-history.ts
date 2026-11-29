@@ -1,6 +1,6 @@
 import type { ContentPart, ProviderMessage, ProviderReasoningDetail, ProviderToolCallPart } from "@standardagents/spec"
 import { Predicate, Schema } from "effect"
-import { parseJson, toJson } from "../store/json.ts"
+import { parseJson, toJson } from "#runtime/store/json.ts"
 
 const string = Schema.String
 const optionalString = Schema.optional(string)

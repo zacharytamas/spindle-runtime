@@ -13,14 +13,14 @@ import {
 } from "@standardagents/spec"
 import { Effect } from "effect"
 import { z } from "zod"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { attempt, history, ok } from "../../../conformance/src/scenarios/harness.ts"
-import { appendMessages } from "../../scripts/store-fixtures.ts"
-import { ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { makeLayer } from "../spindle-driver.ts"
-import { storedMessages } from "../store/contract-fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { attempt, history, ok } from "#conformance/scenarios/harness.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("Prompt tools and requiredSchema (M2b-3)", () => {
   it.effect(

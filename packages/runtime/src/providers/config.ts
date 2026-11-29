@@ -8,9 +8,9 @@ import type {
 } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { instanceEnv, type Secrets } from "../execution/env.ts"
-import { type Loaded, SetupError } from "../execution/turn.ts"
-import { describeCause } from "../untrusted.ts"
+import { instanceEnv, type Secrets } from "#runtime/execution/env.ts"
+import { type Loaded, SetupError } from "#runtime/execution/turn.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 const isSource = (value: unknown): value is Record<string, unknown> =>
   Predicate.isObject(value) && ((value.type === "env" && typeof value.name === "string") || value.type === "const")

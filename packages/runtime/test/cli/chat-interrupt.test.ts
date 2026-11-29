@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive } from "#platform"
-import { CLOSING } from "../../src/execution/run-status.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
 import {
   call,
   callLine,
@@ -19,8 +19,8 @@ import {
   spindleWith,
   statusOf,
   threadOf,
-} from "./chat-process.ts"
-import { entries, exists, lines, query, setup, touch, until } from "./processes.ts"
+} from "#runtime/test/cli/chat-process.ts"
+import { entries, exists, lines, query, setup, touch, until } from "#runtime/test/cli/processes.ts"
 
 // Ctrl-C and end of input at each point of the loop. A test sends SIGINT to the command, which is what a terminal
 // does for Ctrl-C while a line is not being edited. The two terminal tests type the keys instead.

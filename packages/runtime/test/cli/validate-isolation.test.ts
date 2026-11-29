@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { PlatformLive } from "#platform"
-import { type Child, spindle } from "./processes.ts"
+import { type Child, spindle } from "#runtime/test/cli/processes.ts"
 
 // A definition file is user code that runs while spindle validate loads it. These tests run the real command in a
 // child process, because each fault reaches the process itself: an exception thrown from a timer, a rejected promise

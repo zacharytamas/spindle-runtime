@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { describeCause } from "../untrusted.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export const processAlive = (pid: number) =>
   Effect.suspend(() => {

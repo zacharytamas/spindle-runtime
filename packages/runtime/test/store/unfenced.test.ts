@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { SqliteLive } from "#platform"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { RunStore } from "../../src/store/RunStore.ts"
-import { layer } from "../../src/store/sqlite.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { layer } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const inMemory = Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
 

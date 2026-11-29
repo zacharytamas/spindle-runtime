@@ -7,7 +7,7 @@ import {
   type Ledger,
   MAX_REQUIREMENTS_PER_TEST,
   testStatuses,
-} from "../src/ledger.ts"
+} from "#conformance/ledger.ts"
 
 const TEST = "packages/runtime/test/store/contract.test.ts > ThreadStore > appends a message"
 const planned = { status: "planned", milestone: "M1", tests: [], reason: "" } as const

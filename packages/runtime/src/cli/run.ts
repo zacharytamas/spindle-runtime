@@ -2,12 +2,6 @@ import type { Message } from "@standardagents/spec"
 import { Console, Duration, Effect, Option, Queue } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Interrupts } from "#platform"
-import { toolCallsOf } from "../execution/assemble.ts"
-import { HookTimeout } from "../execution/hooks.ts"
-import type { ExecutionEvent } from "../execution/step.ts"
-import { ThreadSupervisor } from "../execution/ThreadSupervisor.ts"
-import { formatTraceEntry } from "../execution/trace.ts"
-import { createThread } from "../execution/trigger.ts"
 import {
   deliveryFlags,
   fail,
@@ -19,7 +13,13 @@ import {
   toolCallLine,
   withOutput,
   withProject,
-} from "./shared.ts"
+} from "#runtime/cli/shared.ts"
+import { toolCallsOf } from "#runtime/execution/assemble.ts"
+import { HookTimeout } from "#runtime/execution/hooks.ts"
+import type { ExecutionEvent } from "#runtime/execution/step.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { formatTraceEntry } from "#runtime/execution/trace.ts"
+import { createThread } from "#runtime/execution/trigger.ts"
 
 const stillQueued = "Your message is still queued and the next run of this thread will deliver it."
 

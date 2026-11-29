@@ -1,7 +1,7 @@
 import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import type { RuntimeSession } from "../../RuntimeDriver.ts"
-import { type RecordedRequest, ScriptedProvider } from "../../ScriptedProvider.ts"
+import type { RuntimeSession } from "#conformance/RuntimeDriver.ts"
+import { type RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   gate,
@@ -16,9 +16,9 @@ import {
   statusOf,
   using,
   waitForAdmission,
-} from "../harness.ts"
+} from "#conformance/scenarios/harness.ts"
 
-import { acknowledge, echo, noop, ref } from "./fixtures.ts"
+import { acknowledge, echo, noop, ref } from "#conformance/scenarios/queue/fixtures.ts"
 
 export const Q03: Scenario = {
   name: "Q03 takes two sends to one thread in one execution, and a message queued as the run settles still reaches it",

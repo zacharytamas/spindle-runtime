@@ -1,8 +1,8 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import { expect, it } from "vitest"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { runTurn, using } from "../../../conformance/src/scenarios/harness.ts"
-import { spindleDriver } from "../spindle-driver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { runTurn, using } from "#conformance/scenarios/harness.ts"
+import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 it("gives create hooks the original unstorable draft and the replacement only if insertion fails", async () => {
   const attempts: Array<[string | null | undefined, string | null | undefined]> = []

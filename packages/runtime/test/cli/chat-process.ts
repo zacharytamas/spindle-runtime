@@ -1,6 +1,6 @@
 import { type Cause, Effect, FileSystem, Path, Queue, Stream } from "effect"
 import { platformName } from "#platform"
-import { type Child, main, query, startCommand, until } from "./processes.ts"
+import { type Child, main, query, startCommand, until } from "#runtime/test/cli/processes.ts"
 
 // The chat tests run the real command in a child process, type into its standard input, and read what it prints.
 // A test orders events with the gate files of the queue fixture and with the lines the command has printed so far.
@@ -77,7 +77,7 @@ export const shell = (gate: string, script: string, args: ReadonlyArray<string>,
 
 const segments = (text: string) => text.split("\n")
 
-export { linesOf, printed } from "./processes.ts"
+export { linesOf, printed } from "#runtime/test/cli/processes.ts"
 
 const promptsIn = (text: string) => segments(text).filter((line) => line.startsWith("> ")).length
 

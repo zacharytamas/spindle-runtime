@@ -206,6 +206,9 @@ importers:
       fallow:
         specifier: 3.49.0
         version: 3.49.0
+      spindle-conformance:
+        specifier: workspace:*
+        version: link:packages/conformance
       typescript:
         specifier: 7.0.2
         version: 7.0.2

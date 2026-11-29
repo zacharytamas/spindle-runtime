@@ -4,27 +4,27 @@ import { Effect, Fiber, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { handlerOf, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
+import { gate, ok, project, stubTool } from "#conformance/scenarios/harness.ts"
+import { dualProject } from "#conformance/scenarios/sides/fixtures.ts"
 import { SqliteLive } from "#platform"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { handlerOf, handlerProject } from "../../../conformance/src/scenarios/handlers/fixtures.ts"
-import { gate, ok, project, stubTool } from "../../../conformance/src/scenarios/harness.ts"
-import { dualProject } from "../../../conformance/src/scenarios/sides/fixtures.ts"
-import { admitEntry, drainEntries, settleRun, startRun } from "../../scripts/store-fixtures.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import threadsMigration from "../../src/store/migrations/0001_threads.ts"
-import revisionsMigration from "../../src/store/migrations/0002_revision.ts"
-import claimsMigration from "../../src/store/migrations/0003_claims.ts"
-import admissionMigration from "../../src/store/migrations/0004_message_admission.ts"
-import resultPromptMigration from "../../src/store/migrations/0005_result_prompt.ts"
-import waitingSendersMigration from "../../src/store/migrations/0006_waiting_senders.ts"
-import sessionTurnsMigration from "../../src/store/migrations/0007_session_turns.ts"
-import handlerDeliveryMigration from "../../src/store/migrations/0008_handler_delivery.ts"
-import { RunStore } from "../../src/store/RunStore.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { registryOf } from "../spindle-driver.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { admitEntry, drainEntries, settleRun, startRun } from "#runtime/scripts/store-fixtures.ts"
+import threadsMigration from "#runtime/store/migrations/0001_threads.ts"
+import revisionsMigration from "#runtime/store/migrations/0002_revision.ts"
+import claimsMigration from "#runtime/store/migrations/0003_claims.ts"
+import admissionMigration from "#runtime/store/migrations/0004_message_admission.ts"
+import resultPromptMigration from "#runtime/store/migrations/0005_result_prompt.ts"
+import waitingSendersMigration from "#runtime/store/migrations/0006_waiting_senders.ts"
+import sessionTurnsMigration from "#runtime/store/migrations/0007_session_turns.ts"
+import handlerDeliveryMigration from "#runtime/store/migrations/0008_handler_delivery.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
 
-import { claim, inMemory, storeAt, withDatabaseFile } from "./contract-fixtures.ts"
+import { claim, inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("ThreadStore", () => {
   describe("run status", () => {
@@ -208,8 +208,8 @@ describe("ThreadStore", () => {
                 | RunStore
                 | ThreadSupervisor
                 | SqlClient
-                | import("../../src/registry/Registry.ts").Registry
-                | import("../../src/store/MessageStore.ts").MessageStore
+                | import("#runtime/registry/Registry.ts").Registry
+                | import("#runtime/store/MessageStore.ts").MessageStore
               >,
             ) =>
               body.pipe(
@@ -373,8 +373,8 @@ describe("ThreadStore", () => {
                 | RunStore
                 | ThreadSupervisor
                 | SqlClient
-                | import("../../src/registry/Registry.ts").Registry
-                | import("../../src/store/MessageStore.ts").MessageStore
+                | import("#runtime/registry/Registry.ts").Registry
+                | import("#runtime/store/MessageStore.ts").MessageStore
               >,
             ) =>
               body.pipe(

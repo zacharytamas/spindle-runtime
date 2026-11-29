@@ -1,9 +1,9 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, ok, rolesFor, type Scenario, SIDES, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { history, ok, rolesFor, type Scenario, SIDES, using } from "#conformance/scenarios/harness.ts"
 
-import { contents } from "./fixtures.ts"
+import { contents } from "#conformance/scenarios/messages/fixtures.ts"
 
 export const M8: Scenario = {
   name: "M8 takes the snapshot and the live history from storage, so they hold a message that another handle stored",

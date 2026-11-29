@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
-import { admitEntry, appendMessages, drainEntries, settleRun } from "../../scripts/store-fixtures.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { external } from "../../src/store/model.ts"
-import { RunStore } from "../../src/store/RunStore.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
+import { admitEntry, appendMessages, drainEntries, settleRun } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
-import { claim, inMemory, storeAt, toolCalls, user, withDatabaseFile } from "./contract-fixtures.ts"
+import { claim, inMemory, storeAt, toolCalls, user, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("ThreadStore", () => {
   describe("messages", () => {

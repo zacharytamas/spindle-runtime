@@ -1,8 +1,8 @@
 import { Effect } from "effect"
-import { Registry } from "../registry/Registry.ts"
-import { instanceEnv, newSecrets, type Secrets, variablesOf } from "./env.ts"
-import { preparePromptTool, prepareSides } from "./prepare-sides.ts"
-import { isAgentTool, isFunctionTool, type PromptSideValue } from "./turn.ts"
+import { instanceEnv, newSecrets, type Secrets, variablesOf } from "#runtime/execution/env.ts"
+import { preparePromptTool, prepareSides } from "#runtime/execution/prepare-sides.ts"
+import { isAgentTool, isFunctionTool, type PromptSideValue } from "#runtime/execution/turn.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
 
 // Speculative invocations share redaction values, not declarations learned by sibling calls.
 const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names) })

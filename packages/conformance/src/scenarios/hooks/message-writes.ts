@@ -1,9 +1,9 @@
 import { defineHook, defineTool, type Message, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, ok, rolesFor, type Scenario, SIDES, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { history, ok, rolesFor, type Scenario, SIDES, using } from "#conformance/scenarios/harness.ts"
 
-import { hookIds, noop } from "./fixtures.ts"
+import { hookIds, noop } from "#conformance/scenarios/hooks/fixtures.ts"
 
 export const H9: Scenario = {
   name: "H9 hands every create hook the full stored record and every update hook the id and the patch, at rest and in a run",

@@ -1,6 +1,6 @@
 import type { ThreadStatus } from "@standardagents/spec"
 import { describe, expect, it } from "vitest"
-import { type RunEvent, transition } from "../../src/execution/run-status.ts"
+import { type RunEvent, transition } from "#runtime/execution/run-status.ts"
 
 const NOW = 1_764_000_000_000_000
 
