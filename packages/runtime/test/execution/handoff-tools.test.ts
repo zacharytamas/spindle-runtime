@@ -272,33 +272,48 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
-  it.effect("keeps the handoff owner without starting its handler at the shared step cap", () => {
-    const received: string[] = []
-    const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: { note: "hello" } }] }])
-    return Effect.gen(function* () {
-      const thread = yield* createThread("assistant")
-      const { outcome } = yield* sendMessage(thread.id, "go", { stepCap: 1 })
-      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
-      expect(outcome?.reason).toBe("max_total_steps")
-      expect(received).toEqual([])
-    }).pipe(
-      Effect.provide(
-        makeLayer({
-          provider,
-          prompt: { tools: [{ name: "target", initUserMessageProperty: "note" }] },
-          agents: [defineAgent({ ...target, sideA: { handler: "receiver" } })],
-          handlers: {
-            receiver: defineHandler({
-              description: "Receive the handoff",
-              execute: async (_state, message) => {
-                received.push(message.content ?? "")
-              },
-            }),
-          },
-        }),
-      ),
-    )
-  })
+  for (const cap of ["step", "session"] as const)
+    it.effect(`stores the handoff initial message once without starting the target handler at the ${cap} cap`, () => {
+      const received: string[] = []
+      const seen: string[][] = []
+      const initial = (messages: ReadonlyArray<{ content: string | null; role: string }>) =>
+        messages.filter((m) => m.content === "hello").map((m) => m.role)
+      const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: { note: "hello" } }] }])
+      return Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(thread.id, "go", cap === "step" ? { stepCap: 1 } : {})
+        expect(outcome?.reason).toBe(cap === "step" ? "max_total_steps" : "max_session_turns")
+        expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
+        expect(provider.requests).toHaveLength(1)
+        expect(received).toEqual([])
+        expect(initial((yield* storedMessages(thread.id)).messages)).toEqual(["user"])
+
+        const next = yield* sendMessage(thread.id, "follow-up")
+        expect(next.outcome?.reason).toBe("handler_idle")
+        expect(received).toEqual(["follow-up"])
+        expect(seen).toEqual([["user"]])
+        expect(initial((yield* storedMessages(thread.id)).messages)).toEqual(["user"])
+        expect(provider.requests).toHaveLength(1)
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            prompt: { tools: [{ name: "target", initUserMessageProperty: "note" }] },
+            ...(cap === "session" && { agent: { maxSessionTurns: 1 } }),
+            agents: [defineAgent({ ...target, sideA: { handler: "receiver" } })],
+            handlers: {
+              receiver: defineHandler({
+                description: "Receive the handoff",
+                execute: async (state, message) => {
+                  received.push(message.content ?? "")
+                  seen.push(initial((await state.getMessages()).messages))
+                },
+              }),
+            },
+          }),
+        ),
+      )
+    })
 
   it("preserves observed identifiers while redacting structured payloads", () => {
     const value = "assistant"
