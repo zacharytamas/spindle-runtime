@@ -1,4 +1,4 @@
-import type { FileChunk, ThreadState } from "@standardagents/spec"
+import type { FileChunk, ThreadState, WriteFileOptions } from "@standardagents/spec"
 import { Context, Effect, Predicate, Result } from "effect"
 import { FileStore } from "../store/FileStore.ts"
 import { child, type FilePath, globMatcher, parent, root, segmentProblem, toFilePath } from "../store/file-path.ts"
@@ -46,10 +46,18 @@ const at = <A>(method: string, input: unknown, use: (path: FilePath) => Promise<
   return use(path.success)
 }
 
-const isDimension = (value: unknown) => value === undefined || (Number.isSafeInteger(value) && Number(value) > 0)
+const isDimension = (value: unknown): value is number | undefined =>
+  value === undefined || (Number.isSafeInteger(value) && Number(value) > 0)
+
+const copyBytes = (data: unknown) => {
+  if (typeof data === "string") return utf8.encode(data)
+  if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0))
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
+  return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+}
 
 // Rule 1: the bytes are copied before writeFile returns its promise, so a caller that reuses its buffer changes
-// nothing that is stored. Rule 5 checks the options.
+// nothing that is stored. Rule 5 checks the options, each read once, and the store gets the values that were checked.
 const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
   if (typeof mimeType !== "string" || mimeType === "") return "writeFile takes a nonempty string mimeType"
   if (options !== undefined && !Predicate.isObject(options)) return "writeFile takes an options object"
@@ -57,10 +65,14 @@ const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
   if (metadata !== undefined && !(Predicate.isObject(metadata) && isPlain(metadata)))
     return "writeFile metadata must be an object"
   if (!isDimension(width) || !isDimension(height)) return "writeFile width and height must be positive integers"
-  if (typeof data === "string") return utf8.encode(data)
-  if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0))
-  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
-  return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+  const bytes = copyBytes(data)
+  if (typeof bytes === "string") return bytes
+  const checked: WriteFileOptions = {
+    ...(metadata !== undefined && { metadata }),
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+  }
+  return { bytes, options: checked }
 }
 
 function fileWrites(
@@ -70,12 +82,12 @@ function fileWrites(
 ): Pick<ThreadState, "writeFile" | "mkdirFile" | "unlinkFile" | "rmdirFile" | "moveFile" | "renameFile"> {
   return {
     writeFile: async (input, data, mimeType, options) => {
-      const bytes = writeArguments(data, mimeType, options)
-      if (typeof bytes === "string") return invalid(bytes)
+      const checked = writeArguments(data, mimeType, options)
+      if (typeof checked === "string") return invalid(checked)
       return at(
         "writeFile",
         input,
-        (path) => run(files.writeFile(threadId, path, bytes, mimeType, options, origin)),
+        (path) => run(files.writeFile(threadId, path, checked.bytes, mimeType, checked.options, origin)),
         true,
       )
     },
