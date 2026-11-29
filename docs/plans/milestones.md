@@ -129,13 +129,14 @@ M2b is closed. Its cost is recorded in "What M2b cost" above.
 - **Scope.** The Filesystem page, Runtime sections 7 and 8 for files, and a tool result that carries a new file.
 - **What it changes.** An attachment's path is stored as given today, and a new file is refused with a message that names this milestone.
 - **Open.** Where the files live, and whether a file write joins the SQLite transaction that stores its message.
-- **Before it starts.** `docs/design/thread-files.md` answers both open questions. Files live in the thread's SQLite database, so a file write joins its message's transaction. `docs/plans/m3a-thread-files.md` is the build plan. The note proposes moving the 15 attachment-copying statements to M3b, because no child thread exists before it, and the operator can overrule that.
+- **Before it starts.** `docs/design/thread-files.md` answers both open questions. Files live in the thread's SQLite database, so a file write joins its message's transaction. `docs/plans/m3a-thread-files.md` is the build plan. The operator moved the 15 attachment-copying statements to M3b on 2026-11-29, because no child thread exists before it.
 
 ### M3b, subagents
 
 - **Scope.** The Subagents page, parent hooks, and `setStatus` into the parent's registry.
 - **What it changes.** Recovery, abort and the hold all reason about one flow per thread. A parent that waits on a child needs each of them to reason about a tree.
 - **Before it starts.** `docs/design/thread-ownership.md` gains a section on parent and child flows.
+- **Gained from M3a.** The 15 attachment-copying statements, listed in section 11 of `docs/design/thread-files.md`.
 
 ### M4, a server
 
@@ -181,6 +182,10 @@ Each has a recommendation. None is decided.
 - Questions 2 and 4. Every request to a model gets one final check after all hooks, in every role. It runs once at the end of assembly. It redacts secrets in every role, removing the milestone 1 limit where a request hook could put a secret into a message of a role other than system. It refuses a request in which a prefilter hook left an incomplete group of tool calls and results.
 - Question 3. A create hook may not change `parent_id` or `depth` when a nested prompt starts. They are runtime-owned facts like `flow_id` and `caller_seq`.
 - Question 6. One operation and everything its hooks start share a time budget only. A nested hook or tool inherits its parent's deadline. Writes have no budget.
+
+### M3a scope, decided on 2026-11-29
+
+- The 15 attachment-copying statements move from M3a to M3b. Only images become image content, `getFileThumbnail` returns `null`, one transaction stores at most 256 MiB of new file bytes, and an image on an assistant-perspective message stays a description. `docs/design/thread-files.md` section 7 records each.
 
 ## Decisions the operator owes
 
