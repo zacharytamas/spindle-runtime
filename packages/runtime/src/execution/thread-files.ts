@@ -15,6 +15,7 @@ interface FileContext {
 }
 
 interface FileBridge {
+  readonly check: () => void
   readonly run: <A, E>(effect: Effect.Effect<A, E, Stores>) => Promise<A>
   readonly origin: WriteOrigin
 }
@@ -185,12 +186,24 @@ function fileSearches(
   }
 }
 
-// Design note section 4. Each method checks its arguments before any store call.
+// Design note section 4: like every handle method, each method checks the handle's lifetime before its arguments, so
+// an expired handle rejects with its lifetime error and never with InvalidArguments.
+const checkedFirst = <T extends object>(check: () => void, methods: T): T => {
+  const checked: Record<string, unknown> = {}
+  for (const [key, method] of Object.entries(methods))
+    checked[key] = async (...args: Array<unknown>) => {
+      check()
+      return method(...args)
+    }
+  return checked as T
+}
+
+// Each method then checks its arguments before any store call.
 export function fileMethods(state: FileContext, bridge: FileBridge): Pick<ThreadState, FileMember> {
   const files = Context.get(state.services, FileStore)
-  return {
+  return checkedFirst(bridge.check, {
     ...fileWrites(files, state.thread.id, bridge),
     ...fileReads(files, state.thread.id, bridge),
     ...fileSearches(files, state.thread.id, bridge),
-  }
+  })
 }
