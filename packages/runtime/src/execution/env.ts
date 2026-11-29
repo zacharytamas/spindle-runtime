@@ -1,5 +1,5 @@
 import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
-import { Config, type Context, Effect, Option } from "effect"
+import { Config, type Context, Effect, Option, Predicate } from "effect"
 import type { ThreadEnv, WriteOrigin } from "../store/model.ts"
 import { ThreadStore } from "../store/ThreadStore.ts"
 import { SetupError } from "./turn.ts"
@@ -30,6 +30,12 @@ export const newSecrets = (values: Set<string> = new Set()): Secrets => ({
   values,
   threadEnv: () => Effect.undefined,
 })
+
+// Secrets are learned before validation runs, so a malformed declaration list contributes nothing.
+export const variablesOf = (variables: unknown): Array<VariableDefinition> =>
+  Array.isArray(variables)
+    ? variables.filter((variable) => Predicate.isObject(variable) && typeof variable.name === "string")
+    : []
 
 export const registerVariables = (secrets: Secrets, variables: ReadonlyArray<VariableDefinition>) => {
   for (const { type, name } of variables) (type === "secret" ? secrets.names : secrets.declaredText).add(name)
@@ -80,8 +86,9 @@ function secretDefault(secrets: Secrets, name: string, source: keyof EnvScope) {
 const sources = ["agent", "toolEntry", "prompt"] as const
 
 export function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord) {
-  for (const [name, value] of Object.entries(record ?? {})) {
-    if (secretDefault(secrets, name, source)) secrets.values.add(value)
+  if (!Predicate.isObject(record)) return
+  for (const [name, value] of Object.entries(record)) {
+    if (typeof value === "string" && secretDefault(secrets, name, source)) secrets.values.add(value)
   }
 }
 

@@ -135,7 +135,7 @@ function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>
 
 export const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
   const side = target.value.sideA?.human ? target.value.sideB : target.value.sideA
-  if (side?.prompt) return yield* lookup("prompt", side.prompt, target)
+  if (typeof side?.prompt === "string") return yield* lookup("prompt", side.prompt, target)
 })
 
 // Durable owners and admitted queue entries were resolved at their original visibility boundary.

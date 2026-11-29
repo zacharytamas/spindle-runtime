@@ -2,7 +2,8 @@ import type { ModelDefinition, PromptDefinition, PromptToolConfig } from "@stand
 import { Effect } from "effect"
 import { resolveConfig } from "../providers/config.ts"
 import { Registry } from "../registry/Registry.ts"
-import { instanceEnv, learnRecord, newSecrets, registerVariables, type Secrets } from "./env.ts"
+import { instanceEnv, learnRecord, newSecrets, registerVariables, type Secrets, variablesOf } from "./env.ts"
+import { prepareSides } from "./prepare-sides.ts"
 import {
   type Callable,
   handoffPrompt,
@@ -30,7 +31,7 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
       models.set(model, local.names)
       for (const name of local.names) instanceNames.add(name)
     } else if (definition.kind === "tool" && isFunctionTool(definition)) {
-      for (const variable of definition.value.variables ?? []) instanceNames.add(variable.name)
+      for (const variable of variablesOf(definition.value.variables)) instanceNames.add(variable.name)
     }
   }
   for (const definition of definitions) {
@@ -41,30 +42,22 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
     prompts.set(prompt, local)
     const model = typeof prompt.value.model === "string" && (yield* lookup("model", prompt.value.model, prompt))
     if (model) for (const name of models.get(model) ?? []) local.names.add(name)
-    registerVariables(local, prompt.value.variables ?? [])
-    for (const entry of prompt.value.tools ?? []) {
+    registerVariables(local, variablesOf(prompt.value.variables))
+    for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
       const name = typeof entry === "string" ? entry : entry?.name
       if (typeof name !== "string") continue
       const tool = yield* lookupCallable(name, prompt)
-      if (isFunctionTool(tool)) registerVariables(local, tool.value.variables ?? [])
+      if (isFunctionTool(tool)) registerVariables(local, variablesOf(tool.value.variables))
       if (typeof entry === "object" && "env" in entry && entry.env) entries.push({ owner: local, tool, env: entry.env })
     }
     learnRecord(local, "prompt", prompt.value.env)
     for (const name of local.names) instanceNames.add(name)
     for (const name of local.declaredText) instanceNames.add(name)
   }
-  for (const definition of definitions) {
-    if (!isAgentTool(definition) || !definition.value?.env) continue
-    const local = newSecrets(secrets.values)
-    for (const side of [definition.value.sideA, definition.value.sideB]) {
-      const prompt = side?.prompt && (yield* lookup("prompt", side.prompt, definition))
-      const scope = prompt && prompts.get(prompt)
-      if (!scope) continue
-      for (const name of scope.names) local.names.add(name)
-      for (const name of scope.declaredText) local.agentText.add(name)
-    }
-    learnRecord(local, "agent", definition.value.env)
-  }
+  // Active preparation classifies each agent's defaults. Its values are shared and its declarations are not. A
+  // definition is validated only after this scan, so one that preparation cannot read adds nothing.
+  for (const definition of definitions)
+    if (isAgentTool(definition)) yield* Effect.ignoreCause(prepareSides(definition, newSecrets(secrets.values)))
   for (const { owner, tool, env } of entries) {
     const target = tool && isAgentTool(tool) ? yield* handoffPrompt(tool) : tool
     const scope = isFunctionTool(target) ? owner : target && prompts.get(target)
