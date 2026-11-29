@@ -28,12 +28,9 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
       const local = newSecrets(secrets.values)
       yield* resolveConfig(model, local, readInstance)
       models.set(model, local.names)
-      for (const name of local.names) secrets.registryNames.add(name)
+      for (const name of local.names) instanceNames.add(name)
     } else if (definition.kind === "tool" && isFunctionTool(definition)) {
-      for (const variable of definition.value.variables ?? []) {
-        instanceNames.add(variable.name)
-        if (variable.type === "secret") secrets.registryNames.add(variable.name)
-      }
+      for (const variable of definition.value.variables ?? []) instanceNames.add(variable.name)
     }
   }
   for (const definition of definitions) {
@@ -53,7 +50,7 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
       if (typeof entry === "object" && "env" in entry && entry.env) entries.push({ owner: local, tool, env: entry.env })
     }
     learnRecord(local, "prompt", prompt.value.env)
-    for (const name of local.names) secrets.registryNames.add(name)
+    for (const name of local.names) instanceNames.add(name)
     for (const name of local.declaredText) instanceNames.add(name)
   }
   for (const definition of definitions) {
@@ -73,7 +70,6 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
     const scope = isFunctionTool(target) ? owner : target && prompts.get(target)
     learnRecord(scope || newSecrets(secrets.values), "toolEntry", env)
   }
-  for (const name of secrets.registryNames) instanceNames.add(name)
   for (const name of instanceNames) {
     const value = yield* readInstance(name)
     if (value !== undefined) secrets.values.add(value)

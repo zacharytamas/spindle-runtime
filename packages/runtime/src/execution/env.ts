@@ -14,7 +14,6 @@ export interface EnvScope {
 
 export interface Secrets {
   readonly names: Set<string>
-  readonly registryNames: Set<string>
   readonly agentText: Set<string>
   readonly declaredText: Set<string>
   readonly values: Set<string>
@@ -26,7 +25,6 @@ export interface Secrets {
 
 export const newSecrets = (values: Set<string> = new Set()): Secrets => ({
   names: new Set(),
-  registryNames: new Set(),
   agentText: new Set(),
   declaredText: new Set(),
   values,
@@ -42,7 +40,7 @@ const threadType = (secrets: Secrets, row: ThreadEnv): EnvValueType =>
 
 export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value) => {
   const type = threadType(secrets, row)
-  if (type === "secret" || secrets.registryNames.has(row.name)) {
+  if (type === "secret") {
     secrets.values.add(row.value)
     // User code can still echo its original string after SQLite normalizes a lone surrogate.
     if (original !== row.value) secrets.values.add(original)

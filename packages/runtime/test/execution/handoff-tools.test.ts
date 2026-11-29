@@ -708,7 +708,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       const learned = new Set<string>()
       const { outcome } = yield* sendMessage(thread.id, "go", { secrets: learned })
       expect(outcome?.reason).toBe("stop_on_response")
-      expect(provider.requests[1]?.messages[0]).toEqual({ role: "system", content: "[redacted]" })
+      expect(holding(provider.requests[1], publicValue).length).toBeGreaterThan(0)
       expect(holding(provider.requests[1], targetSecret)).toEqual([])
       expect(holding(provider.requests[2], "public-mode").length).toBeGreaterThan(0)
       for (const value of [oldSecret, targetSecret, publicValue]) expect(learned.has(value)).toBe(true)
