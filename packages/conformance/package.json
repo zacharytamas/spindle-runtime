@@ -10,6 +10,7 @@
     "./*.ts": "./src/*.ts"
   },
   "imports": {
+    "#conformance/fixtures/*.ts": "./fixtures/*.ts",
     "#conformance/*.ts": "./src/*.ts"
   },
   "dependencies": {

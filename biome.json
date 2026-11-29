@@ -132,7 +132,7 @@
     },
     {
       "includes": ["**", "!packages/conformance/fixtures/**"],
-      "plugins": ["./packages/runtime/lint/no-relative-type-import.grit"]
+      "plugins": ["./packages/runtime/lint/no-relative-import.grit"]
     }
   ]
 }

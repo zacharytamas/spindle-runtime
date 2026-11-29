@@ -16,7 +16,7 @@ Core code imports Effect services only. Only platform adapters under `packages/r
 
 ## Import every module by one path
 
-Import a module by its package path and never by a relative path. `#runtime/execution/call.ts` names `packages/runtime/src/execution/call.ts`, `#runtime/test/…` and `#runtime/scripts/…` name the runtime's `test` and `scripts` folders, and `#conformance/…` names `packages/conformance/src`. Biome rejects a relative import everywhere except `packages/conformance/fixtures`, which holds agent projects that Spindle loads as user code.
+Import a module by its package path and never by a relative path. `#runtime/execution/call.ts` names `packages/runtime/src/execution/call.ts`, `#runtime/test/…` and `#runtime/scripts/…` name the runtime's `test` and `scripts` folders, `#conformance/fixtures/…` names `packages/conformance/fixtures`, and any other `#conformance/…` path names `packages/conformance/src`. Both packages resolve `#conformance` paths identically. Biome rejects a relative import everywhere except `packages/conformance/fixtures`, which holds agent projects that Spindle loads as user code.
 
 A `#runtime` path resolves to `src` only under the `spindle-source` condition and resolves to `dist` otherwise. A child process does not inherit its parent's conditions, so pass `--conditions=spindle-source` to every process that runs a source file. Spawn `platformName` instead of `node`, because Bun's test runner puts a `node` shim on the path that drops the flag.
 

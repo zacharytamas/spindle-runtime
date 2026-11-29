@@ -1,0 +1,8 @@
+language js
+
+or {
+  TsImportType(arguments=TsImportTypeArguments(argument=$source)) where { $source <: r"^[\"']\.\.?/.*[\"']$" },
+  `import($source)` where { $source <: JsTemplateExpression(), $source <: r"`\.\.?/.*" }
+} as $import where {
+  register_diagnostic(span=$import, message="Import a module by its #runtime or #conformance path, so it has one path everywhere.", severity="error")
+}
