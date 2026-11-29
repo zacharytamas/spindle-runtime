@@ -21,20 +21,19 @@ export const segmentProblem = (segment: string): string | undefined => {
   if (byteLength(segment) > limits.segmentBytes) return `has a segment longer than ${limits.segmentBytes} UTF-8 bytes`
 }
 
-export const pathProblem = (path: string): string | undefined =>
-  byteLength(path) > limits.pathBytes ? `is longer than ${limits.pathBytes} UTF-8 bytes` : undefined
-
 // `a/b` and `/a/b/` both mean `/a/b`. A refusal names the rule the path breaks.
 export const toFilePath = (input: string): Result.Result<FilePath, string> => {
   if (input === "/") return Result.succeed(root)
-  const body = input.slice(input.startsWith("/") ? 1 : 0, input.endsWith("/") ? -1 : undefined)
+  const path = `/${input.slice(input.startsWith("/") ? 1 : 0, input.endsWith("/") ? -1 : undefined)}`
   const problem =
-    body
+    path
+      .slice(1)
       .split("/")
       .map(segmentProblem)
-      .find((found) => found !== undefined) ?? pathProblem(`/${body}`)
+      .find((found) => found !== undefined) ??
+    (byteLength(path) > limits.pathBytes ? `is longer than ${limits.pathBytes} UTF-8 bytes` : undefined)
   return problem === undefined
-    ? Result.succeed(`/${body}` as FilePath)
+    ? Result.succeed(path as FilePath)
     : Result.fail(`File path ${JSON.stringify(input)} ${problem}`)
 }
 

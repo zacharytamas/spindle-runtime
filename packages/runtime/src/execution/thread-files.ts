@@ -1,7 +1,7 @@
 import type { FileChunk, ThreadState } from "@standardagents/spec"
 import { Context, Effect, Predicate, Result } from "effect"
 import { FileStore } from "../store/FileStore.ts"
-import { type FilePath, globMatcher, parent, root, segmentProblem, toFilePath } from "../store/file-path.ts"
+import { child, type FilePath, globMatcher, parent, root, segmentProblem, toFilePath } from "../store/file-path.ts"
 import { invalid, type WriteOrigin } from "../store/model.ts"
 import type { Stores } from "../store/sqlite.ts"
 import { describeCause } from "../untrusted.ts"
@@ -98,11 +98,7 @@ function fileWrites(
       return at(
         "renameFile",
         input,
-        (path) => {
-          const directory = parent(path)
-          const destination = (directory === root ? `/${newName}` : `${directory}/${newName}`) as FilePath
-          return run(files.moveFile(threadId, path, destination, origin))
-        },
+        (path) => run(files.moveFile(threadId, path, child(parent(path), newName), origin)),
         true,
       )
     },
