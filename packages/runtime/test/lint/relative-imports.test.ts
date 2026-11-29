@@ -15,6 +15,14 @@ const rejected = [
   "const i = () => import(`./i.ts` as string)",
   'const j = () => import("./" + "j.ts")',
   'const k = () => import(("./k.ts"))',
+  String.raw`import s from "\x2e/s.ts"`,
+  String.raw`export { t } from "\u002e/t.ts"`,
+  String.raw`export * from "\56/u.ts"`,
+  String.raw`type V = import("\x2e/v.ts").V`,
+  String.raw`const w = () => import("\x2e/w.ts")`,
+  "const x = () => import('.\\\n/x.ts')",
+  'const y = () => import(new URL("./y.ts", import.meta.url).href)',
+  'const z = () => import(({ path: "./z.ts" }).path)',
 ]
 
 const allowed = [
