@@ -12,7 +12,7 @@ import {
 } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider, type ScriptStep } from "../../ScriptedProvider.ts"
+import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   counter,
@@ -26,7 +26,7 @@ import {
   sideOf,
   stubTool,
   using,
-} from "../harness.ts"
+} from "#conformance/scenarios/harness.ts"
 
 export const S07: Scenario = {
   name: "S07 passes toolChoice through, sends none with the definitions, and never runs a call the prompt forbids",

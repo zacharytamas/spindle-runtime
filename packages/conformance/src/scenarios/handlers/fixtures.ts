@@ -17,8 +17,8 @@ import type {
   RuntimeDriver,
   RuntimeSession,
   SendOptions,
-} from "../../RuntimeDriver.ts"
-import type { ScriptedProvider } from "../../ScriptedProvider.ts"
+} from "#conformance/RuntimeDriver.ts"
+import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export interface HandlerCall {
   readonly side: "a" | "b"

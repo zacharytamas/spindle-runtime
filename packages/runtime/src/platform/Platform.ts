@@ -2,24 +2,24 @@ import { Effect, type FileSystem, Layer, type Path, type Stdio, type Terminal } 
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import type * as BunPlatform from "./bun.ts"
-import type * as NodePlatform from "./node.ts"
+import type * as BunPlatform from "#runtime/platform/bun.ts"
+import type * as NodePlatform from "#runtime/platform/node.ts"
 
 export interface Platform {
-  readonly isolateDefinitionLoads: typeof import("./definition-load.ts").isolateDefinitionLoads
-  readonly readDefinition: typeof import("./definition-load.ts").readDefinition
+  readonly isolateDefinitionLoads: typeof import("#runtime/platform/definition-load.ts").isolateDefinitionLoads
+  readonly readDefinition: typeof import("#runtime/platform/definition-load.ts").readDefinition
   readonly isMain: (meta: ImportMeta) => boolean
-  readonly openChatTerminal: typeof import("./chat-terminal.ts").openChatTerminal
+  readonly openChatTerminal: typeof import("#runtime/platform/chat-terminal.ts").openChatTerminal
   readonly platformName: "node" | "bun"
   readonly PlatformLive: Layer.Layer<
     ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Stdio.Stdio | Terminal.Terminal
   >
   readonly SqliteLive: (options: { readonly filename: string }) => Layer.Layer<SqlClient, SqlError>
-  readonly runMain: typeof import("./interrupts.ts").runMain
+  readonly runMain: typeof import("#runtime/platform/interrupts.ts").runMain
   readonly processAlive: (pid: number) => Effect.Effect<boolean>
   // The holder record names the process that runs an execution, so that a person can find it.
   readonly processId: number
-  readonly Interrupts: typeof import("./interrupts.ts").Interrupts
+  readonly Interrupts: typeof import("#runtime/platform/interrupts.ts").Interrupts
 }
 
 // Loading node:sqlite prints a warning on Node 22. Load the driver only when a command opens a database.

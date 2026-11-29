@@ -1,10 +1,10 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { gate, ok, quiet, type Scenario, shape, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { gate, ok, quiet, type Scenario, shape, using } from "#conformance/scenarios/harness.ts"
 
-import { acknowledge, noop } from "./fixtures.ts"
+import { acknowledge, noop } from "#conformance/scenarios/queue/fixtures.ts"
 
 export const Q23: Scenario = {
   name: "Q23 ends an execution at the step cap although a hook queues a message on every response, and the next send delivers it",

@@ -1,5 +1,5 @@
 import type { PromptSide } from "@standardagents/spec"
-import { someIndex } from "../untrusted.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 export interface StepFacts {
   readonly text: string | null

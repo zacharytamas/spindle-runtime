@@ -1,5 +1,5 @@
 import { Effect, FileSystem, Path, Predicate, Result } from "effect"
-import { someIndex } from "../untrusted.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 // Node and Bun both match these conditions, so a package resolves to the same entry on either runtime.
 const CONDITIONS = ["import", "node", "default"]

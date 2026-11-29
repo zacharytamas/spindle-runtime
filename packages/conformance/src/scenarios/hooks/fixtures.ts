@@ -1,5 +1,5 @@
 import type { Message } from "@standardagents/spec"
-import { type Setup, stubTool, toolResults } from "../harness.ts"
+import { type Setup, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
 
 export const noop = { noop: stubTool("Does nothing", "noop") }
 

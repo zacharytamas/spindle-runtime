@@ -1,16 +1,23 @@
 import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
 import { Effect } from "effect"
-import { Registry } from "../registry/Registry.ts"
-import { MessageStore } from "../store/MessageStore.ts"
-import type { NewMessage, Queued } from "../store/model.ts"
-import { RunStore } from "../store/RunStore.ts"
-import { learnDefaults } from "./env.ts"
-import { commitMessage } from "./messages.ts"
-import { mapStrings } from "./redact.ts"
-import type { SideScope, ThreadScope, ToolScope } from "./step.ts"
-import { callStarted, completeCall, hookCall } from "./tool-lifecycle.ts"
-import { executeTool, learnToolVariables, scopeFor, type ToolCall, toolFailure } from "./tools.ts"
-import { type AgentSides, type Callable, isAgentTool, isFunctionTool, otherSide, roleOf } from "./turn.ts"
+import { learnDefaults } from "#runtime/execution/env.ts"
+import { commitMessage } from "#runtime/execution/messages.ts"
+import { mapStrings } from "#runtime/execution/redact.ts"
+import type { SideScope, ThreadScope, ToolScope } from "#runtime/execution/step.ts"
+import { callStarted, completeCall, hookCall } from "#runtime/execution/tool-lifecycle.ts"
+import { executeTool, learnToolVariables, scopeFor, type ToolCall, toolFailure } from "#runtime/execution/tools.ts"
+import {
+  type AgentSides,
+  type Callable,
+  isAgentTool,
+  isFunctionTool,
+  otherSide,
+  roleOf,
+} from "#runtime/execution/turn.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import type { NewMessage, Queued } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
 // references through.

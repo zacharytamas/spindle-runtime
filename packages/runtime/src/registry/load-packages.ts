@@ -1,10 +1,10 @@
 import type { PackageSignature } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Predicate, Result, SemVer } from "effect"
 import { readDefinition } from "#platform"
-import { describeCause, someIndex } from "../untrusted.ts"
-import { type Issue, issue, KINDS, type Package, pluralKind } from "./definition.ts"
-import { type Discovered, type ImportFile, loadFailure } from "./load-error.ts"
-import { packageEntry } from "./package-entry.ts"
+import { type Issue, issue, KINDS, type Package, pluralKind } from "#runtime/registry/definition.ts"
+import { type Discovered, type ImportFile, loadFailure } from "#runtime/registry/load-error.ts"
+import { packageEntry } from "#runtime/registry/package-entry.ts"
+import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
 type Source = PackageSignature["source"]
 

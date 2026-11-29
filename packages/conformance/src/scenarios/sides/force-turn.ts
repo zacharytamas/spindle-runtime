@@ -1,8 +1,8 @@
 import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { ok, type Scenario, SIDES, statusOf, stubTool, toolResults, using } from "../harness.ts"
-import { forceTool, probeTool, usingDual } from "./fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ok, type Scenario, SIDES, statusOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import { forceTool, probeTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
 
 const syncTag = (call: () => void): string => {
   try {

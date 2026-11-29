@@ -10,10 +10,10 @@ import {
   type PromptDefinition,
   type ThreadState,
 } from "@standardagents/spec"
-import type { LoadOptions, Project, RuntimeDriver, RuntimeSession } from "../../RuntimeDriver.ts"
-import type { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { type HandlerProject, type HandlerSetup, handlerProject } from "../handlers/fixtures.ts"
-import { ok, quiet } from "../harness.ts"
+import type { LoadOptions, Project, RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
+import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { type HandlerProject, type HandlerSetup, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
+import { ok, quiet } from "#conformance/scenarios/harness.ts"
 
 export interface PackedProject {
   readonly packageId: string

@@ -25,6 +25,7 @@
     "@types/node": "22.20.7",
     "effect": "4.1.5",
     "fallow": "3.49.0",
+    "spindle-conformance": "workspace:*",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.2"

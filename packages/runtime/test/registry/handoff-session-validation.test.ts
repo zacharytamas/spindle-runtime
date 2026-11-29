@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect } from "effect"
-import type { Project } from "../../../conformance/src/RuntimeDriver.ts"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { ok } from "../../../conformance/src/scenarios/harness.ts"
-import type { Issue } from "../../src/registry/definition.ts"
-import { validate } from "../../src/registry/validate.ts"
-import { registryOf } from "../spindle-driver.ts"
+import type { Project } from "#conformance/RuntimeDriver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ok } from "#conformance/scenarios/harness.ts"
+import type { Issue } from "#runtime/registry/definition.ts"
+import { validate } from "#runtime/registry/validate.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
 
 const dummyModel = () =>
   defineModel({

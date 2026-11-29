@@ -1,4 +1,4 @@
-import { describeCause } from "../untrusted.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export const parseJson = (text: string | undefined): unknown => {
   try {

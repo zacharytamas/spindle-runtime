@@ -1,15 +1,15 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool, type PromptSide, type ThreadState } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ok, project, type Setup, stubTool } from "#conformance/scenarios/harness.ts"
+import { type DualSetup, dualProject, forceTool } from "#conformance/scenarios/sides/fixtures.ts"
 import { SqliteLive } from "#platform"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { ok, project, type Setup, stubTool } from "../../../conformance/src/scenarios/harness.ts"
-import { type DualSetup, dualProject, forceTool } from "../../../conformance/src/scenarios/sides/fixtures.ts"
-import { type StepFacts, stopReason } from "../../src/execution/stop-rules.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { layer as storeLayer } from "../../src/store/sqlite.ts"
-import { registryOf } from "../spindle-driver.ts"
+import { type StepFacts, stopReason } from "#runtime/execution/stop-rules.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { layer as storeLayer } from "#runtime/store/sqlite.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
 
 const side = (extra: Partial<PromptSide> = {}): PromptSide => ({ prompt: "assistant", ...extra })
 

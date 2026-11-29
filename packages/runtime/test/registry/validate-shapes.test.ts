@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { PlatformLive } from "#platform"
-import type { Issue } from "../../src/registry/definition.ts"
-import { Registry } from "../../src/registry/Registry.ts"
-import { validate } from "../../src/registry/validate.ts"
+import type { Issue } from "#runtime/registry/definition.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { validate } from "#runtime/registry/validate.ts"
 
 // Page references are relative to content/0.2.0 of the spec. Type references are to
 // node_modules/@standardagents/spec/dist/index.d.ts. Each fixture holds the faulty files and their legal neighbors, so

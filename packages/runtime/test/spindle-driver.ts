@@ -1,6 +1,5 @@
 import { ConfigProvider, Duration, Effect, FileSystem, Layer, Logger, ManagedRuntime, Path } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { PlatformLive, SqliteLive } from "#platform"
 import type {
   DriverRunOutcome,
   LoadOptions,
@@ -8,20 +7,21 @@ import type {
   RuntimeDriver,
   RuntimeSession,
   StoredThread,
-} from "../../conformance/src/RuntimeDriver.ts"
-import { project, type Setup } from "../../conformance/src/scenarios/harness.ts"
-import { appendMessages } from "../scripts/store-fixtures.ts"
-import { HookTimeout } from "../src/execution/hooks.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../src/execution/trigger.ts"
-import type { Definition, Kind, Package } from "../src/registry/definition.ts"
-import { Registry } from "../src/registry/Registry.ts"
-import { definitionIndex } from "../src/registry/resolve.ts"
-import { validate } from "../src/registry/validate.ts"
-import { MessageStore } from "../src/store/MessageStore.ts"
-import { RunStore } from "../src/store/RunStore.ts"
-import { layer as storeLayer } from "../src/store/sqlite.ts"
-import { inMemory } from "./store/contract-fixtures.ts"
+} from "#conformance/RuntimeDriver.ts"
+import { project, type Setup } from "#conformance/scenarios/harness.ts"
+import { PlatformLive, SqliteLive } from "#platform"
+import { HookTimeout } from "#runtime/execution/hooks.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { definitionIndex } from "#runtime/registry/resolve.ts"
+import { validate } from "#runtime/registry/validate.ts"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { layer as storeLayer } from "#runtime/store/sqlite.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const definition = (kind: Kind, name: string, value: unknown, pkg?: Package): Definition => ({
   kind,

@@ -27,7 +27,14 @@
       },
       "bun": "./dist/platform/bun.js",
       "default": "./dist/platform/node.js"
-    }
+    },
+    "#runtime/test/*.ts": "./test/*.ts",
+    "#runtime/scripts/*.ts": "./scripts/*.ts",
+    "#runtime/*.ts": {
+      "spindle-source": "./src/*.ts",
+      "default": "./dist/*.js"
+    },
+    "#conformance/*.ts": "spindle-conformance/*.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json"

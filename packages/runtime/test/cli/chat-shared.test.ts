@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
-import { CLOSING } from "../../src/execution/run-status.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
 import {
   call,
   callLine,
@@ -19,8 +19,18 @@ import {
   spindleWith,
   statusOf,
   threadOf,
-} from "./chat-process.ts"
-import { exists, lines, probe, queueFixtureArgs as project, query, setup, spawn, touch, until } from "./processes.ts"
+} from "#runtime/test/cli/chat-process.ts"
+import {
+  exists,
+  lines,
+  probe,
+  queueFixtureArgs as project,
+  query,
+  setup,
+  spawn,
+  touch,
+  until,
+} from "#runtime/test/cli/processes.ts"
 
 // A chat shares its thread with other processes, its database with other writers, and its output with whatever
 // reads it. Each test below makes one of them misbehave while the chat is at a known point.

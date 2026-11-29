@@ -1,10 +1,7 @@
 import type { Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
-import { nowMicros } from "../store/database.ts"
-import { MessageStore } from "../store/MessageStore.ts"
-import type { NewMessage, WriteOrigin } from "../store/model.ts"
-import type { Secrets } from "./env.ts"
-import type { History } from "./history.ts"
+import type { Secrets } from "#runtime/execution/env.ts"
+import type { History } from "#runtime/execution/history.ts"
 import {
   type HookCall,
   HookFailed,
@@ -15,9 +12,12 @@ import {
   TEXT_FIELDS,
   transformHooks,
   vetoHooks,
-} from "./hooks.ts"
-import { mapStrings, redactor } from "./redact.ts"
-import { projectAttachment } from "./tools.ts"
+} from "#runtime/execution/hooks.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { projectAttachment } from "#runtime/execution/tools.ts"
+import { nowMicros } from "#runtime/store/database.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 
 export interface WriteContext {
   readonly parent?: { readonly parent_id: string; readonly depth: number } | undefined

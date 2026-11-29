@@ -1,9 +1,19 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { attempt, gate, ok, quiet, type Scenario, shape, toolResults, using, waitForAdmission } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  attempt,
+  gate,
+  ok,
+  quiet,
+  type Scenario,
+  shape,
+  toolResults,
+  using,
+  waitForAdmission,
+} from "#conformance/scenarios/harness.ts"
 
-import { echo } from "./fixtures.ts"
+import { echo } from "#conformance/scenarios/queue/fixtures.ts"
 
 export const Q13: Scenario = {
   name: "Q13 aborts a running thread that another session terminates, marks it, and refuses every later admission",

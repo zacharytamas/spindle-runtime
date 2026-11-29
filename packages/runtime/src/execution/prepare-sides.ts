@@ -1,12 +1,9 @@
 import type { PromptDefinition } from "@standardagents/spec"
 import { parseQualifiedName } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
-import { resolveConfig } from "../providers/config.ts"
-import { Registry } from "../registry/Registry.ts"
-import type { Thread } from "../store/model.ts"
-import { promptScope } from "./assemble.ts"
-import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "./env.ts"
-import { scopeFor } from "./tools.ts"
+import { promptScope } from "#runtime/execution/assemble.ts"
+import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "#runtime/execution/env.ts"
+import { scopeFor } from "#runtime/execution/tools.ts"
 import {
   type AgentSides,
   type AutomatedSide,
@@ -19,7 +16,10 @@ import {
   prepareSideValue,
   SetupError,
   type ToolEntry,
-} from "./turn.ts"
+} from "#runtime/execution/turn.ts"
+import { resolveConfig } from "#runtime/providers/config.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import type { Thread } from "#runtime/store/model.ts"
 
 // Before the first request, and before spindle run prints a line, the execution learns every secret value that the
 // turn can resolve: the provider config's, each value of a name marked secret, and the instance value of each

@@ -1,8 +1,8 @@
 import type { Message } from "@standardagents/spec"
 import { Chunk, Effect } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { MessageStore } from "../store/MessageStore.ts"
-import type { HistoryRow, ThreadHistory, ThreadNotFound } from "../store/model.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import type { HistoryRow, ThreadHistory, ThreadNotFound } from "#runtime/store/model.ts"
 
 // A stored message's metadata and attachments come from JSON.parse, so they hold only plain objects, arrays, and
 // primitives. On Bun, structuredClone of a history took longer than reading it from the store, and this copy takes

@@ -3,11 +3,11 @@ import { SPEC_VERSION } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { Command } from "effect/cli"
 import { isMain, PlatformLive, platformName, runMain } from "#platform"
-import { chatCommand } from "./chat.ts"
-import { runCommand } from "./run.ts"
-import { sendCommand } from "./send.ts"
-import { recoverCommand, statusCommand } from "./status.ts"
-import { validateCommand } from "./validate.ts"
+import { chatCommand } from "#runtime/cli/chat.ts"
+import { runCommand } from "#runtime/cli/run.ts"
+import { sendCommand } from "#runtime/cli/send.ts"
+import { recoverCommand, statusCommand } from "#runtime/cli/status.ts"
+import { validateCommand } from "#runtime/cli/validate.ts"
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 

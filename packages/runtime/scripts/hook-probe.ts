@@ -3,10 +3,10 @@ import path from "node:path"
 import process from "node:process"
 import { Effect, Layer } from "effect"
 import { PlatformLive, SqliteLive } from "#platform"
-import { layer as supervisorLayer } from "../src/execution/ThreadSupervisor.ts"
-import { createThread, stateAtRest } from "../src/execution/trigger.ts"
-import { Registry } from "../src/registry/Registry.ts"
-import { layer } from "../src/store/sqlite.ts"
+import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { layer } from "#runtime/store/sqlite.ts"
 
 const USAGE = `Usage: hook-probe inject --dir <project> --db <file> --agent <name> --role <role> --content <text> [--silent]
 

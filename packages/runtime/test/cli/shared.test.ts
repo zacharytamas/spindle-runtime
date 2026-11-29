@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { holdNote } from "../../src/cli/shared.ts"
-import { redactor } from "../../src/execution/redact.ts"
+import { holdNote } from "#runtime/cli/shared.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 
 describe("holdNote", () => {
   it("advises a tool time limit for a tool even when a secret covers the word that names the kind", () => {

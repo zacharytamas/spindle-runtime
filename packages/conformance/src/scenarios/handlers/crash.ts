@@ -1,8 +1,8 @@
 import { definePrompt } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { gate, quiet, type Scenario, stubTool } from "../harness.ts"
-import { handlerOf, sendWith, usingHandlerPeer } from "./fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { handlerOf, sendWith, usingHandlerPeer } from "#conformance/scenarios/handlers/fixtures.ts"
+import { gate, quiet, type Scenario, stubTool } from "#conformance/scenarios/harness.ts"
 
 export const HD15: Scenario = {
   name: "HD15 (rules 12, 20, 21, §3) never redelivers a message after forced recovery mid-handler and preserves undrained queued entries",

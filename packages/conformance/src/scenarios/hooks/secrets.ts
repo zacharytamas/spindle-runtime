@@ -1,9 +1,9 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { holding, ok, type Scenario, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { holding, ok, type Scenario, using } from "#conformance/scenarios/harness.ts"
 
-import { hookIds, noop } from "./fixtures.ts"
+import { hookIds, noop } from "#conformance/scenarios/hooks/fixtures.ts"
 
 export const H22: Scenario = {
   name: "H22 redacts the text a hook writes into the thread and redacts a secret a hook adds to the system prompt",

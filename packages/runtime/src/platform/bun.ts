@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
-import { lazySqlite, type Platform } from "./Platform.ts"
+import { lazySqlite, type Platform } from "#runtime/platform/Platform.ts"
 
-export * from "./shared.ts"
+export * from "#runtime/platform/shared.ts"
 
 export const platformName: Platform["platformName"] = "bun"
 export const PlatformLive = BunServices.layer

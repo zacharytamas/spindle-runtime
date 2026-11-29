@@ -1,9 +1,9 @@
 import { defineHook } from "@standardagents/spec"
 import { expect, it } from "vitest"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { history, runTurn } from "../../../conformance/src/scenarios/harness.ts"
-import { isRequestHistory } from "../../src/execution/llm-history.ts"
-import { spindleDriver } from "../spindle-driver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { history, runTurn } from "#conformance/scenarios/harness.ts"
+import { isRequestHistory } from "#runtime/execution/llm-history.ts"
+import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 it.each(["messages", "attachments"] as const)("discards filter_messages edits with sparse %s", async (sparse) => {
   const provider = new ScriptedProvider([{ text: "done" }])

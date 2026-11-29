@@ -1,8 +1,8 @@
 import { defineTool } from "@standardagents/spec"
 import { expect, it } from "vitest"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { stubTool, toolResults, using } from "../../../conformance/src/scenarios/harness.ts"
-import { spindleDriver } from "../spindle-driver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 it("stores a tool error and runs its sibling when reading the thrown Error's message throws", async () => {
   class UnreadableError extends Error {

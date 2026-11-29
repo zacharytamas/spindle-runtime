@@ -1,23 +1,37 @@
 import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
 import { Context, Duration, Effect, Predicate, Scope } from "effect"
-import { providerFor } from "../providers/config.ts"
-import { parseJson } from "../store/json.ts"
-import type { HistoryRow } from "../store/model.ts"
-import { assembleRequest, promptScope, validatedArguments } from "./assemble.ts"
-import { callModel, type ModelResponse } from "./call.ts"
-import { Callback } from "./callback.ts"
-import type { History } from "./history.ts"
-import { observeHooks, turnHooks } from "./hooks.ts"
-import { commitMessage } from "./messages.ts"
-import { preparePromptTool } from "./prepare-sides.ts"
-import { mapStrings } from "./redact.ts"
-import { argumentsOf, reasoningSource, responseCalls, responseMessage, sessionUpdates } from "./response.ts"
-import type { ExecutionOptions, SideScope, ThreadScope } from "./step.ts"
-import { makeThreadState } from "./thread-state.ts"
-import { completeCall, hookCall, streamedHooks } from "./tool-lifecycle.ts"
-import { makeToolScope } from "./tool-scope.ts"
-import { failed, resultOf, runToolCall, storedResult, type ToolCall, type ToolContext, toolFailure } from "./tools.ts"
-import { type AutomatedSide, otherSide, type PromptSideValue, roleOf, SetupError } from "./turn.ts"
+import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
+import { callModel, type ModelResponse } from "#runtime/execution/call.ts"
+import { Callback } from "#runtime/execution/callback.ts"
+import type { History } from "#runtime/execution/history.ts"
+import { observeHooks, turnHooks } from "#runtime/execution/hooks.ts"
+import { commitMessage } from "#runtime/execution/messages.ts"
+import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
+import { mapStrings } from "#runtime/execution/redact.ts"
+import {
+  argumentsOf,
+  reasoningSource,
+  responseCalls,
+  responseMessage,
+  sessionUpdates,
+} from "#runtime/execution/response.ts"
+import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
+import { makeThreadState } from "#runtime/execution/thread-state.ts"
+import { completeCall, hookCall, streamedHooks } from "#runtime/execution/tool-lifecycle.ts"
+import { makeToolScope } from "#runtime/execution/tool-scope.ts"
+import {
+  failed,
+  resultOf,
+  runToolCall,
+  storedResult,
+  type ToolCall,
+  type ToolContext,
+  toolFailure,
+} from "#runtime/execution/tools.ts"
+import { type AutomatedSide, otherSide, type PromptSideValue, roleOf, SetupError } from "#runtime/execution/turn.ts"
+import { providerFor } from "#runtime/providers/config.ts"
+import { parseJson } from "#runtime/store/json.ts"
+import type { HistoryRow } from "#runtime/store/model.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -79,7 +93,7 @@ function attachmentRefs(value: unknown, rows: readonly HistoryRow[]): Attachment
 }
 
 export const initMessage = Effect.fnUntraced(function* (
-  side: Pick<import("./step.ts").ToolScope, "write" | "turn">,
+  side: Pick<import("#runtime/execution/step.ts").ToolScope, "write" | "turn">,
   thread: ThreadScope,
   entry: SubpromptConfig | undefined,
   input: Readonly<Record<string, unknown>>,

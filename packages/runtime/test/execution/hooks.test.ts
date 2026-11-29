@@ -1,18 +1,18 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineHook, type Message } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { project } from "#conformance/scenarios/harness.ts"
 import { SqliteLive } from "#platform"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { project } from "../../../conformance/src/scenarios/harness.ts"
-import { appendMessages } from "../../scripts/store-fixtures.ts"
-import { argumentWatcher } from "../../src/execution/call.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { layer } from "../../src/store/sqlite.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
+import { argumentWatcher } from "#runtime/execution/call.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { layer } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
-import { registryOf } from "../spindle-driver.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
 
 const feed = (key: string, deltas: ReadonlyArray<string>) => {
   const watch = argumentWatcher(key)

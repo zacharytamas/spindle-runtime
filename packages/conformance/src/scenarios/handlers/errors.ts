@@ -1,8 +1,8 @@
 import { definePrompt, defineTool, type HandlerDefinition, type Message, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { attempt, gate, holding, ok, quiet, type Scenario, statusOf, stubTool } from "../harness.ts"
-import { handlerOf, sendWith, usingHandler, usingHandlerPeer } from "./fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { handlerOf, sendWith, usingHandler, usingHandlerPeer } from "#conformance/scenarios/handlers/fixtures.ts"
+import { attempt, gate, holding, ok, quiet, type Scenario, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
 
 export const HD08: Scenario = {
   name: "HD08 (rule 26, decision 5, §3) persists inbound message and writes on sync throw, rejection, or throwing thenable, logs redacted runtime error, never redelivers, and settles failed (handler_error) preserving session_turns",

@@ -2,7 +2,7 @@ import type { ThreadStatus } from "@standardagents/spec"
 import { Context, Effect } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
-import { CLOSING, transition } from "../execution/run-status.ts"
+import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import {
   authorize,
   type Database,
@@ -14,7 +14,7 @@ import {
   requireThread,
   runColumns,
   unyielding,
-} from "./database.ts"
+} from "#runtime/store/database.ts"
 import {
   type Claim,
   external,
@@ -26,7 +26,7 @@ import {
   ThreadBusy,
   type ThreadNotFound,
   type WriteOrigin,
-} from "./model.ts"
+} from "#runtime/store/model.ts"
 import {
   decodeQueued,
   type MessageRow,
@@ -42,7 +42,7 @@ import {
   toMessage,
   toStatus,
   toThread,
-} from "./schema.ts"
+} from "#runtime/store/schema.ts"
 
 type DirectSettlement = { readonly watermark: number; readonly wakeSenders: boolean }
 

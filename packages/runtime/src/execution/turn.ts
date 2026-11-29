@@ -15,9 +15,9 @@ import type {
 } from "@standardagents/spec"
 import { isHandler, parseQualifiedName } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
-import { type Definition, type Kind, namespaceOf } from "../registry/definition.ts"
-import { Registry } from "../registry/Registry.ts"
-import { describeCause } from "../untrusted.ts"
+import { type Definition, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}
 

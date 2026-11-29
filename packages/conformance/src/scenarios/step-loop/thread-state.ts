@@ -9,8 +9,17 @@ import {
 } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { callsOf, history, ok, runTurn, type Scenario, sideOf, stubTool, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  callsOf,
+  history,
+  ok,
+  runTurn,
+  type Scenario,
+  sideOf,
+  stubTool,
+  using,
+} from "#conformance/scenarios/harness.ts"
 
 export const S28: Scenario = {
   name: "S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state",

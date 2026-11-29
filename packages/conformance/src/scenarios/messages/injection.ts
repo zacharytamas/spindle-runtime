@@ -1,9 +1,9 @@
 import { defineHook, defineTool, type HookExecutionContext, type Message, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, ok, rolesFor, type Scenario, SIDES, sideOf, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { history, ok, rolesFor, type Scenario, SIDES, sideOf, using } from "#conformance/scenarios/harness.ts"
 
-import { contents } from "./fixtures.ts"
+import { contents } from "#conformance/scenarios/messages/fixtures.ts"
 
 export const M1: Scenario = {
   name: "M1 runs each create hook once for a message a tool injects, and later tools and hooks see the stored row",

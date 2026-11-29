@@ -2,12 +2,12 @@ import { describe, expect, it } from "@effect/vitest"
 import type { Message } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { PlatformLive, SqliteLive } from "#platform"
-import { peekQueued } from "../../scripts/store-fixtures.ts"
-import { CLOSING } from "../../src/execution/run-status.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { RunStore } from "../../src/store/RunStore.ts"
-import { layer as storeLayer } from "../../src/store/sqlite.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
+import { peekQueued } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { layer as storeLayer } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 import {
   type Child,
@@ -22,7 +22,7 @@ import {
   threadIn,
   touch,
   until,
-} from "./processes.ts"
+} from "#runtime/test/cli/processes.ts"
 
 const storeAt = (filename: string) => Layer.fresh(storeLayer.pipe(Layer.provideMerge(SqliteLive({ filename }))))
 

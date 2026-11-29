@@ -1,9 +1,18 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { attempt, gate, ok, quiet, type Scenario, statusOf, usingPeer, waitForAdmission } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  attempt,
+  gate,
+  ok,
+  quiet,
+  type Scenario,
+  statusOf,
+  usingPeer,
+  waitForAdmission,
+} from "#conformance/scenarios/harness.ts"
 
-import { all, contents } from "./fixtures.ts"
+import { all, contents } from "#conformance/scenarios/ownership/fixtures.ts"
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000
 

@@ -6,10 +6,10 @@ import {
 } from "@standardagents/spec"
 import { Predicate } from "effect"
 import { ZodObject } from "zod"
-import { describeCause, everyIndex, someIndex } from "../untrusted.ts"
-import { type Definition, type Issue, issue, type Kind, namespaceOf } from "./definition.ts"
-import type { Registry } from "./Registry.ts"
-import type { Resolution } from "./resolve.ts"
+import { type Definition, type Issue, issue, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Resolution } from "#runtime/registry/resolve.ts"
+import { describeCause, everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 const THREAD_HOOKS = [
   "after_thread_created",
