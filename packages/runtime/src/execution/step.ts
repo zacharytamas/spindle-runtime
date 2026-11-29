@@ -336,7 +336,6 @@ const advance = Effect.fnUntraced(function* (
       reason = "handoff"
       if (!capped) continue
     }
-    if (capped) return boundary
     if (!("next" in boundary)) return boundary
     if (
       boundary.reason !== "force_turn" &&
