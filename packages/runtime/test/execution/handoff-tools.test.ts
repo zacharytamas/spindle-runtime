@@ -1084,6 +1084,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         { text: "Private target ready." },
         { text: "Private target resumed." },
       ])
+      const submitted = gate()
       const receipts: string[] = []
       const live = makeLayer({
         provider,
@@ -1097,7 +1098,9 @@ describe("Agent handoff tools (M2b-4)", () => {
                 description: "Try two transfers from the same side",
                 uses: ["private_agent"],
                 execute: async (state: ThreadState) => {
-                  const results = await Promise.all([1, 2].map((value) => state.invokeTool("private_agent", { value })))
+                  const calls = [1, 2].map((value) => state.invokeTool("private_agent", { value }))
+                  submitted.release()
+                  const results = await Promise.all(calls)
                   receipts.push(...results.map((result) => result.status))
                   return ok("routed")
                 },
@@ -1111,7 +1114,16 @@ describe("Agent handoff tools (M2b-4)", () => {
                 toolDescription: "Route",
                 tools: ["route"],
               }),
-              definePrompt({ name: "worker", model: "model", prompt: "Work.", toolDescription: "Work" }),
+              definePrompt({
+                name: "worker",
+                model: "model",
+                prompt: "Work.",
+                toolDescription: "Work",
+                requiredSchema: z.object({ value: z.number() }).refine(async () => {
+                  await submitted.opened
+                  return true
+                }),
+              }),
             ],
             agents: [
               defineAgent({ name: "entry", sideA: { prompt: "router" }, sideB: { human: true } }),
