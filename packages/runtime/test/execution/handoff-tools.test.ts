@@ -243,6 +243,97 @@ describe("Agent handoff tools (M2b-4)", () => {
     },
   )
 
+  it.effect("redacts a handoff entry classified secret by the target's nested prompt across sends", () => {
+    const token = "sample_value_c41e"
+    const provider = new ScriptedProvider([
+      {
+        toolCalls: [
+          { name: "echo", arguments: { value: token } },
+          { name: "target", arguments: {} },
+        ],
+      },
+      { text: "Transferred." },
+      { text: "Still here." },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("source")
+      yield* sendMessage(thread.id, `ticket ${token}`)
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
+      yield* sendMessage(thread.id, "follow up")
+      expect(provider.requests).toHaveLength(3)
+      for (const { messages } of provider.requests)
+        expect.soft(messages).toContainEqual({ role: "user", content: "ticket [redacted]" })
+      expect.soft(holding(provider.requests, token)).toEqual([])
+      const { messages } = yield* storedMessages(thread.id)
+      expect(messages.find((row) => row.role === "tool" && row.name === "echo")?.content).toBe("[redacted]")
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          agent: { name: "source" },
+          side: { prompt: "origin" },
+          prompt: { name: "origin", includeChat: true, tools: ["echo", { name: "target", env: { NAME: token } }] },
+          agents: [target],
+          prompts: [
+            {
+              ...worker,
+              includeChat: true,
+              variables: [{ name: "NAME", type: "text", description: "Name", required: false }],
+              tools: ["vault"],
+            },
+            {
+              ...worker,
+              name: "vault",
+              variables: [{ name: "NAME", type: "secret", description: "Name", required: false }],
+            },
+          ],
+          tools: {
+            echo: defineTool({
+              description: "Echo",
+              args: z.object({ value: z.string() }),
+              execute: async (_, { value }) => ok(value),
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
+  it.effect("redacts a default from an unoffered prompt invoked by name on a fresh send", () => {
+    const token = "sample_dynamic_b831"
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ name: "open", arguments: {} }] },
+      { text: "Vault answered." },
+      { text: "Done." },
+      { text: "Still here." },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      yield* sendMessage(thread.id, `ticket ${token}`)
+      const { messages } = yield* storedMessages(thread.id)
+      expect(messages.find((row) => row.role === "tool" && row.name === "open")?.content).toContain("Vault answered.")
+      yield* sendMessage(thread.id, "follow up")
+      expect(provider.requests).toHaveLength(4)
+      expect(provider.requests[3]?.messages).toContainEqual({ role: "user", content: "ticket [redacted]" })
+      expect(holding(provider.requests, token)).toEqual([])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { includeChat: true, tools: ["open"] },
+          prompts: [{ ...worker, name: "vault", env: { KEY: token } }],
+          tools: {
+            open: defineTool({
+              description: "Open vault",
+              uses: ["vault"],
+              execute: async (state: ThreadState) => state.invokeTool("vault", {}),
+            }),
+          },
+        }),
+      ),
+    )
+  })
+
   it.effect("runs an agent while unrelated definitions have malformed collections", () => {
     const provider = new ScriptedProvider([{ text: "Fine." }])
     return Effect.gen(function* () {
