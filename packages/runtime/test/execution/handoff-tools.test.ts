@@ -253,6 +253,58 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
+  it.effect("finishes the streamed call once when its start hook hands off", () => {
+    const done: Array<[string, string]> = []
+    let ran = false
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: "discarded", name: "source", arguments: {} }] },
+      { text: "Target replied." },
+    ])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
+      expect((yield* storedMessages(thread.id)).messages.at(-1)?.content).toBe("Target replied.")
+      expect(ran).toBe(false)
+      expect(done).toEqual([["discarded", "error"]])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { hooks: ["transfer", "done"] },
+          hooks: [
+            defineHook({
+              hook: "tool_call_started",
+              id: "transfer",
+              execute: async (state) => {
+                await state.invokeTool("target", {})
+              },
+            }),
+            defineHook({
+              hook: "tool_call_done",
+              id: "done",
+              execute: async (_state, call, result) => {
+                done.push([call.id, result.status])
+              },
+            }),
+          ],
+          tools: {
+            source: defineTool({
+              description: "Source tool",
+              execute: async () => {
+                ran = true
+                return ok("ran")
+              },
+            }),
+          },
+          agents: [target],
+          prompts: [worker],
+        }),
+      ),
+    )
+  })
+
   it.effect("rejects invokeTool on a returned source handle after handoff", () => {
     let invokeSaved: (() => Promise<unknown>) | undefined
     const provider = new ScriptedProvider([
