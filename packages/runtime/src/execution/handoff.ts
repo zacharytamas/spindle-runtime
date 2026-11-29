@@ -20,7 +20,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
   onExecute?: () => void,
 ) {
   const run = context.execution
-  if (!run.running) return undefined
+  if (run.waitingOn !== undefined) return undefined
   const problem = yield* handoffFromThread(context.thread.agentId, context.turn.agent, target)
   if (problem) return toolFailure(problem)
   const encoded = toJson(input)
@@ -32,7 +32,8 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     !!(
       callback.pastDeadline ||
       context.expired?.() ||
-      !run.running ||
+      run.ended ||
+      run.waitingOn !== undefined ||
       run.signal.aborted ||
       run.stopAtBoundary() ||
       run.turns.sessionTerminal ||

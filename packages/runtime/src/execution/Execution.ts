@@ -176,9 +176,6 @@ export class Execution {
       return this.#sessionEnd
     }).pipe(Effect.uninterruptible)
   }
-  get running() {
-    return this.#phase === "running"
-  }
   get ended() {
     return this.#phase === "ended"
   }
@@ -261,7 +258,7 @@ export class Execution {
     return Effect.gen({ self: this }, function* () {
       let notificationError: Cause.Cause<never> | undefined
       const operation = this.#pending.values().next().value
-      if (operation !== undefined && this.running) {
+      if (operation !== undefined && this.#phase === "running") {
         this.#phase = "waiting"
         const notified = yield* Effect.exit(Effect.interruptible(Effect.suspend(() => notify(operation))))
         if (Exit.isFailure(notified) && !Cause.hasInterruptsOnly(notified.cause)) notificationError = notified.cause
