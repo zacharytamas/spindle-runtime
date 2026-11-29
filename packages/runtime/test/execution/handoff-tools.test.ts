@@ -2681,4 +2681,27 @@ describe("Agent handoff tools (M2b-4)", () => {
       }).pipe(Effect.provide(live))
     },
   )
+
+  it.effect("sends an agent's own text row in plain text when an unrelated agent declares its name secret", () => {
+    const value = "eu-west-plain-4c1"
+    const provider = new ScriptedProvider([{ text: "Answered." }])
+    const variable = (type: "text" | "secret") => [{ name: "NAME", type, required: false, description: "Name" }]
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const state = yield* stateAtRest(thread.id)
+      yield* Effect.promise(() => state.setEnv("NAME", value, { type: "text" }))
+      const { outcome } = yield* sendMessage(thread.id, "go")
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(holding(provider.requests[0], value).length).toBeGreaterThan(0)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { variables: variable("text"), prompt: [{ type: "env", property: "NAME" }] },
+          agents: [{ ...target, name: "unrelated", exposeAsTool: false, sideA: { prompt: "unrelated" } }],
+          prompts: [{ ...worker, name: "unrelated", variables: variable("secret") }],
+        }),
+      ),
+    )
+  })
 })
