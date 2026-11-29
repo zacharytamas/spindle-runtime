@@ -157,6 +157,18 @@ export class HandleExpired extends Data.TaggedError("HandleExpired") {
   }
 }
 
+// A ThreadState call whose arguments break the method's contract. Threads section 11.3: the promise rejects.
+export class InvalidArguments extends Data.TaggedError("InvalidArguments")<{ readonly message: string }> {}
+
+export const invalid = (message: string): Promise<never> => Promise.reject(new InvalidArguments({ message }))
+
+// A file operation that the thread's file tree refuses. The reason completes a sentence about the path.
+export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path: string; readonly reason: string }> {
+  override get message() {
+    return `The path ${JSON.stringify(this.path)} ${this.reason}`
+  }
+}
+
 export type WriteOrigin =
   | { readonly kind: "external" }
   | { readonly kind: "flow"; readonly flowId: string }

@@ -1,4 +1,4 @@
-import type { AttachmentRef, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
+import type { AttachmentRef, FileRecord, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
 import { Option, Predicate, Schema } from "effect"
 import type { NewMessage, Queued, QueueEntry, Thread, ThreadEnv } from "./model.ts"
 
@@ -83,6 +83,48 @@ export const toThread = (row: ThreadRow): Thread => ({
   terminated: row.terminated_at,
   status: toStatus(row),
   handoffEntry: row.handoff_entry === null ? null : JSON.parse(row.handoff_entry),
+})
+
+export interface FileRow {
+  readonly path: string
+  readonly name: string
+  readonly is_directory: 0 | 1
+  readonly mime_type: Text
+  readonly size: number
+  readonly content_id: string | null
+  readonly metadata: string
+  readonly width: number | null
+  readonly height: number | null
+  readonly created_at: number
+  readonly updated_at: number
+}
+
+export const fileColumns = [
+  "path",
+  "name",
+  "is_directory",
+  textColumn("mime_type"),
+  "size",
+  "content_id",
+  "metadata",
+  "width",
+  "height",
+  "created_at",
+  "updated_at",
+].join(", ")
+
+export const toFileRecord = (row: FileRow): FileRecord => ({
+  path: row.path,
+  name: row.name,
+  mimeType: text(row.mime_type),
+  storage: "sqlite",
+  size: row.size,
+  isDirectory: row.is_directory === 1,
+  metadata: JSON.parse(row.metadata),
+  ...(row.width === null ? {} : { width: row.width }),
+  ...(row.height === null ? {} : { height: row.height }),
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
 })
 
 export type MessageRow = {

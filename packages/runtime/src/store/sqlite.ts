@@ -2,6 +2,7 @@ import { Context, Effect, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { database } from "./database.ts"
+import { FileStore, makeFileStore } from "./FileStore.ts"
 import { MessageStore, makeMessageStore } from "./MessageStore.ts"
 import threads from "./migrations/0001_threads.ts"
 import revisions from "./migrations/0002_revision.ts"
@@ -14,6 +15,7 @@ import handlerDelivery from "./migrations/0008_handler_delivery.ts"
 import queueAgent from "./migrations/0009_queue_agent.ts"
 import threadEnv from "./migrations/0010_thread_env.ts"
 import handoffEntry from "./migrations/0011_handoff_entry.ts"
+import files from "./migrations/0012_files.ts"
 import { makeRunStore, RunStore } from "./RunStore.ts"
 import { makeThreadStore, ThreadStore } from "./ThreadStore.ts"
 
@@ -30,10 +32,11 @@ const migrate = Migrator.make({})({
     "0009_queue_agent": queueAgent,
     "0010_thread_env": threadEnv,
     "0011_handoff_entry": handoffEntry,
+    "0012_files": files,
   }),
 })
 
-export type Stores = ThreadStore | MessageStore | RunStore
+export type Stores = ThreadStore | MessageStore | RunStore | FileStore
 
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
@@ -47,6 +50,7 @@ export const layer = Layer.effectContext(
     return Context.make(ThreadStore, makeThreadStore(db)).pipe(
       Context.add(MessageStore, makeMessageStore(db)),
       Context.add(RunStore, makeRunStore(db)),
+      Context.add(FileStore, makeFileStore(db)),
     )
   }),
 )
