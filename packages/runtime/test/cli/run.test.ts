@@ -279,6 +279,16 @@ describe("spindle run", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
+  it.effect("prints the validator's diagnostic for a throwing tool getter", () =>
+    Effect.gen(function* () {
+      const { exit, err } = yield* run(["main", "-m", "hi"], {}, "invalid/throwing-getter")
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(err).toContain(
+        "definition_load_failed agents/tools/trap.ts The tool threw while Spindle checked it. The execute getter of trap throws",
+      )
+    }),
+  )
+
   it.effect("prints each request as JSON with --dump-requests, with no abort signal and every secret redacted", () =>
     Effect.gen(function* () {
       const { out } = yield* run(["quiet", "-m", "hi", "--script", "@no-tools.json", "--dump-requests"])

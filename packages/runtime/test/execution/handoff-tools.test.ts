@@ -15,6 +15,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { PlatformLive, SqliteLive } from "#platform"
+import trap from "../../../conformance/fixtures/invalid/throwing-getter/agents/tools/trap.ts"
 import type { Project } from "../../../conformance/src/RuntimeDriver.ts"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
 import {
@@ -330,6 +331,35 @@ describe("Agent handoff tools (M2b-4)", () => {
             }),
           },
         }),
+      ),
+    )
+  })
+
+  it.effect("learns later tools' instance secrets and runs an unrelated agent after a throwing tool getter", () => {
+    const token = "sample_after_getter_951e"
+    const provider = new ScriptedProvider([{ text: "Fine." }])
+    return Effect.gen(function* () {
+      const thread = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(thread.id, `ticket ${token}`)
+      expect(outcome?.reason).toBe("stop_on_response")
+      expect(provider.requests[0]?.messages).toContainEqual({ role: "user", content: "ticket [redacted]" })
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          {
+            provider,
+            prompt: { tools: [] },
+            tools: {
+              trap: trap as never,
+              vault: defineTool({
+                description: "Vault",
+                variables: [{ name: "KEY", type: "secret", required: false, description: "Credential" }],
+                execute: async () => ok("stored"),
+              }),
+            },
+          },
+          { instanceEnv: { KEY: token } },
+        ),
       ),
     )
   })

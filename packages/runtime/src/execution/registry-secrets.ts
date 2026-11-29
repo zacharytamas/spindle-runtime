@@ -22,9 +22,15 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
   const prompts = new Set<PromptSideValue["prompt"]>()
   const instanceNames = new Set<string>()
   for (const definition of definitions) {
-    if (definition.kind === "prompt" && definition.value) prompts.add(definition as PromptSideValue["prompt"])
-    if (definition.kind === "tool" && isFunctionTool(definition))
-      for (const variable of variablesOf(definition.value.variables)) instanceNames.add(variable.name)
+    if (definition.kind === "prompt" && Object.hasOwn(definition, "value"))
+      prompts.add(definition as PromptSideValue["prompt"])
+    if (definition.kind !== "tool") continue
+    yield* Effect.ignoreCause(
+      Effect.sync(() => {
+        if (isFunctionTool(definition))
+          for (const variable of variablesOf(definition.value.variables)) instanceNames.add(variable.name)
+      }),
+    )
   }
   for (const name of instanceNames) {
     const value = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
@@ -37,21 +43,21 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
     if (!sides) continue
     for (const side of [sides.a, sides.b]) {
       if (side.kind !== "prompt") continue
-      yield* learnEntries(side, local)
+      yield* Effect.ignoreCause(learnEntries(side, local))
       prompts.delete(side.prompt)
     }
     const owner = sides.a.kind === "human" ? sides.b : sides.a
     if (!prompts.size || owner.kind === "human") continue
     // A by-name candidate has no known caller. Don't classify one agent's defaults under another agent's prompt.
-    const { env: _, ...withoutDefaults } = agent.value
-    const caller = { agent: { ...agent, value: withoutDefaults }, side: owner.side }
+    const value = { name: agent.name, sideA: sides.a.config, sideB: sides.b.config }
+    const caller = { agent: { ...agent, value }, side: owner.side }
     for (const prompt of prompts) {
       const nested = yield* Effect.catchCause(
         preparePromptTool(caller, prompt, newSecrets(secrets.values)),
         () => Effect.undefined,
       )
       if (!nested) continue
-      yield* learnEntries(nested.turn, nested.secrets)
+      yield* Effect.ignoreCause(learnEntries(nested.turn, nested.secrets))
       prompts.delete(prompt)
     }
   }
