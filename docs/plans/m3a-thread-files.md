@@ -167,7 +167,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [ ] Lane 5. A tool returns an attachment whose data is not base64. Save `bad-base64.txt`. Pass when the stored result is an error whose text names the file, and no file row exists.
 - [ ] Lane 6. A fixture tool first writes a file at `/attachments`, then a second tool returns an attachment. Save `attachments-is-file.txt`. Pass when the second result is stored as an error without files and the run continues to its next step.
 - [ ] Lane 7. A tool calls `queueMessage` with a new file. Save `queue-new-file.txt`. Pass when `sqlite3` shows a queue payload with a reference and no base64, and the delivered message reads back the same bytes.
-- [ ] Lane 8. A tool returns an attachment whose name contains the fixture's secret. Save `secret-name.txt`. Pass when the stored name shows `[redacted]`, the path is `/attachments/<uuid>`, and `grep -c` for the secret in the database file is 0.
+- [ ] Lane 8. A tool returns an attachment whose name contains the fixture's secret. Save `secret-name.txt`. Pass when the stored name shows `[redacted]`, the path is `/attachments/<uuid>`, and a query through SQLite (`node:sqlite` read-only) of every column of the run's `messages`, `files`, and `queue` rows, file metadata included, returns no value that contains the secret. A `grep` of the database file proves nothing, because SQLite can hold a committed value in the WAL or split it across pages.
 - [ ] Lane 9. A handoff entry's `initAttachmentsProperty` names a missing path. Save `handoff-missing.txt`. Pass when the handoff call stores an error that names the path and `threads.agent_id` is unchanged.
 - [ ] Lane 10. SIGKILL the CLI while it stores a result with a 100 MiB attachment, over 10 rounds. Save `kill-mid-result.txt`. Pass when every round's next process finds neither the result message nor any new file row.
 
@@ -222,14 +222,14 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 - [ ] Lane 1. Regression lane against trunk. Run `spindle run` against `recording-endpoint.ts` with the vision model and a tool that returns a PNG, at trunk and at head. Save `regression-trunk-head.txt`. Pass when trunk's next request carries no base64 and head's carries the PNG's bytes in a `user` message after the tool message.
 - [ ] Lane 2. Lane 1's head run under Bun. Save `image-bun.txt`. Pass when the recorded request decodes to the PNG's sha256.
-- [ ] Lane 3. The same run with `supportsImages` unset. Save `no-vision.txt`. Pass when no recorded request contains the PNG's base64 and each carries the description.
+- [ ] Lane 3. The same run with `supportsImages` unset. Save `no-vision.txt`. Pass when no recorded request contains the PNG's base64, and the request after the tool result carries the attachment description.
 - [ ] Lane 4. `recentImageThreshold: 1`, then two more user messages. Save `threshold.txt`. Pass when the latest request carries the description only.
 - [ ] Lane 5. A tool replaces the PNG with different bytes of the same length before the next request. Save `replaced-file.txt`. Pass when the next request carries the description and neither version's bytes.
 - [ ] Lane 6. Two sibling calls, the first returning an image. Save `siblings.txt`. Pass when both tool messages come before the `user` message that holds the image.
 - [ ] Lane 7. A tool returns an error with an image attachment. Save `error-image.txt`. Pass when the tool message keeps the error text and the image follows in a `user` message.
 - [ ] Lane 8. Lane 1 with `--dump-requests`. Save `dump-requests.txt`. Pass when the dump shows `<N bytes>` with the true size and no base64 run longer than 64 characters.
 - [ ] Lane 9. The `sides` fixture with two prompt sides, where side A's message carries an image. Save `assistant-perspective.txt`. Pass when side A's own request shows the description in its assistant message and side B's request shows the image in a user message.
-- [ ] Lane 10. A `prefilter_llm_history` hook adds an image part with `supportsImages` unset. Save `prefilter-image.txt`. Pass when the recorded request carries the hook's image unchanged.
+- [ ] Lane 10. A `prefilter_llm_history` hook adds an image part with `supportsImages` unset, and puts the fixture's secret in that part's `mediaType`. Save `prefilter-image.txt`. Pass when the recorded request carries the hook's image bytes, so the conversion rules did not filter it, and shows `[redacted]` where the secret was, so the final check still ran.
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
