@@ -70,12 +70,14 @@ const posixClasses = {
   xdigit: "0-9A-Fa-f",
 }
 const classNames = Object.keys(posixClasses).join("|")
-// A token is `**/`, `**`, one of `*?{},`, a bracket expression, an escaped character, or any other character.
+// A token is `**/`, `**`, one of `*?{},`, a bracket expression, an escaped code point, or any other code point. Inside a
+// bracket expression a backslash escapes the next code point too, so `\]` does not close it.
 const globToken = new RegExp(
-  String.raw`\*\*\/|\*\*|[*?{},]|\[[!^]?\]?(?:\[:(?:${classNames}):\]|[^\]])*\]|\\[\s\S]|[\s\S]`,
+  String.raw`\*\*\/|\*\*|[*?{},]|\[[!^]?\]?(?:\[:(?:${classNames}):\]|\\[\s\S]|[^\]\\])*\]|\\[\s\S]|[\s\S]`,
   "gu",
 )
-const bracketMember = new RegExp(String.raw`\[:(${classNames}):\]|[\\\]^[]`, "gu")
+const bracketMember = new RegExp(String.raw`\[:(${classNames}):\]|\\([\s\S])|[\]^[]`, "gu")
+const classSyntax = /[-\\\]^[]/u
 const syntax = /[\\^$.*+?()[\]{}|/]/gu
 
 const piece = (token: string): string => {
@@ -87,12 +89,12 @@ const piece = (token: string): string => {
     const negated = token[1] === "!" || token[1] === "^"
     const members = token
       .slice(negated ? 2 : 1, -1)
-      .replace(bracketMember, (found, name: keyof typeof posixClasses | undefined) =>
-        name === undefined ? `\\${found}` : posixClasses[name],
+      .replace(bracketMember, (found, name: keyof typeof posixClasses | undefined, escaped: string | undefined) =>
+        name === undefined ? (escaped ?? found).replace(classSyntax, "\\$&") : posixClasses[name],
       )
     return `(?!/)[${negated ? "^" : ""}${members}]`
   }
-  return (token.length === 2 && token.startsWith("\\") ? token.slice(1) : token).replace(syntax, "\\$&")
+  return (token.length > 1 && token.startsWith("\\") ? token.slice(1) : token).replace(syntax, "\\$&")
 }
 
 // As in a shell, a brace pair alternates only when it closes and holds a comma at its own level. Every other brace and
