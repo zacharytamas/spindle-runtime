@@ -1,37 +1,50 @@
+#!/usr/bin/env node
+import fs from "node:fs"
+import path from "node:path"
 import process from "node:process"
 import { parseArgs } from "node:util"
-import { defineTool, type ThreadState } from "@standardagents/spec"
-import { ScriptedProvider } from "../../conformance/src/ScriptedProvider.ts"
-import { ok, using } from "../../conformance/src/scenarios/harness.ts"
-import { describeCause } from "../src/untrusted.ts"
-import { spindleDriver } from "../test/spindle-driver.ts"
+import { Effect, Layer } from "effect"
+import { PlatformLive, SqliteLive } from "#platform"
+import { layer as supervisorLayer } from "../src/execution/ThreadSupervisor.ts"
+import { readResult } from "../src/execution/tools.ts"
+import { createThread, sendMessage, stateAtRest } from "../src/execution/trigger.ts"
+import { isFunctionTool, lookup } from "../src/execution/turn.ts"
+import { decodeScript, scriptedProvider } from "../src/providers/script.ts"
+import { Registry } from "../src/registry/Registry.ts"
+import { MessageStore } from "../src/store/MessageStore.ts"
+import { layer } from "../src/store/sqlite.ts"
 
+// Runs the oversized_write tool of the files fixture once, at rest or inside a tool call, and prints its result line.
+// Run it in a fresh process for each input, so that the peak RSS the tool measures belongs to its one write.
 const { values } = parseArgs({ options: { input: { type: "string" }, context: { type: "string" } } })
 const { input, context } = values
 if (input !== "buffer" && input !== "uint8" && input !== "dataview")
   throw new Error("--input takes buffer|uint8|dataview")
 if (context !== "rest" && context !== "tool") throw new Error("--context takes rest|tool")
+process.env.SPINDLE_OVERSIZED_INPUT = input
+const project = path.join(import.meta.dirname, "../../conformance/fixtures/files")
 
-async function write(state: ThreadState) {
-  // Fault in every page before measuring so a copy needs a second set of resident pages.
-  const bytes = new Uint8Array(256 * 1024 * 1024 + 1).fill(7)
-  const data = input === "buffer" ? bytes.buffer : input === "uint8" ? bytes : new DataView(bytes.buffer)
-  const before = process.resourceUsage().maxRSS
-  let refusal: string | null = null
-  try {
-    // Spindle accepts views even though the spec signature omits them.
-    await Reflect.apply(state.writeFile, state, ["too-large", data, "application/octet-stream"])
-  } catch (cause) {
-    refusal = describeCause(cause)
-  }
-  const growthKiB = process.resourceUsage().maxRSS - before
-  console.log(JSON.stringify({ refusal, growthKiB, file: await state.statFile("too-large") }))
-  return ok("checked")
-}
-
-const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
-const probe = defineTool({ description: "Measure an oversized write", execute: write })
-await using(spindleDriver, { provider, tools: { probe } }, async (session, id) => {
-  if (context === "tool") await session.send(id, "probe")
-  else await write(await session.state(id))
-})
+const result = await Effect.runPromise(
+  Effect.gen(function* () {
+    const thread = yield* createThread("assistant")
+    if (context === "rest") {
+      const tool = yield* lookup("tool", "oversized_write", undefined)
+      if (!isFunctionTool(tool)) return yield* Effect.die("the files fixture has no oversized_write tool")
+      const state = yield* stateAtRest(thread.id)
+      return readResult(yield* Effect.promise(() => tool.value.execute(state)))?.result
+    }
+    const script = yield* decodeScript(fs.readFileSync(path.join(project, "scripts/oversized_write.json"), "utf8"))
+    yield* sendMessage(thread.id, "go", { provider: scriptedProvider(script) })
+    const { messages } = yield* MessageStore.use((store) => store.getMessages(thread.id))
+    return messages.find((message) => message.role === "tool")?.content
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Registry.layer(project),
+        Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: ":memory:" }))),
+      ).pipe(Layer.provide(PlatformLive)),
+    ),
+  ),
+)
+if (typeof result !== "string") throw new Error("oversized_write returned no result")
+console.log(result)

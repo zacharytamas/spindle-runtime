@@ -9,6 +9,7 @@ The live lanes of M3a-1 in `docs/plans/m3a-thread-files.md` drive this project w
 | `path_escapes.json` | 7 | No value `ACCEPTED`. Each value names its path rule. Only `/notes` is left in `files`. |
 | `stream_replace.json` | 9 | `seen` holds indexes 0 and 1 with `totalChunks` 5, and `third` says the path changed while it was being read. |
 | `search_tree.json` | 10 | The result below. |
+| `oversized_write.json` | Storage rule 1 | Driven by `packages/runtime/scripts/oversized-write-probe.ts`, which sets `SPINDLE_OVERSIZED_INPUT`. The 256 MiB refusal, `growthKiB` under 131072, and `file` `null`. |
 
 The expected `search_tree` result, on Node and on Bun:
 
