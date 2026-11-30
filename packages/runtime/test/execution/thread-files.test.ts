@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool, type FileChunk, type ThreadState, type ToolDefinition } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
+import { ChildProcess } from "effect/process"
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { z } from "zod"
+import { PlatformLive, platformName } from "#platform"
 import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
 import { attempt, gate, ok, project, quiet, using, usingPeer } from "../../../conformance/src/scenarios/harness.ts"
 import { layer as supervisorLayer } from "../../src/execution/ThreadSupervisor.ts"
@@ -156,18 +159,62 @@ for (const context of ["at rest", "tool"] as const) {
         expect(await state.readFile("foreign")).toEqual(Uint8Array.of(3, 0, 255).buffer)
       }))
 
-    it("storage rule 1: writeFile refuses an oversized buffer before copying it", () =>
-      check(async (state) => {
-        const data = new ArrayBuffer(256 * MiB + 1)
-        // ArrayBuffer.slice asks for the species constructor when it allocates the copy.
-        Object.defineProperty(data, "constructor", {
-          get() {
-            throw new Error("tried to allocate an oversized copy")
-          },
-        })
-        await expect(state.writeFile("too-large", data, mime)).rejects.toThrow(/256\s*MiB|268435456/i)
-        expect(await state.statFile("too-large")).toBeNull()
-      }))
+    for (const [kind, makeView] of [
+      ["prototype-less typed array", (bytes: Uint8Array) => Object.setPrototypeOf(bytes.subarray(1, 3), null)],
+      [
+        "typed array with shadowed byteLength",
+        (bytes: Uint8Array) => Object.defineProperty(bytes.subarray(1, 3), "byteLength", { value: 1 }),
+      ],
+      [
+        "DataView with shadowed byteOffset",
+        (bytes: Uint8Array) => Object.defineProperty(new DataView(bytes.buffer, 1, 2), "byteOffset", { value: 0 }),
+      ],
+    ] as const) {
+      it(`rule 1: writeFile preserves the bytes of a ${kind}`, () =>
+        check(async (state) => {
+          const view = makeView(Uint8Array.of(99, 8, 7, 42))
+          await Reflect.apply(state.writeFile, state, ["view", view, mime])
+          const stored = await state.readFile("view")
+          expect(stored && Array.from(new Uint8Array(stored))).toEqual([8, 7])
+        }))
+    }
+
+    it.live("storage rule 1: writeFile refuses an oversized buffer before copying it", () =>
+      Effect.gen(function* () {
+        // A fresh process gives this write its own peak RSS. Touch each input page before measuring so a copy
+        // needs a second set of pages, regardless of which constructor or intrinsic does the copying.
+        const fixture = (relative: string) => JSON.stringify(new URL(relative, import.meta.url).href)
+        const script = `
+          import { spindleDriver } from ${fixture("../spindle-driver.ts")}
+          import { using, ok } from ${fixture("../../../conformance/src/scenarios/harness.ts")}
+          import { ScriptedProvider } from ${fixture("../../../conformance/src/ScriptedProvider.ts")}
+          async function write(state) {
+            const data = new Uint8Array(256 * 1024 * 1024 + 1).fill(7)
+            const before = process.resourceUsage().maxRSS
+            let refusal = null
+            try { await state.writeFile("too-large", data.buffer, "application/octet-stream") }
+            catch (error) { refusal = error.message }
+            const growthKiB = process.resourceUsage().maxRSS - before
+            console.log(JSON.stringify({ refusal, growthKiB, file: await state.statFile("too-large") }))
+            return ok("checked")
+          }
+          const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
+          await using(spindleDriver, { provider, tools: { probe: { description: "Probe", execute: write } } },
+            async (session, id) => ${context === "tool" ? 'session.send(id, "probe")' : "write(await session.state(id))"})
+        `
+        const spawner = yield* ChildProcessSpawner
+        const command = ChildProcess.make(platformName, [
+          "--conditions=spindle-source",
+          "--input-type=module",
+          "-e",
+          script,
+        ])
+        const { refusal, growthKiB, file } = JSON.parse(yield* spawner.string(command))
+        expect(refusal).toMatch(/256\s*MiB|268435456/i)
+        expect(file).toBeNull()
+        expect(growthKiB, "peak RSS growth in KiB during the refused write").toBeLessThan(128 * 1024)
+      }).pipe(Effect.provide(PlatformLive)),
+    )
 
     it("rule 5: writeFile stores the options it validated and reads each getter once", () =>
       check(async (state) => {
@@ -372,6 +419,18 @@ for (const context of ["at rest", "tool"] as const) {
         expect(await state.findFiles("{open")).toEqual({ paths: ["/{open"] })
         expect(await state.findFiles("{a{x,y}}")).toEqual({ paths: ["/{ax}", "/{ay}"] })
       }))
+
+    for (const [glob, files, paths] of [
+      ["[a\\-c]", ["-", "a", "b", "c"], ["/-", "/a", "/c"]],
+      ["[a\\]b]", ["a", "]", "b", "ab]"], ["/]", "/a", "/b"]],
+      ["\\💾", ["💾", "\\💾"], ["/💾"]],
+    ] as const) {
+      it(`rule 15: findFiles treats the escape in ${glob} literally`, () =>
+        check(async (state) => {
+          for (const path of files) await state.writeFile(path, "x", text)
+          expect((await state.findFiles(glob)).paths).toEqual(paths)
+        }))
+    }
 
     it("rule 15: shell bracket expressions recognize POSIX character classes", () =>
       check(async (state) => {
