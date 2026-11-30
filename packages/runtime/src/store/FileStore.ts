@@ -1,5 +1,6 @@
-import type { FileRecord, FileStats, GrepResult, WriteFileOptions } from "@standardagents/spec"
-import { Context, Effect, Option } from "effect"
+import type { AttachmentRef, FileRecord, FileStats, GrepResult, WriteFileOptions } from "@standardagents/spec"
+import { Context, Effect, Option, Predicate, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { authorize, type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "#runtime/store/file-path.ts"
@@ -12,12 +13,62 @@ const chunkBytes = MiB
 export const transactionBytes = 256 * MiB
 const directoryMime = "inode/directory"
 
-interface PendingFile {
+interface FileWrite {
   readonly path: FilePath
   readonly bytes: Uint8Array
   readonly mimeType: string
   readonly options: WriteFileOptions | undefined
 }
+
+// Rule 19: a ToolAttachment, checked and decoded. Its path is its identity until the store writes it.
+export interface PendingFile {
+  readonly path: FilePath
+  readonly bytes: Uint8Array
+  readonly mimeType: string
+  readonly name: string
+  readonly width?: number
+  readonly height?: number
+}
+
+const isCount = (value: unknown): value is number | undefined =>
+  value === undefined || (Number.isSafeInteger(value) && Number(value) >= 0)
+
+// Rules 19 and 21: each field is read once, into a snapshot, and only the snapshot is checked. The decoded bytes are
+// the file, so an attachment's own size is ignored. A value without a string name and string data is not a new file.
+export const newFile = (
+  value: unknown,
+): Result.Result<PendingFile, { readonly name: string; readonly problem: string }> | undefined => {
+  if (!Predicate.isObject(value)) return undefined
+  const { name, mimeType, data, width, height } = value
+  if (typeof name !== "string" || typeof data !== "string") return undefined
+  const refused = (problem: string) => Result.fail({ name, problem })
+  if (typeof mimeType !== "string") return refused(`the new file ${name} has no string mimeType`)
+  if (!isCount(width) || !isCount(height))
+    return refused(`the width and height of the new file ${name} are not whole numbers`)
+  const decoded = Base64.decode(data)
+  if (Result.isFailure(decoded))
+    return refused(`the data of the new file ${name} is not valid base64 (${decoded.failure.message})`)
+  return Result.succeed({
+    path: `/attachments/${crypto.randomUUID()}` as FilePath,
+    bytes: decoded.success,
+    mimeType,
+    name,
+    ...(width !== undefined && { width }),
+    ...(height !== undefined && { height }),
+  })
+}
+
+// Rule 19: the reference starts with an empty id, which the store fills with the content id when it writes the file.
+export const pendingRef = (file: PendingFile): AttachmentRef => ({
+  type: "file",
+  id: "",
+  path: file.path,
+  name: file.name,
+  mimeType: file.mimeType,
+  size: file.bytes.length,
+  ...(file.width !== undefined && { width: file.width }),
+  ...(file.height !== undefined && { height: file.height }),
+})
 
 const rootRow = (createdAt: number): FileRow => ({
   path: root,
@@ -139,8 +190,8 @@ type FileQueries = Pick<Database, "sql"> & ReturnType<typeof gates> & ReturnType
 // Writes one file inside the caller's transaction. The caller holds the fence and the byte limit. Outside a
 // transaction a failure would leave its directories and chunks behind, so that call is a defect.
 const pendingWriter =
-  ({ sql, entry, ensureParents, dropContent }: FileQueries) =>
-  (threadId: string, file: PendingFile) =>
+  ({ sql, entry, ensureParents, dropContent }: Pick<FileQueries, "sql" | "entry" | "ensureParents" | "dropContent">) =>
+  (threadId: string, file: FileWrite) =>
     Effect.gen(function* () {
       if (Option.isNone(yield* Effect.serviceOption(sql.transactionService)))
         return yield* Effect.die("writePending runs only inside a transaction")
@@ -172,8 +223,45 @@ const pendingWriter =
         RETURNING ${sql.literal(fileColumns)}`
       if (written === undefined) return yield* Effect.die("The file insert returned no row")
       yield* dropContent(existing?.content_id ?? null)
-      return toFileRecord(written)
+      return { record: toFileRecord(written), contentId }
     })
+
+// Rule 20, in the caller's transaction: only a pending file that a final reference names is written, and each
+// reference to it takes the facts of its bytes. The hook's name and description stay. Other references stay as written.
+export const pendingFiles = (db: Database) => {
+  const write = pendingWriter({ sql: db.sql, ...lookups(db) })
+  return (threadId: string, refs: ReadonlyArray<AttachmentRef>, pending: ReadonlyArray<PendingFile>) =>
+    Effect.gen(function* () {
+      const named = new Set(refs.map((ref) => ref.path))
+      const kept = pending.filter((file) => named.has(file.path))
+      const total = kept.reduce((sum, file) => sum + file.bytes.length, 0)
+      if (total > transactionBytes)
+        return yield* refuse(
+          "/attachments",
+          `would receive ${total} bytes of new files, over the 256 MiB that one transaction may write`,
+        )
+      const written = new Map<string, AttachmentRef>()
+      for (const file of kept) {
+        const options = {
+          ...(file.width !== undefined && { width: file.width }),
+          ...(file.height !== undefined && { height: file.height }),
+        }
+        const { contentId } = yield* write(threadId, {
+          path: file.path,
+          bytes: file.bytes,
+          mimeType: file.mimeType,
+          options,
+        })
+        written.set(file.path, { ...pendingRef(file), id: contentId })
+      }
+      return refs.map((ref) => {
+        const facts = written.get(ref.path)
+        return facts === undefined
+          ? ref
+          : { ...facts, name: ref.name, ...(ref.description !== undefined && { description: ref.description }) }
+      })
+    })
+}
 
 // moveFile: the rows below the source move with it, in the caller's transaction.
 const mover =
@@ -212,8 +300,6 @@ const fileWrites = (q: FileQueries) => {
   const { sql, fenced, directory, ensureParents } = q
   const writePending = pendingWriter(q)
   return {
-    writePending,
-
     writeFile: Effect.fn("FileStore.writeFile")(function* (
       threadId: string,
       path: FilePath,
@@ -225,7 +311,8 @@ const fileWrites = (q: FileQueries) => {
       // Refused before the transaction takes the write lock.
       if (bytes.length > transactionBytes)
         return yield* refuse(path, `holds ${bytes.length} bytes, over the 256 MiB that one transaction may write`)
-      return yield* fenced(threadId, origin, writePending(threadId, { path, bytes, mimeType, options }))
+      const { record } = yield* fenced(threadId, origin, writePending(threadId, { path, bytes, mimeType, options }))
+      return record
     }),
 
     mkdirFile: Effect.fn("FileStore.mkdirFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {

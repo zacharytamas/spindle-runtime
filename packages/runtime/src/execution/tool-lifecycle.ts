@@ -97,9 +97,10 @@ export const completeCall = (
         try: () => storedResult(turn, call, result),
         catch: (cause) => new ResultUnreadable({ message: `reading it threw: ${describe(cause)}` }),
       }).pipe(
-        Effect.flatMap((message) =>
+        Effect.flatMap(({ message, pending }) =>
           commitMessage({ ...write, callerSeq }, message, {
             fields: ["content", "metadata", "attachments"],
+            files: pending,
             keepErrorCode: !skipped,
             ...(skipped && {
               finish: (redacted: Message) => ({

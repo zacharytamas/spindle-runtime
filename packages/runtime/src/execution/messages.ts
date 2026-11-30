@@ -16,6 +16,7 @@ import {
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
+import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 
@@ -118,6 +119,7 @@ interface WritePolicy {
   readonly deliveredTo?: "a" | "b"
   readonly resultPrompt?: string
   readonly dequeue?: number
+  readonly files?: ReadonlyArray<PendingFile>
 }
 
 const secretId = "returned an id that holds a secret value"
@@ -154,6 +156,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       dequeue: policy.dequeue,
       deliveredTo: policy.deliveredTo,
       resultPrompt: policy.resultPrompt,
+      files: policy.files,
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)

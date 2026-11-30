@@ -320,7 +320,10 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
       const result = failed(
         thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`),
       )
-      const inserted = yield* commitMessage({ ...side.write, callerSeq: seq }, storedResult(side.turn, call, result))
+      const inserted = yield* commitMessage(
+        { ...side.write, callerSeq: seq },
+        storedResult(side.turn, call, result).message,
+      )
       message = inserted.message
       yield* thread.observe({ type: "message", message })
     }
