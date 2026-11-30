@@ -803,6 +803,8 @@ const commands: Record<string, () => Promise<void>> = {
     const results = []
     for (let n = 0; n < rounds; n++) {
       const thread = await createThread(db)
+      // The database may already hold valid files, so the killed write passes when it added no file and no chunk.
+      const before = (await runProbe("files-count", ["--db", db, "--thread", thread.id])).output
       // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
       const after = n === 0 ? 50 : 1 + Math.floor(Math.random() * 99)
       const child = spawnProbe("files-hold", ["--db", db, "--thread", thread.id, "--after", String(after)])
@@ -812,19 +814,24 @@ const commands: Record<string, () => Promise<void>> = {
       killedBySignal(exit)
       const after_ = await runProbe("files-count", ["--db", db, "--thread", thread.id])
       const { files, chunks, orphanChunks, integrity } = after_.output
-      const round = {
+      const nothingNew = files <= before.files && chunks <= before.chunks && orphanChunks === 0 && integrity === "ok"
+      print({
         round: n + 1,
         child: child.pid,
         killedAfterChunks: after,
         exit,
         reader: after_.pid,
+        filesBefore: before.files,
         files,
+        chunksBefore: before.chunks,
         chunks,
-      }
-      print({ ...round, orphanChunks, integrity, nothingLeft: files === 0 && chunks === 0 && integrity === "ok" })
-      results.push(files === 0 && chunks === 0 && integrity === "ok")
+        orphanChunks,
+        integrity,
+        nothingNew,
+      })
+      results.push(nothingNew)
     }
-    print({ rounds, everyRoundLeftZeroFilesAndChunks: results.every(Boolean) })
+    print({ rounds, everyRoundLeftNothingNew: results.every(Boolean) })
   },
 
   "files-fence": async () => {
