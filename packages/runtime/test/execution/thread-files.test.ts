@@ -226,6 +226,9 @@ for (const context of ["at rest", "tool"] as const) {
           await expect(state.writeFile("kept", "no", text, options)).rejects.toThrow(/width|height|dimension/i)
         }
         await expect(state.writeFile("kept", "no", text, { metadata: { inner: [1n] } })).rejects.toThrow(/JSON|BigInt/i)
+        await expect(
+          Reflect.apply(state.writeFile, state, ["kept", "no", text, { metadata: ["label"] }]),
+        ).rejects.toThrow(/metadata/i)
         await expect(state.writeFile("kept", "no", "")).rejects.toThrow(/mime/i)
         expect(await state.statFile("kept")).toEqual(original)
         expect(await state.readFile("kept")).toEqual(utf8.encode("kept").buffer)
