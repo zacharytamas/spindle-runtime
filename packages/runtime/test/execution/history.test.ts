@@ -3,8 +3,7 @@ import { defineHook, defineTool, type Message, type ThreadState } from "@standar
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { expectTypeOf } from "vitest"
-import { SqliteLive } from "#platform"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   history as historyOf,
   ok,
@@ -13,23 +12,24 @@ import {
   sideOf,
   stubTool,
   using,
-} from "../../../conformance/src/scenarios/harness.ts"
-import { dualProject, forceTool, usingDual } from "../../../conformance/src/scenarios/sides/fixtures.ts"
-import { appendMessages } from "../../scripts/store-fixtures.ts"
-import type { HistoryView } from "../../src/execution/assemble.ts"
-import { newSecrets } from "../../src/execution/env.ts"
-import { copyMessage, makeHistory } from "../../src/execution/history.ts"
-import type { HookScope } from "../../src/execution/hooks.ts"
-import { commitMessage } from "../../src/execution/messages.ts"
-import type { ExecutionEvent } from "../../src/execution/step.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { external } from "../../src/store/model.ts"
-import { RunStore } from "../../src/store/RunStore.ts"
-import { layer } from "../../src/store/sqlite.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { registryOf, spindleDriver } from "../spindle-driver.ts"
+} from "#conformance/scenarios/harness.ts"
+import { dualProject, forceTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
+import { SqliteLive } from "#platform"
+import type { HistoryView } from "#runtime/execution/assemble.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
+import { copyMessage, makeHistory } from "#runtime/execution/history.ts"
+import type { HookScope } from "#runtime/execution/hooks.ts"
+import { commitMessage } from "#runtime/execution/messages.ts"
+import type { ExecutionEvent } from "#runtime/execution/step.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { layer } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 const contents = (messages: ReadonlyArray<Message>) => messages.map((message) => message.content)
 

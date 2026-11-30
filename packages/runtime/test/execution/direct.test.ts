@@ -7,14 +7,10 @@ import {
   type ThreadState,
 } from "@standardagents/spec"
 import { expect, it } from "vitest"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import {
-  gatedTool,
-  promptAgent,
-  usingDirectPeer,
-} from "../../../conformance/src/scenarios/direct-execution/fixtures.ts"
-import { gate, ok, waitForAdmission } from "../../../conformance/src/scenarios/harness.ts"
-import { spindleDriver } from "../spindle-driver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { gatedTool, promptAgent, usingDirectPeer } from "#conformance/scenarios/direct-execution/fixtures.ts"
+import { gate, ok, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 it("a send admitted during a direct tool waits for the execution that delivers it", async () => {
   const entered = gate()

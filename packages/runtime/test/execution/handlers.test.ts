@@ -3,22 +3,22 @@ import { defineHook, definePrompt, defineTool, type HandlerDefinition, type Thre
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
-import { SqliteLive } from "#platform"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   type HandlerRunOutcome,
   type HandlerSetup,
   handlerOf,
   handlerProject,
-} from "../../../conformance/src/scenarios/handlers/fixtures.ts"
-import { attempt, gate, ok, project } from "../../../conformance/src/scenarios/harness.ts"
-import { appendMessages } from "../../scripts/store-fixtures.ts"
-import type { ExecutionOptions } from "../../src/execution/step.ts"
-import { layer as supervisorLayer, ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { layer as storeLayer } from "../../src/store/sqlite.ts"
-import { registryOf } from "../spindle-driver.ts"
+} from "#conformance/scenarios/handlers/fixtures.ts"
+import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
+import { SqliteLive } from "#platform"
+import type { ExecutionOptions } from "#runtime/execution/step.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { layer as storeLayer } from "#runtime/store/sqlite.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
 
 type HandlerExecutionOptions = ExecutionOptions & { readonly turnCap?: number }
 

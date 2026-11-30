@@ -1,7 +1,7 @@
 import { defineHook, defineTool, ProviderError, type ThreadState, type ThreadStatus } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../ScriptedProvider.ts"
-import { ok, type Scenario, statusOf, stubTool, using } from "./harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ok, type Scenario, statusOf, stubTool, using } from "#conformance/scenarios/harness.ts"
 
 export const runStatusScenarios: ReadonlyArray<Scenario> = [
   {

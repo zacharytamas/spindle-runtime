@@ -1,9 +1,9 @@
 import { defineHook, type LLMMessage } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, rolesFor, type Scenario, type Setup, SIDES, stubTool, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { history, rolesFor, type Scenario, type Setup, SIDES, stubTool, using } from "#conformance/scenarios/harness.ts"
 
-import { hookIds } from "./fixtures.ts"
+import { hookIds } from "#conformance/scenarios/hooks/fixtures.ts"
 
 export const H11: Scenario = {
   name: "H11 replays the reasoning of each assistant message that survives the request hooks and of no other, and none when include is false",

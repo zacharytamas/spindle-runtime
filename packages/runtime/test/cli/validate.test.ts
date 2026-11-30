@@ -3,9 +3,9 @@ import { Console, Effect, Exit, FileSystem, Path } from "effect"
 import { Command } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { PlatformLive, platformName } from "#platform"
-import { spindle } from "../../src/cli/main.ts"
-import { packageEntryNames } from "../package-entry-fixture.ts"
-import { spindle as startSpindle } from "./processes.ts"
+import { spindle } from "#runtime/cli/main.ts"
+import { spindle as startSpindle } from "#runtime/test/cli/processes.ts"
+import { packageEntryNames } from "#runtime/test/package-entry-fixture.ts"
 
 const run = (...args: ReadonlyArray<string>) =>
   Effect.gen(function* () {

@@ -1,8 +1,8 @@
 import { defineHook, type Message } from "@standardagents/spec"
 import { expect, it } from "vitest"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { stubTool, using } from "../../../conformance/src/scenarios/harness.ts"
-import { spindleDriver } from "../spindle-driver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { stubTool, using } from "#conformance/scenarios/harness.ts"
+import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 const nested = (depth: number) => {
   let value: Record<string, unknown> = {}

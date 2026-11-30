@@ -7,20 +7,12 @@ import type {
   ToolResult,
 } from "@standardagents/spec"
 import { Data, Duration, Effect, Predicate, Result, type Scope } from "effect"
-import type { Definition } from "../registry/definition.ts"
-import type { Registry } from "../registry/Registry.ts"
-import { toJson } from "../store/json.ts"
-import type { KeyNotWellFormed, NewMessage } from "../store/model.ts"
-import { isAttachmentRef } from "../store/schema.ts"
-import type { Stores } from "../store/sqlite.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import { describeCause } from "../untrusted.ts"
-import { Callback } from "./callback.ts"
-import type { Execution } from "./Execution.ts"
-import { type EnvScope, learnVariable, lookupEnv, registerVariables, type Secrets } from "./env.ts"
-import type { executeHandoff } from "./handoff.ts"
-import type { commitMessage, WriteContext } from "./messages.ts"
-import { isPlain } from "./redact.ts"
+import { Callback } from "#runtime/execution/callback.ts"
+import type { Execution } from "#runtime/execution/Execution.ts"
+import { type EnvScope, learnVariable, lookupEnv, registerVariables, type Secrets } from "#runtime/execution/env.ts"
+import type { executeHandoff } from "#runtime/execution/handoff.ts"
+import type { commitMessage, WriteContext } from "#runtime/execution/messages.ts"
+import { isPlain } from "#runtime/execution/redact.ts"
 import {
   type AutomatedSide,
   type Callable,
@@ -32,7 +24,15 @@ import {
   lookupCallable,
   type PromptSideValue,
   type ToolEntry,
-} from "./turn.ts"
+} from "#runtime/execution/turn.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
+import { toJson } from "#runtime/store/json.ts"
+import type { KeyNotWellFormed, NewMessage } from "#runtime/store/model.ts"
+import { isAttachmentRef } from "#runtime/store/schema.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export interface ToolCall {
   readonly id: string
@@ -46,7 +46,7 @@ export type PromptError = Effect.Error<ReturnType<typeof commitMessage>> | Resul
 
 export type ToolEnvironment = AutomatedSide | { readonly kind: "agent"; readonly agent: AutomatedSide["agent"] }
 export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
-  readonly thread: import("../store/model.ts").Thread
+  readonly thread: import("#runtime/store/model.ts").Thread
   readonly handoff: typeof executeHandoff
   readonly providerOverride: boolean
   readonly generation: Execution["turns"]["generation"]

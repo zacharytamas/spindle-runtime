@@ -1,5 +1,5 @@
 import { isVisibleInNamespace, type NamespaceContext, parseQualifiedName } from "@standardagents/spec"
-import { type Definition, type Issue, issue, type Kind, type Package } from "./definition.ts"
+import { type Definition, type Issue, issue, type Kind, type Package } from "#runtime/registry/definition.ts"
 
 export type Resolution =
   | { readonly _tag: "Found"; readonly definition: Definition }

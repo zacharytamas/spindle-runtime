@@ -3,11 +3,11 @@ import { Effect, type Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
-import { FileStore } from "../../src/store/FileStore.ts"
-import { name, parent, parseFilePath } from "../../src/store/file-path.ts"
-import { external, type WriteOrigin } from "../../src/store/model.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { inMemory, storeAt, withDatabaseFile } from "./contract-fixtures.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { name, parent, parseFilePath } from "#runtime/store/file-path.ts"
+import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 // FileStore: writeFile(id, parsedPath, bytes, mimeType, options, origin); readFile/unlinkFile(id, parsedPath, origin).
 const newThread = () => ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))

@@ -7,13 +7,13 @@ import path from "node:path"
 import process from "node:process"
 import { Effect, Layer } from "effect"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
-import { layer as supervisorLayer } from "../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage } from "../src/execution/trigger.ts"
-import { decodeScript, scriptedProvider } from "../src/providers/script.ts"
-import { Registry } from "../src/registry/Registry.ts"
-import { MessageStore } from "../src/store/MessageStore.ts"
-import { layer } from "../src/store/sqlite.ts"
-import { appendMessages } from "./store-fixtures.ts"
+import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
+import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { layer } from "#runtime/store/sqlite.ts"
 
 const USAGE = `Usage: step-probe <command>
 
@@ -25,7 +25,7 @@ Both commands take --fixture <name> and --agent <name>. The defaults are step-lo
 has bench_hooks, which adds a no-op hook at each of the thirteen hook positions. --seed <n> stores n earlier
 messages in the thread before the run, and --steps <n> stops the run after n steps instead of 200.
 
-Run pnpm build first, because #platform resolves to dist outside Vitest.`
+Each child runs with --conditions=spindle-source, so the probe times the source and needs no build.`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string, fallback: string) => {
@@ -106,7 +106,7 @@ const interleaved = () => {
   for (let round = 1; round <= rounds; round++)
     for (const runtime of round % 2 === 1 ? (["node", "bun"] as const) : (["bun", "node"] as const)) {
       const probe = ["run", "--fixture", fixture, "--agent", agent, "--seed", String(seed), "--steps", String(cap)]
-      const child = spawnSync(runtime, [import.meta.filename, ...probe], {
+      const child = spawnSync(runtime, ["--conditions=spindle-source", import.meta.filename, ...probe], {
         encoding: "utf8",
       })
       const line = child.stdout.trim().split("\n").at(-1) ?? ""

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { everyIndex, someIndex } from "../src/untrusted.ts"
+import { everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 const growing = (start: number) => {
   let reads = 0

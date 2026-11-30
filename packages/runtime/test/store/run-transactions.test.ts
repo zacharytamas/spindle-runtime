@@ -3,11 +3,11 @@ import { Effect, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { processId } from "#platform"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { external } from "../../src/store/model.ts"
-import { RunStore } from "../../src/store/RunStore.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { claim, inMemory, toolCalls } from "./contract-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { claim, inMemory, toolCalls } from "#runtime/test/store/contract-fixtures.ts"
 
 const entry = { kind: "message", message: { role: "user", content: "go" } } as const
 const flow = { kind: "flow", flowId: claim.flowId } as const

@@ -9,9 +9,9 @@ import type {
   ResponseSummary,
 } from "@standardagents/spec"
 import { Data, Effect, Exit, type Fiber, Predicate, Schedule, Scope, Stream } from "effect"
-import { isTimeout, providerErrorCode } from "../providers/errors.ts"
-import { describeCause } from "../untrusted.ts"
-import type { SetupError } from "./turn.ts"
+import type { SetupError } from "#runtime/execution/turn.ts"
+import { isTimeout, providerErrorCode } from "#runtime/providers/errors.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export class ProviderFailure extends Data.TaggedError("ProviderFailure")<{
   readonly message: string

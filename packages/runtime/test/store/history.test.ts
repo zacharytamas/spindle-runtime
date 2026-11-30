@@ -2,12 +2,12 @@ import { describe, expect, it } from "@effect/vitest"
 import type { GetMessagesOptions } from "@standardagents/spec"
 import { Effect } from "effect"
 import * as Statement from "effect/sql/Statement"
-import { appendMessages } from "../../scripts/store-fixtures.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { external } from "../../src/store/model.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
-import { inMemory, storeAt, toolCalls, user, withDatabaseFile } from "./contract-fixtures.ts"
+import { inMemory, storeAt, toolCalls, user, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("ThreadStore", () => {
   describe("messages", () => {

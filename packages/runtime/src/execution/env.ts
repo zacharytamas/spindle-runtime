@@ -1,8 +1,8 @@
 import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
 import { Config, type Context, Effect, Option, Predicate } from "effect"
-import type { ThreadEnv, WriteOrigin } from "../store/model.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import { SetupError } from "./turn.ts"
+import { SetupError } from "#runtime/execution/turn.ts"
+import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export type EnvRecord = Readonly<Record<string, string>> | undefined
 

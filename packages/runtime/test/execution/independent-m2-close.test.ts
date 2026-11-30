@@ -1,9 +1,9 @@
 import { defineAgent, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { describe, expect, it } from "vitest"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { promptAgent, usingDirectPeer } from "../../../conformance/src/scenarios/direct-execution/fixtures.ts"
-import { ok } from "../../../conformance/src/scenarios/harness.ts"
-import { spindleDriver } from "../spindle-driver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { promptAgent, usingDirectPeer } from "#conformance/scenarios/direct-execution/fixtures.ts"
+import { ok } from "#conformance/scenarios/harness.ts"
+import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 describe("a queued agent prepares with its own variable declarations", () => {
   it("a helper queued by runAgent interpolates its text REGION while the caller's secret REGION stays masked", async () => {

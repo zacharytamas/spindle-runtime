@@ -1,10 +1,25 @@
 import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import type { RuntimeDriver } from "../../RuntimeDriver.ts"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { handlerOf } from "../handlers/fixtures.ts"
-import { attempt, gate, history, ok, quiet, type Scenario, sideOf, waitForAdmission } from "../harness.ts"
-import { gatedTool, promptAgent, raceGate, usingDirect, usingDirectPeer } from "./fixtures.ts"
+import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  gatedTool,
+  promptAgent,
+  raceGate,
+  usingDirect,
+  usingDirectPeer,
+} from "#conformance/scenarios/direct-execution/fixtures.ts"
+import { handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
+import {
+  attempt,
+  gate,
+  history,
+  ok,
+  quiet,
+  type Scenario,
+  sideOf,
+  waitForAdmission,
+} from "#conformance/scenarios/harness.ts"
 
 const runValidationAndTermination = async (driver: RuntimeDriver) => {
   let savedToolHandle: ThreadState | undefined

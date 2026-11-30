@@ -2,20 +2,6 @@ import type { Message, ThreadStatus } from "@standardagents/spec"
 import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Option, Queue, Scheduler } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Interrupts, openChatTerminal } from "#platform"
-import { toolCallsOf } from "../execution/assemble.ts"
-import type { Execution } from "../execution/Execution.ts"
-import { learnRow, type Secrets } from "../execution/env.ts"
-import { redactor } from "../execution/redact.ts"
-import { observedMessage } from "../execution/response.ts"
-import type { ExecutionEvent, RunOutcome } from "../execution/step.ts"
-import { type Delivery, ThreadSupervisor, type WaitingHolder } from "../execution/ThreadSupervisor.ts"
-import { formatTraceEntry } from "../execution/trace.ts"
-import { createThread } from "../execution/trigger.ts"
-import { MessageStore } from "../store/MessageStore.ts"
-import { type Thread, ThreadTerminated } from "../store/model.ts"
-import { RunStore } from "../store/RunStore.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import { describeCause } from "../untrusted.ts"
 import {
   CommandFailed,
   deliveryFlags,
@@ -27,7 +13,21 @@ import {
   toolCallLine,
   withOutput,
   withProject,
-} from "./shared.ts"
+} from "#runtime/cli/shared.ts"
+import { toolCallsOf } from "#runtime/execution/assemble.ts"
+import type { Execution } from "#runtime/execution/Execution.ts"
+import { learnRow, type Secrets } from "#runtime/execution/env.ts"
+import { redactor } from "#runtime/execution/redact.ts"
+import { observedMessage } from "#runtime/execution/response.ts"
+import type { ExecutionEvent, RunOutcome } from "#runtime/execution/step.ts"
+import { type Delivery, ThreadSupervisor, type WaitingHolder } from "#runtime/execution/ThreadSupervisor.ts"
+import { formatTraceEntry } from "#runtime/execution/trace.ts"
+import { createThread } from "#runtime/execution/trigger.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { type Thread, ThreadTerminated } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 const shellWord = (word: string) =>
   /^[a-zA-Z0-9_./:@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`

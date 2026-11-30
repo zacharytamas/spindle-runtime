@@ -10,15 +10,15 @@ import {
   type ToolResult,
 } from "@standardagents/spec"
 import { Effect } from "effect"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { attempt, holding, ok } from "../../../conformance/src/scenarios/harness.ts"
-import { TEXT_FIELDS } from "../../src/execution/hooks.ts"
-import { ThreadSupervisor } from "../../src/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage, stateAtRest } from "../../src/execution/trigger.ts"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import { external } from "../../src/store/model.ts"
-import { makeLayer } from "../spindle-driver.ts"
-import { storedMessages } from "../store/contract-fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { attempt, holding, ok } from "#conformance/scenarios/harness.ts"
+import { TEXT_FIELDS } from "#runtime/execution/hooks.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external } from "#runtime/store/model.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", () => {
   it("§4 rule 5: removes parent_id from TEXT_FIELDS", () => {

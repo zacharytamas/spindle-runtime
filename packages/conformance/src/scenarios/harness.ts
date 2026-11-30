@@ -9,8 +9,8 @@ import {
   type PromptDefinition,
   type ProviderMessage,
 } from "@standardagents/spec"
-import type { LoadOptions, Project, RuntimeDriver, RuntimeSession, SendOptions } from "../RuntimeDriver.ts"
-import type { RecordedRequest, ScriptedProvider } from "../ScriptedProvider.ts"
+import type { LoadOptions, Project, RuntimeDriver, RuntimeSession, SendOptions } from "#conformance/RuntimeDriver.ts"
+import type { RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export interface Scenario {
   readonly name: string

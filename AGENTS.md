@@ -14,6 +14,12 @@ You are the owner and long-term maintainer of this codebase. The spec decides wh
 
 Core code imports Effect services only. Only platform adapters under `packages/runtime/src/platform/` and tooling under `packages/runtime/scripts/` may import `@effect/platform-node`, `@effect/platform-bun`, `@effect/sql-sqlite-node`, `@effect/sql-sqlite-bun`, a `node:` module, `bun`, or a `bun:` module, and only they may use the `process`, `Bun`, and `Buffer` globals. Biome enforces this rule for `packages/runtime`. Other code gets the platform module through the `#platform` import, which picks `bun.ts` under Bun and `node.ts` everywhere else.
 
+## Import every module by one path
+
+Import a module by its package path and never by a relative path. `#runtime/execution/call.ts` names `packages/runtime/src/execution/call.ts`, `#runtime/test/…` and `#runtime/scripts/…` name the runtime's `test` and `scripts` folders, `#conformance/fixtures/…` names `packages/conformance/fixtures`, and any other `#conformance/…` path names `packages/conformance/src`. Both packages resolve `#conformance` paths identically. Biome rejects a relative import everywhere except `packages/conformance/fixtures`, which holds agent projects that Spindle loads as user code. Lint reads a path as written, so write it without escapes, and give `import()` a quoted path, a variable, or a variable's property. A variable can still hold a relative path, and review has to catch that. `packages/runtime/test/lint/relative-imports.test.ts` lists the forms the ban covers.
+
+A `#runtime` path resolves to `src` only under the `spindle-source` condition and resolves to `dist` otherwise. A child process does not inherit its parent's conditions, so pass `--conditions=spindle-source` to every process that runs a source file. Spawn `platformName` instead of `node`, because Bun's test runner puts a `node` shim on the path that drops the flag.
+
 ## Run the checks
 
 - `pnpm check` runs Biome, the Effect language service type check, Vitest, the requirement check, and the ledger check. `bun --bun run check` runs the same steps under Bun.

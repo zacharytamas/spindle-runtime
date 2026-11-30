@@ -12,14 +12,14 @@ import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { platformName, SqliteLive } from "#platform"
-import { FileStore } from "../src/store/FileStore.ts"
-import { parseFilePath } from "../src/store/file-path.ts"
-import { MessageStore } from "../src/store/MessageStore.ts"
-import { external, type NewMessage, type WriteOrigin } from "../src/store/model.ts"
-import { RunStore } from "../src/store/RunStore.ts"
-import { layer, type Stores } from "../src/store/sqlite.ts"
-import { ThreadStore } from "../src/store/ThreadStore.ts"
-import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "./store-fixtures.ts"
+import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "#runtime/scripts/store-fixtures.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { parseFilePath } from "#runtime/store/file-path.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external, type NewMessage, type WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { layer, type Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const USAGE = `Usage: store-probe <command> --db <file> [options]
 
@@ -77,13 +77,14 @@ interface Child {
   readonly kill: (signal: NodeJS.Signals) => void
 }
 
-// A child resolves #platform the way this process did, so a probe run from source spawns children from source.
-const conditions = import.meta.resolve("#platform").includes("/src/platform/") ? ["--conditions=spindle-source"] : []
-
 const spawnProbe = (subcommand: string, flags: Array<string>, runtime = platformName): Child => {
-  const child = spawn(runtimeCommand(runtime), [...conditions, import.meta.filename, subcommand, ...flags], {
-    stdio: ["ignore", "pipe", "pipe"],
-  })
+  const child = spawn(
+    runtimeCommand(runtime),
+    ["--conditions=spindle-source", import.meta.filename, subcommand, ...flags],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  )
   const lines: Array<string> = []
   const waiters: Array<() => void> = []
   let buffer = ""

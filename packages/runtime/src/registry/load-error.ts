@@ -1,6 +1,6 @@
 import { Data, Effect, type Path } from "effect"
-import { describeCause, everyIndex } from "../untrusted.ts"
-import { type Definition, type Issue, issue } from "./definition.ts"
+import { type Definition, type Issue, issue } from "#runtime/registry/definition.ts"
+import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 
 export type ImportFile = (
   file: string,

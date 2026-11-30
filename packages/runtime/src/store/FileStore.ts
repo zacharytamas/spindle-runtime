@@ -1,10 +1,10 @@
 import type { FileRecord, FileStats, GrepResult, WriteFileOptions } from "@standardagents/spec"
 import { Context, Effect, Option } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
-import { authorize, type Database, json, nowMicros, unyielding } from "./database.ts"
-import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "./file-path.ts"
-import { FileRefused, type WriteOrigin } from "./model.ts"
-import { type FileRow, fileColumns, stored, toFileRecord } from "./schema.ts"
+import { authorize, type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "#runtime/store/file-path.ts"
+import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
+import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
 
 const MiB = 1024 * 1024
 const chunkBytes = MiB

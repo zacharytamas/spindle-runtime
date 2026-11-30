@@ -1,6 +1,6 @@
 import type { AttachmentRef, FileRecord, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
 import { Option, Predicate, Schema } from "effect"
-import type { NewMessage, Queued, QueueEntry, Thread, ThreadEnv } from "./model.ts"
+import type { NewMessage, Queued, QueueEntry, Thread, ThreadEnv } from "#runtime/store/model.ts"
 
 type Text = string | Uint8Array
 

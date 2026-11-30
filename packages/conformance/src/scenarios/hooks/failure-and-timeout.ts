@@ -1,9 +1,9 @@
 import { defineHook, defineTool, type Message, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, ok, type Scenario, type Setup, sideOf, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { history, ok, type Scenario, type Setup, sideOf, using } from "#conformance/scenarios/harness.ts"
 
-import { hookIds, noop, toolRows } from "./fixtures.ts"
+import { hookIds, noop, toolRows } from "#conformance/scenarios/hooks/fixtures.ts"
 
 export const H15: Scenario = {
   name: "H15 goes on without a hook that does not settle in time and logs only its id, never its error text",

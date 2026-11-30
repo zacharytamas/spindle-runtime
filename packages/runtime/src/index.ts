@@ -1,1 +1,1 @@
-export { openaiCompatible } from "./providers/openai-compatible.ts"
+export { openaiCompatible } from "#runtime/providers/openai-compatible.ts"

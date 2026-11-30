@@ -1,9 +1,18 @@
 import { defineHook, defineTool, type HookExecutionContext, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, ok, runTurn, type Scenario, type Setup, SIDES, sideOf, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  history,
+  ok,
+  runTurn,
+  type Scenario,
+  type Setup,
+  SIDES,
+  sideOf,
+  using,
+} from "#conformance/scenarios/harness.ts"
 
-import { hookIds } from "./fixtures.ts"
+import { hookIds } from "#conformance/scenarios/hooks/fixtures.ts"
 
 export const H8: Scenario = {
   name: "H8 runs the prompt's hook list as the whole set, the agent's list when the prompt lists none, and nothing else",

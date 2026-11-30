@@ -3,14 +3,14 @@ import { defineAgent, defineModel, definePrompt, defineTool, type ThreadState } 
 import { Effect } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { holding, ok } from "#conformance/scenarios/harness.ts"
 import { SqliteLive } from "#platform"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { holding, ok } from "../../../conformance/src/scenarios/harness.ts"
-import { createThread, sendMessage } from "../../src/execution/trigger.ts"
-import threadsMigration from "../../src/store/migrations/0001_threads.ts"
-import { ThreadStore } from "../../src/store/ThreadStore.ts"
-import { type ExtendedSetup, makeLayer } from "../spindle-driver.ts"
-import { storedMessages, withDatabaseFile } from "../store/contract-fixtures.ts"
+import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
+import threadsMigration from "#runtime/store/migrations/0001_threads.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const billing = defineAgent({
   name: "billing",

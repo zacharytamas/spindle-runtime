@@ -2,7 +2,13 @@ import type { QueueMessageInput, ThreadStatus } from "@standardagents/spec"
 import { Context, Data, Duration, Effect, Layer, Scope } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
-import type { Registry } from "../registry/Registry.ts"
+import { directExecution } from "#runtime/execution/direct.ts"
+import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
+import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
+import { type AdmissionError, queuedMessage, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
 import {
   external,
   originFlow,
@@ -10,16 +16,10 @@ import {
   type ThreadNotFound,
   ThreadTerminated,
   type WriteOrigin,
-} from "../store/model.ts"
-import { RunStore } from "../store/RunStore.ts"
-import type { Stores } from "../store/sqlite.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import { directExecution } from "./direct.ts"
-import { Execution, type ExecutionWork } from "./Execution.ts"
-import { CLOSING } from "./run-status.ts"
-import { type ExecutionOptions, prepareSteps, type RunOutcome } from "./step.ts"
-import { type AdmissionError, queuedMessage, type ThreadControl } from "./thread-state.ts"
-import { loadAgent, roleOf, type SetupError, senderSide } from "./turn.ts"
+} from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const CONTROL_POLL = Duration.millis(250)
 

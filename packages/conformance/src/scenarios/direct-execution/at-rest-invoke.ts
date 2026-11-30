@@ -1,9 +1,18 @@
 import { defineHook, definePrompt, defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import type { RuntimeDriver, RuntimeSession } from "../../RuntimeDriver.ts"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { executionSnapshot, handlerOf } from "../handlers/fixtures.ts"
+import type { RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  gatedTool,
+  promptAgent,
+  raceGate,
+  STORAGE_HOOK_IDS,
+  storageHooks,
+  usingDirect,
+  usingDirectPeer,
+} from "#conformance/scenarios/direct-execution/fixtures.ts"
+import { executionSnapshot, handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
 import {
   attempt,
   gate,
@@ -14,16 +23,7 @@ import {
   stubTool,
   toolResults,
   waitForAdmission,
-} from "../harness.ts"
-import {
-  gatedTool,
-  promptAgent,
-  raceGate,
-  STORAGE_HOOK_IDS,
-  storageHooks,
-  usingDirect,
-  usingDirectPeer,
-} from "./fixtures.ts"
+} from "#conformance/scenarios/harness.ts"
 
 const verifyMinimalExecutionForSide = async (
   driver: RuntimeDriver,

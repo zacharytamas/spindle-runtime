@@ -9,10 +9,30 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import type { Definition } from "../registry/definition.ts"
-import { Registry } from "../registry/Registry.ts"
-import { toJson } from "../store/json.ts"
-import { MessageStore } from "../store/MessageStore.ts"
+import type { Callback } from "#runtime/execution/callback.ts"
+import type { Execution } from "#runtime/execution/Execution.ts"
+import { type EnvScope, instanceEnv, learnRow, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
+import { copyMessage, type History } from "#runtime/execution/history.ts"
+import { type HookCall, HookExpired, type HookFailed, type HookScope } from "#runtime/execution/hooks.ts"
+import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "#runtime/execution/messages.ts"
+import { isPlain, mapStrings, redactor, secretPatterns } from "#runtime/execution/redact.ts"
+import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
+import { fileMethods } from "#runtime/execution/thread-files.ts"
+import {
+  describe,
+  failed,
+  invokeTool,
+  notRun,
+  projectAttachment,
+  QueueRefused,
+  queueTarget,
+  type ToolContext,
+} from "#runtime/execution/tools.ts"
+import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "#runtime/execution/turn.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { toJson } from "#runtime/store/json.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   FlowEnded,
   HandleExpired,
@@ -24,30 +44,10 @@ import {
   type ThreadTerminated,
   ValueNotJson,
   type WriteOrigin,
-} from "../store/model.ts"
-import type { Stores } from "../store/sqlite.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import { someIndex } from "../untrusted.ts"
-import type { Callback } from "./callback.ts"
-import type { Execution } from "./Execution.ts"
-import { type EnvScope, instanceEnv, learnRow, lookupEnv, type Secrets } from "./env.ts"
-import { copyMessage, type History } from "./history.ts"
-import { type HookCall, HookExpired, type HookFailed, type HookScope } from "./hooks.ts"
-import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "./messages.ts"
-import { isPlain, mapStrings, redactor, secretPatterns } from "./redact.ts"
-import type { InvalidOption } from "./ThreadSupervisor.ts"
-import { fileMethods } from "./thread-files.ts"
-import {
-  describe,
-  failed,
-  invokeTool,
-  notRun,
-  projectAttachment,
-  QueueRefused,
-  queueTarget,
-  type ToolContext,
-} from "./tools.ts"
-import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "./turn.ts"
+} from "#runtime/store/model.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 interface ExecutionRecord {
   readonly durableHistory?: History | undefined

@@ -1,8 +1,18 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { callsOf, counter, history, ok, type Scenario, sideOf, stubTool, toolResults, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import {
+  callsOf,
+  counter,
+  history,
+  ok,
+  type Scenario,
+  sideOf,
+  stubTool,
+  toolResults,
+  using,
+} from "#conformance/scenarios/harness.ts"
 
 export const S12: Scenario = {
   name: "S12 validates arguments against the tool schema and runs execute only with the parsed values",

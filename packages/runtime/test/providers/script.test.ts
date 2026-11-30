@@ -1,7 +1,7 @@
 import type { ProviderStreamChunk } from "@standardagents/spec"
 import { Effect, Exit } from "effect"
 import { describe, expect, it } from "vitest"
-import { decodeScript, scriptedProvider } from "../../src/providers/script.ts"
+import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 
 const request = { model: "m", messages: [] }
 

@@ -20,8 +20,8 @@ import {
   type ProviderUsage,
 } from "@standardagents/spec"
 import { Predicate } from "effect"
-import { describeCause } from "../untrusted.ts"
-import { isTimeout } from "./errors.ts"
+import { isTimeout } from "#runtime/providers/errors.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 const NAME = "openai_compatible"
 const ORIGIN = `provider:${NAME}` as const

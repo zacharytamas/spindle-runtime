@@ -1,8 +1,8 @@
 import { Effect, FileSystem, Layer } from "effect"
 import { PlatformLive, SqliteLive } from "#platform"
-import { MessageStore } from "../../src/store/MessageStore.ts"
-import type { NewMessage } from "../../src/store/model.ts"
-import { layer } from "../../src/store/sqlite.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import type { NewMessage } from "#runtime/store/model.ts"
+import { layer } from "#runtime/store/sqlite.ts"
 
 // Effect.provide reuses a layer that an enclosing provide already built, so a nested store would share its connection.
 export const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provideMerge(SqliteLive({ filename }))))

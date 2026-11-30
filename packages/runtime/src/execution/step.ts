@@ -1,31 +1,24 @@
 import type { LLMProviderInterface, Message, ProviderRequest } from "@standardagents/spec"
 import { type Context, Effect, Fiber } from "effect"
-import type { Registry } from "../registry/Registry.ts"
-import { toJson } from "../store/json.ts"
-import { MessageStore } from "../store/MessageStore.ts"
-import type { Queued, Thread } from "../store/model.ts"
-import { RunStore } from "../store/RunStore.ts"
-import type { Stores } from "../store/sqlite.ts"
-import { ThreadStore } from "../store/ThreadStore.ts"
-import type { HistoryView } from "./assemble.ts"
-import type { CallContext, ModelCall } from "./call.ts"
-import { drainQueue, queueRecipient } from "./drain.ts"
-import type { End, Execution } from "./Execution.ts"
-import { loadThreadSecrets, newSecrets, type Secrets } from "./env.ts"
-import { type HandlerCall, HandlerDeliveries, handlerTurn } from "./handler.ts"
-import { type History, makeHistory } from "./history.ts"
-import { agentHooks } from "./hooks.ts"
-import type { WriteContext } from "./messages.ts"
-import { handoffEntryEnv, prepareSides, promptSecrets } from "./prepare-sides.ts"
-import { initMessage, prepareSide, promptRunner, promptStep } from "./prompt-tool.ts"
-import { mapStrings, redactor } from "./redact.ts"
-import { learnRegistrySecrets } from "./registry-secrets.ts"
-import { observedMessage, stopToolOutcome } from "./response.ts"
-import { atRuntimeCap, stopReason } from "./stop-rules.ts"
-import type { ThreadControl } from "./thread-state.ts"
-import { makeToolScope } from "./tool-scope.ts"
-import type { ToolContext } from "./tools.ts"
-import type { Phase, TraceEntry } from "./trace.ts"
+import type { HistoryView } from "#runtime/execution/assemble.ts"
+import type { CallContext, ModelCall } from "#runtime/execution/call.ts"
+import { drainQueue, queueRecipient } from "#runtime/execution/drain.ts"
+import type { End, Execution } from "#runtime/execution/Execution.ts"
+import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
+import { type HandlerCall, HandlerDeliveries, handlerTurn } from "#runtime/execution/handler.ts"
+import { type History, makeHistory } from "#runtime/execution/history.ts"
+import { agentHooks } from "#runtime/execution/hooks.ts"
+import type { WriteContext } from "#runtime/execution/messages.ts"
+import { handoffEntryEnv, prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
+import { initMessage, prepareSide, promptRunner, promptStep } from "#runtime/execution/prompt-tool.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
+import { observedMessage, stopToolOutcome } from "#runtime/execution/response.ts"
+import { atRuntimeCap, stopReason } from "#runtime/execution/stop-rules.ts"
+import type { ThreadControl } from "#runtime/execution/thread-state.ts"
+import { makeToolScope } from "#runtime/execution/tool-scope.ts"
+import type { ToolContext } from "#runtime/execution/tools.ts"
+import type { Phase, TraceEntry } from "#runtime/execution/trace.ts"
 import {
   type AgentSides,
   type AutomatedSide,
@@ -37,7 +30,14 @@ import {
   type PromptSideValue,
   SetupError,
   type SideValue,
-} from "./turn.ts"
+} from "#runtime/execution/turn.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
+import { toJson } from "#runtime/store/json.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
+import type { Queued, Thread } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export type ExecutionEvent =
   | { readonly type: "trace"; readonly entry: TraceEntry }
@@ -57,7 +57,7 @@ export interface SideScope extends ToolScope<PromptSideValue> {
 }
 
 export interface ThreadScope {
-  readonly promptCallback?: import("./callback.ts").Callback
+  readonly promptCallback?: import("#runtime/execution/callback.ts").Callback
   readonly durableHistory?: History
   readonly promptPath?: readonly string[]
   readonly deadlineNanos?: bigint | undefined

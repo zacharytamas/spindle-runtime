@@ -1,11 +1,19 @@
 import type { FileChunk, ThreadState, WriteFileOptions } from "@standardagents/spec"
 import { Context, Effect, Predicate, Result } from "effect"
-import { FileStore, transactionBytes } from "../store/FileStore.ts"
-import { child, type FilePath, globMatcher, parent, root, segmentProblem, toFilePath } from "../store/file-path.ts"
-import { invalid, type WriteOrigin } from "../store/model.ts"
-import type { Stores } from "../store/sqlite.ts"
-import { describeCause } from "../untrusted.ts"
-import { isPlain } from "./redact.ts"
+import { isPlain } from "#runtime/execution/redact.ts"
+import { FileStore, transactionBytes } from "#runtime/store/FileStore.ts"
+import {
+  child,
+  type FilePath,
+  globMatcher,
+  parent,
+  root,
+  segmentProblem,
+  toFilePath,
+} from "#runtime/store/file-path.ts"
+import { invalid, type WriteOrigin } from "#runtime/store/model.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 // The members of the state and the bridge that the file methods use, so this module needs nothing from
 // thread-state.ts.

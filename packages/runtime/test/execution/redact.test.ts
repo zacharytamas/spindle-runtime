@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { redactor } from "../../src/execution/redact.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 
 describe("redactor", () => {
   const redact = redactor(new Set(["secret01", 'tok"en\\9']))

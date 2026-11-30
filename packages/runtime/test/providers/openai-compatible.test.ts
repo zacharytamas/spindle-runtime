@@ -13,13 +13,13 @@ import {
 } from "@standardagents/spec"
 import { ConfigProvider, Effect, Exit } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ScriptedProvider } from "../../../conformance/src/ScriptedProvider.ts"
-import { ok, using } from "../../../conformance/src/scenarios/harness.ts"
-import { newSecrets } from "../../src/execution/env.ts"
-import { SetupError } from "../../src/execution/turn.ts"
-import { providerFor } from "../../src/providers/config.ts"
-import { openaiCompatible, requestBody } from "../../src/providers/openai-compatible.ts"
-import { spindleDriver } from "../spindle-driver.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ok, using } from "#conformance/scenarios/harness.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
+import { SetupError } from "#runtime/execution/turn.ts"
+import { providerFor } from "#runtime/providers/config.ts"
+import { openaiCompatible, requestBody } from "#runtime/providers/openai-compatible.ts"
+import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 interface Sent {
   readonly url: string

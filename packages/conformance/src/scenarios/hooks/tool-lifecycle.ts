@@ -9,10 +9,10 @@ import {
 } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "../../ScriptedProvider.ts"
-import { history, ok, runTurn, type Scenario, toolResults, using } from "../harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { history, ok, runTurn, type Scenario, toolResults, using } from "#conformance/scenarios/harness.ts"
 
-import { hookIds, noop, toolRows } from "./fixtures.ts"
+import { hookIds, noop, toolRows } from "#conformance/scenarios/hooks/fixtures.ts"
 
 const ref = (id: string): AttachmentRef => ({
   id,

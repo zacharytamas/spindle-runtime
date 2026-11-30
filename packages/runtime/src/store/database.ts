@@ -1,6 +1,6 @@
 import { Clock, Effect, Scheduler } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { toJson } from "./json.ts"
+import { toJson } from "#runtime/store/json.ts"
 import {
   FlowEnded,
   HandleExpired,
@@ -9,8 +9,15 @@ import {
   ThreadTerminated,
   ValueNotJson,
   type WriteOrigin,
-} from "./model.ts"
-import { callsIn, type MessageRow, type QueueRow, runReasonColumn, type ThreadRow, text } from "./schema.ts"
+} from "#runtime/store/model.ts"
+import {
+  callsIn,
+  type MessageRow,
+  type QueueRow,
+  runReasonColumn,
+  type ThreadRow,
+  text,
+} from "#runtime/store/schema.ts"
 
 export type RunRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> & {
   readonly flow_id: string | null

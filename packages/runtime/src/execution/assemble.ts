@@ -10,16 +10,16 @@ import type {
 } from "@standardagents/spec"
 import { Effect, Equal, Predicate, Scheduler } from "effect"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
-import type { Definition } from "../registry/definition.ts"
-import { parseJson, toJson } from "../store/json.ts"
-import { someIndex } from "../untrusted.ts"
-import { type EnvScope, lookupEnv, type Secrets } from "./env.ts"
-import { copyMessage, type History } from "./history.ts"
-import { countHooks, type HookScope, transformHooks } from "./hooks.ts"
-import { fromLLMMessage, isDetail, projectDetail, projectPart, toLLMMessage } from "./llm-history.ts"
-import { isPlain, mapStrings, redactor, sanitize } from "./redact.ts"
-import type { SideScope, ThreadScope } from "./step.ts"
-import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "./turn.ts"
+import { type EnvScope, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
+import { copyMessage, type History } from "#runtime/execution/history.ts"
+import { countHooks, type HookScope, transformHooks } from "#runtime/execution/hooks.ts"
+import { fromLLMMessage, isDetail, projectDetail, projectPart, toLLMMessage } from "#runtime/execution/llm-history.ts"
+import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
+import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
+import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "#runtime/execution/turn.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
+import { parseJson, toJson } from "#runtime/store/json.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 export const promptScope = (turn: PromptSideValue): EnvScope => ({
   agent: turn.agent.value.env,
@@ -72,7 +72,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   ): Effect.Effect<
     string,
     SetupError | Effect.Error<ReturnType<typeof lookupEnv>>,
-    import("../registry/Registry.ts").Registry
+    import("#runtime/registry/Registry.ts").Registry
   > =>
     Effect.gen(function* () {
       if (typeof prompt.value.prompt === "string") return prompt.value.prompt
