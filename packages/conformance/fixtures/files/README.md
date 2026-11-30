@@ -25,3 +25,20 @@ The expected `search_tree` result, on Node and on Bun:
 ```
 
 `/logs/blob.bin` starts with bytes that are not UTF-8, so `grepFiles` skips it even though it holds `err`.
+
+## M3a-2 lanes
+
+The live lanes of M3a-2 run `spindle run <agent> -m go --dir packages/conformance/fixtures/files --script packages/conformance/fixtures/files/scripts/<script>.json --db <file>` and read the database with `node:sqlite` read-only. `new_attachment` returns a 2 MiB `chart.png`, or `SPINDLE_ATTACHMENT_MIB` MiB, and its result text holds the sha256 of the bytes.
+
+| Agent | Script | Lane | Pass when |
+|---|---|---|---|
+| `assistant` | `new_attachment.json` | 1, 2 | The result's reference is `/attachments/<uuid>`, `chart.png`, `image/png`, size 2097152, and its file reads back with the sha256 in the result text. |
+| `dropping` | `new_attachment.json` | 3 | The result has no attachment and `files` has no row under `/attachments`. |
+| `rewriting` | `new_attachment.json` | 4 | The reference has size 2097152 and the name `renamed.png`. |
+| `assistant` | `bad_base64.json` | 5 | The result is an error that names `bad.png`, and no file row exists. |
+| `assistant` | `attachments_is_file.json` | 6 | The second result is an error without files that names `/attachments`, and the run takes its third step. |
+| `assistant` | `queue_file.json` | 7 | The queue payload held a reference and no base64, and the delivered message's file reads `hello`. |
+| `assistant` | `secret_name.json` | 8 | With `FILE_SECRET` set, both references are named `[redacted].txt` and no column of `messages`, `files`, or `queue` holds the secret. |
+| `triage` | `handoff_missing.json` | 9 | The handoff call is an error that names `/attachments/missing.png`, and `threads.agent_id` stays `triage`. |
+
+Lane 10 is `store-probe files-kill-mid-result --rounds <n>`, on a database that `store-probe files-write` seeded first.

@@ -1,0 +1,6 @@
+{
+  "responses": [
+    { "toolCalls": [{ "name": "reviewer", "arguments": { "file": "/attachments/missing.png" } }] },
+    { "text": "done" }
+  ]
+}

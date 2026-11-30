@@ -1,0 +1,7 @@
+{
+  "responses": [
+    { "toolCalls": [{ "name": "block_attachments", "arguments": {} }] },
+    { "toolCalls": [{ "name": "new_attachment", "arguments": {} }] },
+    { "text": "done" }
+  ]
+}

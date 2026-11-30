@@ -6,12 +6,17 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import process from "node:process"
+import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import type { Message } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
-import { platformName, SqliteLive } from "#platform"
+import { PlatformLive, platformName, SqliteLive } from "#platform"
+import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import { sendMessage, createThread as startThread } from "#runtime/execution/trigger.ts"
+import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
 import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "#runtime/scripts/store-fixtures.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
@@ -36,6 +41,7 @@ Live lanes:
   cross-runtime        write on Node and read on Bun, then the reverse
   files-roundtrip      write 3 files in one process, then read and stream them in a second
   files-kill-mid-write SIGKILL a process inside a 100 MiB file write [--rounds <n>, default 1]
+  files-kill-mid-result SIGKILL a run storing a tool result with a 100 MiB attachment [--rounds <n>, default 1]
   files-cross-runtime  write files on Node and read them on Bun, then the reverse
   files-fence          write files from a flow after another holder took the thread over
 
@@ -47,7 +53,7 @@ Perf:
 Helpers that the lanes spawn:
   read --thread <id>, write, kv-write, append --thread <id> [--hold], step --thread <id> [--hold | --loop],
   enqueue --count <n>, dequeue --thread <id>, files-write, files-read --thread <id>,
-  files-hold --thread <id> --after <chunks> [--corrupt-seed], files-count --thread <id>`
+  files-hold --thread <id> --after <chunks> [--corrupt-seed], files-count --thread <id>, result-hold --after <chunks>`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -302,6 +308,50 @@ const fileHashes = Effect.gen(function* () {
   }
   return hashes
 })
+
+// The database-wide counts, the thread's tool results, and the sha256 of every file, read through node:sqlite
+// read-only, as the lane rules ask.
+const databaseSnapshot = (db: string, thread: string) => {
+  const sqlite = new DatabaseSync(db, { readOnly: true })
+  try {
+    // node:sqlite types a row as a record of SQL values, so the column names below fix its shape.
+    const counts = sqlite
+      .prepare(`SELECT (SELECT count(*) FROM messages) AS messages, (SELECT count(*) FROM files) AS files,
+        (SELECT count(*) FROM file_chunks) AS chunks,
+        (SELECT count(*) FROM messages WHERE thread_id = ? AND role = 'tool') AS resultRows,
+        (SELECT count(*) FROM file_chunks AS c WHERE NOT EXISTS
+          (SELECT 1 FROM files AS f WHERE f.content_id = c.content_id)) AS orphanChunks,
+        (SELECT integrity_check FROM pragma_integrity_check) AS integrity`)
+      .get(thread) as {
+      messages: number
+      files: number
+      chunks: number
+      resultRows: number
+      orphanChunks: number
+      integrity: string
+    }
+    const hashes: Record<string, string> = {}
+    let key: string | undefined
+    let hash = createHash("sha256")
+    const chunks = sqlite.prepare(`SELECT f.thread_id, f.path, c.data FROM files AS f
+      JOIN file_chunks AS c ON c.content_id = f.content_id WHERE f.is_directory = 0 ORDER BY f.thread_id, f.path, c.idx`)
+    for (const row of chunks.iterate() as Iterable<{ thread_id: string; path: string; data: Uint8Array }>) {
+      const next = `${row.thread_id} ${row.path}`
+      if (next !== key) {
+        if (key !== undefined) hashes[key] = hash.digest("hex")
+        key = next
+        hash = createHash("sha256")
+      }
+      hash.update(row.data)
+    }
+    if (key !== undefined) hashes[key] = hash.digest("hex")
+    return { ...counts, sha256: hashes }
+  } finally {
+    sqlite.close()
+  }
+}
+
+const filesProject = path.join(import.meta.dirname, "../../conformance/fixtures/files")
 
 const commands: Record<string, () => Promise<void>> = {
   read: async () => {
@@ -874,6 +924,73 @@ const commands: Record<string, () => Promise<void>> = {
       results.push(unchanged)
     }
     print({ rounds, everyRoundLeftDatabaseUnchanged: results.every(Boolean) })
+  },
+
+  // Runs the files fixture's new_attachment tool with a 100 MiB attachment and holds the result's transaction open
+  // after some chunks, so the parent can kill the run while it stores the result.
+  "result-hold": async () => {
+    process.env.SPINDLE_ATTACHMENT_MIB = "100"
+    const script = fs.readFileSync(path.join(filesProject, "scripts/new_attachment.json"), "utf8")
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const thread = yield* startThread("assistant")
+        print({ runtime: platformName, pid: process.pid, thread: thread.id })
+        yield* sendMessage(thread.id, "go", { provider: scriptedProvider(yield* decodeScript(script)) })
+      }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))),
+        Effect.provide(
+          Layer.mergeAll(
+            Registry.layer(filesProject),
+            Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: required("db") }))),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
+    )
+  },
+
+  "files-kill-mid-result": async () => {
+    const db = required("db")
+    const rounds = Number(option("rounds") ?? 1)
+    const results = []
+    for (let n = 0; n < rounds; n++) {
+      // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
+      const after = n === 0 ? 50 : 1 + Math.floor(Math.random() * 99)
+      const child = spawnProbe("result-hold", ["--db", db, "--after", String(after)])
+      const thread = JSON.parse(await child.waitForLine((line) => line.includes('"thread"'))).thread as string
+      await child.waitForLine((line) => line.includes('"insideTransaction"'))
+      // What other processes see while the result's transaction is open: the thread, its user message and its call.
+      const before = databaseSnapshot(db, thread)
+      child.kill("SIGKILL")
+      const exit = await child.exited
+      killedBySignal(exit)
+      const read = databaseSnapshot(db, thread)
+      const changedFiles = Object.keys(before.sha256).filter((key) => read.sha256[key] !== before.sha256[key])
+      const unchanged =
+        read.messages === before.messages &&
+        read.files === before.files &&
+        read.chunks === before.chunks &&
+        read.resultRows === 0 &&
+        read.orphanChunks === 0 &&
+        read.integrity === "ok" &&
+        changedFiles.length === 0
+      const { sha256: _, ...counts } = read
+      print({
+        round: n + 1,
+        child: child.pid,
+        thread,
+        killedAfterChunks: after,
+        exit,
+        messagesBefore: before.messages,
+        filesBefore: before.files,
+        chunksBefore: before.chunks,
+        ...counts,
+        preexistingFiles: Object.keys(before.sha256).length,
+        changedFiles,
+        unchanged,
+      })
+      results.push(unchanged)
+    }
+    print({ rounds, everyRoundLeftNoResultAndNoFile: results.every(Boolean) })
   },
 
   "files-fence": async () => {
