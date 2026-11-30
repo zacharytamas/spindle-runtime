@@ -11,10 +11,12 @@ import {
   type PromptError,
   ResultUnreadable,
   resultOf,
+  type StoredResult,
   storedResult,
   type ToolCall,
   type ToolOutcome,
   unstorableResult,
+  withoutFiles,
 } from "#runtime/execution/tools.ts"
 import { isFunctionTool, type PromptSideValue } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
@@ -92,32 +94,40 @@ export const completeCall = (
           returned,
         )
     const final = skipped ? returned : yield* transformHooks(hooks, "before_store_tool_result", [toolCall], branched)
-    const save = (result: ToolResult) =>
+    const read = (result: ToolResult) =>
       Effect.try({
         try: () => storedResult(turn, call, result),
         catch: (cause) => new ResultUnreadable({ message: `reading it threw: ${describe(cause)}` }),
-      }).pipe(
-        Effect.flatMap(({ message, pending }) =>
-          commitMessage({ ...write, callerSeq }, message, {
-            fields: ["content", "metadata", "attachments"],
-            files: pending,
-            keepErrorCode: !skipped,
-            ...(skipped && {
-              finish: (redacted: Message) => ({
-                ...redacted,
-                role: message.role,
-                name: message.name ?? null,
-                tool_call_id: message.tool_call_id ?? null,
-                tool_status: "error" as const,
-                content: message.content ?? null,
-              }),
-            }),
+      })
+    const commit = ({ message, pending }: StoredResult) =>
+      commitMessage({ ...write, callerSeq }, message, {
+        fields: ["content", "metadata", "attachments"],
+        files: pending,
+        keepErrorCode: !skipped,
+        ...(skipped && {
+          finish: (redacted: Message) => ({
+            ...redacted,
+            role: message.role,
+            name: message.name ?? null,
+            tool_call_id: message.tool_call_id ?? null,
+            tool_status: "error" as const,
+            content: message.content ?? null,
           }),
+        }),
+      })
+    // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call. Rule 21: a
+    // file the store refuses rolls the insert back, and the result is stored again without its new files.
+    const { message: stored } = yield* read(final).pipe(
+      Effect.flatMap((built) =>
+        commit(built).pipe(
+          Effect.catchTag("FileRefused", (error) =>
+            commit(withoutFiles(built, `the path ${JSON.stringify(error.path)} ${error.reason}`)),
+          ),
         ),
-      )
-    // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call.
-    const { message: stored } = yield* save(final).pipe(
-      Effect.catchTag(["ValueNotJson", "ResultUnreadable"], (error) => save(unstorableResult(final, error.message))),
+      ),
+      Effect.catchTag(["ValueNotJson", "ResultUnreadable"], (error) =>
+        Effect.flatMap(read(unstorableResult(final, error.message)), commit),
+      ),
     )
     yield* record("persist-results", `${call.id} ${stored.tool_status}`)
     yield* observe({ type: "message", message: stored })

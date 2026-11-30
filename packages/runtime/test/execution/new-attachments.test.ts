@@ -13,6 +13,7 @@ import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { firstToolResult, gate, holding, ok, project, type Setup, using } from "#conformance/scenarios/harness.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
@@ -427,7 +428,10 @@ describe("New file attachments", () => {
         const { outcome } = yield* sendMessage(id, "go")
         expect(outcome).toMatchObject({ status: "failed", reason: "step_error" })
         expect(fixture.provider.requests).toHaveLength(1)
-        expect(yield* sql`SELECT id FROM messages WHERE thread_id = ${id} AND role = 'tool'`).toEqual([])
+        // Failure mode 2 keeps today's recovery: settling the failed run closes the open call with CLOSING.failed.
+        expect(
+          yield* sql`SELECT tool_status, content, attachments FROM messages WHERE thread_id = ${id} AND role = 'tool'`,
+        ).toEqual([{ tool_status: "error", content: CLOSING.failed, attachments: null }])
         expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
         // Removing only the fault must let the identical tool result commit.
         yield* sql`DROP TRIGGER fail_result`
