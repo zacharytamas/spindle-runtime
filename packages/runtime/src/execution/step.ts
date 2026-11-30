@@ -390,8 +390,7 @@ const transferredScope = Effect.fnUntraced(function* (
       thread,
       transfer.entry,
       transfer.args,
-      (yield* thread.history.read).rows,
-      false,
+      transfer.attachments,
     )
     thread.deliveries.finish(target, !turns.handoff)
   }

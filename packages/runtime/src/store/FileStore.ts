@@ -412,6 +412,30 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
         }),
       ),
 
+    // Rule 24: a reference built from a stored file's record. A missing path or a directory is refused by its path.
+    attachmentRef: (threadId: string, path: FilePath, origin: WriteOrigin) =>
+      readable(
+        threadId,
+        origin,
+        Effect.gen(function* () {
+          const row = yield* entry(threadId, path)
+          if (row === undefined) return yield* refuse(path, "does not exist, so it cannot be attached")
+          if (row.is_directory === 1 || row.content_id === null)
+            return yield* refuse(path, "is a directory, so it cannot be attached")
+          const { name, mimeType, size, width, height } = toFileRecord(row)
+          return {
+            type: "file",
+            id: row.content_id,
+            path,
+            name,
+            mimeType,
+            size,
+            ...(width !== undefined && { width }),
+            ...(height !== undefined && { height }),
+          } satisfies AttachmentRef
+        }),
+      ),
+
     readdirFile: (threadId: string, path: FilePath, origin: WriteOrigin) =>
       readable(
         threadId,
