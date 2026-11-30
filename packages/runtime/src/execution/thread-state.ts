@@ -7,7 +7,7 @@ import type {
   ThreadStatus,
   ToolResult,
 } from "@standardagents/spec"
-import { Cause, Context, Data, Effect, Exit, Predicate } from "effect"
+import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import type { Callback } from "#runtime/execution/callback.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
@@ -31,9 +31,11 @@ import {
 import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
+import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
 import { toJson } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
+  type FileRefused,
   FlowEnded,
   HandleExpired,
   InvalidArguments,
@@ -60,7 +62,7 @@ interface ExecutionRecord {
 // The members of ThreadState that reach past one execution: the queue, the run status, and termination. An execution
 // that one of them starts runs with the services of the caller.
 type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired
-export type AdmissionError = WriteError | ValueNotJson | InvalidOption
+export type AdmissionError = WriteError | ValueNotJson | InvalidOption | FileRefused
 
 export interface DirectCall {
   readonly deadlineNanos?: bigint | undefined
@@ -106,8 +108,8 @@ class SecretInArguments extends Data.TaggedError("SecretInArguments") {
 
 const isRecord = (value: unknown) => Predicate.isObject(value) && isPlain(value)
 
-// Messages section 4. A queued message is user code's text, so it is redacted before the queue stores it. A new file
-// needs the thread file system, which arrives in M3.
+// Messages section 4. A queued message is user code's text, so it is redacted before the queue stores it. Rule 23: a new
+// file is checked here and written with the queue row, and the queue holds a reference to its pending path.
 export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
   Effect.gen(function* () {
     const refuse = (problem: string) => new QueueRefused({ message: `queueMessage ${problem}` })
@@ -121,23 +123,26 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
     if (!Array.isArray(attachments)) return yield* refuse("takes attachments as an array")
     const redact = redactor(secrets.values)
     const refs: AttachmentRef[] = []
+    const pending: PendingFile[] = []
     for (const item of attachments) {
       const ref = projectAttachment(item, redact)
-      if (!ref)
-        return yield* refuse(
-          Predicate.isObject(item) && typeof item.data === "string"
-            ? "cannot store a new file in this version of Spindle. The thread file system arrives in M3, so pass a reference to a stored file."
-            : "takes attachments that are references to stored files",
-        )
-      refs.push(ref)
+      const file = ref ? undefined : newFile(item)
+      if (ref) refs.push(ref)
+      else if (file === undefined) return yield* refuse("takes attachments that are file references or new files")
+      else if (Result.isFailure(file)) return yield* refuse(redact(`cannot store ${file.failure.problem}`))
+      else {
+        pending.push(file.success)
+        refs.push({ ...pendingRef(file.success), name: redact(file.success.name) })
+      }
     }
-    return {
+    const message = {
       role: input.role,
       content: redact(input.content),
       ...(input.silent === undefined ? {} : { silent: input.silent }),
       ...(input.metadata === undefined ? {} : { metadata: redactMetadata(input.metadata, redact) }),
       ...(refs.length === 0 ? {} : { attachments: refs }),
     } satisfies QueueMessageInput
+    return { message, pending }
   })
 
 interface StateContext {
