@@ -529,9 +529,19 @@ export const H14: Scenario = {
       ["c_broken", "recovered", [ref("from_failure")]],
       [
         "c_make",
-        "rewritten made\n\nSpindle dropped the new file new.png, because this version cannot store a new file. The thread file system arrives in M3.",
-        null,
+        "rewritten made",
+        [
+          {
+            type: "file",
+            id: expect.any(String),
+            path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
+            name: fresh.name,
+            mimeType: fresh.mimeType,
+            size: 8,
+          },
+        ],
       ],
     ])
+    expect(rows.find((m) => m.tool_call_id === "c_make")?.tool_status).toBe("success")
   },
 }

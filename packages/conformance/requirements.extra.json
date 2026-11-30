@@ -1943,5 +1943,11 @@
     "section": "1.2.2 Methods",
     "level": "MUST",
     "text": "| `getFileThumbnail(path)` | `Promise<ArrayBuffer \\| null>` | Get image thumbnail |"
+  },
+  {
+    "page": "specification:threads/messages",
+    "section": "1.2 Attachment References",
+    "level": "MUST",
+    "text": "An attachment is a file in the thread's [file system](/0.2.0/specification/threads/filesystem) that a message references."
   }
 ]

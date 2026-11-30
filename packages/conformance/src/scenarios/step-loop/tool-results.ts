@@ -506,10 +506,16 @@ export const S15: Scenario = {
       expect(row("structured")).toEqual(["error", "denied", null, { error_code: "quota", error_data: { limit: 3 } }])
       expect(row("no_attachments")).toEqual(["success", "none", null, {}])
       expect(row("refs")).toEqual(["success", "two files", [chart, notes], {}])
-      for (const id of ["new_file", "mixed"]) {
-        expect(results[id]?.tool_status).toBe("error")
-        expect(results[id]?.content).toContain("M3")
+      const stored = {
+        type: "file",
+        id: expect.any(String),
+        path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
+        name: fresh.name,
+        mimeType: fresh.mimeType,
+        size: 8,
       }
+      expect(row("new_file")).toEqual(["success", "made one", [stored], {}])
+      expect(row("mixed")).toEqual(["success", "mixed", [chart, stored], {}])
       for (const id of ["bare_string", "array", "object", "unknown_status"]) {
         expect(results[id]?.tool_status).toBe("error")
         expect(results[id]?.content).toContain("not a ToolResult")
