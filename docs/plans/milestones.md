@@ -61,7 +61,11 @@ M2b was planned as four pull requests and took six: the revised secrets note and
 1. **The structure bar is part of the build brief.** A brief names the modules a feature may touch, the state it may share, and the size a function may reach. Fallow and the Effect checker now enforce part of this in CI.
 2. **A design note comes before the milestone that needs it.** Sides and turns before M2. Typed thread values and secrets before M2. The trust boundary of a server before M4.
 3. **Stacks stay short.** At most three open pull requests. A pull request lands when it is green and read, and the next one starts from `main`.
-4. **Review depth follows risk.** A behavior audit for a feature. A thirty-minute reading review for code that reads a network or manages a lifetime. The builder's comparison of base against head for a pure refactor. A fix round takes only what changes behavior.
+4. **Review depth follows risk, and only some findings block.** A behavior audit for a feature. A thirty-minute reading review for code that reads a network or manages a lifetime. The builder's comparison of base against head for a pure refactor. The operator adopted the rest of this rule on 2026-11-30, after the M3a-1 pull request took three verifier rounds whose findings shrank each time.
+   - A finding blocks a merge only when a user on a normal path gets wrong data, loses data, or sees a secret leak, when a ledger claim is false, when a verified failure breaks durability, thread isolation, or security however rarely it happens, or when a required safety check is shown to pass on bad data.
+   - Every other finding is a note, such as a glob dialect corner, a test beyond the plan's checks, or style. The lead lists the notes in chat, and one cleanup pull request at the milestone's close takes the ones worth doing.
+   - One full independent review runs per pull request, at its code-ready head. After a fix round a recheck confirms only the fixed findings and reruns the gates, and it opens nothing else.
+   - A pull request that still fails after two fix rounds goes to the operator instead of another round.
 5. **Scenarios are written before the build**, from the spec text, by a different model than the one that builds.
 6. **Performance is reported and not gated.** One guard stays: the cost of a step must not grow with the length of the thread.
 7. **Local checks stay light.** One test file while iterating and the full check once at the end. The full check takes about 31 seconds.
@@ -75,7 +79,7 @@ The statement counts come from the ledger. Each is a floor. Only the Runtime, Ho
 | 1 | M1c, close milestone 1 | What milestone 1 still owes. No new spec page. | 22 of M1's | Scope creep from the follow-up list |
 | 2 | M2a, sides and turns | Handler sides, two prompt sides, session turns, `forceTurn` | about 30 | The step loop and the drain assume one prompt side |
 | 3 | M2b, tools between sides and thread values | Prompt tools, handoff tools, session tools, thread environment values with types | about 30 | How a typed value is classified as secret |
-| 4 | M3a, the thread filesystem | Files, attachments that are new files, attachment copying | about 50 | A second kind of durable state beside SQLite |
+| 4 | M3a, the thread filesystem | Files and attachments that are new files, stored in SQLite (copying moved to M3b on 2026-11-29) | about 50 | Large binary writes holding SQLite's write lock |
 | 5 | M3b, subagents | Child threads, parent hooks, the subagent registry | about 50 | One execution per thread becomes a tree of them |
 | 6 | M4, a server | A long-lived process on `NodeHttpServer` and `BunHttpServer`, scheduled effects, `decide()`, thread endpoints | 33 | The ownership rule was written for short-lived commands |
 | 7 | M5, the client API | The Thread Client API over HTTP and WebSocket | 149 | The largest page, and the first untrusted callers |
@@ -129,12 +133,14 @@ M2b is closed. Its cost is recorded in "What M2b cost" above.
 - **Scope.** The Filesystem page, Runtime sections 7 and 8 for files, and a tool result that carries a new file.
 - **What it changes.** An attachment's path is stored as given today, and a new file is refused with a message that names this milestone.
 - **Open.** Where the files live, and whether a file write joins the SQLite transaction that stores its message.
+- **Before it starts.** `docs/design/thread-files.md` answers both open questions. Files live in the thread's SQLite database, so a file write joins its message's transaction. `docs/plans/m3a-thread-files.md` is the build plan. The operator moved the 15 attachment-copying statements to M3b on 2026-11-29, because no child thread exists before it.
 
 ### M3b, subagents
 
 - **Scope.** The Subagents page, parent hooks, and `setStatus` into the parent's registry.
 - **What it changes.** Recovery, abort and the hold all reason about one flow per thread. A parent that waits on a child needs each of them to reason about a tree.
 - **Before it starts.** `docs/design/thread-ownership.md` gains a section on parent and child flows.
+- **Gained from M3a.** The 15 attachment-copying statements, listed in section 11 of `docs/design/thread-files.md`.
 
 ### M4, a server
 
@@ -180,6 +186,10 @@ Each has a recommendation. None is decided.
 - Questions 2 and 4. Every request to a model gets one final check after all hooks, in every role. It runs once at the end of assembly. It redacts secrets in every role, removing the milestone 1 limit where a request hook could put a secret into a message of a role other than system. It refuses a request in which a prefilter hook left an incomplete group of tool calls and results.
 - Question 3. A create hook may not change `parent_id` or `depth` when a nested prompt starts. They are runtime-owned facts like `flow_id` and `caller_seq`.
 - Question 6. One operation and everything its hooks start share a time budget only. A nested hook or tool inherits its parent's deadline. Writes have no budget.
+
+### M3a scope, decided on 2026-11-29
+
+- The 15 attachment-copying statements move from M3a to M3b. Only images become image content, `getFileThumbnail` returns `null`, one transaction stores at most 256 MiB of new file bytes, and an image on an assistant-perspective message stays a description. `docs/design/thread-files.md` section 7 records each.
 
 ## Decisions the operator owes
 
