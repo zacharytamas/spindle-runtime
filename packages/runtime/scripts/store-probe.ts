@@ -311,7 +311,7 @@ const fileHashes = Effect.gen(function* () {
 
 // The database-wide counts, the thread's tool results, and the sha256 of every file, read through node:sqlite
 // read-only, as the lane rules ask.
-const databaseSnapshot = (db: string, thread: string) => {
+const databaseSnapshot = (db: string, thread = "") => {
   const sqlite = new DatabaseSync(db, { readOnly: true })
   try {
     // node:sqlite types a row as a record of SQL values, so the column names below fix its shape.
@@ -935,9 +935,23 @@ const commands: Record<string, () => Promise<void>> = {
       Effect.gen(function* () {
         const thread = yield* startThread("assistant")
         print({ runtime: platformName, pid: process.pid, thread: thread.id })
-        yield* sendMessage(thread.id, "go", { provider: scriptedProvider(yield* decodeScript(script)) })
+        // Hidden: --precommit-file commits a file of the attachment's size in its own transaction before the result's
+        // transaction opens, as a wrong implementation would, so the lane must report failure.
+        if (has("precommit-file"))
+          yield* FileStore.use((files) =>
+            files.writeFile(
+              thread.id,
+              parseFilePath(`/attachments/${crypto.randomUUID()}`),
+              new Uint8Array(randomBytes(100 * MiB)),
+              "image/png",
+              undefined,
+              external,
+            ),
+          )
+        yield* sendMessage(thread.id, "go", { provider: scriptedProvider(yield* decodeScript(script)) }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))),
+        )
       }).pipe(
-        Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))),
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(filesProject),
@@ -951,40 +965,42 @@ const commands: Record<string, () => Promise<void>> = {
   "files-kill-mid-result": async () => {
     const db = required("db")
     const rounds = Number(option("rounds") ?? 1)
+    const precommit = has("precommit-file") ? ["--precommit-file"] : []
     const results = []
     for (let n = 0; n < rounds; n++) {
+      // Files and chunks are counted before the child starts, so a file committed outside the result's transaction shows.
+      const baseline = databaseSnapshot(db)
       // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
       const after = n === 0 ? 50 : 1 + Math.floor(Math.random() * 99)
-      const child = spawnProbe("result-hold", ["--db", db, "--after", String(after)])
+      const child = spawnProbe("result-hold", ["--db", db, "--after", String(after), ...precommit])
       const thread = JSON.parse(await child.waitForLine((line) => line.includes('"thread"'))).thread as string
       await child.waitForLine((line) => line.includes('"insideTransaction"'))
-      // What other processes see while the result's transaction is open: the thread, its user message and its call.
-      const before = databaseSnapshot(db, thread)
+      // The child commits the thread, its user message and the call before the result's transaction opens.
+      const { messages: messagesBefore } = databaseSnapshot(db, thread)
       child.kill("SIGKILL")
       const exit = await child.exited
       killedBySignal(exit)
-      const read = databaseSnapshot(db, thread)
-      const changedFiles = Object.keys(before.sha256).filter((key) => read.sha256[key] !== before.sha256[key])
+      const { sha256: hashes, ...read } = databaseSnapshot(db, thread)
+      const changedFiles = Object.keys(baseline.sha256).filter((key) => hashes[key] !== baseline.sha256[key])
       const unchanged =
-        read.messages === before.messages &&
-        read.files === before.files &&
-        read.chunks === before.chunks &&
+        read.messages === messagesBefore &&
+        read.files === baseline.files &&
+        read.chunks === baseline.chunks &&
         read.resultRows === 0 &&
         read.orphanChunks === 0 &&
         read.integrity === "ok" &&
         changedFiles.length === 0
-      const { sha256: _, ...counts } = read
       print({
         round: n + 1,
         child: child.pid,
         thread,
         killedAfterChunks: after,
         exit,
-        messagesBefore: before.messages,
-        filesBefore: before.files,
-        chunksBefore: before.chunks,
-        ...counts,
-        preexistingFiles: Object.keys(before.sha256).length,
+        messagesBefore,
+        filesBefore: baseline.files,
+        chunksBefore: baseline.chunks,
+        ...read,
+        preexistingFiles: Object.keys(baseline.sha256).length,
         changedFiles,
         unchanged,
       })
