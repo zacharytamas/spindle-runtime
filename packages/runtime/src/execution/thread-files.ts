@@ -50,9 +50,11 @@ const at = <A>(method: string, input: unknown, use: (path: FilePath) => Promise<
 const isDimension = (value: unknown): value is number | undefined =>
   value === undefined || (Number.isSafeInteger(value) && Number(value) > 0)
 
-// A brand check that works across realms and ignores the prototype: the ArrayBuffer byteLength getter throws for
-// anything but an ArrayBuffer, a SharedArrayBuffer included.
-const arrayBufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get
+// Each intrinsic getter brand-checks its receiver across realms and ignores the prototype and own properties, so user
+// code can neither fake a buffer nor shadow its buffer, offset or length. The ArrayBuffer getter throws for anything
+// but an ArrayBuffer, a SharedArrayBuffer included.
+const getter = (prototype: object, name: string) => Object.getOwnPropertyDescriptor(prototype, name)?.get
+const arrayBufferLength = getter(ArrayBuffer.prototype, "byteLength")
 const isArrayBuffer = (value: unknown): value is ArrayBuffer => {
   try {
     arrayBufferLength?.call(value)
@@ -61,17 +63,37 @@ const isArrayBuffer = (value: unknown): value is ArrayBuffer => {
     return false
   }
 }
+const viewKinds = [Object.getPrototypeOf(Uint8Array.prototype), DataView.prototype].map((prototype) => ({
+  buffer: getter(prototype, "buffer"),
+  byteOffset: getter(prototype, "byteOffset"),
+  byteLength: getter(prototype, "byteLength"),
+}))
+
+// The true buffer, offset and length of an ArrayBuffer, a typed array or a DataView, or undefined for anything else.
+const bufferParts = (data: unknown): { buffer: unknown; byteOffset: number; byteLength: number } | undefined => {
+  if (isArrayBuffer(data)) return { buffer: data, byteOffset: 0, byteLength: arrayBufferLength?.call(data) }
+  for (const kind of viewKinds) {
+    try {
+      return {
+        buffer: kind.buffer?.call(data),
+        byteOffset: kind.byteOffset?.call(data),
+        byteLength: kind.byteLength?.call(data),
+      }
+    } catch {
+      // A getter threw, so the value is not this kind of view.
+    }
+  }
+  return undefined
+}
 
 const copyBytes = (data: unknown) => {
   if (typeof data === "string") return utf8.encode(data)
-  const view = isArrayBuffer(data)
-    ? new Uint8Array(data)
-    : ArrayBuffer.isView(data)
-      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-      : undefined
-  if (view === undefined) return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+  const parts = bufferParts(data)
+  if (parts === undefined || !isArrayBuffer(parts.buffer))
+    return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
+  const view = new Uint8Array(parts.buffer, parts.byteOffset, parts.byteLength)
   // The store refuses more than 256 MiB before it reads a byte, so an oversized buffer is never copied.
-  return view.length > transactionBytes ? view : view.slice()
+  return parts.byteLength > transactionBytes ? view : new Uint8Array(view)
 }
 
 // Rule 1: the bytes are copied before writeFile returns its promise, so a caller that reuses its buffer changes
