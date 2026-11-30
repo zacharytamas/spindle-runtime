@@ -122,6 +122,21 @@ interface WritePolicy {
   readonly files?: ReadonlyArray<PendingFile>
 }
 
+// Rule 19: a path is never redacted, so a reference whose path holds a secret is not stored, and the text says so.
+// Every name here is redacted already.
+const withoutSecretPaths = (message: Message, redact: (text: string) => string): Message => {
+  const refs = message.attachments ?? []
+  const unsafe = refs.filter((ref) => redact(ref.path) !== ref.path)
+  if (unsafe.length === 0) return message
+  const kept = refs.filter((ref) => !unsafe.includes(ref))
+  const note = `Spindle did not store the ${unsafe.length === 1 ? "attachment" : "attachments"} ${unsafe.map((ref) => ref.name).join(", ")}, because a stored path may not hold a secret value.`
+  return {
+    ...message,
+    content: [message.content ?? "", note].filter((part) => part !== "").join("\n\n"),
+    attachments: kept.length === 0 ? null : kept,
+  }
+}
+
 const secretId = "returned an id that holds a secret value"
 
 const prepareWrite = Effect.fnUntraced(function* <E>(
@@ -133,8 +148,10 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
 ) {
   const store = yield* MessageStore
   const depth = yield* depthOf(write)
-  const original = messageOf({ ...draft, ...write.parent }, crypto.randomUUID(), yield* nowMicros)
   const redact = redactor(write.secrets.values)
+  // Rule 19: a hook sees a reference's name and description redacted, so a path it builds from them holds no secret.
+  const attachments = draft.attachments?.flatMap((ref) => projectAttachment(ref, redact) ?? []) ?? null
+  const original = messageOf({ ...draft, ...write.parent, attachments }, crypto.randomUUID(), yield* nowMicros)
   let owner: string | undefined
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
     if (next.id === current.id) return
@@ -148,7 +165,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
   const redacted = { ...hooked, ...replacements }
-  const message = policy.finish ? policy.finish(redacted) : redacted
+  const message = withoutSecretPaths(policy.finish ? policy.finish(redacted) : redacted, redact)
   const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
   const insert = (id: string) =>
     store.insertMessage(write.threadId, { ...message, id }, write.origin, {
