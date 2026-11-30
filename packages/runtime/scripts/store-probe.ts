@@ -41,7 +41,8 @@ Live lanes:
   cross-runtime        write on Node and read on Bun, then the reverse
   files-roundtrip      write 3 files in one process, then read and stream them in a second
   files-kill-mid-write SIGKILL a process inside a 100 MiB file write [--rounds <n>, default 1]
-  files-kill-mid-result SIGKILL a run storing a tool result with a 100 MiB attachment [--rounds <n>, default 1]
+  files-kill-mid-result SIGKILL a run storing a tool result with a 100 MiB attachment, once inside its chunk writes and
+                       once just before its message insert [--rounds <n>, default 1]
   files-cross-runtime  write files on Node and read them on Bun, then the reverse
   files-fence          write files from a flow after another holder took the thread over
 
@@ -53,7 +54,8 @@ Perf:
 Helpers that the lanes spawn:
   read --thread <id>, write, kv-write, append --thread <id> [--hold], step --thread <id> [--hold | --loop],
   enqueue --count <n>, dequeue --thread <id>, files-write, files-read --thread <id>,
-  files-hold --thread <id> --after <chunks> [--corrupt-seed], files-count --thread <id>, result-hold --after <chunks>`
+  files-hold --thread <id> --after <chunks> [--corrupt-seed], files-count --thread <id>,
+  result-hold --cut chunks --after <chunks> | --cut insert`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -284,6 +286,80 @@ const holdAfterChunks = (after: number): Statement.Transformer => {
     print({ runtime: platformName, pid: process.pid, insideTransaction: true, chunksWritten: after })
     return Effect.never
   }
+}
+
+// Holds the tool result's message insert after every chunk of its new file, so the parent can kill the process between
+// the last file write and the insert, inside the result's transaction.
+const holdBeforeResultInsert = (): Statement.Transformer => {
+  let chunks = 0
+  return (statement) => {
+    const text = statement.compile()[0]
+    if (/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(text)) chunks++
+    if (chunks === 0 || !/^\s*insert\s+into\s+messages\b/i.test(text)) return Effect.succeed(statement)
+    stayAlive()
+    print({ runtime: platformName, pid: process.pid, insideTransaction: true, chunksWritten: chunks })
+    return Effect.never
+  }
+}
+
+// Hidden: --separate-file-commit commits a result's new files in a transaction of their own before the result's
+// transaction opens, as a wrong implementation would, so the lane must report failure at the insert cut point.
+const separateFileCommit = Layer.effect(
+  MessageStore,
+  Effect.gen(function* () {
+    const messages = yield* MessageStore
+    const files = yield* FileStore
+    const insertMessage: typeof messages.insertMessage = (threadId, message, origin, link = {}) =>
+      Effect.gen(function* () {
+        for (const file of link.files ?? [])
+          yield* files.writeFile(threadId, file.path, file.bytes, file.mimeType, undefined, origin).pipe(Effect.orDie)
+        return yield* messages.insertMessage(threadId, message, origin, { ...link, files: undefined })
+      })
+    return { ...messages, insertMessage }
+  }),
+)
+
+// Kills one result-hold child at a cut point. True when the database kept no result, no new file, and every old file.
+const killMidResult = async (db: string, round: number, cut: "chunks" | "insert", mutations: Array<string>) => {
+  // Files and chunks are counted before the child starts, so a file committed outside the result's transaction shows.
+  const baseline = databaseSnapshot(db)
+  // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
+  const after = round === 1 ? 50 : 1 + Math.floor(Math.random() * 99)
+  const hold = cut === "chunks" ? ["--after", String(after)] : []
+  const child = spawnProbe("result-hold", ["--db", db, "--cut", cut, ...hold, ...mutations])
+  const thread = JSON.parse(await child.waitForLine((line) => line.includes('"thread"'))).thread as string
+  const inside = JSON.parse(await child.waitForLine((line) => line.includes('"insideTransaction"')))
+  // The child commits the thread, its user message and the call before the result's transaction opens.
+  const { messages: messagesBefore } = databaseSnapshot(db, thread)
+  child.kill("SIGKILL")
+  const exit = await child.exited
+  killedBySignal(exit)
+  const { sha256: hashes, ...read } = databaseSnapshot(db, thread)
+  const changedFiles = Object.keys(baseline.sha256).filter((key) => hashes[key] !== baseline.sha256[key])
+  const unchanged =
+    read.messages === messagesBefore &&
+    read.files === baseline.files &&
+    read.chunks === baseline.chunks &&
+    read.resultRows === 0 &&
+    read.orphanChunks === 0 &&
+    read.integrity === "ok" &&
+    changedFiles.length === 0
+  print({
+    round,
+    cut,
+    child: child.pid,
+    thread,
+    killedAfterChunks: inside.chunksWritten,
+    exit,
+    messagesBefore,
+    filesBefore: baseline.files,
+    chunksBefore: baseline.chunks,
+    ...read,
+    preexistingFiles: Object.keys(baseline.sha256).length,
+    changedFiles,
+    unchanged,
+  })
+  return unchanged
 }
 
 const fileRows = (threadId: string) =>
@@ -926,11 +1002,12 @@ const commands: Record<string, () => Promise<void>> = {
     print({ rounds, everyRoundLeftDatabaseUnchanged: results.every(Boolean) })
   },
 
-  // Runs the files fixture's new_attachment tool with a 100 MiB attachment and holds the result's transaction open
-  // after some chunks, so the parent can kill the run while it stores the result.
+  // Runs the files fixture's new_attachment tool with a 100 MiB attachment and holds the result's transaction open at
+  // the cut point, after some chunks or just before the message insert, so the parent can kill the run there.
   "result-hold": async () => {
     process.env.SPINDLE_ATTACHMENT_MIB = "100"
     const script = fs.readFileSync(path.join(filesProject, "scripts/new_attachment.json"), "utf8")
+    const stores = Layer.provide(layer, SqliteLive({ filename: required("db") }))
     await Effect.runPromise(
       Effect.gen(function* () {
         const thread = yield* startThread("assistant")
@@ -948,14 +1025,19 @@ const commands: Record<string, () => Promise<void>> = {
               external,
             ),
           )
+        const cut = required("cut")
+        const hold = cut === "insert" ? holdBeforeResultInsert() : holdAfterChunks(Number(required("after")))
         yield* sendMessage(thread.id, "go", { provider: scriptedProvider(yield* decodeScript(script)) }).pipe(
-          Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))),
+          Effect.provideService(Statement.CurrentTransformer, hold),
         )
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(filesProject),
-            Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: required("db") }))),
+            Layer.provideMerge(
+              supervisorLayer(),
+              has("separate-file-commit") ? Layer.provideMerge(separateFileCommit, stores) : stores,
+            ),
           ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
@@ -965,48 +1047,11 @@ const commands: Record<string, () => Promise<void>> = {
   "files-kill-mid-result": async () => {
     const db = required("db")
     const rounds = Number(option("rounds") ?? 1)
-    const precommit = has("precommit-file") ? ["--precommit-file"] : []
+    const mutations = ["precommit-file", "separate-file-commit"].filter(has).map((name) => `--${name}`)
     const results = []
-    for (let n = 0; n < rounds; n++) {
-      // Files and chunks are counted before the child starts, so a file committed outside the result's transaction shows.
-      const baseline = databaseSnapshot(db)
-      // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
-      const after = n === 0 ? 50 : 1 + Math.floor(Math.random() * 99)
-      const child = spawnProbe("result-hold", ["--db", db, "--after", String(after), ...precommit])
-      const thread = JSON.parse(await child.waitForLine((line) => line.includes('"thread"'))).thread as string
-      await child.waitForLine((line) => line.includes('"insideTransaction"'))
-      // The child commits the thread, its user message and the call before the result's transaction opens.
-      const { messages: messagesBefore } = databaseSnapshot(db, thread)
-      child.kill("SIGKILL")
-      const exit = await child.exited
-      killedBySignal(exit)
-      const { sha256: hashes, ...read } = databaseSnapshot(db, thread)
-      const changedFiles = Object.keys(baseline.sha256).filter((key) => hashes[key] !== baseline.sha256[key])
-      const unchanged =
-        read.messages === messagesBefore &&
-        read.files === baseline.files &&
-        read.chunks === baseline.chunks &&
-        read.resultRows === 0 &&
-        read.orphanChunks === 0 &&
-        read.integrity === "ok" &&
-        changedFiles.length === 0
-      print({
-        round: n + 1,
-        child: child.pid,
-        thread,
-        killedAfterChunks: after,
-        exit,
-        messagesBefore,
-        filesBefore: baseline.files,
-        chunksBefore: baseline.chunks,
-        ...read,
-        preexistingFiles: Object.keys(baseline.sha256).length,
-        changedFiles,
-        unchanged,
-      })
-      results.push(unchanged)
-    }
-    print({ rounds, everyRoundLeftNoResultAndNoFile: results.every(Boolean) })
+    for (let round = 1; round <= rounds; round++)
+      for (const cut of ["chunks", "insert"] as const) results.push(await killMidResult(db, round, cut, mutations))
+    print({ rounds, kills: results.length, everyRoundLeftNoResultAndNoFile: results.every(Boolean) })
   },
 
   "files-fence": async () => {
