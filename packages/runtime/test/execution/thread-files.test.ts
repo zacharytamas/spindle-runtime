@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool, type FileChunk, type ThreadState, type ToolDefinition } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Path } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { z } from "zod"
@@ -179,42 +179,27 @@ for (const context of ["at rest", "tool"] as const) {
         }))
     }
 
-    it.live("storage rule 1: writeFile refuses an oversized buffer before copying it", () =>
-      Effect.gen(function* () {
-        // A fresh process gives this write its own peak RSS. Touch each input page before measuring so a copy
-        // needs a second set of pages, regardless of which constructor or intrinsic does the copying.
-        const fixture = (relative: string) => JSON.stringify(new URL(relative, import.meta.url).href)
-        const script = `
-          import { spindleDriver } from ${fixture("../spindle-driver.ts")}
-          import { using, ok } from ${fixture("../../../conformance/src/scenarios/harness.ts")}
-          import { ScriptedProvider } from ${fixture("../../../conformance/src/ScriptedProvider.ts")}
-          async function write(state) {
-            const data = new Uint8Array(256 * 1024 * 1024 + 1).fill(7)
-            const before = process.resourceUsage().maxRSS
-            let refusal = null
-            try { await state.writeFile("too-large", data.buffer, "application/octet-stream") }
-            catch (error) { refusal = error.message }
-            const growthKiB = process.resourceUsage().maxRSS - before
-            console.log(JSON.stringify({ refusal, growthKiB, file: await state.statFile("too-large") }))
-            return ok("checked")
-          }
-          const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
-          await using(spindleDriver, { provider, tools: { probe: { description: "Probe", execute: write } } },
-            async (session, id) => ${context === "tool" ? 'session.send(id, "probe")' : "write(await session.state(id))"})
-        `
-        const spawner = yield* ChildProcessSpawner
-        const command = ChildProcess.make(platformName, [
-          "--conditions=spindle-source",
-          "--input-type=module",
-          "-e",
-          script,
-        ])
-        const { refusal, growthKiB, file } = JSON.parse(yield* spawner.string(command))
-        expect(refusal).toMatch(/256\s*MiB|268435456/i)
-        expect(file).toBeNull()
-        expect(growthKiB, "peak RSS growth in KiB during the refused write").toBeLessThan(128 * 1024)
-      }).pipe(Effect.provide(PlatformLive)),
-    )
+    for (const input of ["buffer", "uint8", "dataview"]) {
+      it.live(`storage rule 1: writeFile refuses oversized ${input} input before copying it`, () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path
+          const script = yield* path.fromFileUrl(new URL("../../scripts/oversized-write-probe.ts", import.meta.url))
+          const spawner = yield* ChildProcessSpawner
+          const command = ChildProcess.make(platformName, [
+            "--conditions=spindle-source",
+            script,
+            "--input",
+            input,
+            "--context",
+            context === "tool" ? "tool" : "rest",
+          ])
+          const { refusal, growthKiB, file } = JSON.parse(yield* spawner.string(command))
+          expect(refusal).toMatch(/256\s*MiB|268435456/i)
+          expect(file).toBeNull()
+          expect(growthKiB, "peak RSS growth in KiB during the refused write").toBeLessThan(128 * 1024)
+        }).pipe(Effect.provide(PlatformLive)),
+      )
+    }
 
     it("rule 5: writeFile stores the options it validated and reads each getter once", () =>
       check(async (state) => {
@@ -418,6 +403,14 @@ for (const context of ["at rest", "tool"] as const) {
         expect(await state.findFiles("{name}")).toEqual({ paths: ["/{name}"] })
         expect(await state.findFiles("{open")).toEqual({ paths: ["/{open"] })
         expect(await state.findFiles("{a{x,y}}")).toEqual({ paths: ["/{ax}", "/{ay}"] })
+      }))
+
+    it("rule 15: a leading ] is a bracket member, and an unclosed negated bracket is literal", () =>
+      check(async (state) => {
+        for (const path of ["a", "b", "[!]", "[^]", "]a"]) await state.writeFile(path, "x", text)
+        expect((await state.findFiles("[!]")).paths).toEqual(["/[!]"])
+        expect((await state.findFiles("[^]")).paths).toEqual(["/[^]"])
+        expect((await state.findFiles("[]a]")).paths).toEqual(["/a"])
       }))
 
     for (const [glob, files, paths] of [
