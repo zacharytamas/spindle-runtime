@@ -427,11 +427,11 @@ export interface StoredResult {
 }
 
 // Rule 21: the result is stored without its new files, as a tool error that keeps its text and names each file.
-export const withoutFiles = (
-  { message, pending }: StoredResult,
+export const withoutFiles = <M extends NewMessage>(
+  { message, pending }: { readonly message: M; readonly pending: ReadonlyArray<PendingFile> },
   reason: string,
   names: ReadonlyArray<string> = pending.map((file) => file.name),
-): StoredResult => {
+): { readonly message: M; readonly pending: ReadonlyArray<PendingFile> } => {
   const paths = new Set<string>(pending.map((file) => file.path))
   const refs = (message.attachments ?? []).filter((ref) => !paths.has(ref.path))
   const note = `Spindle did not store the new ${plural(names.length, "file", "files")} ${names.join(", ")}, because ${reason}`

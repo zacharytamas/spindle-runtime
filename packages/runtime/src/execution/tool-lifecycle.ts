@@ -16,7 +16,6 @@ import {
   type ToolCall,
   type ToolOutcome,
   unstorableResult,
-  withoutFiles,
 } from "#runtime/execution/tools.ts"
 import { isFunctionTool, type PromptSideValue } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
@@ -115,16 +114,10 @@ export const completeCall = (
           }),
         }),
       })
-    // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call. Rule 21: a
-    // file the store refuses rolls the insert back, and the result is stored again without its new files.
+    // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call. Rule 21:
+    // commitMessage stores the result again without its new files when the store refuses one.
     const { message: stored } = yield* read(final).pipe(
-      Effect.flatMap((built) =>
-        commit(built).pipe(
-          Effect.catchTag("FileRefused", (error) =>
-            commit(withoutFiles(built, `the path ${JSON.stringify(error.path)} ${error.reason}`)),
-          ),
-        ),
-      ),
+      Effect.flatMap(commit),
       Effect.catchTag(["ValueNotJson", "ResultUnreadable"], (error) =>
         Effect.flatMap(read(unstorableResult(final, error.message)), commit),
       ),

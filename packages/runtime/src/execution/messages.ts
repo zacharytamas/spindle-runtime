@@ -14,7 +14,7 @@ import {
   vetoHooks,
 } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
-import { projectAttachment } from "#runtime/execution/tools.ts"
+import { projectAttachment, withoutFiles } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
@@ -167,13 +167,13 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const redacted = { ...hooked, ...replacements }
   const message = withoutSecretPaths(policy.finish ? policy.finish(redacted) : redacted, redact)
   const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
-  const insert = (id: string) =>
-    store.insertMessage(write.threadId, { ...message, id }, write.origin, {
+  const insert = (id: string, stored: Message = message, files = policy.files) =>
+    store.insertMessage(write.threadId, { ...stored, id }, write.origin, {
       callerSeq: write.callerSeq,
       dequeue: policy.dequeue,
       deliveredTo: policy.deliveredTo,
       resultPrompt: policy.resultPrompt,
-      files: policy.files,
+      files,
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)
@@ -213,13 +213,24 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     yield* Effect.logWarning(`Hook ${unsafeId} (before_create_message) ${secretId}. Spindle kept the generated id.`)
     id = original.id
   }
+  // Rule 21: a file the store refuses rolls the insert back, and the prepared message is stored again without its new
+  // files. No hook runs again, so a hook's side effects happen once. The note names user text, so it is redacted.
+  const files = policy.files ?? []
+  const insertOnce = (id: string) =>
+    insert(id).pipe(
+      Effect.catchTag("FileRefused", (error) => {
+        const reason = `the path ${JSON.stringify(error.path)} ${error.reason}`
+        const retry = withoutFiles({ message, pending: files }, reason).message
+        return insert(id, { ...retry, content: redact(retry.content ?? "") }, [])
+      }),
+    )
   // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects.
-  const storeMessage = insert(id).pipe(
+  const storeMessage = insertOnce(id).pipe(
     Effect.catchTag("MessageIdTaken", (error) => {
       const fresh = crypto.randomUUID()
       return Effect.logWarning(
         `Message id ${JSON.stringify(redact(error.messageId))} was taken when Spindle stored the message, so Spindle stored it once under the id ${fresh}.`,
-      ).pipe(Effect.andThen(insert(fresh)))
+      ).pipe(Effect.andThen(insertOnce(fresh)))
     }),
   )
   const seq = policy.dequeue
