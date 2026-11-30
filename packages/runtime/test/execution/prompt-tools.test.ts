@@ -12,6 +12,7 @@ import {
   type ToolResult,
 } from "@standardagents/spec"
 import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, history, ok } from "#conformance/scenarios/harness.ts"
@@ -1110,153 +1111,158 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
   )
 
   it.effect(
-    "SubpromptConfig initUserMessageProperty and initAttachmentsProperty support single path and array of paths, reusing existing AttachmentRef metadata or synthesizing a path reference",
+    "rule 24: SubpromptConfig initUserMessageProperty and initAttachmentsProperty resolve single and array paths from file records",
     () => {
-      const existingRef: AttachmentRef = {
-        type: "file",
-        id: "existing-img-1",
-        path: "/attachments/photo.jpg",
-        name: "photo.jpg",
-        mimeType: "image/jpeg",
-        size: 2048,
-        width: 640,
-        height: 480,
-        description: "Existing photo",
-      }
-
-      const singleExistingProvider = new ScriptedProvider([{ text: "saw existing" }])
-      const multiProvider = new ScriptedProvider([{ text: "saw multi" }])
-      const singleSynthProvider = new ScriptedProvider([{ text: "saw synth" }])
-      const outerProvider = new ScriptedProvider([
+      const photo = "/attachments/photo.jpg"
+      const report = "/attachments/report.pdf"
+      const note = "/attachments/note.txt"
+      const inner = new ScriptedProvider([{ text: "single" }, { text: "multiple" }, { text: "sibling" }])
+      const provider = new ScriptedProvider([
         {
           toolCalls: [
-            {
-              id: "c_single_existing",
-              name: "single_existing_sub",
-              arguments: { instruction: "Inspect photo", image: "/attachments/photo.jpg" },
-            },
-            {
-              id: "c_multi",
-              name: "multi_att_sub",
-              arguments: {
-                files: ["/attachments/photo.jpg", "/attachments/fresh-report.pdf", "/attachments/only-new.txt", ""],
-              },
-            },
-            {
-              id: "c_single_synth",
-              name: "single_synth_sub",
-              arguments: { doc: "/attachments/only-new.txt" },
-            },
+            { name: "inspect", arguments: { instruction: "Inspect photo", files: photo } },
+            { name: "annotate", arguments: { instruction: "Inspect batch", files: [photo, report, note] } },
+            { name: "inspect", arguments: { instruction: "Inspect note", files: note } },
           ],
         },
-        { text: "attachments done" },
+        { text: "done" },
       ])
-
+      const names = ["inspect", "annotate"]
       const live = makeLayer({
-        provider: outerProvider,
+        provider,
+        models: [defineModel({ name: "inner", provider: inner.factory, model: "inner" })],
         hooks: [
           defineHook({
-            id: "describe_private",
+            id: "label",
             hook: "before_create_message",
-            execute: async (_state, message) =>
+            execute: async (_, message) =>
               message.attachments
                 ? {
                     ...message,
                     attachments: message.attachments.map((ref) =>
-                      ref.path === "/attachments/only-new.txt" ? { ...ref, description: "sibling only" } : ref,
+                      ref.path === note ? { ...ref, description: "sibling only" } : ref,
                     ),
                   }
                 : message,
           }),
         ],
-        models: [
-          defineModel({ name: "se_model", provider: singleExistingProvider.factory, model: "se-v1" }),
-          defineModel({ name: "ma_model", provider: multiProvider.factory, model: "ma-v1" }),
-          defineModel({ name: "ss_model", provider: singleSynthProvider.factory, model: "ss-v1" }),
-        ],
         prompt: {
-          tools: [
-            {
-              name: "single_existing_sub",
-              initUserMessageProperty: "instruction",
-              initAttachmentsProperty: "image",
-            },
-            {
-              name: "multi_att_sub",
-              initAttachmentsProperty: "files",
-            },
-            {
-              name: "single_synth_sub",
-              initAttachmentsProperty: "doc",
-            },
-          ],
+          tools: names.map((name) => ({
+            name,
+            initUserMessageProperty: "instruction",
+            initAttachmentsProperty: "files",
+          })),
         },
-        prompts: [
+        prompts: names.map((name) =>
           definePrompt({
-            name: "single_existing_sub",
-            toolDescription: "Single existing attachment with init user message",
-            model: "se_model",
-            prompt: "Inspect single existing.",
-            requiredSchema: z.object({ instruction: z.string(), image: z.string() }),
+            name,
+            model: "inner",
+            prompt: "Inspect.",
+            toolDescription: "Inspect files",
+            hooks: name === "annotate" ? ["label"] : [],
+            requiredSchema: z.object({ instruction: z.string(), files: z.union([z.string(), z.array(z.string())]) }),
           }),
-          definePrompt({
-            name: "multi_att_sub",
-            toolDescription: "Array of attachments without init user message",
-            model: "ma_model",
-            prompt: "Inspect multiple.",
-            hooks: ["describe_private"],
-            requiredSchema: z.object({ files: z.array(z.string()) }),
-          }),
-          definePrompt({
-            name: "single_synth_sub",
-            toolDescription: "Single synthesized attachment path",
-            model: "ss_model",
-            prompt: "Inspect synthesized.",
-            requiredSchema: z.object({ doc: z.string() }),
-          }),
-        ],
+        ),
       })
-
       return Effect.gen(function* () {
-        const thread = yield* createThread("assistant")
-        yield* appendMessages(thread.id, [{ role: "user", content: "uploaded earlier", attachments: [existingRef] }])
-        const delivery = yield* sendMessage(thread.id, "inspect")
-        expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
-
-        const seReqUser = history(singleExistingProvider.requests[0]).find((m) => m.role === "user")
-        expect(typeof seReqUser?.content === "string" ? seReqUser.content : "").toContain("Inspect photo")
-        expect(typeof seReqUser?.content === "string" ? seReqUser.content : "").toContain(
-          "[Attachment photo.jpg (image/jpeg, 640x480) at /attachments/photo.jpg: Existing photo]",
+        const { id } = yield* createThread("assistant")
+        const state = yield* stateAtRest(id)
+        const sql = yield* SqlClient
+        const expected: AttachmentRef[] = []
+        for (const [path, mimeType, text] of [
+          [photo, "image/jpeg", "photo"],
+          [report, "application/pdf", "report"],
+          [note, "text/plain", "note"],
+        ] as const) {
+          const dimensions = path === photo ? { width: 640, height: 480 } : {}
+          const file = yield* Effect.promise(() => state.writeFile(path, text, mimeType, dimensions))
+          const [row] = yield* sql<{
+            content_id: string
+          }>`SELECT content_id FROM files WHERE thread_id = ${id} AND path = ${path}`
+          expect.assert(row)
+          expected.push({
+            type: "file",
+            id: row.content_id,
+            path,
+            name: file.name,
+            mimeType,
+            size: text.length,
+            ...dimensions,
+          })
+        }
+        const [image, pdf, txt] = expected
+        expect.assert(image && pdf && txt)
+        yield* appendMessages(id, [
+          { role: "user", content: "earlier version", attachments: [{ ...image, id: "stale", size: 1 }] },
+        ])
+        const { outcome } = yield* sendMessage(id, "inspect")
+        expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+        const { messages } = yield* storedMessages(id)
+        const caller = messages.find((m) => m.role === "assistant" && m.tool_calls !== null)
+        const init = messages.filter((m) => m.depth === 1 && m.parent_id === caller?.id && m.role === "user")
+        expect(init.map((m) => [m.content, m.attachments])).toEqual([
+          ["Inspect photo", [image]],
+          ["Inspect batch", [image, pdf, { ...txt, description: "sibling only" }]],
+          ["Inspect note", [txt]],
+        ])
+        expect(history(inner.requests[0]).find((m) => m.role === "user")?.content).toContain(
+          "[Attachment photo.jpg (image/jpeg, 640x480) at /attachments/photo.jpg]",
         )
-
-        const maReqUser = history(multiProvider.requests[0]).find((m) => m.role === "user")
-        const maText = typeof maReqUser?.content === "string" ? maReqUser.content : ""
-        expect(maText).toContain("/attachments/photo.jpg")
-        expect(maText).toContain("/attachments/fresh-report.pdf")
-
-        const ssReqUser = history(singleSynthProvider.requests[0]).find((m) => m.role === "user")
-        const ssText = typeof ssReqUser?.content === "string" ? ssReqUser.content : ""
-        expect(ssText).toContain("/attachments/only-new.txt")
-
-        const stored = (yield* storedMessages(thread.id)).messages
-        const outerCaller = stored.find((m) => m.role === "assistant" && m.tool_calls !== null)
-        const initUsers = stored.filter(
-          (m) => m.depth === 1 && m.parent_id === outerCaller?.id && m.role === "user" && m.attachments !== null,
-        )
-        expect(initUsers).toHaveLength(3)
-
-        const seInit = initUsers.find((m) => m.content === "Inspect photo")
-        expect(seInit?.attachments).toEqual([existingRef])
-
-        const multiInit = initUsers.find((m) => (m.attachments?.length ?? 0) === 3)
-        expect(multiInit?.attachments?.[0]).toEqual(existingRef)
-        expect(multiInit?.attachments?.[1]).toMatchObject({ path: "/attachments/fresh-report.pdf" })
-
-        expect(multiInit?.attachments?.[2]?.description).toBe("sibling only")
-        const synthInit = initUsers.find((m) => m.attachments?.[0]?.path === "/attachments/only-new.txt")
-        expect(synthInit?.attachments?.[0]?.description).toBeUndefined()
-        expect(synthInit?.attachments?.[0]).toMatchObject({ path: "/attachments/only-new.txt" })
+        expect(history(inner.requests[1]).find((m) => m.role === "user")?.content).toContain(report)
+        expect(history(inner.requests[2]).find((m) => m.role === "user")?.content).toContain(note)
       }).pipe(Effect.provide(live))
+    },
+  )
+
+  it.effect(
+    "rule 24: a missing or directory initAttachmentsProperty makes the outer prompt call an error naming the path",
+    () => {
+      const absent = "/attachments/only-new.txt"
+      const missing = "/attachments/fresh-report.pdf"
+      const directory = "/docs"
+      const inner = new ScriptedProvider([{ text: "unexpected" }, { text: "unexpected" }, { text: "unexpected" }])
+      const cases = [absent, missing, directory]
+      const provider = new ScriptedProvider([
+        {
+          toolCalls: cases.map((path, i) => ({
+            id: `bad-${i}`,
+            name: "inspect",
+            arguments: { files: i === 1 ? ["/ok", path] : path },
+          })),
+        },
+        { text: "done" },
+      ])
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const state = yield* stateAtRest(id)
+        yield* Effect.promise(() => state.mkdirFile(directory))
+        yield* Effect.promise(() => state.writeFile("/ok", "ok", "text/plain"))
+        yield* sendMessage(id, "inspect")
+        const { messages } = yield* storedMessages(id)
+        for (const [i, path] of cases.entries()) {
+          const row = messages.find((m) => m.role === "tool" && m.tool_call_id === `bad-${i}` && m.depth === 0)
+          expect(row).toMatchObject({ tool_status: "error", content: expect.stringContaining(path) })
+        }
+        expect(inner.requests).toHaveLength(0)
+        expect(messages.filter((m) => m.depth === 1 && m.role === "user")).toEqual([])
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            models: [defineModel({ name: "inner", provider: inner.factory, model: "inner" })],
+            prompt: { tools: [{ name: "inspect", initAttachmentsProperty: "files" }] },
+            prompts: [
+              definePrompt({
+                name: "inspect",
+                model: "inner",
+                prompt: "Inspect.",
+                toolDescription: "Inspect files",
+                requiredSchema: z.object({ files: z.union([z.string(), z.array(z.string())]) }),
+              }),
+            ],
+          }),
+        ),
+      )
     },
   )
 })

@@ -2202,7 +2202,7 @@
 		"status": "covered",
 		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig initUserMessageProperty and initAttachmentsProperty support single path and array of paths, reusing existing AttachmentRef metadata or synthesizing a path reference"
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > rule 24: SubpromptConfig initUserMessageProperty and initAttachmentsProperty resolve single and array paths from file records"
 		],
 		"reason": ""
 	},
@@ -7124,8 +7124,8 @@
 		"status": "covered",
 		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig initUserMessageProperty and initAttachmentsProperty support single path and array of paths, reusing existing AttachmentRef metadata or synthesizing a path reference",
-			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > validates handoff arguments against requiredSchema, deep-freezes ThreadState.arguments, sanitizes/redacts interpolation, and maps initUserMessageProperty and initAttachmentsProperty (single and array)"
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > rule 24: SubpromptConfig initUserMessageProperty and initAttachmentsProperty resolve single and array paths from file records",
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > rule 24: validates handoff arguments against requiredSchema, deep-freezes ThreadState.arguments, sanitizes/redacts interpolation, and maps initUserMessageProperty and initAttachmentsProperty (single and array)"
 		],
 		"reason": ""
 	},
