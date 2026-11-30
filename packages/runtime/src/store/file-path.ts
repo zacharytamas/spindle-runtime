@@ -71,11 +71,10 @@ const posixClasses = {
 }
 const classNames = Object.keys(posixClasses).join("|")
 // A token is `**/`, `**`, one of `*?{},`, a bracket expression, an escaped code point, or any other code point. Inside a
-// bracket expression a backslash escapes the next code point too, so `\]` does not close it.
-const globToken = new RegExp(
-  String.raw`\*\*\/|\*\*|[*?{},]|\[[!^]?\]?(?:\[:(?:${classNames}):\]|\\[\s\S]|[^\]\\])*\]|\\[\s\S]|[\s\S]`,
-  "gu",
-)
+// bracket expression a backslash escapes the next code point too, so `\]` does not close it. A `]` right after `[`,
+// `[!`, or `[^` is a member, and the lookaheads stop a backtrack that would make it the close, so `[!]` is literal.
+const bracket = String.raw`\[(?:[!^]|(?![!^]))(?:\]|(?!\]))(?:\[:(?:${classNames}):\]|\\[\s\S]|[^\]\\])*\]`
+const globToken = new RegExp(String.raw`\*\*\/|\*\*|[*?{},]|${bracket}|\\[\s\S]|[\s\S]`, "gu")
 const bracketMember = new RegExp(String.raw`\[:(${classNames}):\]|\\([\s\S])|[\]^[]`, "gu")
 const classSyntax = /[-\\\]^[]/u
 const syntax = /[\\^$.*+?()[\]{}|/]/gu
