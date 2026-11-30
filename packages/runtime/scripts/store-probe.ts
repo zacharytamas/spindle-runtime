@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -9,10 +10,13 @@ import { isDeepStrictEqual } from "node:util"
 import type { Message } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import * as Statement from "effect/sql/Statement"
 import { platformName, SqliteLive } from "#platform"
 import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "#runtime/scripts/store-fixtures.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external, type NewMessage } from "#runtime/store/model.ts"
+import { external, type NewMessage, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer, type Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -30,14 +34,20 @@ Live lanes:
   status-since         set the same status twice, then a new reason
   silent-reads         read a visible and a silent message with and without includeSilent
   cross-runtime        write on Node and read on Bun, then the reverse
+  files-roundtrip      write 3 files in one process, then read and stream them in a second
+  files-kill-mid-write SIGKILL a process inside a 100 MiB file write [--rounds <n>, default 1]
+  files-cross-runtime  write files on Node and read them on Bun, then the reverse
+  files-fence          write files from a flow after another holder took the thread over
 
 Perf:
   bench                --appends <n> --reads <n>, time single appends and reads of 1,000 messages
   bench-interleaved    --rounds <n>, run bench on Node and on Bun in alternating order
+  files-bench          --rounds <n> --mib <n>, time writing and reading one file of 100 MiB by default
 
 Helpers that the lanes spawn:
   read --thread <id>, write, kv-write, append --thread <id> [--hold], step --thread <id> [--hold | --loop],
-  enqueue --count <n>, dequeue --thread <id>`
+  enqueue --count <n>, dequeue --thread <id>, files-write, files-read --thread <id>,
+  files-hold --thread <id> --after <chunks> [--corrupt-seed], files-count --thread <id>`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -177,6 +187,121 @@ const quantile = (values: ReadonlyArray<number>, q: number) => {
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? Number.NaN
 }
 const round = (ms: number) => Math.round(ms * 1000) / 1000
+
+const MiB = 1024 * 1024
+const sha256 = (bytes: Uint8Array | ArrayBuffer) =>
+  createHash("sha256")
+    .update(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes)
+    .digest("hex")
+
+// Three files: a small text, a binary of several chunks, and an image record with dimensions.
+const probeFiles = [
+  { path: "/notes/a.txt", mimeType: "text/plain", bytes: () => new TextEncoder().encode("hello") },
+  {
+    path: "/data/blob.bin",
+    mimeType: "application/octet-stream",
+    bytes: () => new Uint8Array(randomBytes(3 * MiB + 17)),
+  },
+  {
+    path: "/images/pixel.png",
+    mimeType: "image/png",
+    bytes: () => new Uint8Array(randomBytes(333)),
+    width: 1,
+    height: 1,
+  },
+]
+
+const writeProbeFiles = Effect.gen(function* () {
+  const files = yield* FileStore
+  const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: `files-by-${platformName}` }))
+  const written = []
+  for (const { path, mimeType, bytes, ...dimensions } of probeFiles) {
+    const data = bytes()
+    const options = "width" in dimensions ? { ...dimensions, metadata: { probe: path } } : undefined
+    const record = yield* files.writeFile(thread.id, parseFilePath(path), data, mimeType, options, external)
+    written.push({ record, sha256: sha256(data) })
+  }
+  return { thread: thread.id, files: written }
+})
+
+const readProbeFiles = (threadId: string) =>
+  Effect.gen(function* () {
+    const files = yield* FileStore
+    const read = []
+    for (const { path } of probeFiles) {
+      const at = parseFilePath(path)
+      const bytes = yield* files.readFile(threadId, at, external)
+      const stream = yield* files.openStream(threadId, at, external)
+      const hash = createHash("sha256")
+      for (let index = 0; stream !== null && index < stream.totalChunks; index++)
+        hash.update(yield* files.readChunk(threadId, at, stream.contentId, index, external))
+      read.push({
+        record: yield* files.statFile(threadId, at, external),
+        readSha256: bytes && sha256(bytes),
+        streamSha256: hash.digest("hex"),
+        chunks: stream?.totalChunks ?? 0,
+      })
+    }
+    return read
+  })
+
+// Writes the probe files in one process and reads them in another, then compares what each printed.
+const filesAcross = async (db: string, writer: "node" | "bun", reader: "node" | "bun") => {
+  const written = await runProbe("files-write", ["--db", db], writer)
+  const read = await runProbe("files-read", ["--db", db, "--thread", written.output.thread], reader)
+  print(written.output)
+  print(read.output)
+  const files = probeFiles.map(({ path }, index) => {
+    const sent = written.output.files[index]
+    const got = read.output.files[index]
+    return {
+      path,
+      writerSha256: sent.sha256,
+      readerSha256: got.readSha256,
+      streamSha256: got.streamSha256,
+      chunks: got.chunks,
+      equalBytes: got.readSha256 === sent.sha256 && got.streamSha256 === sent.sha256,
+      equalRecord: isDeepStrictEqual(got.record, sent.record),
+    }
+  })
+  for (const file of files) print({ writer, reader, ...file })
+  return { writer, reader, writerPid: written.pid, readerPid: read.pid, files }
+}
+
+// Holds a 100 MiB write open after its first chunks, so the parent can kill the process inside the transaction.
+const holdAfterChunks = (after: number): Statement.Transformer => {
+  let inserted = 0
+  return (statement) => {
+    if (!/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(statement.compile()[0]) || ++inserted <= after)
+      return Effect.succeed(statement)
+    stayAlive()
+    print({ runtime: platformName, pid: process.pid, insideTransaction: true, chunksWritten: after })
+    return Effect.never
+  }
+}
+
+const fileRows = (threadId: string) =>
+  SqlClient.use((sql) =>
+    Effect.map(
+      sql<{ path: string; content_id: string | null; updated_at: number }>`
+        SELECT path, content_id, updated_at FROM files WHERE thread_id = ${threadId} ORDER BY path`,
+      (rows) => rows.map((row) => ({ ...row })),
+    ),
+  )
+
+// Every file in the database, keyed by thread and path, with the sha256 of the bytes that it reads back as.
+const fileHashes = Effect.gen(function* () {
+  const sql = yield* SqlClient
+  const files = yield* FileStore
+  const rows = yield* sql<{ thread_id: string; path: string }>`
+    SELECT thread_id, path FROM files WHERE is_directory = 0 ORDER BY thread_id, path`
+  const hashes: Record<string, string | null> = {}
+  for (const { thread_id, path } of rows) {
+    const bytes = yield* files.readFile(thread_id, parseFilePath(path), external)
+    hashes[`${thread_id} ${path}`] = bytes && sha256(bytes)
+  }
+  return hashes
+})
 
 const commands: Record<string, () => Promise<void>> = {
   read: async () => {
@@ -610,6 +735,232 @@ const commands: Record<string, () => Promise<void>> = {
       ],
     })
     print({ dir, node: summary(results.node), bun: summary(results.bun) })
+  },
+
+  "files-write": async () => {
+    const written = await withStore(required("db"), writeProbeFiles)
+    print({ runtime: platformName, pid: process.pid, ...written })
+  },
+
+  "files-read": async () => {
+    const files = await withStore(required("db"), readProbeFiles(required("thread")))
+    print({ runtime: platformName, pid: process.pid, thread: required("thread"), files })
+  },
+
+  "files-roundtrip": async () => {
+    const result = await filesAcross(required("db"), platformName, platformName)
+    print({
+      writerPid: result.writerPid,
+      readerPid: result.readerPid,
+      everyReaderSha256EqualsWriter: result.files.every((file) => file.equalBytes),
+      everyRecordEqual: result.files.every((file) => file.equalRecord),
+    })
+  },
+
+  "files-cross-runtime": async () => {
+    const db = required("db")
+    const results = []
+    for (const [writer, reader] of [
+      ["node", "bun"],
+      ["bun", "node"],
+    ] as const) {
+      const result = await filesAcross(db, writer, reader)
+      results.push({
+        writer,
+        reader,
+        equalBytes: result.files.every((file) => file.equalBytes),
+        equalRecords: result.files.every((file) => file.equalRecord),
+      })
+    }
+    print({ results })
+  },
+
+  "files-hold": async () => {
+    const threadId = required("thread")
+    const bytes = new Uint8Array(randomBytes(100 * MiB))
+    await withStore(
+      required("db"),
+      Effect.gen(function* () {
+        // The mutation that files-kill-mid-write --corrupt-seed runs: a committed change to data that was there before.
+        if (has("corrupt-seed")) {
+          const sql = yield* SqlClient
+          const deleted = yield* sql`DELETE FROM file_chunks
+            WHERE rowid = (SELECT min(rowid) FROM file_chunks) RETURNING content_id`
+          if (deleted.length === 0) fail("--corrupt-seed found no chunk to delete")
+        }
+        yield* FileStore.use((files) =>
+          files.writeFile(
+            threadId,
+            parseFilePath("/killed/large.bin"),
+            bytes,
+            "application/octet-stream",
+            undefined,
+            external,
+          ),
+        ).pipe(Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))))
+      }),
+    )
+  },
+
+  "files-count": async () => {
+    const threadId = required("thread")
+    const snapshot = await withStore(
+      required("db"),
+      Effect.gen(function* () {
+        const sql = yield* SqlClient
+        const [counts] = yield* sql<{
+          threadFiles: number
+          files: number
+          chunks: number
+          orphanChunks: number
+          integrity: string
+        }>`SELECT
+            (SELECT count(*) FROM files WHERE thread_id = ${threadId}) AS threadFiles,
+            (SELECT count(*) FROM files) AS files,
+            (SELECT count(*) FROM file_chunks) AS chunks,
+            (SELECT count(*) FROM file_chunks AS c WHERE NOT EXISTS
+              (SELECT 1 FROM files AS f WHERE f.content_id = c.content_id)) AS orphanChunks,
+            (SELECT integrity_check FROM pragma_integrity_check) AS integrity`
+        return { ...counts, sha256: yield* fileHashes }
+      }),
+    )
+    print({ runtime: platformName, pid: process.pid, thread: threadId, ...snapshot })
+  },
+
+  "files-kill-mid-write": async () => {
+    const db = required("db")
+    const rounds = Number(option("rounds") ?? 1)
+    // Hidden: --corrupt-seed makes each killed child delete one existing chunk first, so the lane must report failure.
+    const corrupt = has("corrupt-seed") ? ["--corrupt-seed"] : []
+    const results = []
+    for (let n = 0; n < rounds; n++) {
+      const thread = await createThread(db)
+      // The database may already hold valid files. The killed write must leave every one of them as it was.
+      const before = (await runProbe("files-count", ["--db", db, "--thread", thread.id])).output
+      // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
+      const after = n === 0 ? 50 : 1 + Math.floor(Math.random() * 99)
+      const flags = ["--db", db, "--thread", thread.id, "--after", String(after), ...corrupt]
+      const child = spawnProbe("files-hold", flags)
+      await child.waitForLine((line) => line.includes('"insideTransaction"'))
+      child.kill("SIGKILL")
+      const exit = await child.exited
+      killedBySignal(exit)
+      const read = await runProbe("files-count", ["--db", db, "--thread", thread.id])
+      const { threadFiles, files, chunks, orphanChunks, integrity, sha256: hashes } = read.output
+      const changedFiles = Object.keys(before.sha256).filter((key) => hashes[key] !== before.sha256[key])
+      const unchanged =
+        threadFiles === 0 &&
+        files === before.files &&
+        chunks === before.chunks &&
+        orphanChunks === 0 &&
+        integrity === "ok" &&
+        changedFiles.length === 0
+      print({
+        round: n + 1,
+        child: child.pid,
+        killedAfterChunks: after,
+        exit,
+        reader: read.pid,
+        threadFiles,
+        filesBefore: before.files,
+        files,
+        chunksBefore: before.chunks,
+        chunks,
+        orphanChunks,
+        integrity,
+        changedFiles,
+        unchanged,
+      })
+      results.push(unchanged)
+    }
+    print({ rounds, everyRoundLeftDatabaseUnchanged: results.every(Boolean) })
+  },
+
+  "files-fence": async () => {
+    const first = newClaim()
+    const second = newClaim()
+    const result = await withStore(
+      required("db"),
+      Effect.gen(function* () {
+        const files = yield* FileStore
+        const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: "fence" }))
+        yield* startRun(thread.id, first)
+        const stale: WriteOrigin = { kind: "flow", flowId: first.flowId }
+        const kept = yield* files.writeFile(
+          thread.id,
+          parseFilePath("/kept.txt"),
+          Uint8Array.of(1),
+          "text/plain",
+          undefined,
+          stale,
+        )
+        // Another holder takes the thread over, as `spindle recover --force` and a new claim do.
+        yield* RunStore.use((store) => store.recoverThread(thread.id, true))
+        yield* startRun(thread.id, second)
+        const before = yield* fileRows(thread.id)
+        const attempts = []
+        for (const [operation, write] of [
+          [
+            "writeFile new",
+            files.writeFile(thread.id, parseFilePath("/stale.txt"), Uint8Array.of(2), "text/plain", undefined, stale),
+          ],
+          [
+            "writeFile replace",
+            files.writeFile(thread.id, parseFilePath("/kept.txt"), Uint8Array.of(3), "text/plain", undefined, stale),
+          ],
+          ["unlinkFile", files.unlinkFile(thread.id, parseFilePath("/kept.txt"), stale)],
+          ["moveFile", files.moveFile(thread.id, parseFilePath("/kept.txt"), parseFilePath("/moved.txt"), stale)],
+          ["mkdirFile", files.mkdirFile(thread.id, parseFilePath("/dir"), stale)],
+        ] as const) {
+          const error = yield* Effect.flip(write as Effect.Effect<unknown, { _tag: string; message: string }>)
+          attempts.push({ operation, tag: error._tag, message: error.message })
+        }
+        const after = yield* fileRows(thread.id)
+        return { thread: thread.id, firstFlow: first.flowId, secondFlow: second.flowId, kept, attempts, before, after }
+      }),
+    )
+    for (const attempt of result.attempts) print({ thread: result.thread, staleFlow: result.firstFlow, ...attempt })
+    print({
+      thread: result.thread,
+      everyWriteFlowEnded: result.attempts.every((attempt) => attempt.tag === "FlowEnded"),
+      rowsUnchanged: isDeepStrictEqual(result.before, result.after),
+      rows: result.after,
+    })
+  },
+
+  "files-bench": async () => {
+    const rounds = Number(option("rounds") ?? 3)
+    const mib = Number(option("mib") ?? 100)
+    const runs = await withStore(
+      required("db"),
+      Effect.gen(function* () {
+        const files = yield* FileStore
+        const measured = []
+        for (let n = 0; n < rounds; n++) {
+          const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: "files-bench" }))
+          const at = parseFilePath(`/bench/${n}.bin`)
+          const bytes = new Uint8Array(randomBytes(mib * MiB))
+          let start = performance.now()
+          yield* files.writeFile(thread.id, at, bytes, "application/octet-stream", undefined, external)
+          const writeMs = performance.now() - start
+          start = performance.now()
+          const read = yield* files.readFile(thread.id, at, external)
+          const readMs = performance.now() - start
+          const round_ = { round: n + 1, writeMs: round(writeMs), readMs: round(readMs) }
+          print({ runtime: platformName, mib, ...round_, sameBytes: read !== null && sha256(read) === sha256(bytes) })
+          measured.push(round_)
+        }
+        return measured
+      }),
+    )
+    print({
+      runtime: platformName,
+      runtimeVersion: process.versions.bun ?? process.versions.node,
+      mib,
+      rounds,
+      writeMedianMs: round(median(runs.map((r) => r.writeMs))),
+      readMedianMs: round(median(runs.map((r) => r.readMs))),
+    })
   },
 }
 

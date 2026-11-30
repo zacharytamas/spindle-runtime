@@ -1,0 +1,1 @@
+{ "responses": [{ "toolCalls": [{ "name": "path_escapes", "arguments": {} }] }, { "text": "done" }] }

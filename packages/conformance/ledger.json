@@ -717,21 +717,21 @@
 	},
 	"infrastructure:runtime:128dcfef": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"infrastructure:runtime:ad46a01d": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"infrastructure:runtime:927e781c": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"infrastructure:runtime:ec175c0b": {
 		"status": "planned",
@@ -1216,9 +1216,9 @@
 	},
 	"infrastructure:runtime:65371315": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"infrastructure:runtime:0ddeb438": {
 		"status": "planned",
@@ -2519,9 +2519,9 @@
 	},
 	"specification:subagents:33a03ae5": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:subagents:ce7cb361": {
 		"status": "planned",
@@ -2555,21 +2555,21 @@
 	},
 	"specification:subagents:f3d43096": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:subagents:332f8028": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:subagents:99c0788e": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:threads:6a7a34b7": {
 		"status": "covered",
@@ -2717,21 +2717,21 @@
 	},
 	"specification:threads:d5168724": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:threads:d5d4f874": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:threads:9e3d249c": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:threads:6a8e34ca": {
 		"status": "partial",
@@ -2802,9 +2802,12 @@
 		"milestone": "M1c",
 		"tests": [
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread",
-			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > lists no definition names when the registry is empty"
+			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > lists no definition names when the registry is empty",
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 7–9: missing reads are empty; listings contain direct children in code-point order",
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: missing streams return null and a small file yields one final chunk",
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats"
 		],
-		"reason": "Message, thread, value and registry lookups return their empty values. Missing-file reads (M3a), empty effect schedules (M4) and missing skills (M7) reject until those services exist."
+		"reason": "Message, thread, value, registry and file lookups return their empty values: readFile, statFile and readFileStream return null and readdirFile returns no entries for a missing path, and findFiles and grepFiles return empty results when nothing matches. Empty effect schedules (M4) and missing skills (M7) reject until those services exist."
 	},
 	"specification:threads:28e54701": {
 		"status": "partial",
@@ -3890,33 +3893,41 @@
 		"reason": ""
 	},
 	"specification:threads/filesystem:d68feaee": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3a",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations at rest > rules 13, 14: refuse a missing source, occupied destination, self or descendant, or non-bare name"
+		],
 		"reason": ""
 	},
 	"specification:threads/filesystem:d3e6aa89": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3a",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations at rest > rules 13, 14: refuse a missing source, occupied destination, self or descendant, or non-bare name"
+		],
 		"reason": ""
 	},
 	"specification:threads/filesystem:8d80337e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3a",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations at rest > rules 13, 14: refuse a missing source, occupied destination, self or descendant, or non-bare name"
+		],
 		"reason": ""
 	},
 	"specification:threads/filesystem:a77524c1": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M3a",
 		"tests": [],
-		"reason": ""
+		"reason": "Spindle stores every file in the thread's SQLite database and reports storage \"sqlite\" for every FileRecord (docs/design/thread-files.md section 1), so no file references an external system and no test can reach this rule."
 	},
 	"specification:threads/filesystem:108c7bf5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3a",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: five MiB arrive in five ordered chunks with exact bytes"
+		],
 		"reason": ""
 	},
 	"specification:threads/messages:eef7a3ba": {
@@ -4216,21 +4227,21 @@
 	},
 	"specification:tools:f50277e6": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:tools:70b6bb88": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:tools:1bd04cf2": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:tools:31e58fe6": {
 		"status": "covered",
@@ -5440,9 +5451,9 @@
 	},
 	"specification:agents:38b9d170": {
 		"status": "planned",
-		"milestone": "M3a",
+		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:agents:3df00a7e": {
 		"status": "covered",
@@ -7147,6 +7158,247 @@
 		"milestone": "M2b",
 		"tests": [
 			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:05db6ead": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 1, 7, 8; curated item 1: a tool reads another execution's persisted file after reopening the database"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:1a6dba0c": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:77678b6e": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:e16f9a36": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:2a9518b2": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:84e170c5": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:414fad28": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:3cef34d4": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:639576bb": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:93dc945c": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:b43bfd17": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations at rest > rules 13, 14: move and rename a subtree, creating parents and returning the new root record"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:cac8f2b4": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations at rest > rules 13, 14: move and rename a subtree, creating parents and returning the new root record"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:d59441b9": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations at rest > rules 13, 14: refuse a missing source, occupied destination, self or descendant, or non-bare name"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:79f6f531": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: missing streams return null and a small file yields one final chunk"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:4770a055": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: missing streams return null and a small file yields one final chunk"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:0f5ffe0b": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: five MiB arrive in five ordered chunks with exact bytes"
+		],
+		"reason": ""
+	},
+	"specification:threads/filesystem:7d135577": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: abort ends the next read without invalidating the yielded bytes"
+		],
+		"reason": ""
+	},
+	"specification:threads:3d002127": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats",
+			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages and getMessage never return another thread's messages"
+		],
+		"reason": ""
+	},
+	"specification:threads:7c0fd8e7": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads:73af2fb8": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 7–9: missing reads are empty; listings contain direct children in code-point order"
+		],
+		"reason": ""
+	},
+	"specification:threads:43fbd000": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams tool > rule 10: five MiB arrive in five ordered chunks with exact bytes"
+		],
+		"reason": ""
+	},
+	"specification:threads:808e689a": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 7–9: missing reads are empty; listings contain direct children in code-point order"
+		],
+		"reason": ""
+	},
+	"specification:threads:32fd9981": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 7–9: missing reads are empty; listings contain direct children in code-point order"
+		],
+		"reason": ""
+	},
+	"specification:threads:4df239e1": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations tool > rules 11, 12: remove files and empty directories only; retrying a removal succeeds"
+		],
+		"reason": ""
+	},
+	"specification:threads:44c4d722": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread files tool > rules 1–6: creation, replacement, metadata, missing parents and directory collisions"
+		],
+		"reason": ""
+	},
+	"specification:threads:237876b3": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file mutations tool > rules 11, 12: remove files and empty directories only; retrying a removal succeeds"
+		],
+		"reason": ""
+	},
+	"specification:threads:bc71456f": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file searches tool > rules 17, 18: stats total actual bytes and exclude the root; stored images have no thumbnail"
+		],
+		"reason": ""
+	},
+	"specification:threads:f2657158": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file searches tool > rule 16: grep matches UTF-8 bytes regardless of MIME, skips undecodable files and reports CRLF line numbers"
+		],
+		"reason": ""
+	},
+	"specification:threads:6917b596": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file searches tool > rule 15: glob wildcards, brackets and alternatives match sorted file paths, including dotfiles"
+		],
+		"reason": ""
+	},
+	"specification:threads:e43c1d8f": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file searches tool > rules 17, 18: stats total actual bytes and exclude the root; stored images have no thumbnail"
 		],
 		"reason": ""
 	}

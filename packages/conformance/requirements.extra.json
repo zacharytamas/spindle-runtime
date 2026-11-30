@@ -1763,5 +1763,185 @@
     "level": "SHOULD",
     "lead": "Runtime stop evaluation order for prompt-backed sides:",
     "text": "session-level terminal bindings (`sessionStop` / `sessionFail`)"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "File System",
+    "level": "MUST",
+    "text": "It is addressable through `ThreadState` and survives execution cycles — two separate invocations of the same thread see the same file tree."
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `path` | `string` | File path (relative to thread root) |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `name` | `string` | File name |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `mimeType` | `string` | MIME type |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `storage` | `string` | Implementation-defined storage identifier |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `size` | `number` | File size in bytes |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `isDirectory` | `boolean` | Whether this is a directory |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `metadata` | `Record<string, unknown>` | Custom metadata |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `width` | `number` | Image width in pixels (if applicable) |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "1. File Record",
+    "level": "MUST",
+    "text": "| `height` | `number` | Image height in pixels (if applicable) |"
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "5. Moving and Renaming",
+    "level": "MUST",
+    "text": "Both return the moved entry's `FileRecord` at its new path."
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "5. Moving and Renaming",
+    "level": "MUST",
+    "text": "Moving a directory relocates its entire subtree, preserving the relative layout of its contents."
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "5. Moving and Renaming",
+    "level": "MUST",
+    "text": "No moving a directory into itself. A directory cannot be moved to its own path or to one of its descendants (e.g. `/a` → `/a/b`)."
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "9.4 Behavior",
+    "level": "MUST",
+    "text": "File Not Found: Returns `null` if the file does not exist."
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "9.4 Behavior",
+    "level": "MUST",
+    "text": "Small Files: Files under the chunk threshold are yielded as a single chunk with `index: 0`, `totalChunks: 1`, and `isLast: true`."
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "9.4 Behavior",
+    "level": "MUST",
+    "text": "Chunked Files: Large files yield multiple chunks in sequential order (0, 1, 2...)."
+  },
+  {
+    "page": "specification:threads/filesystem",
+    "section": "9.4 Behavior",
+    "level": "MUST",
+    "text": "Abort Signal: When triggered, the stream stops yielding new chunks. Already-yielded chunks remain valid."
+  },
+  {
+    "page": "specification:threads",
+    "section": "1. Thread Definition",
+    "level": "MUST",
+    "text": "A thread is an instance of an agent with isolated storage for messages and files."
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `writeFile(path, data, mimeType, options?)` | `Promise<FileRecord>` | Write file |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `readFile(path)` | `Promise<ArrayBuffer \\| null>` | Read file content |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `readFileStream(path, options?)` | `Promise<AsyncIterable<FileChunk> \\| null>` | Stream large files |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `statFile(path)` | `Promise<FileRecord \\| null>` | Get file metadata |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `readdirFile(path)` | `Promise<ReaddirResult>` | List directory |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `unlinkFile(path)` | `Promise<void>` | Delete file |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `mkdirFile(path)` | `Promise<FileRecord>` | Create directory |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `rmdirFile(path)` | `Promise<void>` | Remove directory |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `getFileStats()` | `Promise<FileStats>` | Get filesystem stats |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `grepFiles(pattern)` | `Promise<GrepResult[]>` | Search file contents |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `findFiles(pattern)` | `Promise<FindResult>` | Find files by glob |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `getFileThumbnail(path)` | `Promise<ArrayBuffer \\| null>` | Get image thumbnail |"
   }
 ]

@@ -210,6 +210,7 @@ describe("ThreadStore", () => {
                 | SqlClient
                 | import("#runtime/registry/Registry.ts").Registry
                 | import("#runtime/store/MessageStore.ts").MessageStore
+                | import("#runtime/store/FileStore.ts").FileStore
               >,
             ) =>
               body.pipe(
@@ -375,6 +376,7 @@ describe("ThreadStore", () => {
                 | SqlClient
                 | import("#runtime/registry/Registry.ts").Registry
                 | import("#runtime/store/MessageStore.ts").MessageStore
+                | import("#runtime/store/FileStore.ts").FileStore
               >,
             ) =>
               body.pipe(
