@@ -47,7 +47,7 @@ Perf:
 Helpers that the lanes spawn:
   read --thread <id>, write, kv-write, append --thread <id> [--hold], step --thread <id> [--hold | --loop],
   enqueue --count <n>, dequeue --thread <id>, files-write, files-read --thread <id>,
-  files-hold --thread <id> --after <chunks>, files-count --thread <id>`
+  files-hold --thread <id> --after <chunks> [--corrupt-seed], files-count --thread <id>`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -287,6 +287,20 @@ const fileRows = (threadId: string) =>
       (rows) => rows.map((row) => ({ ...row })),
     ),
   )
+
+// Every file in the database, keyed by thread and path, with the sha256 of the bytes that it reads back as.
+const fileHashes = Effect.gen(function* () {
+  const sql = yield* SqlClient
+  const files = yield* FileStore
+  const rows = yield* sql<{ thread_id: string; path: string }>`
+    SELECT thread_id, path FROM files WHERE is_directory = 0 ORDER BY thread_id, path`
+  const hashes: Record<string, string | null> = {}
+  for (const { thread_id, path } of rows) {
+    const bytes = yield* files.readFile(thread_id, parseFilePath(path), external)
+    hashes[`${thread_id} ${path}`] = bytes && sha256(bytes)
+  }
+  return hashes
+})
 
 const commands: Record<string, () => Promise<void>> = {
   read: async () => {
@@ -765,73 +779,100 @@ const commands: Record<string, () => Promise<void>> = {
     const bytes = new Uint8Array(randomBytes(100 * MiB))
     await withStore(
       required("db"),
-      FileStore.use((files) =>
-        files.writeFile(
-          threadId,
-          parseFilePath("/killed/large.bin"),
-          bytes,
-          "application/octet-stream",
-          undefined,
-          external,
-        ),
-      ).pipe(Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after"))))),
+      Effect.gen(function* () {
+        // The mutation that files-kill-mid-write --corrupt-seed runs: a committed change to data that was there before.
+        if (has("corrupt-seed")) {
+          const sql = yield* SqlClient
+          const deleted = yield* sql`DELETE FROM file_chunks
+            WHERE rowid = (SELECT min(rowid) FROM file_chunks) RETURNING content_id`
+          if (deleted.length === 0) fail("--corrupt-seed found no chunk to delete")
+        }
+        yield* FileStore.use((files) =>
+          files.writeFile(
+            threadId,
+            parseFilePath("/killed/large.bin"),
+            bytes,
+            "application/octet-stream",
+            undefined,
+            external,
+          ),
+        ).pipe(Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))))
+      }),
     )
   },
 
   "files-count": async () => {
     const threadId = required("thread")
-    const counts = await withStore(
+    const snapshot = await withStore(
       required("db"),
-      SqlClient.use((sql) =>
-        Effect.map(
-          sql<{ files: number; chunks: number; orphanChunks: number; integrity: string }>`SELECT
-            (SELECT count(*) FROM files WHERE thread_id = ${threadId}) AS files,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient
+        const [counts] = yield* sql<{
+          threadFiles: number
+          files: number
+          chunks: number
+          orphanChunks: number
+          integrity: string
+        }>`SELECT
+            (SELECT count(*) FROM files WHERE thread_id = ${threadId}) AS threadFiles,
+            (SELECT count(*) FROM files) AS files,
             (SELECT count(*) FROM file_chunks) AS chunks,
             (SELECT count(*) FROM file_chunks AS c WHERE NOT EXISTS
               (SELECT 1 FROM files AS f WHERE f.content_id = c.content_id)) AS orphanChunks,
-            (SELECT integrity_check FROM pragma_integrity_check) AS integrity`,
-          (rows) => rows[0],
-        ),
-      ),
+            (SELECT integrity_check FROM pragma_integrity_check) AS integrity`
+        return { ...counts, sha256: yield* fileHashes }
+      }),
     )
-    print({ runtime: platformName, pid: process.pid, thread: threadId, ...counts })
+    print({ runtime: platformName, pid: process.pid, thread: threadId, ...snapshot })
   },
 
   "files-kill-mid-write": async () => {
     const db = required("db")
     const rounds = Number(option("rounds") ?? 1)
+    // Hidden: --corrupt-seed makes each killed child delete one existing chunk first, so the lane must report failure.
+    const corrupt = has("corrupt-seed") ? ["--corrupt-seed"] : []
     const results = []
     for (let n = 0; n < rounds; n++) {
       const thread = await createThread(db)
-      // The database may already hold valid files, so the killed write passes when it added no file and no chunk.
+      // The database may already hold valid files. The killed write must leave every one of them as it was.
       const before = (await runProbe("files-count", ["--db", db, "--thread", thread.id])).output
       // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
       const after = n === 0 ? 50 : 1 + Math.floor(Math.random() * 99)
-      const child = spawnProbe("files-hold", ["--db", db, "--thread", thread.id, "--after", String(after)])
+      const flags = ["--db", db, "--thread", thread.id, "--after", String(after), ...corrupt]
+      const child = spawnProbe("files-hold", flags)
       await child.waitForLine((line) => line.includes('"insideTransaction"'))
       child.kill("SIGKILL")
       const exit = await child.exited
       killedBySignal(exit)
-      const after_ = await runProbe("files-count", ["--db", db, "--thread", thread.id])
-      const { files, chunks, orphanChunks, integrity } = after_.output
-      const nothingNew = files <= before.files && chunks <= before.chunks && orphanChunks === 0 && integrity === "ok"
+      const read = await runProbe("files-count", ["--db", db, "--thread", thread.id])
+      const { threadFiles, files, chunks, orphanChunks, integrity, sha256: hashes } = read.output
+      const changedFiles = Object.keys(before.sha256).filter((key) => hashes[key] !== before.sha256[key])
+      const unchanged =
+        threadFiles === 0 &&
+        files === before.files &&
+        chunks === before.chunks &&
+        orphanChunks === 0 &&
+        integrity === "ok" &&
+        changedFiles.length === 0
       print({
         round: n + 1,
         child: child.pid,
         killedAfterChunks: after,
         exit,
-        reader: after_.pid,
+        reader: read.pid,
+        threadFiles,
         filesBefore: before.files,
         files,
         chunksBefore: before.chunks,
         chunks,
         orphanChunks,
         integrity,
-        nothingNew,
+        changedFiles,
+        unchanged,
       })
-      results.push(nothingNew)
+      results.push(unchanged)
     }
-    print({ rounds, everyRoundLeftNothingNew: results.every(Boolean) })
+    print({ rounds, everyRoundLeftDatabaseUnchanged: results.every(Boolean) })
   },
 
   "files-fence": async () => {
