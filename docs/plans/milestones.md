@@ -79,7 +79,7 @@ The statement counts come from the ledger. Each is a floor. Only the Runtime, Ho
 | 1 | M1c, close milestone 1 | What milestone 1 still owes. No new spec page. | 22 of M1's | Scope creep from the follow-up list |
 | 2 | M2a, sides and turns | Handler sides, two prompt sides, session turns, `forceTurn` | about 30 | The step loop and the drain assume one prompt side |
 | 3 | M2b, tools between sides and thread values | Prompt tools, handoff tools, session tools, thread environment values with types | about 30 | How a typed value is classified as secret |
-| 4 | M3a, the thread filesystem | Files, attachments that are new files, attachment copying | about 50 | A second kind of durable state beside SQLite |
+| 4 | M3a, the thread filesystem | Files and attachments that are new files, stored in SQLite (copying moved to M3b on 2026-11-29) | about 50 | Large binary writes holding SQLite's write lock |
 | 5 | M3b, subagents | Child threads, parent hooks, the subagent registry | about 50 | One execution per thread becomes a tree of them |
 | 6 | M4, a server | A long-lived process on `NodeHttpServer` and `BunHttpServer`, scheduled effects, `decide()`, thread endpoints | 33 | The ownership rule was written for short-lived commands |
 | 7 | M5, the client API | The Thread Client API over HTTP and WebSocket | 149 | The largest page, and the first untrusted callers |
