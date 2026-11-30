@@ -11,11 +11,23 @@ import {
 import { Effect, Fiber, Layer } from "effect"
 import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
+import * as Statement from "effect/sql/Statement"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { firstToolResult, gate, holding, ok, project, type Setup, using } from "#conformance/scenarios/harness.ts"
+import {
+  attempt,
+  firstToolResult,
+  gate,
+  holding,
+  ok,
+  project,
+  type Setup,
+  using,
+} from "#conformance/scenarios/harness.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
 import { storeAt, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -35,6 +47,14 @@ const live = (fixture: Setup) =>
 const thread = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   return { id, state: yield* stateAtRest(id), sql: yield* SqlClient }
+})
+// Hold the thread without a consumer so an accepted queue row stays visible to SQL.
+const heldThread = Effect.gen(function* () {
+  const current = yield* thread
+  const supervisor = yield* ThreadSupervisor
+  const flowId = "held-flow"
+  yield* (yield* RunStore).claimDirect(current.id, { holder: supervisor.holderId, flowId })
+  return { ...current, control: supervisor.control(current.id), flowId }
 })
 const counts = (sql: SqlClient) => sql`SELECT (SELECT count(*) FROM files WHERE path <> '/') AS entries,
   (SELECT count(*) FROM file_chunks) AS chunks`
@@ -112,6 +132,44 @@ describe("New file attachments", () => {
       expect(ref.path).toMatch(attachmentPath)
       expect(files).toContainEqual(expect.objectContaining({ path: ref.path, content_id: ref.id }))
     }).pipe(Effect.provide(live(setup(async () => result({ ...sample, name: secret })))))
+  })
+
+  it.effect("rule 19: a hook can archive by redacted name but cannot store a secret path", () => {
+    const secret = "private-archive-token"
+    const names: string[] = []
+    const archive = defineHook({
+      id: "archive",
+      hook: "before_create_message",
+      execute: async (_, message) => {
+        const ref = message.attachments?.[0]
+        if (message.role !== "tool" || !ref) return message
+        names.push(ref.name)
+        return {
+          ...message,
+          attachments: [
+            { ...ref, id: "archive", path: `/archive/${ref.name}` },
+            { ...ref, id: "unsafe", path: `/backup/${secret}` },
+          ],
+        }
+      },
+    })
+    const fixture = setup(async () => result({ ...sample, name: secret }), {
+      hooks: [archive],
+      prompt: { hooks: ["archive"] },
+    })
+    return Effect.gen(function* () {
+      const { id, state, sql } = yield* thread
+      yield* Effect.promise(() => state.setEnv("FILE_NAME", secret))
+      yield* sendMessage(id, "go")
+      const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
+      const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
+      const queue = yield* sql`SELECT * FROM queue WHERE thread_id = ${id}`
+      expect(holding([messages, files, queue], secret)).toEqual([])
+      expect(names).toEqual(["[redacted]"])
+      const row = yield* toolRow(id)
+      expect(onlyRef(row).path).toBe("/archive/[redacted]")
+      expect(row.content).toMatch(/attachment|reference|path/i)
+    }).pipe(Effect.provide(live(fixture)))
   })
 
   it.effect(
@@ -192,6 +250,26 @@ describe("New file attachments", () => {
     },
   )
 
+  it.effect("rule 20: dropping the leading slash still stores the referenced file and bytes", () => {
+    const relative = defineHook({
+      id: "relative",
+      hook: "before_create_message",
+      execute: async (_, message) => {
+        if (message.role !== "tool" || !message.attachments) return message
+        return { ...message, attachments: message.attachments.map((ref) => ({ ...ref, path: ref.path.slice(1) })) }
+      },
+    })
+    const fixture = setup(async () => result(sample), { hooks: [relative], prompt: { hooks: ["relative"] } })
+    return Effect.gen(function* () {
+      const { id, sql, state } = yield* thread
+      yield* sendMessage(id, "go")
+      const ref = onlyRef(yield* toolRow(id))
+      expect(ref.id).toMatch(/.+/)
+      expect(yield* sql`SELECT path FROM files WHERE thread_id = ${id} AND content_id = ${ref.id}`).toHaveLength(1)
+      expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(hello)
+    }).pipe(Effect.provide(live(fixture)))
+  })
+
   it("rule 20: an attachment added by after_tool_call_success is stored", async () => {
     const append = defineHook({
       id: "append",
@@ -251,6 +329,26 @@ describe("New file attachments", () => {
       }).pipe(Effect.provide(live(fixture)))
     })
   }
+
+  it.effect("rule 21: file refusal runs before_create_message once per tool result", () => {
+    let calls = 0
+    const receipt = defineHook({
+      id: "receipt",
+      hook: "before_create_message",
+      execute: async (_, message) =>
+        message.role === "tool" ? { ...message, content: `${message.content}\nreceipt ${++calls}` } : message,
+    })
+    const fixture = setup(async () => result(sample), { hooks: [receipt], prompt: { hooks: ["receipt"] } })
+    return Effect.gen(function* () {
+      const { id, state } = yield* thread
+      yield* Effect.promise(() => state.writeFile("/attachments", "kept", "text/plain"))
+      yield* sendMessage(id, "go")
+      const row = yield* toolRow(id)
+      expect(row.tool_status).toBe("error")
+      expect(calls).toBe(1)
+      expect(row.content).toContain("receipt 1")
+    }).pipe(Effect.provide(live(fixture)))
+  })
 
   it.effect("rule 21: untrusted getters are read at most once; accepted references agree with the first bytes", () => {
     const reads = { data: 0, name: 0, mimeType: 0 }
@@ -387,6 +485,50 @@ describe("New file attachments", () => {
         expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(hello)
       }).pipe(Effect.provide(live({ provider })))
     },
+  )
+
+  it.effect("rule 23: expiry during a chunk insert commits neither queue row nor file", () =>
+    Effect.gen(function* () {
+      const { id, sql, control, flowId } = yield* heldThread
+      let expired = false
+      const expireOnChunk: Statement.Transformer = (statement) => {
+        if (/^\s*INSERT INTO file_chunks\b/i.test(statement.compile()[0])) expired = true
+        return Effect.succeed(statement)
+      }
+      const admission = yield* control
+        .queueMessage({ role: "user", content: "late", attachments: [sample] }, newSecrets(), {
+          kind: "handle",
+          flowId,
+          terminated: null,
+          expired: () => expired,
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, expireOnChunk), Effect.result)
+      expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
+      expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
+      expect(admission).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
+  )
+
+  it.effect("rule 23: queueMessage refuses attachment fields missing on first read", () =>
+    Effect.gen(function* () {
+      const { id, state, sql } = yield* heldThread
+      let names = 0
+      let types = 0
+      const attachment = {
+        data: sample.data,
+        get name() {
+          return ++names === 1 ? undefined : "second.txt"
+        },
+        get mimeType() {
+          return ++types === 1 ? undefined : sample.mimeType
+        },
+      } as ToolAttachment
+      const admission = yield* Effect.promise(() =>
+        attempt(() => state.queueMessage({ role: "user", content: "unreadable", attachments: [attachment] })),
+      )
+      expect(admission).toBe("QueueRefused")
+      expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
   it("rule 25: moving, deleting or replacing the file leaves the stored reference unchanged", async () => {
