@@ -340,7 +340,7 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   return (yield* executeTool(context, target, entry, input, onExecute, writeCall))?.result ?? notRun
 })
 
-const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
+export const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
 
 export function projectAttachment(value: unknown, redact: (text: string) => string): AttachmentRef | undefined {
   if (!Predicate.isObject(value)) return undefined

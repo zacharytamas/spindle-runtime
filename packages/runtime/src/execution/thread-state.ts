@@ -26,6 +26,7 @@ import {
   projectAttachment,
   QueueRefused,
   queueTarget,
+  REF_FIELDS,
   type ToolContext,
 } from "#runtime/execution/tools.ts"
 import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "#runtime/execution/turn.ts"
@@ -125,8 +126,12 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
     const refs: AttachmentRef[] = []
     const pending: PendingFile[] = []
     for (const item of attachments) {
-      const ref = projectAttachment(item, redact)
-      const file = ref ? undefined : newFile(item)
+      // Rule 23: each field is read once, and the snapshot alone decides between a reference and a new file.
+      const snapshot = Predicate.isObject(item)
+        ? Object.fromEntries([...REF_FIELDS, "data"].map((key) => [key, item[key]]))
+        : item
+      const ref = projectAttachment(snapshot, redact)
+      const file = ref ? undefined : newFile(snapshot)
       if (ref) refs.push(ref)
       else if (file === undefined) return yield* refuse("takes attachments that are file references or new files")
       else if (Result.isFailure(file)) return yield* refuse(redact(`cannot store ${file.failure.problem}`))
