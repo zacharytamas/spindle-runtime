@@ -3,7 +3,17 @@ import { Context, Effect, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { authorize, type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
-import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "#runtime/store/file-path.ts"
+import {
+  ancestors,
+  byteLength,
+  type FilePath,
+  isWithin,
+  limits,
+  name,
+  parent,
+  root,
+  toFilePath,
+} from "#runtime/store/file-path.ts"
 import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
 import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
 
@@ -228,11 +238,13 @@ const pendingWriter =
 
 // Rule 20, in the caller's transaction: only a pending file that a final reference names is written, and each
 // reference to it takes the facts of its bytes. The hook's name and description stay. Other references stay as written.
+// A reference names a pending file by its canonical path, and a path that does not parse names none.
 export const pendingFiles = (db: Database) => {
   const write = pendingWriter({ sql: db.sql, ...lookups(db) })
   return (threadId: string, refs: ReadonlyArray<AttachmentRef>, pending: ReadonlyArray<PendingFile>) =>
     Effect.gen(function* () {
-      const named = new Set(refs.map((ref) => ref.path))
+      const paths = refs.map((ref) => Result.getOrElse(toFilePath(ref.path), () => ref.path))
+      const named = new Set<string>(paths)
       const kept = pending.filter((file) => named.has(file.path))
       const total = kept.reduce((sum, file) => sum + file.bytes.length, 0)
       if (total > transactionBytes)
@@ -254,8 +266,8 @@ export const pendingFiles = (db: Database) => {
         })
         written.set(file.path, { ...pendingRef(file), id: contentId })
       }
-      return refs.map((ref) => {
-        const facts = written.get(ref.path)
+      return refs.map((ref, index) => {
+        const facts = written.get(paths[index] ?? ref.path)
         return facts === undefined
           ? ref
           : { ...facts, name: ref.name, ...(ref.description !== undefined && { description: ref.description }) }

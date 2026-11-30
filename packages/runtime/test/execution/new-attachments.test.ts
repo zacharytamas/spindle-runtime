@@ -251,19 +251,33 @@ describe("New file attachments", () => {
   )
 
   it.effect("rule 20: dropping the leading slash still stores the referenced file and bytes", () => {
+    // A reference the hook adds is stored as written, an empty id included.
+    const added: AttachmentRef = {
+      type: "file",
+      id: "",
+      path: "/made/up.txt",
+      name: "made-up",
+      mimeType: "text/plain",
+      size: 0,
+    }
     const relative = defineHook({
       id: "relative",
       hook: "before_create_message",
       execute: async (_, message) => {
         if (message.role !== "tool" || !message.attachments) return message
-        return { ...message, attachments: message.attachments.map((ref) => ({ ...ref, path: ref.path.slice(1) })) }
+        const moved = message.attachments.map((ref) => ({ ...ref, path: ref.path.slice(1) }))
+        return { ...message, attachments: [...moved, added] }
       },
     })
     const fixture = setup(async () => result(sample), { hooks: [relative], prompt: { hooks: ["relative"] } })
     return Effect.gen(function* () {
       const { id, sql, state } = yield* thread
       yield* sendMessage(id, "go")
-      const ref = onlyRef(yield* toolRow(id))
+      const row = yield* toolRow(id)
+      expect(row.attachments).toHaveLength(2)
+      const [ref, stored] = row.attachments ?? []
+      expect.assert(ref)
+      expect(stored).toEqual(added)
       expect(ref.id).toMatch(/.+/)
       expect(yield* sql`SELECT path FROM files WHERE thread_id = ${id} AND content_id = ${ref.id}`).toHaveLength(1)
       expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(hello)
