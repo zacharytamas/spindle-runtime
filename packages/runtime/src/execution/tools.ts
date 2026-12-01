@@ -322,16 +322,22 @@ export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolCont
 })
 
 // Tools section 2.1: a supplied uses list limits the targets a tool may invoke or queue by name. An empty list
-// permits none, and an omitted list permits any.
+// permits none, and an omitted list permits any. Review finding 1: each entry resolves in the caller's own namespace
+// and must name the very callable the target resolved to, because one spelling can name a different tool in another
+// package. A lifecycle tool is the runtime's and is named only by its own name. A name that resolves to nothing is
+// compared as spelled, so the refusal says that nothing has that name.
 const outsideUses = Effect.fnUntraced(function* (
   caller: Loaded<FunctionTool>,
   name: string,
-  target: Loaded<unknown> | undefined,
+  target: Loaded<unknown> | LifecycleTool | undefined,
 ) {
   const uses = caller.value.uses
   if (uses === undefined || uses === null) return undefined
-  for (const entry of uses)
-    if (entry === name || (target !== undefined && (yield* lookupCallable(entry, caller)) === target)) return undefined
+  for (const entry of uses) {
+    if (target === undefined ? entry === name : target.kind === "lifecycle" && entry === target.name) return undefined
+    if (target?.kind !== "lifecycle" && !isLifecycleName(entry) && (yield* lookupCallable(entry, caller)) === target)
+      return undefined
+  }
   return `Tool ${caller.qualifiedName} does not list ${name} in uses`
 })
 
@@ -349,10 +355,7 @@ export const queueTarget = Effect.fn("queueTarget")(function* (
 ) {
   const runtimeTool = declares ? lifecycle(name, "code") : undefined
   const target = runtimeTool ?? (yield* lookupCallable(name, from))
-  const outside =
-    caller === undefined
-      ? undefined
-      : yield* outsideUses(caller, name, target?.kind === "lifecycle" ? undefined : target)
+  const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
   if (outside !== undefined) return yield* new QueueRefused({ message: outside })
   if (!target) return yield* new QueueRefused({ message: `No tool named ${name} is defined` })
   if (target.kind === "lifecycle") return { qualifiedName: target.name, kind: target.kind }
@@ -376,10 +379,7 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
 ) {
   const runtimeTool = context.subagents.declares(context.turn, context.execution) ? lifecycle(name, "code") : undefined
   const target = runtimeTool ?? (yield* lookupCallable(name, from))
-  const outside =
-    caller === undefined
-      ? undefined
-      : yield* outsideUses(caller, name, target?.kind === "lifecycle" ? undefined : target)
+  const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
   if (outside !== undefined) return failed(outside)
   if (!target) return failed(`No tool named ${name} is defined`)
   const entry =

@@ -579,6 +579,23 @@ function environment(
   }
 }
 
+// Rule C15 and review finding 1: a relayed queueTool resolves its target in the target's current agent, because the
+// queued tool runs there, and checks the uses list of the tool whose state took the outermost handle.
+const queueTargetOf = (state: StateContext, toolName: string) =>
+  Effect.gen(function* () {
+    if (state.authority) {
+      const { agentId } = yield* (yield* ThreadStore).getThread(state.thread.id)
+      const agent = yield* assignedAgent(agentId)
+      const declares = yield* agentDeclares(agentId)
+      return yield* queueTarget(state.authority.caller, agent, toolName, state.thread.id, undefined, declares)
+    }
+    const declares = state.execution
+      ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
+      : yield* agentDeclares(state.thread.agentId)
+    const source = state.execution?.toolContext.turn.agent
+    return yield* queueTarget(state.caller, state.from, toolName, state.thread.id, source, declares)
+  })
+
 function toolMethods(
   state: StateContext,
   { check, runPromise, runSync, signal, origin, relayed }: Bridge,
@@ -596,17 +613,7 @@ function toolMethods(
             return yield* new InvalidArguments({
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
-          // Rule C15: a relayed handle checks the uses list of the tool whose state took the outermost handle.
-          const target = yield* queueTarget(
-            state.authority ? state.authority.caller : state.caller,
-            state.from,
-            toolName,
-            state.thread.id,
-            state.execution?.toolContext.turn.agent,
-            state.execution
-              ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
-              : yield* agentDeclares(state.thread.agentId),
-          )
+          const target = yield* queueTargetOf(state, toolName)
           if (relayed) return yield* relayed.queueTool(target, given)
           const side = state.execution?.run.currentSide ?? null
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
