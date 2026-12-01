@@ -386,6 +386,28 @@ describe("spindle run", () => {
     for (const payload of ["YWJj", "%3Csvg%3E", "%2Bw%3D%3D", pdf]) expect(dump).not.toContain(payload)
   })
 
+  it("rule 32: a dump reads a data URL as a URL parser does, past surrounding spaces and without its fragment", () => {
+    const dump = requestText({
+      model: "vision",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image_url", image_url: { url: " data:image/svg+xml,%3Csvg%2F%3E" } },
+            { type: "image_url", image_url: { url: "data:image/svg+xml,%3Csvg%2F%3E#icon" } },
+            { type: "image", data: "\ndata:image/png;base64,YWJj#x ", mediaType: "image/png" },
+          ],
+        },
+      ],
+    })
+    expect(JSON.parse(dump).messages[0].content).toEqual([
+      { type: "image_url", image_url: { url: "data:image/svg+xml,<6 bytes>" } },
+      { type: "image_url", image_url: { url: "data:image/svg+xml,<6 bytes>" } },
+      { type: "image", data: "data:image/png;base64,<3 bytes>", mediaType: "image/png" },
+    ])
+    for (const payload of ["%3Csvg", "YWJj"]) expect(dump).not.toContain(payload)
+  })
+
   it.effect("prints each request as JSON with --dump-requests, with no abort signal and every secret redacted", () =>
     Effect.gen(function* () {
       const { out } = yield* run(["quiet", "-m", "hi", "--script", "@no-tools.json", "--dump-requests"])
