@@ -70,22 +70,24 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 **Depends on.** The design pull request.
 
+**Record kept.** #53 merged without its live-lane transcripts, its perf numbers beyond the 100 MiB write, or its three verdicts in the repo. The boxes left open below have no evidence to check them against. `docs/plans/trail/m3a.tsv` records the gap. The SHAs below are #53's commits before the squash.
+
 **Files.**
 
-- [ ] Create `packages/runtime/src/store/migrations/0012_files.ts`, `packages/runtime/src/store/file-path.ts`, `packages/runtime/src/store/FileStore.ts`, and `packages/runtime/src/execution/thread-files.ts`.
-- [ ] Edit `packages/runtime/src/store/sqlite.ts`, `packages/runtime/src/store/database.ts`, `packages/runtime/src/store/model.ts`, `packages/runtime/src/store/schema.ts`, `packages/runtime/src/execution/thread-state.ts`, and `packages/runtime/scripts/store-probe.ts`.
-- [ ] Create `packages/conformance/fixtures/files/`, an agent whose tools call each file method from their arguments.
-- [ ] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`.
+- [x] Create `packages/runtime/src/store/migrations/0012_files.ts`, `packages/runtime/src/store/file-path.ts`, `packages/runtime/src/store/FileStore.ts`, and `packages/runtime/src/execution/thread-files.ts`. Evidence: `aba37d2`, `f78aae5`, merged as `2a17b68`.
+- [x] Edit `packages/runtime/src/store/sqlite.ts`, `packages/runtime/src/store/database.ts`, `packages/runtime/src/store/model.ts`, `packages/runtime/src/store/schema.ts`, `packages/runtime/src/execution/thread-state.ts`, and `packages/runtime/scripts/store-probe.ts`. Evidence: `aba37d2`, `f78aae5`, `bef559c`.
+- [x] Create `packages/conformance/fixtures/files/`, an agent whose tools call each file method from their arguments. Evidence: `e125043`.
+- [x] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`. Evidence: `f6d6fff`, `fd26ee9`.
 
 **Build.**
 
-- [ ] Astra commits failing tests first for every rule in design note sections 3 and 4, and failure modes 1, 3, 4, 7, 8, and 10. Store tests use `test/store/contract-fixtures.ts`. Method tests drive `ThreadState` from a tool and from a handle at rest.
-- [ ] Add migration `0012_files` with `files` and `file_chunks` as design note section 1 defines them, and register it in `store/sqlite.ts`.
-- [ ] Write `store/file-path.ts` as pure functions for parsing, `parent`, `name`, the length limits, and the glob matcher.
-- [ ] Write `FileStore` with fenced writes that check `authorize` first and last, deferred read transactions, the cross-thread content-id cleanup, and the 256 MiB transaction limit. Export the helper that writes a pending file inside a caller's transaction, for M3a-2.
-- [ ] Add `FileStore` to the `Stores` union and replace the fourteen `unavailableAsync` file entries in `thread-state.ts` with `execution/thread-files.ts`. The member inventory in `test/execution/thread-state.test.ts` stays as it is, because the methods remain public.
-- [ ] Add `store-probe` lanes `files-roundtrip`, `files-kill-mid-write`, `files-cross-runtime`, and `files-fence`, and a `files-bench` perf command.
-- [ ] Record design note section 10 items 1, 3, 4, 5, 7, and 8 in `DIVERGENCES.md`. Settle `specification:threads/filesystem:d68feaee`, `d3e6aa89`, `8d80337e`, and `108c7bf5` as `covered` and `a77524c1` as `not-testable`. Advance `specification:threads:a22d57c1`. Move the 15 statements in the note's M3b list to `M3b`. Add and cover note section 11 items 1 to 8.
+- [x] Astra commits failing tests first for every rule in design note sections 3 and 4, and failure modes 1, 3, 4, 7, 8, and 10. Store tests use `test/store/contract-fixtures.ts`. Method tests drive `ThreadState` from a tool and from a handle at rest. Evidence: `ee22d79`.
+- [x] Add migration `0012_files` with `files` and `file_chunks` as design note section 1 defines them, and register it in `store/sqlite.ts`. Evidence: `aba37d2`.
+- [x] Write `store/file-path.ts` as pure functions for parsing, `parent`, `name`, the length limits, and the glob matcher. Evidence: `aba37d2`.
+- [x] Write `FileStore` with fenced writes that check `authorize` first and last, deferred read transactions, the cross-thread content-id cleanup, and the 256 MiB transaction limit. Export the helper that writes a pending file inside a caller's transaction, for M3a-2. Evidence: `aba37d2`, `1abda9c`.
+- [x] Add `FileStore` to the `Stores` union and replace the fourteen `unavailableAsync` file entries in `thread-state.ts` with `execution/thread-files.ts`. The member inventory in `test/execution/thread-state.test.ts` stays as it is, because the methods remain public. Evidence: `f78aae5`.
+- [x] Add `store-probe` lanes `files-roundtrip`, `files-kill-mid-write`, `files-cross-runtime`, and `files-fence`, and a `files-bench` perf command. Evidence: `bef559c`.
+- [x] Record design note section 10 items 1, 3, 4, 5, 7, and 8 in `DIVERGENCES.md`. Settle `specification:threads/filesystem:d68feaee`, `d3e6aa89`, `8d80337e`, and `108c7bf5` as `covered` and `a77524c1` as `not-testable`. Advance `specification:threads:a22d57c1`. Move the 15 statements in the note's M3b list to `M3b`. Add and cover note section 11 items 1 to 8. Evidence: `f6d6fff`.
 - [ ] Astra's 30-minute reading review checks the fence on every write, path escapes, content-id cleanup across threads, stream behavior after a replace, and that every query names `thread_id`.
 
 **You see.**
@@ -94,9 +96,9 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] `packages/runtime/test/store/files.test.ts` gains the store contract for sections 1, 3, and 4. Run `pnpm vitest run packages/runtime/test/store/files.test.ts`.
-- [ ] `packages/runtime/test/execution/thread-files.test.ts` gains every method rule from a tool and from a handle at rest. Run `pnpm vitest run packages/runtime/test/execution/thread-files.test.ts`.
-- [ ] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`.
+- [x] `packages/runtime/test/store/files.test.ts` gains the store contract for sections 1, 3, and 4. Run `pnpm vitest run packages/runtime/test/store/files.test.ts`. Evidence: CI on `8921374`, merged as `2a17b68`.
+- [x] `packages/runtime/test/execution/thread-files.test.ts` gains every method rule from a tool and from a handle at rest. Run `pnpm vitest run packages/runtime/test/execution/thread-files.test.ts`. Evidence: CI on `8921374`, merged as `2a17b68`.
+- [x] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`. Evidence: CI on `8921374`, merged as `2a17b68`.
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on `proxied/gpt-6.2-astra:xhigh` at the PR head, per the boot recipe.
 
@@ -125,7 +127,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [ ] Root's clean verdict at the exact head SHA.
 - [ ] Bot triage done.
 - [ ] Rebased onto current `main` after the verdict, patch id unchanged.
-- [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
+- [x] The owner reports stack-ready. The operator squash-merges with the head SHA pinned. Evidence: squash-merged as `2a17b68` with head `8921374`.
 
 ## Store attachments that are new files (M3a-2)
 
@@ -133,58 +135,58 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 **Files.**
 
-- [ ] Edit `packages/runtime/src/execution/tools.ts`, `packages/runtime/src/execution/tool-lifecycle.ts`, `packages/runtime/src/execution/messages.ts`, `packages/runtime/src/execution/hooks.ts`, `packages/runtime/src/execution/thread-state.ts`, `packages/runtime/src/execution/prompt-tool.ts`, `packages/runtime/src/execution/handoff.ts`, `packages/runtime/src/execution/step.ts`, and `packages/runtime/src/execution/ThreadSupervisor.ts`.
-- [ ] Edit `packages/runtime/src/store/MessageStore.ts`, `packages/runtime/src/store/RunStore.ts`, and `packages/runtime/src/store/FileStore.ts`.
-- [ ] Edit `packages/conformance/fixtures/files/` to add tools that return attachments, a secret, and a handoff entry with `initAttachmentsProperty`.
-- [ ] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`.
+- [x] Edit `packages/runtime/src/execution/tools.ts`, `packages/runtime/src/execution/tool-lifecycle.ts`, `packages/runtime/src/execution/messages.ts`, `packages/runtime/src/execution/hooks.ts`, `packages/runtime/src/execution/thread-state.ts`, `packages/runtime/src/execution/prompt-tool.ts`, `packages/runtime/src/execution/handoff.ts`, `packages/runtime/src/execution/step.ts`, and `packages/runtime/src/execution/ThreadSupervisor.ts`. Evidence: `git diff 2a17b68 4195a1d`. `hooks.ts` needed no change, and `Execution.ts` gained the handoff's `attachments` field.
+- [x] Edit `packages/runtime/src/store/MessageStore.ts`, `packages/runtime/src/store/RunStore.ts`, and `packages/runtime/src/store/FileStore.ts`. Evidence: `8f28728`, `0200e97`, `b6cfd48`.
+- [x] Edit `packages/conformance/fixtures/files/` to add tools that return attachments, a secret, and a handoff entry with `initAttachmentsProperty`. Evidence: `92a78b5`.
+- [x] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`. Evidence: `30482c6`.
 
 **Build.**
 
-- [ ] Astra commits failing tests first for design note rules 19 to 25 and failure modes 2, 9, and 11. The tests check what the store holds after a run, including a hook that drops a new file and a hook that rewrites a reference's size.
-- [ ] Change `storedResult` to return the message and its pending files. Pass them through `commitMessage` to `MessageStore.insertMessage`, which writes those the final attachments name and rewrites their file facts.
-- [ ] Extend the retry in `tool-lifecycle.ts` to store a result without its files when a file write is refused, per rule 21.
-- [ ] Let `queuedMessage` accept `ToolAttachment` entries, and pass pending files from `ThreadSupervisor.admit` to `RunStore.admit`, which writes them in the queue insert's transaction.
-- [ ] Resolve `initAttachmentsProperty` through `FileStore` for nested prompts and for handoffs, resolving before `setAgent` in `handoff.ts` and carrying the references to `step.ts`. Delete the synthesized `application/octet-stream` fallback.
-- [ ] Delete the dropped-file note in `storedResult` and the M3 refusal in `queuedMessage`. Record design note section 10 items 2, 9, 10, and 11. Close `specification:hooks:8e371f2b` and `specification:threads:b7c8285e`, update the test of `specification:prompts:949d0585`, and add and cover note section 11 item 9.
+- [x] Astra commits failing tests first for design note rules 19 to 25 and failure modes 2, 9, and 11. The tests check what the store holds after a run, including a hook that drops a new file and a hook that rewrites a reference's size. Evidence: `75444c2`.
+- [x] Change `storedResult` to return the message and its pending files. Pass them through `commitMessage` to `MessageStore.insertMessage`, which writes those the final attachments name and rewrites their file facts. Evidence: `8f28728`.
+- [x] Extend the retry in `tool-lifecycle.ts` to store a result without its files when a file write is refused, per rule 21. Evidence: `bc5cad7`, `da1ad94`.
+- [x] Let `queuedMessage` accept `ToolAttachment` entries, and pass pending files from `ThreadSupervisor.admit` to `RunStore.admit`, which writes them in the queue insert's transaction. Evidence: `0200e97`, `8fee77e`, `4195a1d`.
+- [x] Resolve `initAttachmentsProperty` through `FileStore` for nested prompts and for handoffs, resolving before `setAgent` in `handoff.ts` and carrying the references to `step.ts`. Delete the synthesized `application/octet-stream` fallback. Evidence: `86f1275`.
+- [x] Delete the dropped-file note in `storedResult` and the M3 refusal in `queuedMessage`. Record design note section 10 items 2, 9, 10, and 11. Close `specification:hooks:8e371f2b` and `specification:threads:b7c8285e`, update the test of `specification:prompts:949d0585`, and add and cover note section 11 item 9. Evidence: `30482c6`.
 - [ ] Astra's 30-minute reading review checks that no crash leaves a result without its file or a file without its result, that hooks cannot change file facts, and that a refused handoff leaves the owner unchanged.
 
 **You see.**
 
-- [ ] A tool that returns a 2 MiB `ToolAttachment` named `chart.png` stores a tool result whose attachment is `{ type: 'file', path: '/attachments/<uuid>', name: 'chart.png', mimeType: 'image/png', size: 2097152 }`, and `state.readFile` on that path returns the same bytes. On `main` the result carries "Spindle dropped the new file chart.png".
+- [x] A tool that returns a 2 MiB `ToolAttachment` named `chart.png` stores a tool result whose attachment is `{ type: 'file', path: '/attachments/<uuid>', name: 'chart.png', mimeType: 'image/png', size: 2097152 }`, and `state.readFile` on that path returns the same bytes. On `main` the result carries "Spindle dropped the new file chart.png". Evidence: `docs/plans/media/m3a-2/regression-trunk-head.txt`.
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] `packages/runtime/test/execution/new-attachments.test.ts` gains rules 19 to 25. Run `pnpm vitest run packages/runtime/test/execution/new-attachments.test.ts`.
-- [ ] `packages/runtime/test/execution/prompt-tools.test.ts` and `packages/runtime/test/execution/handoff-tools.test.ts` gain the missing-path cases of rule 24. Run both files with `pnpm vitest run`.
-- [ ] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`.
+- [x] `packages/runtime/test/execution/new-attachments.test.ts` gains rules 19 to 25. Run `pnpm vitest run packages/runtime/test/execution/new-attachments.test.ts`. Evidence: CI at `4195a1d`, and `pnpm check` at `b6cfd48`.
+- [x] `packages/runtime/test/execution/prompt-tools.test.ts` and `packages/runtime/test/execution/handoff-tools.test.ts` gain the missing-path cases of rule 24. Run both files with `pnpm vitest run`. Evidence: CI at `4195a1d`.
+- [x] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`. Evidence: `pnpm check`, `bun --bun run check`, and `pnpm fallow` at the final head, 1117 tests on each runtime.
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on `proxied/gpt-6.2-astra:xhigh` at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Run `spindle run --script` with `--db`, with a tool that returns a 2 MiB `ToolAttachment`, at trunk and at head, then read the thread from a second process. Save `regression-trunk-head.txt`. Pass when trunk stores the dropped-file note and head stores the reference and returns bytes whose sha256 equals the tool's.
-- [ ] Lane 2. Lane 1's head run under Bun. Save `attachment-bun.txt`. Pass when the sha256 matches and the reference has the decoded size.
-- [ ] Lane 3. A `before_create_message` hook removes the attachment. Save `hook-drops.txt`. Pass when the stored result has no attachment and `sqlite3` shows no row under `/attachments`.
-- [ ] Lane 4. A `before_create_message` hook sets the reference's `size` to 1 and `name` to `renamed.png`. Save `hook-rewrites.txt`. Pass when the stored reference has the true size and the name `renamed.png`.
-- [ ] Lane 5. A tool returns an attachment whose data is not base64. Save `bad-base64.txt`. Pass when the stored result is an error whose text names the file, and no file row exists.
-- [ ] Lane 6. A fixture tool first writes a file at `/attachments`, then a second tool returns an attachment. Save `attachments-is-file.txt`. Pass when the second result is stored as an error without files and the run continues to its next step.
-- [ ] Lane 7. A tool calls `queueMessage` with a new file. Save `queue-new-file.txt`. Pass when `sqlite3` shows a queue payload with a reference and no base64, and the delivered message reads back the same bytes.
-- [ ] Lane 8. A tool returns an attachment whose name contains the fixture's secret. Save `secret-name.txt`. Pass when the stored name shows `[redacted]`, the path is `/attachments/<uuid>`, and a query through SQLite (`node:sqlite` read-only) of every column of the run's `messages`, `files`, and `queue` rows, file metadata included, returns no value that contains the secret. A `grep` of the database file proves nothing, because SQLite can hold a committed value in the WAL or split it across pages.
-- [ ] Lane 9. A handoff entry's `initAttachmentsProperty` names a missing path. Save `handoff-missing.txt`. Pass when the handoff call stores an error that names the path and `threads.agent_id` is unchanged.
-- [ ] Lane 10. SIGKILL the CLI while it stores a result with a 100 MiB attachment, over 10 rounds. Save `kill-mid-result.txt`. Pass when every round's next process finds neither the result message nor any new file row.
+- [x] Lane 1. Regression lane against trunk. Run `spindle run --script` with `--db`, with a tool that returns a 2 MiB `ToolAttachment`, at trunk and at head, then read the thread from a second process. Save `regression-trunk-head.txt`. Pass when trunk stores the dropped-file note and head stores the reference and returns bytes whose sha256 equals the tool's. Evidence: `docs/plans/media/m3a-2/regression-trunk-head.txt`, Node and Bun.
+- [x] Lane 2. Lane 1's head run under Bun. Save `attachment-bun.txt`. Pass when the sha256 matches and the reference has the decoded size. Evidence: `docs/plans/media/m3a-2/attachment-bun.txt`, Node and Bun.
+- [x] Lane 3. A `before_create_message` hook removes the attachment. Save `hook-drops.txt`. Pass when the stored result has no attachment and `sqlite3` shows no row under `/attachments`. Evidence: `docs/plans/media/m3a-2/hook-drops.txt`, Node and Bun.
+- [x] Lane 4. A `before_create_message` hook sets the reference's `size` to 1 and `name` to `renamed.png`. Save `hook-rewrites.txt`. Pass when the stored reference has the true size and the name `renamed.png`. Evidence: `docs/plans/media/m3a-2/hook-rewrites.txt`, Node and Bun.
+- [x] Lane 5. A tool returns an attachment whose data is not base64. Save `bad-base64.txt`. Pass when the stored result is an error whose text names the file, and no file row exists. Evidence: `docs/plans/media/m3a-2/bad-base64.txt`, Node and Bun.
+- [x] Lane 6. A fixture tool first writes a file at `/attachments`, then a second tool returns an attachment. Save `attachments-is-file.txt`. Pass when the second result is stored as an error without files and the run continues to its next step. Evidence: `docs/plans/media/m3a-2/attachments-is-file.txt`, Node and Bun.
+- [x] Lane 7. A tool calls `queueMessage` with a new file. Save `queue-new-file.txt`. Pass when `sqlite3` shows a queue payload with a reference and no base64, and the delivered message reads back the same bytes. Evidence: `docs/plans/media/m3a-2/queue-new-file.txt`, Node and Bun.
+- [x] Lane 8. A tool returns an attachment whose name contains the fixture's secret. Save `secret-name.txt`. Pass when the stored name shows `[redacted]`, the path is `/attachments/<uuid>`, and a query through SQLite (`node:sqlite` read-only) of every column of the run's `messages`, `files`, and `queue` rows, file metadata included, returns no value that contains the secret. A `grep` of the database file proves nothing, because SQLite can hold a committed value in the WAL or split it across pages. Evidence: `docs/plans/media/m3a-2/secret-name.txt`, Node and Bun.
+- [x] Lane 9. A handoff entry's `initAttachmentsProperty` names a missing path. Save `handoff-missing.txt`. Pass when the handoff call stores an error that names the path and `threads.agent_id` is unchanged. Evidence: `docs/plans/media/m3a-2/handoff-missing.txt`, Node and Bun.
+- [x] Lane 10. SIGKILL the CLI while it stores a result with a 100 MiB attachment, over 10 rounds. Save `kill-mid-result.txt`. Pass when every round's next process finds neither the result message nor any new file row. Evidence: `docs/plans/media/m3a-2/kill-mid-result.txt`, Node and Bun.
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Median time per step of `step-probe` with no attachments, at trunk and head. Time to store a tool result with a 10 MiB attachment at head, which trunk cannot do.
-- [ ] Probe. `step-probe interleaved --rounds 3` alternating trunk and head, and a 10 MiB attachment run of the `files` fixture timed three times at head on Node and on Bun.
-- [ ] Baseline. Record the trunk step median first.
-- [ ] Rule. Reported, not gated, per rule 6 of `docs/plans/milestones.md`. The targets are a head step median within the spread of three trunk rounds, and the 10 MiB result stored in under 300 ms on both runtimes. The lane passes when every number is recorded.
+- [x] Metric. Median time per step of `step-probe` with no attachments, at trunk and head. Time to store a tool result with a 10 MiB attachment at head, which trunk cannot do. Evidence: `docs/plans/media/m3a-2/perf.txt`.
+- [x] Probe. `step-probe interleaved --rounds 3` alternating trunk and head, and a 10 MiB attachment run of the `files` fixture timed three times at head on Node and on Bun. Evidence: `docs/plans/media/m3a-2/perf.txt`.
+- [x] Baseline. Record the trunk step median first. Evidence: `docs/plans/media/m3a-2/perf.txt`.
+- [x] Rule. Reported, not gated, per rule 6 of `docs/plans/milestones.md`. The targets are a head step median within the spread of three trunk rounds, and the 10 MiB result stored in under 300 ms on both runtimes. The lane passes when every number is recorded. Evidence: `docs/plans/media/m3a-2/perf.txt`.
 
 **Review gate.** None. The pull request changes no interaction.
 
 **Merge.**
 
-- [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bot triage done.
-- [ ] Rebased onto current `main` after the verdict, patch id unchanged.
+- [x] Root's clean verdict at the exact head SHA. Evidence: `docs/plans/trail/reviews/pr-55.md` sections 2 and 5.
+- [x] Bot triage done. Evidence: both Codex threads answered and resolved on 2026-12-01.
+- [x] Rebased onto current `main` after the verdict, patch id unchanged. Evidence: the branch sits on `2a17b68`, still the tip of `main` on 2026-12-01.
 - [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
 
 ## Send images in requests (M3a-3)
