@@ -1,8 +1,8 @@
 import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
-import { Effect, Predicate, Result } from "effect"
+import { Duration, Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
-import type { Callback } from "#runtime/execution/callback.ts"
+import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, observeHooks } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -89,19 +89,33 @@ const valueAt = (value: unknown, path: ReadonlyArray<PropertyKey>) => {
   return current
 }
 
-// Rule 13: arguments are checked against the child's side A requiredSchema when the call runs.
+// Rule 13: arguments are checked against the child's side A requiredSchema when the call runs. The schema is user code,
+// so it runs under the tool time limit and the inherited deadline, as an ordinary tool's validation does.
 const checkArguments = Effect.fnUntraced(function* (
+  context: ToolContext,
   child: Loaded<AgentDefinition>,
   name: string,
   args: Record<string, unknown>,
 ) {
   const schema = yield* sideASchema(child)
   if (schema === undefined) return undefined
+  const timeout = context.toolTimeout?.("subagent_create")
+  const validator = new Callback(context.deadlineNanos)
+  const parsing = Effect.tryPromise({
+    try: () => schema.safeParseAsync(structuredClone(args)),
+    catch: (cause) => `Validating the arguments for relationship ${name} threw: ${describe(cause)}`,
+  })
   const parsed = yield* Effect.result(
-    Effect.tryPromise({ try: () => schema.safeParseAsync(structuredClone(args)), catch: describe }),
+    timeout === undefined && context.deadlineNanos === undefined
+      ? parsing
+      : validator.within(
+          parsing,
+          timeout ?? Duration.infinity,
+          () => `Validating the arguments for relationship ${name} timed out`,
+          context.scope,
+        ),
   )
-  if (Result.isFailure(parsed))
-    return toolFailure(`Validating the arguments for relationship ${name} threw: ${parsed.failure}`)
+  if (Result.isFailure(parsed)) return toolFailure(parsed.failure)
   if (parsed.success.success) return undefined
   const missing: Array<string> = []
   const invalid: Array<string> = []
@@ -240,7 +254,7 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   if (child === undefined) return toolFailure(`No agent named ${relationship.success.declared.agent} is defined`)
   if (yield* hasImmediate(child, newSecrets())) return toolFailure(immediateRefusal)
   const args = parsed.success.arguments ?? {}
-  const problem = yield* checkArguments(child, relationship.success.name, args)
+  const problem = yield* checkArguments(call.context, child, relationship.success.name, args)
   if (problem !== undefined) return problem
   return yield* commitChild(call, relationship.success, child, parsed.success.name, args)
 })
