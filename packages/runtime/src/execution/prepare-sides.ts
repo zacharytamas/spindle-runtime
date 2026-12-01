@@ -14,6 +14,7 @@ import {
   type PromptSideValue,
   preparePrompt,
   prepareSideValue,
+  requiredToolsProblem,
   SetupError,
   type ToolEntry,
 } from "#runtime/execution/turn.ts"
@@ -80,6 +81,8 @@ export const preparePromptTool = Effect.fnUntraced(function* (
   const turn = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entryEnv)
   const secrets = promptSecrets(turn, shared)
   yield* learnPromptSecrets([turn], secrets, owner.agent)
+  const problem = requiredToolsProblem(turn)
+  if (problem) return yield* problem
   return { turn, secrets }
 })
 
@@ -95,6 +98,10 @@ export const prepareSides = Effect.fn("prepareSides")(function* (
     for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)
   }
   yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
+  for (const turn of prompts) {
+    const problem = requiredToolsProblem(turn)
+    if (problem) return yield* problem
+  }
   return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
 })
 

@@ -291,6 +291,14 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
   return resolved
 })
 
+// The definitions alone decide this. A side that declares a relationship offers lifecycle tools by its flags at run
+// time, so its request checks them (assembleRequest). Callers check it after learning the prompt's secrets, so a
+// prompt that fails it still masks its secret defaults.
+export const requiredToolsProblem = (turn: PromptSideValue) =>
+  turn.prompt.value.toolChoice === "required" && turn.tools.size === 0 && relationshipsOf(turn.config).length === 0
+    ? new SetupError({ message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but lists no tools` })
+    : undefined
+
 export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
   agent: Loaded<AgentDefinition>,
   side: Side,
@@ -335,12 +343,6 @@ export const preparePrompt = Effect.fnUntraced(function* (
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
   const tools = yield* exposedTools(prompt, model, agent)
-  // The definitions alone decide this. A side that declares a relationship offers lifecycle tools by its flags at
-  // run time, so its request checks them (assembleRequest).
-  if (prompt.value.toolChoice === "required" && tools.size === 0 && relationshipsOf(config).length === 0)
-    return yield* new SetupError({
-      message: `Prompt ${prompt.qualifiedName} sets toolChoice to required but lists no tools`,
-    })
   return {
     agent,
     side,
