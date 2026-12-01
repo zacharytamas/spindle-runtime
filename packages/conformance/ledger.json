@@ -4828,7 +4828,7 @@
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 29: sibling results precede their image, the injected note and the next image group",
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 29: error images keep the provider error envelope without hooks"
 		],
-		"reason": "A message in the assistant perspective keeps its attachment descriptions and gets no image part, because @standardagents/spec types assistant content as a string (operator choice 5 in docs/design/thread-files.md)."
+		"reason": "A message in the assistant perspective keeps its attachment descriptions and gets no image part, because @standardagents/spec types assistant content as a string (operator choice 5 in docs/design/thread-files.md). No milestone owes the rest, which waits on the package."
 	},
 	"infrastructure:runtime:e65dd4b8": {
 		"status": "planned",
@@ -6421,7 +6421,7 @@
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 3 filtered rows count both roles",
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 10 (default) filtered rows count both roles"
 		],
-		"reason": "A message in the assistant perspective keeps its attachment descriptions and gets no image part, because @standardagents/spec types assistant content as a string (operator choice 5 in docs/design/thread-files.md)."
+		"reason": "A message in the assistant perspective keeps its attachment descriptions and gets no image part, because @standardagents/spec types assistant content as a string (operator choice 5 in docs/design/thread-files.md). No milestone owes the rest, which waits on the package."
 	},
 	"specification:prompts:aac9da80": {
 		"status": "covered",
