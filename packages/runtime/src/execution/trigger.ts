@@ -5,21 +5,30 @@ import { agentHooks, type HookScope, type HookSet, observeHooks } from "#runtime
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
+import { hasImmediate, immediateRefusal } from "#runtime/execution/subagents.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { makeThreadState } from "#runtime/execution/thread-state.ts"
+import { makeThreadState, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { assignedAgent, lookup, SetupError } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { toJson } from "#runtime/store/json.ts"
-import type { Thread } from "#runtime/store/model.ts"
+import type { Chain, Thread } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Hooks section 1.3 and Execution State section 1: an operation at rest has no active prompt, so the agent's hooks
 // apply, and state.execution is null. A state that writes text for user code learns the turn's secrets first.
-const atRest = (thread: Thread, options: { readonly learn: boolean; readonly secrets?: Set<string> }) =>
+const atRest = (
+  thread: Thread,
+  control: ThreadControl,
+  options: {
+    readonly learn: boolean
+    readonly secrets?: Set<string>
+    readonly chain?: Chain
+    readonly source?: string
+  },
+) =>
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
-    const supervisor = yield* ThreadSupervisor
     const agent = yield* assignedAgent(thread.agentId)
     const set: HookSet =
       agent === undefined
@@ -43,7 +52,9 @@ const atRest = (thread: Thread, options: { readonly learn: boolean; readonly sec
       scope: { agent: agent?.value.env, toolEntry: undefined, prompt: undefined },
       context: {},
       secrets,
-      control: supervisor.control(thread.id),
+      control,
+      chain: options.chain,
+      source: options.source,
     }
     const hooks: HookScope = {
       set,
@@ -56,8 +67,15 @@ const atRest = (thread: Thread, options: { readonly learn: boolean; readonly sec
 export const stateAtRest = (threadId: string) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
-    return (yield* atRest(yield* store.getThread(threadId), { learn: true })).state
+    const supervisor = yield* ThreadSupervisor
+    return (yield* atRest(yield* store.getThread(threadId), supervisor.control(threadId), { learn: true })).state
   })
+
+// Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
+// target's hooks, secrets, and control. Its writes are fenced on the chain of handles it was reached through, and
+// source names the thread it was reached from.
+export const relayedState = (target: Thread, chain: Chain, control: ThreadControl, source: string) =>
+  Effect.map(atRest(target, control, { learn: true, chain, source }), (rest) => rest.state)
 
 // Hooks section 1.1: after_thread_created runs after the thread exists and before any message reaches it.
 export const createThread = (
@@ -76,6 +94,7 @@ export const createThread = (
     const agent = yield* lookup("agent", agentId, undefined)
     if (!agent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
       return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
+    if (agent && (yield* hasImmediate(agent, newSecrets()))) return yield* new SetupError({ message: immediateRefusal })
     if (agent?.value.sideA?.prompt) {
       const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
       if (prompt) yield* validatedArguments(prompt, args)
@@ -84,7 +103,8 @@ export const createThread = (
       store.createThread({ agentId, arguments: args }),
       (thread) =>
         Effect.gen(function* () {
-          const rest = yield* atRest(thread, { learn: false, ...(secrets ? { secrets } : {}) })
+          const control = (yield* ThreadSupervisor).control(thread.id)
+          const rest = yield* atRest(thread, control, { learn: false, ...(secrets ? { secrets } : {}) })
           yield* observeHooks(rest.hooks, "after_thread_created", [])
           return thread
         }),

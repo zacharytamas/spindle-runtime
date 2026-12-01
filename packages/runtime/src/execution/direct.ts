@@ -53,6 +53,7 @@ export function directExecution(call: DirectCall) {
         history: makeHistory(threadId),
         context: {},
         secrets,
+        chain: call.chain,
       }
       return yield* Effect.gen(function* () {
         yield* Effect.ignore(

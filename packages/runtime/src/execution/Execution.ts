@@ -30,7 +30,12 @@ type Work = Effect.Effect<ExecutionWork, never, Registry | Stores | Scope.Scope>
 
 export interface End extends Pick<RunOutcome, "status" | "reason" | "error" | "stopTool"> {
   readonly continueIfQueued?: boolean
+  // The human-backed side whose turn is next, when the end knows it better than its reason does.
+  readonly due?: Side | null
 }
+
+// Sides and turns rule 15: these ends hand control to the agent's human side.
+const toHuman = new Set(["stop_tool", "stop_on_response", "max_side_steps", "forced_human_turn", "awaiting_human"])
 
 const settledAs = {
   terminated: { status: "idle", reason: "aborted" },
@@ -151,10 +156,15 @@ export class Execution {
   readonly #onTake: ((seq: number, run: Execution) => void) | undefined
 
   readonly directWatermark: number | undefined
-  constructor(flowId: string, onTake?: (seq: number, run: Execution) => void, directWatermark?: number) {
+  // Claimed for a start obligation (ownership decision 7), so a failure before its first take marks the start failed.
+  readonly #start: boolean
+  // Design note rule 3: the human side a handler's last event handed the turn to, or null.
+  handlerDue: Side | null = null
+  constructor(flowId: string, onTake?: (seq: number, run: Execution) => void, directWatermark?: number, start = false) {
     this.directWatermark = directWatermark
     this.#onTake = onTake
     this.flowId = flowId
+    this.#start = start
   }
   recordTaken(seq: number) {
     this.#tookEntry = true
@@ -282,6 +292,19 @@ export class Execution {
     })
   }
 
+  // Design note rules 1 and 3: the session facts that only the run knows, read before its scopes are cleared.
+  #sessionFacts(end: End) {
+    const sides = this.turns.agents.get(this.turns.agentName ?? "")?.sides
+    const human = sides?.a.kind === "human" ? "a" : sides?.b.kind === "human" ? "b" : null
+    const sessionAction =
+      this.#stopSession?.reason ?? (this.#sessionEnd?.reason === "max_session_turns" ? "max_session_turns" : undefined)
+    return {
+      sessionAction,
+      due: end.due !== undefined ? end.due : toHuman.has(end.reason) ? human : null,
+      startFailed: this.#start && end.status === "failed",
+    } as const
+  }
+
   #settle(store: RunStore["Service"], threadId: string, end: End | FlowEnded, stepCap: number) {
     const settle =
       end instanceof FlowEnded
@@ -304,6 +327,7 @@ export class Execution {
               settleOnly: this.#phase === "holding" || this.#phase === "dropping",
               atCap: this.steps >= stepCap,
               closing: end.status === "failed" ? CLOSING.failed : CLOSING.aborted,
+              ...this.#sessionFacts(end),
             },
           )
     // A poll must not observe the released claim between SQLite commit and this local transition.
@@ -381,7 +405,7 @@ export class Execution {
                   return report(result, true)
                 }),
               )
-        return { outcome, restart }
+        return { outcome, restart, settlement }
       }
     })
   }
@@ -393,11 +417,14 @@ export class Execution {
     resume: Effect.Effect<Execution | undefined, never, R>,
     remove: () => void,
     onHold?: ExecutionOptions["onHold"],
+    reclaim: Effect.Effect<void, never, R> = Effect.void,
   ) {
     // Mask the driver before its first turn. Only the work between settlement boundaries is interruptible.
     const publish = Effect.gen({ self: this }, function* () {
-      const { outcome, restart } = yield* this.#finish(threadId, steps, onHold)
+      const { outcome, restart, settlement } = yield* this.#finish(threadId, steps, onHold)
+      // Ownership decision 6: work left behind with a wake starts the thread again.
       if (restart) yield* resume
+      else if (settlement === "settled" || settlement === "capped") yield* reclaim
       return outcome
     }).pipe(
       Effect.onExit((exit) => {

@@ -20,6 +20,7 @@ import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 
 export interface WriteContext {
   readonly parent?: { readonly parent_id: string; readonly depth: number } | undefined
@@ -67,7 +68,7 @@ const messageOf = (draft: NewMessage, id: string, created_at: number): Message =
   depth: draft.depth ?? 0,
   silent: draft.silent === true,
   metadata: draft.metadata ?? {},
-  subagent_id: null,
+  subagent_id: draft.subagent_id ?? null,
   subagent_relationship: null,
   subagent_name: null,
   subagent_title: null,
@@ -140,6 +141,15 @@ const withoutSecretPaths = (message: Message, redact: (text: string) => string):
 
 const secretId = "returned an id that holds a secret value"
 
+// Design note rule 24: a hook may name no subagent, or a child of the thread it writes to.
+const subagentProblem = (threadId: string, next: Message, current: Message) =>
+  next.subagent_id === current.subagent_id || next.subagent_id == null
+    ? Effect.undefined
+    : SubagentStore.use((store) => store.isChild(threadId, next.subagent_id ?? "")).pipe(
+        Effect.map((child) => (child ? undefined : "returned a subagent_id that names no child of this thread")),
+        Effect.orElseSucceed(() => "returned a subagent_id that Spindle could not check"),
+      )
+
 const prepareWrite = Effect.fnUntraced(function* <E>(
   write: WriteContext,
   draft: NewMessage,
@@ -154,7 +164,12 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const attachments = draft.attachments?.flatMap((ref) => projectAttachment(ref, redact) ?? []) ?? null
   const original = messageOf({ ...draft, ...write.parent, attachments }, crypto.randomUUID(), yield* nowMicros)
   let owner: string | undefined
+  const registry = yield* SubagentStore
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
+    const problem = yield* subagentProblem(write.threadId, next, current).pipe(
+      Effect.provideService(SubagentStore, registry),
+    )
+    if (problem !== undefined) return problem
     if (next.id === current.id) return
     if (redact(next.id) !== next.id) return secretId
     if (taken && (yield* taken(next.id))) return "returned the id of a message that already exists"

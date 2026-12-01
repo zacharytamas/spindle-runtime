@@ -11,8 +11,11 @@ import { Callback } from "#runtime/execution/callback.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import { type EnvScope, learnVariable, lookupEnv, registerVariables, type Secrets } from "#runtime/execution/env.ts"
 import type { executeHandoff } from "#runtime/execution/handoff.ts"
+import type { HookScope } from "#runtime/execution/hooks.ts"
 import type { commitMessage, WriteContext } from "#runtime/execution/messages.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
+import type { SubagentTools } from "#runtime/execution/subagents.ts"
+import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import {
   type AutomatedSide,
   type Callable,
@@ -20,6 +23,8 @@ import {
   handoffFromThread,
   isAgentTool,
   isFunctionTool,
+  isLifecycleName,
+  type LifecycleTool,
   type Loaded,
   lookupCallable,
   type PromptSideValue,
@@ -29,7 +34,7 @@ import type { Definition } from "#runtime/registry/definition.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
 import { toJson } from "#runtime/store/json.ts"
-import type { KeyNotWellFormed, NewMessage } from "#runtime/store/model.ts"
+import type { Chain, KeyNotWellFormed, NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -49,6 +54,7 @@ export type ToolEnvironment = AutomatedSide | { readonly kind: "agent"; readonly
 export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly thread: import("#runtime/store/model.ts").Thread
   readonly handoff: typeof executeHandoff
+  readonly subagents: SubagentTools
   readonly providerOverride: boolean
   readonly generation: Execution["turns"]["generation"]
   readonly expired?: () => boolean
@@ -67,6 +73,10 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly toolTimeout: ((qualifiedName: string) => Duration.Duration | undefined) | undefined
   readonly execution: Execution
   readonly turn: T
+  // The hooks of the agent or prompt this context runs under, and the relayed chain it was reached through.
+  readonly hooks: HookScope
+  readonly chain?: Chain | undefined
+  readonly control: ThreadControl
   readonly stateFor: (
     tool: Loaded<FunctionTool>,
     entry: PromptToolConfig | undefined,
@@ -170,6 +180,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
   writeCall?: WriteContext["call"],
 ) {
   if (context.generation !== context.execution.turns.generation) return undefined
+  if (tool.kind === "lifecycle") return yield* context.subagents.run(context, tool, input, lifecycleOrigin(context))
   if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, onExecute)
   if (!isFunctionTool(tool)) {
     if (!context.callerMessage || !context.runPrompt)
@@ -270,9 +281,34 @@ export const readResult = (value: unknown): ToolResult | undefined => {
   return isToolResult(result) ? result : undefined
 }
 
+// The origin of a lifecycle write: the handle's when a handle runs the call, so its expiry and chain fence the write.
+const lifecycleOrigin = (context: ToolContext): WriteOrigin =>
+  context.expired
+    ? {
+        kind: "handle",
+        flowId: context.execution.flowId,
+        terminated: null,
+        expired: context.expired,
+        ...(context.chain && { chain: context.chain }),
+      }
+    : { kind: "flow", flowId: context.execution.flowId }
+
+const lifecycle = (name: string, caller: LifecycleTool["caller"]): LifecycleTool | undefined =>
+  isLifecycleName(name) ? { kind: "lifecycle", name, caller } : undefined
+
+// Design note rule 9: a model's lifecycle call is checked against the side's flags again when it runs.
+const modelLifecycle = (context: ToolContext<PromptSideValue>, name: string) =>
+  isLifecycleName(name)
+    ? Effect.map(context.subagents.modelView(context.turn, context.execution, context.secrets), (view) =>
+        view.length > 0 ? lifecycle(name, "model") : undefined,
+      )
+    : Effect.undefined
+
 export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolContext<PromptSideValue>, call: ToolCall) {
   if (call.problem !== undefined) return toolFailure(call.problem)
   const exposed = context.turn.tools.get(call.name)
+  const runtimeTool = exposed === undefined ? yield* modelLifecycle(context, call.name) : undefined
+  if (runtimeTool) return yield* executeTool(context, runtimeTool, undefined, call.arguments)
   if (exposed === undefined) {
     const offered = [...context.turn.tools.keys()]
     return toolFailure(
@@ -306,11 +342,17 @@ export const queueTarget = Effect.fn("queueTarget")(function* (
   name: string,
   threadId: string,
   source?: ToolEnvironment["agent"],
+  declares = false,
 ) {
-  const target = yield* lookupCallable(name, from)
-  const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
+  const runtimeTool = declares ? lifecycle(name, "code") : undefined
+  const target = runtimeTool ?? (yield* lookupCallable(name, from))
+  const outside =
+    caller === undefined
+      ? undefined
+      : yield* outsideUses(caller, name, target?.kind === "lifecycle" ? undefined : target)
   if (outside !== undefined) return yield* new QueueRefused({ message: outside })
   if (!target) return yield* new QueueRefused({ message: `No tool named ${name} is defined` })
+  if (target.kind === "lifecycle") return { qualifiedName: target.name, kind: target.kind }
   if (isAgentTool(target)) {
     const thread = yield* (yield* ThreadStore).getThread(threadId)
     const problem = yield* handoffFromThread(thread.agentId, source, target)
@@ -329,12 +371,16 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   onExecute: () => void,
   writeCall?: WriteContext["call"],
 ) {
-  const target = yield* lookupCallable(name, from)
-  const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
+  const runtimeTool = context.subagents.declares(context.turn, context.execution) ? lifecycle(name, "code") : undefined
+  const target = runtimeTool ?? (yield* lookupCallable(name, from))
+  const outside =
+    caller === undefined
+      ? undefined
+      : yield* outsideUses(caller, name, target?.kind === "lifecycle" ? undefined : target)
   if (outside !== undefined) return failed(outside)
   if (!target) return failed(`No tool named ${name} is defined`)
   const entry =
-    context.turn.kind === "prompt"
+    context.turn.kind === "prompt" && target.kind !== "lifecycle"
       ? [...context.turn.tools.values()].find((exposed) => exposed.tool === target)?.entry
       : undefined
   return (yield* executeTool(context, target, entry, input, onExecute, writeCall))?.result ?? notRun

@@ -77,7 +77,12 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     if (active.kind === "prompt") {
       if (!context.providerOverride) yield* providerConfig(active.model, secrets)
       yield* turnHooks(active)
-      yield* renderSystemPrompt(active, promptSecrets(active, secrets), validated)
+      const creation = context.thread.creationArguments
+      yield* renderSystemPrompt(
+        active,
+        promptSecrets(active, secrets),
+        creation ? { ...(validated ?? args), ...creation } : validated,
+      )
     }
     const attachments = yield* attachmentRefs(
       context.thread.id,

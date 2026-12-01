@@ -1,15 +1,16 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Duration, Effect, Layer, Predicate, Scope } from "effect"
+import { Context, Data, Duration, Effect, Layer, Option, Predicate, Scope } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
+import { childOutput, withInitialization } from "#runtime/execution/subagents.ts"
 import { type AdmissionError, queuedMessage, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
 import {
   external,
@@ -57,7 +58,8 @@ export class ThreadSupervisor extends Context.Service<
       content: string,
       options?: SendOptions,
     ) => Effect.Effect<Delivery, AdmissionError | InvalidOption | SetupError, Registry | Stores>
-    readonly control: (threadId: string) => ThreadControl
+    // Opens the thread's tree for this process. Settings are those of the execution the control serves.
+    readonly control: (threadId: string, settings?: ExecutionOptions) => ThreadControl
     // Asks the execution that this process runs for the thread to stop at its next boundary, for the human side.
     readonly stop: (threadId: string) => Effect.Effect<boolean>
     // Interrupts that execution. The run settles idle, and the thread stays open.
@@ -65,8 +67,16 @@ export class ThreadSupervisor extends Context.Service<
     // The outcome of the execution that this process runs for the thread, once it settles.
     readonly settled: (threadId: string) => Effect.Effect<RunOutcome | undefined, SqlError | ThreadNotFound>
     readonly status: (threadId: string) => Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
+    // Ownership decision 5: resolves once the thread's subtree is quiet, with the number of its threads whose queued
+    // work a stop left for the next command.
+    readonly awaitQuiet: (threadId: string) => Effect.Effect<number, SqlError>
+    // Ctrl-C applied to every live execution: the first asks each to stop, and the second aborts each.
+    readonly stopAll: Effect.Effect<boolean>
+    readonly abortAll: (exiting: boolean) => Effect.Effect<boolean>
   }
 >()("spindle/ThreadSupervisor") {}
+
+const orFalse = <E, R>(claim: Effect.Effect<boolean, E, R>) => Effect.orElseSucceed(claim, () => false)
 
 const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
@@ -128,6 +138,75 @@ function senderMayResume(settlement: { tookEntry: boolean; status: ThreadStatus 
   )
 }
 
+interface TreeDeps {
+  readonly runStore: RunStore["Service"]
+  readonly live: ReadonlyMap<string, Execution>
+  readonly isClosing: () => boolean
+  readonly claimStart: (
+    threadId: string,
+    settings: ExecutionOptions,
+  ) => Effect.Effect<unknown, never, Registry | Stores>
+  // The services the control poll starts a run with. A supervisor built without a registry cannot take over a tree.
+  readonly ambient: Option.Option<Context.Context<Registry | Stores>>
+}
+
+const settledQuietly = (run: Execution) => Effect.exit(run.settlement.await)
+
+// Ownership decisions 5 to 7 across the trees this process opened: the durable wake, the takeover of an opened tree's
+// obligations, the command's quiet wait, and Ctrl-C applied to every live execution.
+const treeMethods = ({ runStore, live, isClosing, claimStart, ambient }: TreeDeps) => {
+  let stopping = false
+  const opened = new Set<string>()
+  const scans = new Map<string, ExecutionOptions>()
+  const wake = (threadId: string, settings: ExecutionOptions) =>
+    Effect.suspend(() => (isClosing() || stopping ? Effect.void : Effect.asVoid(claimStart(threadId, settings))))
+  const running = () => [...live.values()].find((run) => !run.ended)
+  return {
+    wake,
+    // A human's new send starts the tree's work again after a Ctrl-C stopped it.
+    open: (threadId: string, settings: ExecutionOptions, sending = false) => {
+      if (sending) stopping = false
+      if (opened.has(threadId)) return
+      opened.add(threadId)
+      scans.set(threadId, settings)
+    },
+    takeover: Effect.gen(function* () {
+      if (Option.isNone(ambient)) return
+      const pending = [...scans]
+      scans.clear()
+      for (const [threadId, settings] of pending)
+        for (const id of yield* runStore.treeObligations(threadId))
+          yield* Effect.provideContext(wake(id, settings), ambient.value)
+    }),
+    awaitQuiet: (threadId: string) =>
+      Effect.gen(function* () {
+        while (true) {
+          const local = running()
+          if (local) {
+            yield* settledQuietly(local)
+            continue
+          }
+          const busy = yield* runStore.subtreeBusy(threadId)
+          if (busy.running === 0 && (stopping || busy.waiting === 0) && running() === undefined) return busy.waiting
+          yield* Effect.sleep(CONTROL_POLL)
+        }
+      }),
+    stopAll: Effect.sync(() => {
+      stopping = true
+      let accepted = false
+      for (const run of live.values()) if (run.requestStop()) accepted = true
+      return accepted
+    }),
+    abortAll: (exiting: boolean) =>
+      Effect.sync(() => {
+        stopping = true
+        const runs = [...live.values()].filter((run) => !run.ended)
+        for (const run of runs) run.cancel(exiting ? "exit" : "hold")
+        return runs.length > 0
+      }),
+  }
+}
+
 export const layer = (defaults: ExecutionOptions = {}) =>
   Layer.effect(
     ThreadSupervisor,
@@ -143,6 +222,24 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       const live = new Map<string, Execution>()
       const flows = new Set<string>()
       const senders = new Map<number, Execution | undefined>()
+      const stores = yield* Effect.context<Stores>()
+      const tree = treeMethods({
+        runStore,
+        live,
+        ambient: Option.map(yield* Effect.serviceOption(Registry), (registry) =>
+          Context.add(stores, Registry, registry),
+        ),
+        isClosing: () => closing,
+        claimStart: (threadId, settings) =>
+          Effect.flatMap(childOutput(threadId, settings), (labelled) =>
+            claimWith(
+              threadId,
+              (flowId) => orFalse(runStore.claimStart(threadId, { holder: holder.id, flowId })),
+              labelled,
+              true,
+            ),
+          ),
+      })
 
       const statusOf = (threadId: string) =>
         Effect.andThen(
@@ -170,6 +267,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           options: ExecutionOptions,
         ) => Effect.Effect<ExecutionWork>,
         watermark?: number,
+        start = false,
       ): Effect.Effect<Execution, never, Registry | Stores> =>
         Effect.gen(function* () {
           const run = new Execution(
@@ -178,6 +276,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               if (senders.has(seq)) senders.set(seq, takingRun)
             },
             watermark,
+            start,
           )
           const prior = live.get(threadId)
           if (prior && !prior.ended) prior.cancel("displace")
@@ -202,13 +301,14 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           yield* run.start(
             threadId,
             scope,
-            prepare(threadId, run, control(threadId), settings),
+            withInitialization(prepare)(threadId, run, control(threadId, settings), settings),
             resume,
             () => {
               flows.delete(flowId)
               if (live.get(threadId) === run) live.delete(threadId)
             },
             settings.onHold,
+            tree.wake(threadId, options),
           )
           return run
         })
@@ -217,10 +317,11 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         threadId: string,
         take: (flowId: string) => Effect.Effect<boolean, E>,
         options: ExecutionOptions,
+        start = false,
       ): Effect.Effect<Execution | undefined, E, Registry | Stores> =>
         Effect.gen(function* () {
           const { flowId, value: claimed } = yield* reserve(take)
-          if (claimed) return yield* attach(threadId, flowId, options, prepareSteps)
+          if (claimed) return yield* attach(threadId, flowId, options, prepareSteps, undefined, start)
           flows.delete(flowId)
         }).pipe(Effect.uninterruptible)
 
@@ -233,6 +334,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         origin: WriteOrigin,
         waitForDelivery = false,
         files: ReadonlyArray<PendingFile> = [],
+        wake = false,
       ) =>
         Effect.gen(function* () {
           const invalid = checkOptions({ ...defaults, ...options })
@@ -243,7 +345,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             threadId,
             (flowId) =>
               Effect.map(
-                runStore.admit(threadId, entry, { holder: holder.id, flowId }, origin, waitForDelivery, files),
+                runStore.admit(threadId, entry, { holder: holder.id, flowId }, origin, waitForDelivery, files, wake),
                 (admitted) => {
                   seq = admitted.queued.seq
                   options.onAdmitted?.(seq)
@@ -266,7 +368,13 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           return time
         })
 
-      const control = (threadId: string): ThreadControl => ({
+      const control = (threadId: string, settings: ExecutionOptions = {}): ThreadControl => {
+        tree.open(threadId, settings)
+        return threadControl(threadId, settings)
+      }
+      const threadControl = (threadId: string, settings: ExecutionOptions): ThreadControl => ({
+        of: (id) => control(id, settings),
+        wake: tree.wake(threadId, settings),
         direct: (call, origin) =>
           Effect.gen(function* () {
             const direct = directExecution(call)
@@ -281,18 +389,21 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             )
             return yield* direct.finish(run, yield* run.settlement.await)
           }),
-        runAgent: (agentName, origin) => Effect.asVoid(admit(threadId, { kind: "agent", agentName }, {}, origin)),
-        queueMessage: (input, secrets, origin) =>
+        runAgent: (agentName, origin) => Effect.asVoid(admit(threadId, { kind: "agent", agentName }, settings, origin)),
+        queueMessage: (input, secrets, origin, wake = false) =>
           Effect.flatMap(queuedMessage(input, secrets), ({ message, pending }) =>
-            Effect.asVoid(admit(threadId, { kind: "message", message }, {}, origin, false, pending)),
+            Effect.asVoid(admit(threadId, { kind: "message", message }, settings, origin, false, pending, wake)),
           ),
-        queueTool: (target, args, origin, side = null) =>
+        queueTool: (target, args, origin, side = null, wake = false) =>
           Effect.asVoid(
             admit(
               threadId,
               { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side },
-              {},
+              settings,
               origin,
+              false,
+              [],
+              wake,
             ),
           ),
         status: statusOf(threadId),
@@ -303,6 +414,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       // behind it, and interrupts an execution here whose run another process settled, by terminate or as lost.
       const tick = Effect.gen(function* () {
         yield* runStore.recoverLost()
+        yield* tree.takeover
         yield* runStore.pruneHolders()
         const running = [...live]
         const owned = yield* runStore.owned(holder.id)
@@ -414,6 +526,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         send: (threadId, content, sendOptions = {}) =>
           Effect.gen(function* () {
             const { attachments, options } = withoutAttachments(sendOptions)
+            tree.open(threadId, options, true)
             const thread = yield* threadStore.getThread(threadId)
             const agent = yield* loadAgent(thread.agentId, true)
             const message = yield* humanMessage(roleOf(senderSide(agent)), content, attachments)
@@ -431,6 +544,9 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         abort: (threadId, exiting) => Effect.sync(() => live.get(threadId)?.cancel(exiting ? "exit" : "hold")),
         settled: (threadId) => Effect.suspend(() => live.get(threadId)?.settlement.await ?? Effect.undefined),
         status: statusOf,
+        awaitQuiet: tree.awaitQuiet,
+        stopAll: tree.stopAll,
+        abortAll: tree.abortAll,
       })
     }),
   )

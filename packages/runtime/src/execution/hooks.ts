@@ -28,6 +28,7 @@ export const NestedWriteLimit = Context.Reference<number>("spindle/NestedWriteLi
 
 interface ObserverArgs {
   after_thread_created: []
+  after_subagent_created: [ThreadState]
   after_create_message: [Message]
   after_update_message: [Message]
   tool_call_started: [HookToolCall, string | undefined]
@@ -112,7 +113,8 @@ const isMessage = (value: unknown): value is Message =>
   optional(value.depth, isCount) &&
   optional(value.silent, (silent) => typeof silent === "boolean") &&
   optional(value.attachments, (list) => list === null || (Array.isArray(list) && everyIndex(list, isAttachmentRef))) &&
-  optional(value.metadata, Predicate.isObject)
+  optional(value.metadata, Predicate.isObject) &&
+  optional(value.subagent_id, (id) => id === null || isString(id))
 
 // The returned message is stored as it is, so every field it sets must be one the store can hold. A hook may not
 // change which message a record is, so the role, the tool calls, and a tool result's call id stay as the hook was
@@ -127,6 +129,7 @@ const acceptMessage = (returned: unknown, current: Message): Message | typeof IN
     metadata,
     parent_id: value.parent_id === undefined ? current.parent_id : value.parent_id,
     depth: value.depth === undefined ? current.depth : value.depth,
+    subagent_id: value.subagent_id === undefined ? current.subagent_id : value.subagent_id,
   }
   return isMessage(message) &&
     isSafeId(message.id) &&
@@ -193,6 +196,7 @@ const branch = (where: string): Transform<ToolResult> => ({
 
 const observers: Record<keyof ObserverArgs, string> = {
   after_thread_created: "after a thread is created, before any message",
+  after_subagent_created: "after a child thread is created",
   after_create_message: "after a message is stored",
   after_update_message: "after a message is updated",
   tool_call_started: "when a tool call starts in the model's stream",
@@ -388,6 +392,8 @@ interface HookOptions<V> {
   check?: (next: V, current: V, hook: string) => Effect.Effect<string | undefined>
   // Lets timeout cleanup resume a pipeline after the hooks it already invoked.
   skip?: number
+  // Passes the arguments as they are, for a ThreadState that a structured clone cannot copy.
+  shared?: boolean
   onInvoke?: () => void
 }
 
@@ -430,7 +436,7 @@ const pipeline = <V, E = never>(
         hook,
         call,
         () => {
-          const args = prefix.map((arg) => structuredClone(arg))
+          const args = options.shared ? [...prefix] : prefix.map((arg) => structuredClone(arg))
           if (transform)
             args.push(
               current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current),
@@ -469,8 +475,12 @@ export const observeHooks = <K extends keyof ObserverArgs>(
   scope: HookScope,
   position: K,
   args: ObserverArgs[K],
-  options: Pick<HookOptions<void>, "depth" | "cleanup" | "skip" | "onInvoke"> = {},
+  options: Pick<HookOptions<void>, "depth" | "cleanup" | "skip" | "onInvoke" | "shared"> = {},
 ) => pipeline(scope, position, observers[position], args, undefined, options)
+
+// Ownership decision 7: a child's after_thread_created fails its start at the first hook that throws or times out.
+export const strictHooks = <K extends keyof ObserverArgs>(scope: HookScope, position: K, args: ObserverArgs[K]) =>
+  pipeline(scope, position, observers[position], args, undefined, {}, Effect.fail)
 
 export const transformHooks = <K extends Exclude<keyof Values, "before_update_message">>(
   scope: HookScope,

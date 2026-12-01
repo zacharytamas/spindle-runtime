@@ -39,12 +39,25 @@ export interface FunctionTool {
   readonly progressArgument?: string
 }
 
-export type Callable = Loaded<FunctionTool> | Loaded<PromptDefinition> | Loaded<AgentDefinition>
+// Design note section 4: the runtime's three lifecycle tools. A request offers them from the side's current flags, so
+// they are never entries of a prompt's prepared tool map. caller says whose view the call uses (rule 11).
+export const LIFECYCLE_NAMES = ["subagents", "subagent_create", "subagent_message"] as const
+export type LifecycleName = (typeof LIFECYCLE_NAMES)[number]
+export const isLifecycleName = (name: string): name is LifecycleName =>
+  (LIFECYCLE_NAMES as ReadonlyArray<string>).includes(name)
+export interface LifecycleTool {
+  readonly kind: "lifecycle"
+  readonly name: LifecycleName
+  readonly caller: "model" | "code"
+}
+
+type Defined = Loaded<FunctionTool> | Loaded<PromptDefinition> | Loaded<AgentDefinition>
+export type Callable = Defined | LifecycleTool
 export type ToolEntry = PromptToolConfig & SubpromptConfig
 
 export interface ExposedTool {
   readonly name: string
-  readonly tool: Callable
+  readonly tool: Defined
   readonly entry: ToolEntry | undefined
   readonly definition: ProviderTool
 }

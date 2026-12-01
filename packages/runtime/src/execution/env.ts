@@ -112,6 +112,14 @@ export const lookupEnv = Effect.fnUntraced(function* (
   return instance === undefined ? undefined : { value: instance, secret: true, fromInstance: true }
 })
 
+// Design note rule 7: a flag is on when its value reads true, 1, or yes in any case. A lookup that fails or finds
+// nothing leaves it off. It is read at each use, never cached (rule 9).
+export const flagEnabled = (scope: EnvScope, name: string, secrets: Secrets) =>
+  Effect.map(
+    Effect.orElseSucceed(lookupEnv(scope, name, secrets), () => undefined),
+    (found) => found !== undefined && ["true", "1", "yes"].includes(found.value.toLowerCase()),
+  )
+
 // A definition or a thread row can hide an instance credential. Keep each classified value.
 export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name: string, secrets: Secrets) {
   const row = yield* secrets.threadEnv(name)

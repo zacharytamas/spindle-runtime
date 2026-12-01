@@ -9,6 +9,7 @@ import type {
   ProviderAssistantMessage,
   ProviderMessage,
   ProviderRequest,
+  ProviderTool,
   ProviderToolCallPart,
   ProviderToolResultContent,
   TextPart,
@@ -31,11 +32,13 @@ import {
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
+import { lifecycleDefinitions } from "#runtime/execution/subagents.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { FileStore, type ImageSlot, requestImageBytes, type StoredImage, slotKey } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 export const promptScope = (turn: PromptSideValue): EnvScope => ({
@@ -62,6 +65,17 @@ export const validatedArguments = Effect.fnUntraced(function* (
     },
     catch: invalid,
   })
+})
+
+// Design note rule 30: a child renders its creation arguments on every side, over the validated invocation arguments, or
+// over the stored ones where the prompt declares no schema. A root renders as it always has.
+export const renderArguments = Effect.fnUntraced(function* (
+  prompt: Loaded<PromptDefinition>,
+  thread: Pick<Thread, "arguments" | "creationArguments">,
+) {
+  const validated = yield* validatedArguments(prompt, thread.arguments)
+  if (thread.creationArguments === null) return validated
+  return { ...(prompt.value.requiredSchema ? validated : thread.arguments), ...thread.creationArguments }
 })
 
 function declaresArgument(schema: unknown, property: string): boolean {
@@ -669,10 +683,11 @@ const buildRequest = (
   system: string,
   messages: ReadonlyArray<ProviderMessage>,
   signal: AbortSignal,
+  lifecycle: ReadonlyArray<ProviderTool>,
 ): ProviderRequest => {
   const prompt = turn.prompt.value
   const model = turn.model.value
-  const tools = [...turn.tools.values()].map((tool) => tool.definition)
+  const tools = [...[...turn.tools.values()].map((tool) => tool.definition), ...lifecycle]
   const reasoning = prompt.reasoning
   const levels = model.capabilities?.reasoningLevels
   const providerOptions =
@@ -762,7 +777,7 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const { hooks, parent } = side.write
   const { history, secrets, run, record, observe, thread } = scope
   // Runtime section 4 orders the seven steps of an assembly.
-  const rendered = yield* renderSystemPrompt(turn, secrets, yield* validatedArguments(turn.prompt, thread.arguments))
+  const rendered = yield* renderSystemPrompt(turn, secrets, yield* renderArguments(turn.prompt, thread))
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
@@ -783,7 +798,7 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   yield* record("assemble", `prefilter_llm_history, ${countHooks(hooks, "prefilter_llm_history")} hooks`)
   const beforeRequest = run.stopAtBoundary()
   if (beforeRequest || run.turns.handoff) return undefined
-  const request = buildRequest(turn, system, messages, run.signal)
+  const request = buildRequest(turn, system, messages, run.signal, yield* lifecycleDefinitions(turn, secrets))
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))

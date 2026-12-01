@@ -113,9 +113,10 @@ export const makeLayer = (
     options.filename === undefined
       ? (options.stores ?? inMemory)
       : Layer.fresh(storeLayer.pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))))
+  const registry = registryOf(buildProject(setup))
   return Layer.mergeAll(
-    registryOf(buildProject(setup)),
-    Layer.provideMerge(supervisorLayer(), db),
+    registry,
+    Layer.provideMerge(supervisorLayer(), db).pipe(Layer.provide(registry)),
     ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
     options.logs
       ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
@@ -179,7 +180,7 @@ const openSession = (
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       registry,
-      Layer.provideMerge(supervisorLayer(), store(filename)),
+      Layer.provideMerge(supervisorLayer(), store(filename)).pipe(Layer.provide(registry)),
       ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
       Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))]),
       options.hookTimeoutMs === undefined

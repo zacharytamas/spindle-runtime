@@ -16,6 +16,7 @@ import { copyMessage, type History } from "#runtime/execution/history.ts"
 import { type HookCall, HookExpired, type HookFailed, type HookScope } from "#runtime/execution/hooks.ts"
 import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "#runtime/execution/messages.ts"
 import { isPlain, mapStrings, redactor, secretPatterns } from "#runtime/execution/redact.ts"
+import { agentDeclares, declaresRelationships, notAvailable, treeMembers } from "#runtime/execution/subagents.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import {
@@ -37,6 +38,7 @@ import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.
 import { toJson } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
+  type Chain,
   type FileRefused,
   FlowEnded,
   HandleExpired,
@@ -73,6 +75,7 @@ export interface DirectCall {
   readonly args: Record<string, unknown>
   readonly writeCall: WriteContext["call"]
   readonly secrets?: Secrets
+  readonly chain?: Chain | undefined
 }
 
 export interface ThreadControl {
@@ -85,15 +88,21 @@ export interface ThreadControl {
     input: QueueMessageInput,
     secrets: Secrets,
     origin: WriteOrigin,
+    wake?: boolean,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
   readonly queueTool: (
-    target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" },
+    target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
     args: Record<string, unknown>,
     origin: WriteOrigin,
     side?: "a" | "b" | null,
+    wake?: boolean,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
   readonly terminate: (origin: WriteOrigin) => Effect.Effect<number, WriteError>
+  // The control of another thread, with the settings of the execution that holds this one.
+  readonly of: (threadId: string) => ThreadControl
+  // Ownership decision 6: claims this thread for a start obligation, unless the supervisor is stopping.
+  readonly wake: Effect.Effect<void, never, Registry | Stores>
 }
 
 class ExecutionEnded extends Data.TaggedError("ExecutionEnded")<{ readonly flowId: string }> {
@@ -152,7 +161,7 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
     return { message, pending }
   })
 
-interface StateContext {
+export interface StateContext {
   readonly promptCallback?: Callback | undefined
   readonly thread: Thread
   readonly services: Context.Context<Registry | Stores>
@@ -170,6 +179,10 @@ interface StateContext {
   readonly control: ThreadControl
   // The tool whose ThreadState this is. Its uses list limits what queueTool and invokeTool reach.
   readonly caller?: Loaded<FunctionTool>
+  // Design note rule 27: the origins of the handles a relayed handle was reached through, and the thread it was reached
+  // from. A relayed handle writes as an external caller fenced on its chain.
+  readonly chain?: Chain | undefined
+  readonly source?: string | undefined
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -241,7 +254,7 @@ const executionState = (
 const stateBridge = (state: StateContext) => {
   const { call } = state
   const owner = state.execution?.run
-  const expired = () =>
+  const ownExpiry = () =>
     call?.pastDeadline === true
       ? new HookExpired({ hook: call.hook, position: call.position })
       : state.promptCallback?.pastDeadline || state.callback?.pastDeadline || (state.callback ?? call)?.finished
@@ -251,6 +264,9 @@ const stateBridge = (state: StateContext) => {
           : owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation
             ? new HandleExpired()
             : undefined
+  const chain = state.chain ?? []
+  const chainExpired = () => someIndex(chain, (link) => link.origin.kind === "handle" && link.origin.expired())
+  const expired = () => ownExpiry() ?? (chainExpired() ? new HandleExpired() : undefined)
   const check = () => {
     const refusal = expired()
     if (refusal) throw refusal
@@ -261,6 +277,7 @@ const stateBridge = (state: StateContext) => {
     flowId: owner?.flowId ?? null,
     terminated: state.thread.terminated,
     expired: () => expired() !== undefined,
+    ...(chain.length > 0 && { chain }),
   }
   const runPromise = Effect.runPromiseWith(services)
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
@@ -291,7 +308,7 @@ const stateBridge = (state: StateContext) => {
   return { check, origin, run, runSync, runPromise, signal }
 }
 
-type Bridge = ReturnType<typeof stateBridge>
+export type Bridge = ReturnType<typeof stateBridge>
 
 function messageQuery(
   messageStore: Context.Service.Shape<typeof MessageStore>,
@@ -341,6 +358,8 @@ function messageMethods(
     history: state.execution?.history,
     origin,
   }
+  const relayed = state.source !== undefined
+  const provenance = relayProvenance(state)
   const writeFailure = (error: HookFailed) =>
     Effect.fail(state.callback?.pastDeadline || state.promptCallback?.pastDeadline ? new HandleExpired() : error)
   return {
@@ -349,18 +368,19 @@ function messageMethods(
       typeof id === "string" ? run(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
       if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
-      const { role, content, silent, metadata } = input
+      const { role, content, silent, metadata, attachments } = input
       if (role !== "user" && role !== "assistant" && role !== "system")
         return invalid("injectMessage takes the role user, assistant or system")
       if (typeof content !== "string") return invalid("injectMessage takes string content")
       if (silent !== undefined && typeof silent !== "boolean") return invalid("silent must be boolean")
       if (metadata !== undefined && !isRecord(metadata)) return invalid("metadata must be an object")
+      if (relayed && Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("injectMessage")
       return run(
         injectMessage(write, {
           role,
           content,
           ...(silent !== undefined && { silent }),
-          ...(metadata !== undefined && { metadata }),
+          ...provenance(metadata),
           status: "completed",
         }).pipe(
           Effect.catchTag("HookFailed", writeFailure),
@@ -386,9 +406,32 @@ function messageMethods(
             ),
           )
         : invalid("deleteMessage takes a string id"),
-    queueMessage: (input) => run(state.control.queueMessage(input, state.secrets, origin)),
+    queueMessage: (input) => {
+      if (!relayed || !Predicate.isObject(input)) return run(state.control.queueMessage(input, state.secrets, origin))
+      const { role, content, silent, metadata, attachments } = input
+      if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
+      const tagged = { role, content, ...(silent !== undefined && { silent }), ...provenance(metadata) }
+      return run(state.control.queueMessage(tagged, state.secrets, origin, true))
+    },
   }
 }
+
+// Brief answer 5: a relayed write keeps the caller's role. A write toward a child names the thread it came from, and a
+// write toward a parent names the child it came from. A value that is not an object is left for the check to refuse.
+const relayProvenance = (state: StateContext) => (metadata: unknown) => {
+  const source = state.source
+  const given = metadata === undefined ? {} : metadata
+  if (source === undefined || !isRecord(given))
+    return metadata === undefined ? {} : { metadata: metadata as Record<string, unknown> }
+  return state.thread.parentId === source
+    ? { metadata: { ...(given as Record<string, unknown>), forwarded_from: source } }
+    : { metadata: { ...(given as Record<string, unknown>), subagent_id: source }, subagent_id: source }
+}
+
+const relayedAttachments = (member: string) =>
+  Promise.reject(
+    new InvalidArguments({ message: notAvailable(`${member} with attachments through a relayed handle`, "M3b-4") }),
+  )
 
 function definitions(state: StateContext, { run, check }: Bridge) {
   const registry = Context.get(state.services, Registry)
@@ -481,6 +524,9 @@ function toolMethods(
             toolName,
             state.thread.id,
             state.execution?.toolContext.turn.agent,
+            state.execution
+              ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
+              : yield* agentDeclares(state.thread.agentId),
           )
           const encoded = toJson(given)
           if (typeof encoded !== "string") return yield* new ValueNotJson({ field: "queued arguments", ...encoded })
@@ -495,7 +541,13 @@ function toolMethods(
             mapStrings(plain, check, check)
             if (found) return yield* new SecretInArguments()
           }
-          yield* state.control.queueTool(target, plain, origin, state.execution?.run.currentSide ?? null)
+          yield* state.control.queueTool(
+            target,
+            plain,
+            origin,
+            state.execution?.run.currentSide ?? null,
+            state.source !== undefined,
+          )
         }),
       ),
     // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
@@ -509,7 +561,15 @@ function toolMethods(
       if (!state.execution)
         return runPromise(
           state.control.direct(
-            { name: toolName, args, from: state.from, deadlineNanos, writeCall, secrets: state.secrets },
+            {
+              name: toolName,
+              args,
+              from: state.from,
+              deadlineNanos,
+              writeCall,
+              secrets: state.secrets,
+              chain: state.chain,
+            },
             origin,
           ),
         )
@@ -603,11 +663,13 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     agentId: state.thread.agentId,
     userId: null,
     createdAt: state.thread.createdAt,
-    children: [],
     get terminated() {
       return terminated
     },
-    arguments: freezeArguments(structuredClone(state.thread.arguments)) as Record<string, unknown>,
+    arguments: freezeArguments(structuredClone(state.thread.creationArguments ?? state.thread.arguments)) as Record<
+      string,
+      unknown
+    >,
     context: state.context,
     execution:
       state.execution === undefined
@@ -648,9 +710,6 @@ export const makeThreadState = (state: StateContext): ThreadState => {
         return invalid("stopSession takes an options object with optional string result, notifyParent and status")
       state.execution.run.stopSession()
     },
-    getChildThread: (id) =>
-      typeof id === "string" ? run(Effect.succeed(null)) : invalid("getChildThread takes a string reference id"),
-    getParentThread: () => run(Effect.succeed(null)),
     setStatus: (status) => (typeof status === "string" ? run(Effect.void) : invalid("setStatus takes a string")),
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.
     terminate: async () => {
@@ -674,5 +733,6 @@ export const makeThreadState = (state: StateContext): ThreadState => {
         : invalid("setValue takes a string key"),
     user: () => run(Effect.succeed(null)),
     status: () => run(state.control.status),
+    ...treeMembers(state, bridge),
   }
 }
