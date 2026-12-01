@@ -590,7 +590,9 @@ const isImage = (part: ContentPart): part is ImagePart | ImageUrlPart =>
 // What a result keeps when its images leave: its other parts in order. Text parts that end up adjacent join into one,
 // before the final check, so that redaction sees a secret split across them. A result without a file part becomes one
 // string, and a result of only images keeps a placeholder, so no tool message is empty.
-const keptContent = (parts: ReadonlyArray<ContentPart>): string | Array<TextPart | FilePart> => {
+function keptContent(parts: ErrorParts["parts"]): string
+function keptContent(parts: ReadonlyArray<ContentPart>): string | Array<TextPart | FilePart>
+function keptContent(parts: ReadonlyArray<ContentPart>): string | Array<TextPart | FilePart> {
   const kept: Array<TextPart | FilePart> = []
   for (const part of parts) {
     if (isImage(part)) continue
@@ -605,16 +607,13 @@ const keptContent = (parts: ReadonlyArray<ContentPart>): string | Array<TextPart
   return text === "" && someIndex(parts, isImage) ? "[image content]" : text
 }
 
-// An error envelope holds only text, so a file part in an error keeps the placeholder the wire gives it.
 const liftResult = (content: ProviderToolResultContent | ErrorParts) => {
   if (Array.isArray(content)) return { content: keptContent(content), images: content.filter(isImage) }
   if (typeof content === "string" || !("parts" in content)) return { content, images: [] }
-  const kept = keptContent(content.parts)
-  const error =
-    typeof kept === "string"
-      ? kept
-      : kept.map((part) => (part.type === "text" ? part.text : "[file content]")).join("\n")
-  return { content: { type: "error" as const, error }, images: content.parts.filter(isImage) }
+  return {
+    content: { type: "error" as const, error: keptContent(content.parts) },
+    images: content.parts.filter(isImage),
+  }
 }
 
 // Rule 29: after the last hook, the image parts of each run of tool results move into one user message after the run,

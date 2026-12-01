@@ -1,10 +1,13 @@
 import type {
   ContentPart,
+  ImagePart,
+  ImageUrlPart,
   ProviderMessage,
   ProviderReasoningDetail,
   ProviderToolCallPart,
   ProviderToolMessage,
   ProviderToolResultContent,
+  TextPart,
 } from "@standardagents/spec"
 import { Predicate, Schema } from "effect"
 import { dataUrl } from "#runtime/providers/openai-compatible.ts"
@@ -38,6 +41,7 @@ const redactDataUrl = (text: string, redact: (text: string) => string) => {
   return url.payload === undefined ? redact(text) : `${redact(url.header)},${url.payload}`
 }
 
+export function projectPart<P extends ContentPart>(part: P, redact?: (text: string) => string): P
 export function projectPart(part: ContentPart, redact = unchanged): ContentPart {
   const type = part.type
   if (type === "text") return { type, text: redact(part.text) }
@@ -67,23 +71,27 @@ export function projectDetail(
   }
 }
 
-const projectContent = (content: string | ContentPart[]) =>
+const projectContent = <P extends ContentPart>(content: string | P[]) =>
   typeof content === "string" ? content : content.map((part) => projectPart(part))
+
+// An error envelope holds only text, so an error result may hold images but no file part.
+type ErrorPart = TextPart | ImagePart | ImageUrlPart
 
 // Rule 29: inside assembly an error result with images holds its error text and its images as parts until the lift moves
 // the images out, so no hook and no provider sees a field outside the package's types.
 export interface ErrorParts {
   readonly type: "error"
-  readonly parts: ReadonlyArray<ContentPart>
+  readonly parts: ReadonlyArray<ErrorPart>
 }
 export type AssembledMessage =
   | Exclude<ProviderMessage, ProviderToolMessage>
   | (Omit<ProviderToolMessage, "content"> & { readonly content: ProviderToolResultContent | ErrorParts })
 
-export const errorContent = (content: string | ReadonlyArray<ContentPart>) =>
+export const errorContent = (content: string | ReadonlyArray<ErrorPart>) =>
   typeof content === "string" ? { type: "error" as const, error: content } : { type: "error" as const, parts: content }
 
 const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
+const errorParts = Schema.mutable(Schema.Array(Schema.declare((u): u is ErrorPart => isPart(u) && u.type !== "file")))
 const jsonRecord = Schema.declare(
   (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
 )
@@ -106,7 +114,7 @@ const message = Schema.Union([
       Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u)))),
     ),
   }),
-  Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content }),
+  Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: Schema.Union([string, errorParts]) }),
   Schema.Struct({ ...tool, tool_status: Schema.optional(Schema.Literal("success")), content }),
 ])
 export type RequestMessage = typeof message.Type
