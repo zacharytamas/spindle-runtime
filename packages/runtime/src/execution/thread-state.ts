@@ -730,9 +730,9 @@ export const makeThreadState = (state: StateContext): ThreadState => {
   let children: SubagentRegistryEntry[] | undefined
   return {
     get children() {
-      children ??= Effect.runSyncWith(state.services)(
-        Context.get(state.services, SubagentStore).list(threadId),
-      ).map(registryEntry)
+      children ??= Effect.runSyncWith(state.services)(Context.get(state.services, SubagentStore).list(threadId)).map(
+        registryEntry,
+      )
       return children
     },
     threadId,
