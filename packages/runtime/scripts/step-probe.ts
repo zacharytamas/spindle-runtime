@@ -6,10 +6,9 @@ import os from "node:os"
 import path from "node:path"
 import process from "node:process"
 import type { ProviderRequest } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
-import { newSecrets } from "#runtime/execution/env.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
@@ -22,16 +21,18 @@ import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const USAGE = `Usage: step-probe <command>
 
   run            time one scripted run of the bench agent, 200 steps of one model call and one tool call each,
                  on a new file database, and print the result as one JSON line
   interleaved    --rounds <n>, run the probe on Node and on Bun in alternating order and print medians
-  quiet-race     --rounds <n>, admit a wake entry to an idle child of a lead on a file database each round, wait for
-                 the lead's subtree to be quiet, and count the rounds where the wait returned while the entry was
-                 pending or the child ran, which must be 0. Also prints the median time of one subtree read on a
-                 3-level tree of 100 descendants.
+  quiet-race     --rounds <n>, each round on a new lead and idle child on a file database, commit a wake entry
+                 that nothing claims, start a wait for the lead's subtree, and claim the child only after two
+                 control polls. Count the rounds where the wait returned before the claim or while the entry was
+                 pending, which must be 0. Also prints the median time of one subtree read on a 3-level tree of 100
+                 descendants.
 
 Both commands take --fixture <name> and --agent <name>. The defaults are step-loop and bench. The hooks fixture
 has bench_hooks, which adds a no-op hook at each of the thirteen hook positions. --seed <n> stores n earlier
@@ -202,25 +203,39 @@ const interleaved = () => {
 
 const roundMs = (ms: number) => Number(ms.toFixed(4))
 
-// Ownership decision 5: each round commits a wake entry on the idle child, then waits for the lead's subtree.
-const quietRounds = (lead: string, child: string, rounds: number) =>
+// Ownership decision 5, with two actors each round. The admitter commits a wake entry on an idle child and claims
+// nothing, and only then does the waiter start on the lead's subtree, so the waiter always sees a committed, unclaimed
+// wake. The admitter checks that the waiter is still blocked two control polls later, and only then claims the child.
+// A round is early when the waiter returned before that claim, or while the entry was still pending.
+const quietRound = Effect.gen(function* () {
+  const supervisor = yield* ThreadSupervisor
+  const runs = yield* RunStore
+  // Created through the store, so this process has not opened the tree and no control poll claims the entry first.
+  const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
+  const [child] = yield* seedChildren(lead.id, 1, "assistant")
+  if (child === undefined) return yield* Effect.die("no child was seeded")
+  const entry = { kind: "message" as const, message: { role: "user" as const, content: "wake" } }
+  const { queued } = yield* runs.admit(child, entry, undefined, external, false, [], true)
+  const waiter = yield* Effect.forkChild(supervisor.awaitQuiet(lead.id))
+  yield* Effect.sleep("500 millis")
+  const returnedBeforeTake = waiter.pollUnsafe() !== undefined
+  yield* supervisor.control(child).wake
+  yield* Fiber.join(waiter)
+  return returnedBeforeTake || (yield* runs.isQueued(child, queued.seq))
+})
+
+const quietRounds = (rounds: number) =>
   Effect.gen(function* () {
-    const supervisor = yield* ThreadSupervisor
     const runs = yield* RunStore
     let early = 0
-    for (let round = 0; round < rounds; round++) {
-      const control = supervisor.control(child)
-      yield* control.queueMessage({ role: "user", content: `round ${round}` }, newSecrets(), external, true)
-      yield* supervisor.awaitQuiet(lead)
-      const busy = yield* runs.subtreeBusy(lead)
-      if (busy.running > 0 || busy.waiting > 0) early += 1
-    }
-    const tree = (yield* seedChildren(lead, 10, "assistant")).map((id) => seedChildren(id, 9, "assistant"))
+    for (let round = 0; round < rounds; round++) if (yield* quietRound) early += 1
+    const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
+    const tree = (yield* seedChildren(lead.id, 10, "assistant")).map((id) => seedChildren(id, 9, "assistant"))
     yield* Effect.all(tree, { concurrency: 1, discard: true })
     const reads: Array<number> = []
     for (let index = 0; index < 50; index++) {
       const started = performance.now()
-      yield* runs.subtreeBusy(lead)
+      yield* runs.subtreeBusy(lead.id)
       reads.push(performance.now() - started)
     }
     return { early, subtreeReadMedianMs: roundMs(median(reads)) }
@@ -231,12 +246,7 @@ const quietRace = async () => {
   const rounds = Number(option("--rounds", "20"))
   try {
     const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const lead = yield* createThread("assistant")
-        const [child] = yield* seedChildren(lead.id, 1, "assistant")
-        if (child === undefined) return yield* Effect.die("no child was seeded")
-        return yield* quietRounds(lead.id, child, rounds)
-      }).pipe(
+      quietRounds(rounds).pipe(
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(project),
