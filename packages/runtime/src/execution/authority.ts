@@ -40,8 +40,10 @@ const learnTarget = Effect.fnUntraced(function* (target: Thread, values: Set<str
 })
 
 // Design note section 6a: what the crossings a relayed handle keeps read. The fields are ECMAScript private fields, so
-// only a value that cross made type-checks as an Authority, and a spread of one does not (rule C4).
+// only a value that cross made type-checks as an Authority, and a spread of one does not (rule C4). It also holds its
+// target, so a control bound to it cannot act on another thread (review finding 9).
 export class Authority {
+  readonly #target: Thread
   // The write origins the handle was reached through, outermost first. The last link names the source thread.
   readonly #chain: Chain
   // The outermost source's live secret set.
@@ -49,10 +51,15 @@ export class Authority {
   // The tool whose state took the outermost handle. Only queueTool reads it (rule C15).
   readonly #caller: Loaded<FunctionTool> | undefined
 
-  private constructor(chain: Chain, secrets: Set<string>, caller: Loaded<FunctionTool> | undefined) {
+  private constructor(target: Thread, chain: Chain, secrets: Set<string>, caller: Loaded<FunctionTool> | undefined) {
+    this.#target = target
     this.#chain = chain
     this.#secrets = secrets
     this.#caller = caller
+  }
+
+  get target() {
+    return this.#target
   }
 
   get chain() {
@@ -75,7 +82,7 @@ export class Authority {
     const chain: Chain = outer
       ? [...outer.chain, { threadId: source.threadId, origin: held }]
       : [...(source.chain ?? []), { threadId: source.threadId, origin: source.origin }]
-    return new Authority(chain, secrets, outer ? outer.caller : source.caller)
+    return new Authority(target, chain, secrets, outer ? outer.caller : source.caller)
   })
 }
 

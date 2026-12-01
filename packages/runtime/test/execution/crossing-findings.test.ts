@@ -561,8 +561,10 @@ it.effect("finding 9 rule C4 a relayed control is bound to its authority's targe
     const authority = yield* cross(source, target)
     // The control of another thread gives a control bound to the authority, which takes no origin and no secret set.
     const relayed = supervisor.control(second).relayed(authority)
-    // @ts-expect-error A bound control cannot be handed another origin, such as external.
-    relayed.queueMessage({ role: "user", content: "unbound" }, newSecrets(), external)
+    // A bound control cannot be handed another origin, such as external. Never called, only type-checked.
+    // @ts-expect-error The bound queueMessage takes the input and a child reference only.
+    const unbound = () => relayed.queueMessage({ role: "user", content: "unbound" }, newSecrets(), external)
+    expect(unbound).toBeTypeOf("function")
     yield* relayed.queueMessage({ role: "user", content: `bound ${secret}` })
     expect(yield* delivered(first)).toContain("bound [redacted]")
     expect((yield* delivered(second)).filter((content) => content?.startsWith("bound"))).toEqual([])

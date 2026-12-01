@@ -3,12 +3,13 @@ import { Context, Data, Duration, Effect, Layer, Option, Predicate, Scope } from
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
+import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { childOutput, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
-import type { AdmissionError, ThreadControl } from "#runtime/execution/thread-state.ts"
+import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
@@ -455,7 +456,32 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           Effect.asVoid(admit(threadId, { kind: "tool", target, args, side }, secrets, origin, undefined, wake)),
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
+        relayed: (authority) => relayedControl(authority),
       })
+      // Review finding 9: the target, the fence, and the secret set all come from the authority, bound once.
+      const relayedControl = (authority: Authority): RelayedControl => {
+        const target = authority.target.id
+        const origin = originOf(authority)
+        return {
+          queueMessage: (input, subagentId) => {
+            const admission = { kind: "message", author: "code", input, ...(subagentId && { subagentId }) } as const
+            return Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
+          },
+          queueTool: (tool, args) =>
+            Effect.asVoid(
+              admit(
+                target,
+                { kind: "tool", target: tool, args, side: null },
+                authority.secrets,
+                origin,
+                undefined,
+                true,
+              ),
+            ),
+          terminate: terminate(target, origin),
+          status: statusOf(target),
+        }
+      }
 
       // Each poll also settles the runs whose holders died, settles a claim of this holder that has no execution
       // behind it, and interrupts an execution here whose run another process settled, by terminate or as lost.

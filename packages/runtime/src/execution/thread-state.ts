@@ -132,10 +132,24 @@ export interface ThreadControl {
   ) => Effect.Effect<void, AdmissionError | QueueRefused | SecretInArguments, Registry | Stores>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
   readonly terminate: (origin: WriteOrigin) => Effect.Effect<number, WriteError>
+  // The control of the authority's target, bound to its origin and its secret set once (review finding 9).
+  readonly relayed: (authority: Authority) => RelayedControl
   // The control of another thread. A run it starts reports with its tree's settings (design note rule C2).
   readonly of: (threadId: string) => ThreadControl
   // Ownership decision 6: claims this thread for a start obligation, unless the supervisor is stopping.
   readonly wake: Effect.Effect<void, never, Registry | Stores>
+}
+
+// Design note rules C7, C9, and C12: what a relayed handle admits or ends on its target. Every member writes with the
+// authority's origin and redacts or refuses with its live set, and an admission wakes the target.
+export interface RelayedControl {
+  readonly queueMessage: (input: unknown, subagentId?: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  readonly queueTool: (
+    target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
+    args: unknown,
+  ) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  readonly terminate: Effect.Effect<number, WriteError>
+  readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
 }
 
 class ExecutionEnded extends Data.TaggedError("ExecutionEnded")<{ readonly flowId: string }> {
@@ -334,7 +348,9 @@ const stateBridge = (state: StateContext) => {
     if (Exit.isSuccess(exit)) return exit.value
     throw Cause.squash(exit.cause)
   }
-  return { check, origin, ownOrigin, run, runSync, runPromise, signal }
+  // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
+  const relayed = authority && state.control.relayed(authority)
+  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -366,7 +382,7 @@ function messageQuery(
 
 function messageMethods(
   state: StateContext,
-  { run, origin }: Bridge,
+  { run, origin, relayed }: Bridge,
 ): Pick<
   ThreadState,
   "getMessages" | "getMessage" | "injectMessage" | "updateMessage" | "deleteMessage" | "queueMessage"
@@ -387,7 +403,6 @@ function messageMethods(
     history: state.execution?.history,
     origin,
   }
-  const relayed = state.authority !== undefined
   const provenance = relayProvenance(state)
   const writeFailure = (error: HookFailed) =>
     Effect.fail(state.callback?.pastDeadline || state.promptCallback?.pastDeadline ? new HandleExpired() : error)
@@ -435,7 +450,8 @@ function messageMethods(
           )
         : invalid("deleteMessage takes a string id"),
     queueMessage: (input) => {
-      if (!relayed || !Predicate.isObject(input)) return run(state.control.queueMessage(input, state.secrets, origin))
+      if (!relayed) return run(state.control.queueMessage(input, state.secrets, origin))
+      if (!Predicate.isObject(input)) return run(relayed.queueMessage(input))
       const { role, content, silent, metadata, attachments } = input
       if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
       const { subagent_id, ...tagged } = {
@@ -444,7 +460,7 @@ function messageMethods(
         ...(silent !== undefined && { silent }),
         ...provenance(metadata),
       }
-      return run(state.control.queueMessage(tagged, state.secrets, origin, true, subagent_id))
+      return run(relayed.queueMessage(tagged, subagent_id))
     },
   }
 }
@@ -536,7 +552,7 @@ function environment(
 
 function toolMethods(
   state: StateContext,
-  { check, runPromise, runSync, signal, origin }: Bridge,
+  { check, runPromise, runSync, signal, origin, relayed }: Bridge,
 ): Pick<ThreadState, "invokeTool" | "queueTool"> {
   return {
     // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
@@ -562,14 +578,9 @@ function toolMethods(
               ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
               : yield* agentDeclares(state.thread.agentId),
           )
-          yield* state.control.queueTool(
-            target,
-            given,
-            origin,
-            state.execution?.run.currentSide ?? null,
-            state.authority !== undefined,
-            state.secrets.values,
-          )
+          if (relayed) return yield* relayed.queueTool(target, given)
+          const side = state.execution?.run.currentSide ?? null
+          yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
         }),
       ),
     // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
@@ -699,7 +710,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
   }
   // Rule C5: each lookup derives its handle's authority in one call.
   const relay = (target: Thread) =>
-    Effect.flatMap(cross(source, target), (authority) => relayedState(authority, target, state.control.of(target.id)))
+    Effect.flatMap(cross(source, target), (authority) => relayedState(authority, state.control))
   const parentId = state.thread.parentId
   return {
     getChildThread: (id: string) =>
@@ -801,7 +812,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     terminate: async () => {
       if (state.call?.pastDeadline) throw new HookExpired({ hook: state.call.hook, position: state.call.position })
       if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline) throw new HandleExpired()
-      terminated = await runPromise(state.control.terminate(origin))
+      terminated = await runPromise(bridge.relayed?.terminate ?? state.control.terminate(origin))
     },
     // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
     emit: (event) => {
@@ -824,7 +835,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
               : threadStore.setValue(threadId, key, value, origin),
           ),
     user: () => run(Effect.succeed(null)),
-    status: () => run(state.control.status),
+    status: () => run(bridge.relayed?.status ?? state.control.status),
     ...treeMembers(state, bridge),
     ...(state.authority !== undefined && refusedMethods()),
   }
@@ -880,5 +891,8 @@ export const atRest = (
 // target's control. Its writes are fenced on its authority's chain. It redacts with the outermost source's live secret
 // set, so a value only the source knows, even one it learns after taking the handle, never reaches the target in plain
 // text (rule 43). The target's secrets joined that set when cross made the authority.
-export const relayedState = (authority: Authority, target: Thread, control: ThreadControl) =>
-  Effect.map(atRest(target, control, { learn: true, secrets: authority.secrets, authority }), (rest) => rest.state)
+export const relayedState = (authority: Authority, control: ThreadControl) =>
+  Effect.map(
+    atRest(authority.target, control.of(authority.target.id), { learn: true, secrets: authority.secrets, authority }),
+    (rest) => rest.state,
+  )

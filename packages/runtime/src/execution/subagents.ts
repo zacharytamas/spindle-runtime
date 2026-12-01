@@ -2,7 +2,7 @@ import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec
 import { Duration, Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
-import { type CrossingSource, cross, originOf } from "#runtime/execution/authority.ts"
+import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, observeHooks } from "#runtime/execution/hooks.ts"
@@ -183,7 +183,7 @@ const afterCreated = Effect.fnUntraced(
         }
         const hookCall: WriteOrigin = { kind: "handle", flowId: originFlow(origin), terminated: null, expired }
         return Effect.flatMap(cross(lifecycleSource(call, hookCall), target), (authority) =>
-          relayedState(authority, target, context.control.of(reference)),
+          relayedState(authority, context.control),
         )
       },
       { concurrency: 1 },
@@ -280,9 +280,7 @@ const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: un
   // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12).
   const authority = yield* cross(lifecycleSource(call), yield* (yield* ThreadStore).getThread(reference))
   const message = { role: "user" as const, content, metadata: { forwarded_from: context.thread.id } }
-  const admitted = yield* Effect.result(
-    context.control.of(reference).queueMessage(message, context.secrets, originOf(authority), true),
-  )
+  const admitted = yield* Effect.result(context.control.relayed(authority).queueMessage(message))
   // A terminated child refuses the entry, which is this call's error and not the parent's.
   if (Result.isFailure(admitted))
     return admitted.failure._tag === "ThreadTerminated"
