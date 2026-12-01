@@ -172,7 +172,8 @@ const treeMethods = ({ runStore, live, isClosing, claimStart, ambient }: TreeDep
     // A human's new send starts the tree's work again after a Ctrl-C stopped it.
     open: (threadId: string, settings: ExecutionOptions, sending = false) => {
       if (sending) startsStopped = false
-      if (!opened.has(threadId)) opened.set(threadId, settings)
+      // A human send carries the conversation's current observer and options, so the tree takes them over.
+      if (sending || !opened.has(threadId)) opened.set(threadId, settings)
     },
     // Every poll, after recoverLost, claims each obligation of every opened tree that no live run holds, so work whose
     // holder died after an earlier poll still starts.
