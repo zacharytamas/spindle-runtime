@@ -660,7 +660,10 @@ describe("Images in requests", () => {
     const provider = new ScriptedProvider([done])
     class Options {
       seq: number | null = null
-      constructor(readonly attachments: ReadonlyArray<AttachmentRef>) {}
+      readonly attachments: ReadonlyArray<AttachmentRef>
+      constructor(attachments: ReadonlyArray<AttachmentRef>) {
+        this.attachments = attachments
+      }
       onAdmitted(seq: number) {
         this.seq = seq
       }
