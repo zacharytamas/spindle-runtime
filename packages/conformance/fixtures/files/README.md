@@ -42,3 +42,30 @@ The live lanes of M3a-2 run `spindle run <agent> -m go --dir packages/conformanc
 | `triage` | `handoff_missing.json` | 9 | The handoff call is an error that names `/attachments/missing.png`, and `threads.agent_id` stays `triage`. |
 
 Lane 10 is `store-probe files-kill-mid-result --rounds <n>`, on a database that `store-probe files-write` seeded first.
+
+## M3a-3 lanes
+
+The live lanes of M3a-3 send real requests through `openai-compatible.ts` to `packages/runtime/scripts/recording-endpoint.ts`, which answers from a script and appends each request body to a log as one line of JSON. Start it on the runtime under test, export the URL it prints, and run each agent without `--script`:
+
+```sh
+node --conditions=spindle-source packages/runtime/scripts/recording-endpoint.ts \
+  --script packages/conformance/fixtures/files/scripts/<script>.json --log <log>
+export SPINDLE_TEST_BASE_URL=http://127.0.0.1:<port>/v1
+spindle run <agent> -m go --dir packages/conformance/fixtures/files --db <file>
+```
+
+Stop the endpoint with SIGINT or SIGTERM after each lane. The endpoint keeps its place in the script across runs, so lane 4 sends its later messages to the same endpoint with `spindle send <thread> -m <text> --dir packages/conformance/fixtures/files --db <file>`. Read the log with a short `node` command that parses each line and prints each message's role and, for an image, its decoded size and sha256, never the base64. The PNG is 70 bytes with sha256 `4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5`, the value `png_attachment` returns.
+
+| Lane | Agent | Script | Pass when |
+|---|---|---|---|
+| 1, 2 | `vision` | `png_attachment.json` | The second request has the tool message's text, then a `user` message with the label `[Images from tool call <id> (png_attachment)]` and an `image_url` whose data URL decodes to the PNG's sha256. |
+| 3 | `blind` | `png_attachment.json` | No request holds the PNG's base64, and the tool message carries the attachment description. |
+| 4 | `vision_recent` | `recent.json` | After two more messages, the latest request holds the tool message's description and no image. |
+| 5 | `vision` | `replace.json` | The third request holds the first tool message's description and no image, so neither version's bytes. |
+| 6 | `vision` | `siblings.json` | Both tool messages come before the `user` message that holds the image. |
+| 7 | `vision` | `error_image.json` | The tool message's content is the error text, and the image follows in a `user` message. |
+| 8 | `vision` | `png_attachment.json` | With `--dump-requests`, the dump shows `"data": "<70 bytes>"` and no run of base64 longer than 64 characters. |
+| 9 | `vision_pair` | `pair.json` | Side B's request, the third, holds side A's queued message as a `user` message with the image. Side A's request after it, the fourth, holds that message as an `assistant` message with the description. |
+| 10 | `blind_prefilter` | `text.json` | With `FILE_SECRET` set, the request holds the PNG's bytes in the hook's image, and its data URL header shows `[redacted]` where the secret was. |
+
+The perf probe runs `step-probe run --fixture files --agent vision_bench --steps 1 --seed <n>`, with and without `--image`. `vision_bench` is `step-loop`'s `bench` on the `vision` model with `includeChat`, so the seeded rows reach selection, and `scripts/bench.json` is a copy of `step-loop`'s.
