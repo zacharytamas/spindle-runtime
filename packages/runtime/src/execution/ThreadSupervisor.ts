@@ -156,8 +156,8 @@ const settledQuietly = (run: Execution) => Effect.exit(run.settlement.await)
 // obligations, the command's quiet wait, and Ctrl-C applied to every live execution.
 const treeMethods = ({ runStore, live, isClosing, claimStart, ambient }: TreeDeps) => {
   let stopping = false
-  const opened = new Set<string>()
-  const scans = new Map<string, ExecutionOptions>()
+  // The threads this process opened, each with the settings a takeover in its tree starts runs with.
+  const opened = new Map<string, ExecutionOptions>()
   const wake = (threadId: string, settings: ExecutionOptions) =>
     Effect.suspend(() => (isClosing() || stopping ? Effect.void : Effect.asVoid(claimStart(threadId, settings))))
   const running = () => [...live.values()].find((run) => !run.ended)
@@ -166,15 +166,13 @@ const treeMethods = ({ runStore, live, isClosing, claimStart, ambient }: TreeDep
     // A human's new send starts the tree's work again after a Ctrl-C stopped it.
     open: (threadId: string, settings: ExecutionOptions, sending = false) => {
       if (sending) stopping = false
-      if (opened.has(threadId)) return
-      opened.add(threadId)
-      scans.set(threadId, settings)
+      if (!opened.has(threadId)) opened.set(threadId, settings)
     },
+    // Every poll, after recoverLost, claims each obligation of every opened tree that no live run holds, so work whose
+    // holder died after an earlier poll still starts.
     takeover: Effect.gen(function* () {
       if (Option.isNone(ambient)) return
-      const pending = [...scans]
-      scans.clear()
-      for (const [threadId, settings] of pending)
+      for (const [threadId, settings] of [...opened])
         for (const id of yield* runStore.treeObligations(threadId))
           yield* Effect.provideContext(wake(id, settings), ambient.value)
     }),
@@ -301,7 +299,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           yield* run.start(
             threadId,
             scope,
-            withInitialization(prepare)(threadId, run, control(threadId, settings), settings),
+            withInitialization(prepare)(threadId, run, threadControl(threadId, settings), settings),
             resume,
             () => {
               flows.delete(flowId)
@@ -374,7 +372,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         return threadControl(threadId, settings)
       }
       const threadControl = (threadId: string, settings: ExecutionOptions): ThreadControl => ({
-        of: (id) => control(id, settings),
+        // A thread reached from an opened control is in an opened tree, so it adds no tree for the poll to scan.
+        of: (id) => threadControl(id, settings),
         wake: tree.wake(threadId, settings),
         direct: (call, origin) =>
           Effect.gen(function* () {
