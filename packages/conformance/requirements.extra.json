@@ -1949,5 +1949,12 @@
     "section": "1.2 Attachment References",
     "level": "MUST",
     "text": "An attachment is a file in the thread's [file system](/0.2.0/specification/threads/filesystem) that a message references."
+  },
+  {
+    "page": "specification:models",
+    "section": "5.3 Default Capabilities",
+    "level": "MUST",
+    "lead": "When `capabilities` is not specified or a property is omitted:",
+    "text": "`supportsImages`: Defaults to `false`"
   }
 ]

@@ -9161,5 +9161,15 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "An attachment is a file in the thread's [file system](/0.2.0/specification/threads/filesystem) that a message references."
+	},
+	{
+		"id": "specification:models:b15c4c3a",
+		"page": "specification:models",
+		"line": 109,
+		"section": "5.3 Default Capabilities",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When `capabilities` is not specified or a property is omitted: `supportsImages`: Defaults to `false`"
 	}
 ]
