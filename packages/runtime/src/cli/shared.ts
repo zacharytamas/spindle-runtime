@@ -65,7 +65,7 @@ const parsedUrl = (text: string) => {
 const printedData = (data: string) => {
   const url = parsedUrl(data)
   if (url === undefined) return `<${base64Size(data)} bytes>`
-  if (url.payload === undefined) return data
+  if (url.payload === undefined) return url.header
   return `${url.header},<${payloadSize(url.payload, /;\s*base64\s*$/i.test(url.header))} bytes>`
 }
 const printedPart = (part: ContentPart): ContentPart => {
