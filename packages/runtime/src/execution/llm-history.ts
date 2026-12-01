@@ -70,8 +70,8 @@ export function projectDetail(
 const projectContent = (content: string | ContentPart[]) =>
   typeof content === "string" ? content : content.map((part) => projectPart(part))
 
-// Rule 29: inside assembly an error result keeps its images beside its error until the lift moves them, so no hook and no
-// provider sees a field outside the package's types.
+// Rule 29: inside assembly an error result with images holds its error text and its images as parts until the lift moves
+// the images out, so no hook and no provider sees a field outside the package's types.
 export interface ErrorParts {
   readonly type: "error"
   readonly parts: ReadonlyArray<ContentPart>
