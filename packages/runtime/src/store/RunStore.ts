@@ -22,6 +22,7 @@ import {
   type Claim,
   external,
   FlowEnded,
+  HandleExpired,
   type Holder,
   type QueueEntry,
   QueueEntryGone,
@@ -221,6 +222,9 @@ export const makeRunStore = (db: Database) => {
         yield* sql`UPDATE threads SET terminated_at = ${now} WHERE id = ${threadId}`
         if (run.run_state === "running")
           yield* settleWith(threadId, run, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated)
+        // Review finding 7: a deadline can elapse while the open calls are repaired, so expiry is checked last. The
+        // flows were checked under this write lock before the mutation, which may itself release the source's flow.
+        if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
         return now
       },
       sql.withTransaction,
@@ -339,6 +343,18 @@ export const makeRunStore = (db: Database) => {
             WHERE t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}`,
           (rows) => rows.map((row) => row.id),
         ),
+      unyielding,
+    ),
+
+    // Design note rule C14 and review finding 7: a read through a handle checks its origin and every link of its chain in
+    // the store, so a source flow that another process recovered ends the handle. A terminated target stays readable.
+    readGate: Effect.fn("RunStore.readGate")(
+      function* (threadId: string, origin: WriteOrigin) {
+        const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
+        if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
+      },
+      sql.withTransaction,
+      Effect.provideService(BeginTransaction, "BEGIN"),
       unyielding,
     ),
 

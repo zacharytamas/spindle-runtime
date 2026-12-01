@@ -80,6 +80,7 @@ import {
   type ValueNotJson,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { registryEntry, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -289,10 +290,10 @@ const executionState = (
   return state
 }
 
-// The one place where Spindle runs an Effect for user code. Tools and hooks are Promise-based, and every ThreadState
-// method they call runs here against the services of the execution.
-const stateBridge = (state: StateContext) => {
-  const { call } = state
+// When a state's calls end: its hook's deadline, its callback, its execution, and the chain it was reached through. Its
+// own link leaves the chain out, because a crossing from it extends that chain (rule C4).
+const lifetimeOf = (state: StateContext) => {
+  const { call, authority } = state
   const owner = state.execution?.run
   const ownExpiry = () =>
     call?.pastDeadline === true
@@ -304,15 +305,8 @@ const stateBridge = (state: StateContext) => {
           : owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation
             ? new HandleExpired()
             : undefined
-  const { authority } = state
   const chain = authority?.chain ?? state.chain ?? []
   const expired = () => ownExpiry() ?? (chainExpired(chain) ? new HandleExpired() : undefined)
-  const check = () => {
-    const refusal = expired()
-    if (refusal) throw refusal
-  }
-  const services = state.services
-  // The state's own link, without the chain it was reached through, which a crossing from it extends (rule C4).
   const ownOrigin: WriteOrigin = {
     kind: "handle",
     flowId: owner?.flowId ?? null,
@@ -321,18 +315,30 @@ const stateBridge = (state: StateContext) => {
   }
   const origin: WriteOrigin = authority
     ? originOf(authority)
-    : {
-        ...ownOrigin,
-        expired: () => expired() !== undefined,
-        ...(chain.length > 0 && { chain }),
-      }
+    : { ...ownOrigin, expired: () => expired() !== undefined, ...(chain.length > 0 && { chain }) }
+  return { owner, expired, ownOrigin, origin }
+}
+
+// The one place where Spindle runs an Effect for user code. Tools and hooks are Promise-based, and every ThreadState
+// method they call runs here against the services of the execution.
+const stateBridge = (state: StateContext) => {
+  const { authority, services } = state
+  const { owner, expired, ownOrigin, origin } = lifetimeOf(state)
+  const check = () => {
+    const refusal = expired()
+    if (refusal) throw refusal
+  }
   const runPromise = Effect.runPromiseWith(services)
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
   const signal = owner === undefined ? undefined : { signal: owner.signal }
+  // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
+  // another process recovered ends the handle before this process notices.
+  const gate = authority && Context.get(services, RunStore).readGate(state.thread.id, origin)
+  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => (gate ? Effect.andThen(gate, effect) : effect)
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
     if (refused) return Promise.reject(refused)
-    const pending = runPromise(effect, signal)
+    const pending = runPromise(gated(effect), signal)
     if (!owner?.directSide) return pending
     return pending.catch(async (error: unknown) => {
       // A termination can interrupt a pre-commit hook before its write reaches SQLite.
@@ -348,13 +354,17 @@ const stateBridge = (state: StateContext) => {
   const runSync = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => {
     const refused = expired()
     if (refused !== undefined) throw refused
-    const exit = Effect.runSyncExitWith(services)(effect)
+    const exit = Effect.runSyncExitWith(services)(gated(effect))
     if (Exit.isSuccess(exit)) return exit.value
     throw Cause.squash(exit.cause)
   }
+  // A relayed handle's properties are reads too, so each access passes the same gate.
+  const readProperty = () => {
+    if (gate) runSync(Effect.void)
+  }
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
-  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal }
+  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, readProperty }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -859,13 +869,15 @@ const executionOf = (state: StateContext, check: () => void) => {
 
 export const makeThreadState = (state: StateContext): ThreadState => {
   const bridge = stateBridge(state)
-  const { runPromise, origin, check } = bridge
+  const { runPromise, origin, check, readProperty } = bridge
   const threadId = state.thread.id
   let terminated = state.thread.terminated
+  const args = freezeArguments(structuredClone(state.thread.creationArguments ?? state.thread.arguments))
   // Rule 25: one registry snapshot per handle, read on first access so a step that never reads children pays nothing.
   let children: SubagentRegistryEntry[] | undefined
   const handle: ThreadState = {
     get children() {
+      readProperty()
       children ??= Effect.runSyncWith(state.services)(Context.get(state.services, SubagentStore).list(threadId)).map(
         registryEntry,
       )
@@ -876,12 +888,13 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     userId: null,
     createdAt: state.thread.createdAt,
     get terminated() {
+      readProperty()
       return terminated
     },
-    arguments: freezeArguments(structuredClone(state.thread.creationArguments ?? state.thread.arguments)) as Record<
-      string,
-      unknown
-    >,
+    get arguments() {
+      readProperty()
+      return args as Record<string, unknown>
+    },
     context: state.context,
     execution: executionOf(state, check),
     ...messageMethods(state, bridge),

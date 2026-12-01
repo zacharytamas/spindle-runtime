@@ -1,6 +1,7 @@
 import { Context, Effect } from "effect"
 import { type Database, json, nowMicros, requireThread, unyielding } from "#runtime/store/database.ts"
 import {
+  HandleExpired,
   KeyNotWellFormed,
   type NewThread,
   type Thread,
@@ -138,13 +139,13 @@ export const makeThreadStore = ({ sql, threadRows, selectRun, fence }: Database)
           const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
           const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
           if (refusal) return yield* refusal
-          if (text === null) {
-            yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
-            return
-          }
-          yield* sql`
+          if (text === null) yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
+          else
+            yield* sql`
               INSERT INTO kv ${sql.insert({ thread_id: threadId, key, value: text })}
               ON CONFLICT (thread_id, key) DO UPDATE SET value = excluded.value`
+          // Review finding 7: a deadline can elapse during the write, so expiry is checked last, before the commit.
+          if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
         }),
       )
     }, unyielding),

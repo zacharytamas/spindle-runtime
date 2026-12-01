@@ -93,7 +93,8 @@ export const database = (sql: SqlClient) => {
     })
   const deliveryCursor = (side: "a" | "b") => sql(side === "a" ? "side_a_delivered_seq" : "side_b_delivered_seq")
   // Design note rule 27: a relayed write commits only while every origin of its chain still holds. A link's thread may
-  // be terminated, because the write targets another thread.
+  // be terminated, because the write targets another thread. Review finding 7: a terminated target still has its chain
+  // checked, so a read gate that lets a terminated thread be read cannot skip a link that has ended.
   const fence = (
     threadId: string,
     row: { flow_id: string | null; terminated_at: number | null },
@@ -102,7 +103,7 @@ export const database = (sql: SqlClient) => {
   ) =>
     Effect.gen(function* () {
       const refusal = authorize(threadId, row, origin, operation)
-      if (refusal || origin.kind !== "handle") return refusal
+      if ((refusal && refusal._tag !== "ThreadTerminated") || origin.kind !== "handle") return refusal
       for (const link of origin.chain ?? []) {
         const flowId = originFlow(link.origin)
         if (flowId !== null) {
@@ -111,7 +112,7 @@ export const database = (sql: SqlClient) => {
         }
         if (link.origin.kind === "handle" && link.origin.expired()) return new HandleExpired()
       }
-      return undefined
+      return refusal
     })
   // Design note rule 2: the transaction that takes an entry for a run opens a session when none is open, and records
   // that this run took part. Called before the take's insert, so the next sequence is still above every message.
