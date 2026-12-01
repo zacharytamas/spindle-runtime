@@ -127,8 +127,7 @@ const run = async () => {
           role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
           content: `Earlier message ${index}. ${"A sentence of ordinary length that pads the message. ".repeat(3)}`,
         }))
-        yield* appendMessages(thread.id, earlier)
-        yield* seedChildren(thread.id, children, agent)
+        yield* Effect.andThen(appendMessages(thread.id, earlier), seedChildren(thread.id, children, agent))
         const attachments = yield* probeImage(thread.id)
         const options = { provider, stepCap: cap, observe: request.observe, ...(attachments && { attachments }) }
         const started = performance.now()

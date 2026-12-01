@@ -142,7 +142,58 @@ export const projected = (sql: SqlClient) =>
     })
   })
 
-export const makeSubagentStore = ({ sql, selectRun, fence }: Database) => {
+// Design note rules 15 and 17: the cap count and every row of the child commit in one transaction fenced on the
+// parent's origin, checked first and again last.
+const createChild = ({ sql, selectRun, fence }: Database) =>
+  Effect.fn("SubagentStore.create")(
+    function* (parentId: string, child: NewChild, origin: WriteOrigin) {
+      const parent = yield* selectRun(parentId)
+      const refusal = yield* fence(parentId, parent, origin)
+      if (refusal) return yield* refusal
+      const live = yield* sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
+          JOIN subagents s ON s.reference = t.id
+          WHERE t.parent_id = ${parentId} AND s.relationship = ${child.relationship} AND t.terminated_at IS NULL
+          ORDER BY s.rowid`
+      if (live.length >= child.maxInstances)
+        return yield* new SubagentMaxInstances({
+          relationship: child.relationship,
+          maxInstances: child.maxInstances,
+          references: live.map((row) => row.reference),
+        })
+      const reference = crypto.randomUUID()
+      const args = yield* json("the subagent arguments", child.creationArguments)
+      const now = yield* nowMicros
+      yield* sql`INSERT INTO threads ${sql.insert({
+        id: reference,
+        agent_id: stored(child.agentId),
+        parent_id: parentId,
+        arguments: args,
+        creation_arguments: args,
+        created_at: now,
+      })}`
+      yield* sql`INSERT INTO subagents ${sql.insert({
+        reference,
+        side: child.side,
+        relationship: stored(child.relationship),
+        agent: stored(child.agentId),
+        title: stored(child.title),
+        description: stored(child.description),
+        blocking: child.blocking,
+        thread_name: stored(child.threadName),
+        parent_communication: child.parentCommunication,
+      })}`
+      const payload = yield* json("the queue entry", child.firstMessage)
+      yield* sql`INSERT INTO queue ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })}`
+      const late = yield* fence(parentId, yield* selectRun(parentId), origin)
+      if (late) return yield* late
+      return { reference }
+    },
+    sql.withTransaction,
+    unyielding,
+  )
+
+export const makeSubagentStore = (db: Database) => {
+  const { sql } = db
   const list = (parentId: string) => registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`]))
   const get = (parentId: string, reference: string) =>
     Effect.map(
@@ -150,54 +201,7 @@ export const makeSubagentStore = ({ sql, selectRun, fence }: Database) => {
       (rows) => rows[0],
     )
   return {
-    // Design note rules 15 and 17: the cap count and every row of the child commit in one transaction fenced on the
-    // parent's origin, checked first and again last.
-    create: Effect.fn("SubagentStore.create")(
-      function* (parentId: string, child: NewChild, origin: WriteOrigin) {
-        const parent = yield* selectRun(parentId)
-        const refusal = yield* fence(parentId, parent, origin)
-        if (refusal) return yield* refusal
-        const live = yield* sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
-          JOIN subagents s ON s.reference = t.id
-          WHERE t.parent_id = ${parentId} AND s.relationship = ${child.relationship} AND t.terminated_at IS NULL
-          ORDER BY s.rowid`
-        if (live.length >= child.maxInstances)
-          return yield* new SubagentMaxInstances({
-            relationship: child.relationship,
-            maxInstances: child.maxInstances,
-            references: live.map((row) => row.reference),
-          })
-        const reference = crypto.randomUUID()
-        const args = yield* json("the subagent arguments", child.creationArguments)
-        const now = yield* nowMicros
-        yield* sql`INSERT INTO threads ${sql.insert({
-          id: reference,
-          agent_id: stored(child.agentId),
-          parent_id: parentId,
-          arguments: args,
-          creation_arguments: args,
-          created_at: now,
-        })}`
-        yield* sql`INSERT INTO subagents ${sql.insert({
-          reference,
-          side: child.side,
-          relationship: stored(child.relationship),
-          agent: stored(child.agentId),
-          title: stored(child.title),
-          description: stored(child.description),
-          blocking: child.blocking,
-          thread_name: stored(child.threadName),
-          parent_communication: child.parentCommunication,
-        })}`
-        const payload = yield* json("the queue entry", child.firstMessage)
-        yield* sql`INSERT INTO queue ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })}`
-        const late = yield* fence(parentId, yield* selectRun(parentId), origin)
-        if (late) return yield* late
-        return { reference }
-      },
-      sql.withTransaction,
-      unyielding,
-    ),
+    create: createChild(db),
     list: Effect.fn("SubagentStore.list")(list, unyielding),
     get: Effect.fn("SubagentStore.get")(get, unyielding),
     isChild: Effect.fn("SubagentStore.isChild")(
