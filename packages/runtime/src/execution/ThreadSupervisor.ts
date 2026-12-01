@@ -13,6 +13,7 @@ import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/executi
 import { Registry } from "#runtime/registry/Registry.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
 import {
+  type Claim,
   external,
   originFlow,
   type QueueEntry,
@@ -156,7 +157,8 @@ const settledQuietly = (run: Execution) => Effect.exit(run.settlement.await)
 // obligations, the command's quiet wait, and Ctrl-C applied to every live execution.
 const treeMethods = ({ runStore, live, isClosing, claimStart, ambient }: TreeDeps) => {
   // Ownership decision 5: set by the first Ctrl-C and cleared only by a human's new send. Every claim for a start
-  // obligation reads it, so after a stop no such claim starts a run and the obligation waits for the next command.
+  // obligation reads it under the write lock (startClaim), so a stop that arrives before the claim commits keeps the
+  // obligation for the next command. The read in wake only skips a claim that would be withdrawn.
   let startsStopped = false
   // The threads this process opened, each with the settings a takeover in its tree starts runs with.
   const opened = new Map<string, ExecutionOptions>()
@@ -234,14 +236,11 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         isClosing: () => closing,
         claimStart: (threadId, settings) =>
           Effect.flatMap(childOutput(threadId, settings), (labelled) =>
-            claimWith(
-              threadId,
-              (flowId) => orFalse(runStore.claimStart(threadId, { holder: holder.id, flowId })),
-              labelled,
-              true,
-            ),
+            claimWith(threadId, (flowId) => orFalse(runStore.claimStart(threadId, startClaim(flowId))), labelled, true),
           ),
       })
+      // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, or a wake entry's admission.
+      const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.startsStopped })
 
       const statusOf = (threadId: string) =>
         Effect.andThen(
@@ -291,11 +290,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
                   threadId,
                   (nextId) =>
                     runStore
-                      .claim(
-                        threadId,
-                        { holder: holder.id, flowId: nextId },
-                        watermark === undefined ? undefined : { watermark },
-                      )
+                      .claim(threadId, startClaim(nextId), watermark === undefined ? undefined : { watermark })
                       .pipe(Effect.orElseSucceed(() => false)),
                   options,
                 ),
@@ -343,8 +338,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           if (invalid) return yield* invalid
           if (originFlow(origin) === null) yield* runStore.recoverLost(threadId)
           let seq = 0
-          // A wake entry is a start obligation, so its immediate claim reads the flag every such claim reads.
-          const claim = (flowId: string) => (wake && tree.startsStopped() ? undefined : { holder: holder.id, flowId })
+          // A wake entry is a start obligation, so its immediate claim is a start claim.
+          const claim = (flowId: string) => (wake ? startClaim(flowId) : { holder: holder.id, flowId })
           const started = yield* claimWith(
             threadId,
             (flowId) =>

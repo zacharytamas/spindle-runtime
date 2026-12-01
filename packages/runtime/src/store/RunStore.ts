@@ -136,7 +136,7 @@ export const makeRunStore = (db: Database) => {
   const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
     Effect.gen(function* () {
       const next = transition(toStatus(row), { type: "start" }, now)
-      if (next === undefined) return false
+      if (next === undefined || claim.withdrawn?.()) return false
       yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
           holder_id = ${claim.holder}, flow_id = ${claim.flowId}
           WHERE id = ${threadId}`

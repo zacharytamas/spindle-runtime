@@ -151,6 +151,8 @@ export class QueueEntryGone extends Data.TaggedError("QueueEntryGone")<{ readonl
 export interface Claim {
   readonly holder: string
   readonly flowId: string
+  // Read under the write lock just before the claim commits. True leaves the thread unclaimed.
+  readonly withdrawn?: () => boolean
 }
 
 export interface Holder {
