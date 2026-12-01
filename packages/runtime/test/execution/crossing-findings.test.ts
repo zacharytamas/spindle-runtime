@@ -5,6 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -322,3 +323,50 @@ it.effect("finding 5 rule C16 a child whose hook binding is missing can still be
     expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
   }).pipe(Effect.provide(layer))
 })
+
+it.effect(
+  "finding 6 rules C2 and C6 a retained local state's direct run learns into the tree's printing set at once",
+  () => {
+    const initSecret = "init-secret-6630"
+    const toolSecret = "tool-secret-6631"
+    const printing = new Set<string>()
+    const seen: Record<string, boolean> = {}
+    let attempts = 0
+    const initialize = defineHook({
+      id: "init_secret",
+      hook: "after_thread_created",
+      execute: async (state) => {
+        if (++attempts === 1) throw new Error("first start failed")
+        await state.setEnv("INIT_TOKEN", initSecret, { type: "secret" })
+        seen.init = printing.has(initSecret)
+      },
+    })
+    const learn = defineTool({
+      description: "Learn a secret and look at the printing set",
+      execute: async (state: ThreadState) => {
+        await state.setEnv("TOOL_TOKEN", toolSecret, { type: "secret" })
+        seen.tool = printing.has(toolSecret)
+        return ok("learned")
+      },
+    })
+    const base = treeSetup({}, { tools: { learn }, hooks: [initialize] })
+    const layer = makeLayer({
+      ...base.setup,
+      agents: (base.setup.agents ?? []).map((agent) =>
+        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["init_secret"] }) : agent,
+      ),
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const ref = yield* createChild(id, "asker")
+      yield* settled(ref)
+      const retained = yield* stateAtRest(ref)
+      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "replace the settings", { secrets: printing }))
+      const result = yield* Effect.promise(() => retained.invokeTool("learn", {}))
+      expect(result, result.error).toMatchObject({ status: "success" })
+      expect(seen).toEqual({ init: true, tool: true })
+      yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
+      expect(yield* queuedText(ref)).toContain("[redacted] [redacted]")
+    }).pipe(Effect.provide(layer))
+  },
+)
