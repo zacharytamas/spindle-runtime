@@ -319,6 +319,34 @@ describe("Images in requests", () => {
     }).pipe(Effect.provide(live(setup(provider))))
   })
 
+  it.effect("rule 26: six references to one four-MiB image count each image sent toward the budget", () => {
+    const provider = new ScriptedProvider([done])
+    return Effect.gen(function* () {
+      const target = yield* thread
+      const bytes = new Uint8Array(4 * MiB).fill(7)
+      const ref = yield* write(target, "/shared.png", bytes.buffer)
+      for (let i = 0; i < 6; i++) yield* seed(target.id, `image ${i}`, [ref])
+      yield* send(target.id)
+      const history = lastHistory(provider)
+      expect(history.length).toBe(7)
+      const expected = Base64.encode(bytes)
+      for (let i = 0; i < 6; i++) {
+        const content = history[i]?.content
+        const body = caption(`image ${i}`, ref)
+        if (i === 0) {
+          expect(content, "the oldest reference is past the budget").toBe(body)
+          continue
+        }
+        expect.assert(Array.isArray(content), `expected image ${i}`)
+        expect(content.map((part) => part.type)).toEqual(["text", "image"])
+        expect(content[0]).toEqual(text(body))
+        const part = content[1]
+        expect.assert(part?.type === "image")
+        expect(part.data === expected, `bytes for image ${i}`).toBe(true)
+      }
+    }).pipe(Effect.provide(live(setup(provider))))
+  })
+
   it.effect("rule 28: the same side A attachment is text to A and a user image to B", () => {
     const a = new ScriptedProvider([{ text: "A done" }])
     const b = new ScriptedProvider([{ text: "B done" }])
