@@ -1,13 +1,15 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
-import { Duration, Effect } from "effect"
+import { Duration, Effect, Fiber, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
-import { external } from "#runtime/store/model.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { startRun } from "#runtime/scripts/store-fixtures.ts"
+import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
   childHandle,
@@ -369,4 +371,107 @@ it.effect(
       expect(yield* queuedText(ref)).toContain("[redacted] [redacted]")
     }).pipe(Effect.provide(layer))
   },
+)
+
+it.effect("finding 7 rule C14 a read through a handle checks every link's flow after a remote recovery", () => {
+  const entered = gate()
+  const release = gate()
+  const finished = gate()
+  const outcomes: Record<string, string> = {}
+  const reader = defineTool({
+    description: "Read through child handles after the lead's flow is taken over",
+    execute: async (s: ThreadState) => {
+      try {
+        const [live, ended] = await Promise.all(s.children.map((entry) => childHandle(s, entry.reference)))
+        expect.assert(live && ended, "expected two children")
+        const stream = await ended.readFileStream("/note.txt")
+        entered.release()
+        await release.opened
+        outcomes.getValue = await attempt(() => live.getValue("anything"))
+        outcomes.children = await attempt(() => live.children)
+        outcomes.terminated = await attempt(() => live.terminated)
+        outcomes.arguments = await attempt(() => live.arguments)
+        outcomes.terminatedRead = await attempt(() => ended.readFile("/note.txt"))
+        outcomes.chunk = await attempt(() => stream?.next())
+      } finally {
+        finished.release()
+      }
+      return ok("read")
+    },
+  })
+  const { layer } = treeSetup(
+    { byModel: { lead: { responses: [{ toolCalls: [{ name: "reader", arguments: {} }] }] } } },
+    { tools: { reader } },
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const live = yield* createChild(id, "asker")
+    const ended = yield* createChild(id, "work_notes", "notes")
+    yield* settled(live)
+    yield* settled(ended)
+    const own = yield* stateAtRest(ended)
+    yield* Effect.promise(() => own.writeFile("/note.txt", "hello", "text/plain"))
+    yield* RunStore.use((store) => store.terminate(ended, external))
+    const run = yield* Effect.forkScoped(sendMessage(id, "start"))
+    yield* Effect.promise(() => entered.opened)
+    try {
+      yield* RunStore.use((store) => store.recoverThread(id, true))
+    } finally {
+      release.release()
+    }
+    yield* Effect.promise(() => finished.opened)
+    expect(outcomes).toEqual({
+      getValue: "FlowEnded",
+      children: "FlowEnded",
+      terminated: "FlowEnded",
+      arguments: "FlowEnded",
+      terminatedRead: "FlowEnded",
+      chunk: "FlowEnded",
+    })
+    yield* Fiber.await(run)
+  }).pipe(Effect.provide(layer))
+})
+
+// An origin that holds for its first check and has expired by any later one, as a callback deadline that elapses while
+// the transaction runs.
+const expiresAfterFirstCheck = (): WriteOrigin => {
+  let checks = 0
+  return { kind: "handle", flowId: null, terminated: null, expired: () => checks++ > 0 }
+}
+
+it.effect("finding 7 rules C16 and C17 a relayed terminate and setValue check expiry last, before commit", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadStore
+    const runs = yield* RunStore
+    const { id } = yield* threads.createThread({ agentId: "assistant" })
+    const other = yield* threads.createThread({ agentId: "assistant" })
+    const terminated = yield* Effect.result(runs.terminate(id, expiresAfterFirstCheck()))
+    const written = yield* Effect.result(threads.setValue(other.id, "late", "value", expiresAfterFirstCheck()))
+    expect([terminated, written].map((result) => (Result.isFailure(result) ? result.failure._tag : "done"))).toEqual([
+      "HandleExpired",
+      "HandleExpired",
+    ])
+    expect(yield* row(id)).toMatchObject({ terminated_at: null })
+    expect(yield* threads.getValue(other.id, "late")).toBeNull()
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("finding 7 rule C16 a terminate whose chain holds the target's own flow still commits", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadStore
+    const runs = yield* RunStore
+    const { id } = yield* threads.createThread({ agentId: "assistant" })
+    const flowId = crypto.randomUUID()
+    yield* startRun(id, { holder: "test", flowId })
+    const own: WriteOrigin = { kind: "handle", flowId, terminated: null, expired: () => false }
+    const origin: WriteOrigin = {
+      kind: "handle",
+      flowId: null,
+      terminated: null,
+      expired: () => false,
+      chain: [{ threadId: id, origin: own }],
+    }
+    const time = yield* runs.terminate(id, origin)
+    expect(yield* row(id)).toMatchObject({ terminated_at: time, run_state: "idle" })
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
