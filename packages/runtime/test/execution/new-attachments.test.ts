@@ -8,7 +8,7 @@ import {
   type ToolAttachment,
   type ToolResult,
 } from "@standardagents/spec"
-import { Effect, Fiber, Layer } from "effect"
+import { Clock, Duration, Effect, Fiber, Layer } from "effect"
 import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
@@ -24,6 +24,7 @@ import {
   using,
 } from "#conformance/scenarios/harness.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
+import { HookTimeout } from "#runtime/execution/hooks.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -42,6 +43,17 @@ const setup = (execute: (state: ThreadState) => Promise<ToolResult>, extra: Part
   tools: { make: defineTool({ description: "Make a file", execute }) },
   ...extra,
 })
+const relativePathFixture = () => {
+  const relative = defineHook({
+    id: "relative",
+    hook: "before_create_message",
+    execute: async (_, message) =>
+      message.role === "tool" && message.attachments
+        ? { ...message, attachments: message.attachments.map((ref) => ({ ...ref, path: ref.path.slice(1) })) }
+        : message,
+  })
+  return setup(async () => result(sample), { hooks: [relative], prompt: { hooks: ["relative"] } })
+}
 const live = (fixture: Setup) =>
   Layer.merge(registryOf(project(fixture)), Layer.provideMerge(supervisorLayer(), storeAt(":memory:")))
 const thread = Effect.gen(function* () {
@@ -169,6 +181,49 @@ describe("New file attachments", () => {
       const row = yield* toolRow(id)
       expect(onlyRef(row).path).toBe("/archive/[redacted]")
       expect(row.content).toMatch(/attachment|reference|path/i)
+    }).pipe(Effect.provide(live(fixture)))
+  })
+
+  it.effect("rule 19: a relative hook path cannot restore a secret in stored paths", () =>
+    Effect.gen(function* () {
+      const secret = "/attachments/"
+      const { id, state, sql } = yield* thread
+      yield* Effect.promise(() => state.setEnv("PRIVATE_PATH", secret))
+      yield* sendMessage(id, "go")
+      expect((yield* toolRow(id)).content).toContain("tool's own text")
+      const refs = yield* sql`SELECT attachments FROM messages WHERE thread_id = ${id}`
+      const files = yield* sql`SELECT path FROM files WHERE thread_id = ${id}`
+      expect(holding([refs, files], secret)).toEqual([])
+    }).pipe(Effect.provide(live(relativePathFixture()))),
+  )
+
+  it.effect("rule 19: path-refusal notes cannot expose secrets across joined names or content", () => {
+    const names = "partA912, partB375"
+    const boundary = "tail-part\n\nSpindle did not"
+    const refuse = defineHook({
+      id: "refuse",
+      hook: "before_create_message",
+      execute: async (_, message) =>
+        message.role === "tool" && message.attachments
+          ? {
+              ...message,
+              content: "hook text ending in tail-part",
+              attachments: message.attachments.map((ref) => ({ ...ref, path: `/${names}/${ref.name}` })),
+            }
+          : message,
+    })
+    const fixture = setup(async () => result({ ...sample, name: "partA912" }, { ...sample, name: "partB375" }), {
+      hooks: [refuse],
+      prompt: { hooks: ["refuse"] },
+    })
+    return Effect.gen(function* () {
+      const { id, state, sql } = yield* thread
+      yield* Effect.promise(() => state.setEnv("JOINED_NAMES", names))
+      yield* Effect.promise(() => state.setEnv("JOINED_CONTENT", boundary))
+      yield* sendMessage(id, "go")
+      expect((yield* toolRow(id)).attachments ?? []).toEqual([])
+      const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
+      expect([...holding(messages, names), ...holding(messages, boundary)]).toEqual([])
     }).pipe(Effect.provide(live(fixture)))
   })
 
@@ -343,6 +398,23 @@ describe("New file attachments", () => {
       }).pipe(Effect.provide(live(fixture)))
     })
   }
+
+  it.effect("rule 21: refusing a relative hook path leaves no dangling attachment reference", () =>
+    Effect.gen(function* () {
+      const { id, state, sql } = yield* thread
+      yield* Effect.promise(() => state.writeFile("/attachments", "kept", "text/plain"))
+      yield* sendMessage(id, "go")
+      const { messages } = yield* storedMessages(id)
+      expect(firstToolResult(messages)?.tool_status).toBe("error")
+      const files = yield* sql`SELECT path, content_id FROM files WHERE thread_id = ${id} AND is_directory = 0`
+      for (const message of messages) {
+        for (const ref of message.attachments ?? []) {
+          expect(ref.id).toMatch(/.+/)
+          expect(files).toContainEqual({ path: ref.path, content_id: ref.id })
+        }
+      }
+    }).pipe(Effect.provide(live(relativePathFixture()))),
+  )
 
   it.effect("rule 21: file refusal runs before_create_message once per tool result", () => {
     let calls = 0
@@ -522,6 +594,50 @@ describe("New file attachments", () => {
       expect(admission).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
     }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
+
+  it.effect("rule 23: expiry during the run claim refuses queueMessage and rolls back its file", () => {
+    let admission: string | undefined
+    let afterClaim: string | undefined
+    const enqueue = defineHook({
+      id: "enqueue",
+      hook: "after_thread_created",
+      execute: async (state) => {
+        admission = await attempt(() => state.queueMessage({ role: "user", content: "late", attachments: [sample] }))
+        afterClaim = await attempt(() => state.getValue("after-claim"))
+      },
+    })
+    return Effect.gen(function* () {
+      const clock = yield* Clock.Clock
+      let now = 0n
+      const expireOnClaim: Statement.Transformer = (statement) => {
+        if (/^\s*UPDATE threads SET run_state = [^,]+, run_reason = NULL,/i.test(statement.compile()[0]))
+          now = 1_000_000n
+        return Effect.succeed(statement)
+      }
+      const { id } = yield* createThread("assistant").pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          monotonicTimeNanosUnsafe: () => now,
+          monotonicTimeNanos: Effect.sync(() => now),
+        }),
+        Effect.provideService(HookTimeout, Duration.millis(1)),
+        Effect.provideService(Statement.CurrentTransformer, expireOnClaim),
+      )
+      const sql = yield* SqlClient
+      const queue = yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`
+      const files = yield* counts(sql)
+      expect(afterClaim).toBe("HookExpired")
+      expect({ admission, queue, files }).toEqual({
+        admission: expect.stringMatching(/^(?:Hook|Handle)Expired$/),
+        queue: [],
+        files: [{ entries: 0, chunks: 0 }],
+      })
+    }).pipe(
+      Effect.provide(
+        live({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [enqueue], agent: { hooks: ["enqueue"] } }),
+      ),
+    )
+  })
 
   it.effect("rule 23: queueMessage refuses attachment fields missing on first read", () =>
     Effect.gen(function* () {
