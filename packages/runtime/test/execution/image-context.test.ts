@@ -656,6 +656,23 @@ describe("Images in requests", () => {
     }).pipe(Effect.provide(live(setup(provider))))
   })
 
+  it.effect("send admission: a send callback that a class defines on its prototype still runs", () => {
+    const provider = new ScriptedProvider([done])
+    class Options {
+      seq: number | null = null
+      constructor(readonly attachments: ReadonlyArray<AttachmentRef>) {}
+      onAdmitted(seq: number) {
+        this.seq = seq
+      }
+    }
+    return Effect.gen(function* () {
+      const target = yield* thread
+      const options = new Options([yield* write(target, "/input.png")])
+      yield* (yield* ThreadSupervisor).send(target.id, "look", options)
+      expect(options.seq).toBeTypeOf("number")
+    }).pipe(Effect.provide(live(setup(provider))))
+  })
+
   it.effect("rule 26: a past tool result that rendering hides spends none of the request budget", () => {
     const provider = new ScriptedProvider([{ toolCalls: [call("A", "returning")] }, { text: "a1" }, done])
     const refs: AttachmentRef[] = []
