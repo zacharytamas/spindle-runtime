@@ -2,22 +2,21 @@ import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardag
 import { Context, Data, Duration, Effect, Layer, Option, Predicate, Scope } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
+import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { childOutput, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
-import { type AdmissionError, queuedMessage, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import type { AdmissionError, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import type { PendingFile } from "#runtime/store/FileStore.ts"
 import {
   type Chain,
   type Claim,
   external,
   originFlow,
-  type QueueEntry,
   type ThreadNotFound,
   ThreadTerminated,
   type WriteOrigin,
@@ -326,17 +325,19 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         }).pipe(Effect.uninterruptible)
 
       // Runtime sections 2 and 9: the entry is durable when admission returns. An idle thread starts an execution in
-      // this process, and an active one takes the entry before its next model call.
+      // this process, and an active one takes the entry before its next model call. Design note rule C9: the policy of
+      // the entry's kind applies here, below every method that admits, with the source's live set.
       const admit = (
         threadId: string,
-        entry: QueueEntry,
+        admission: Admission,
+        secrets: ReadonlySet<string>,
         options: SendOptions,
         origin: WriteOrigin,
         waitForDelivery = false,
-        files: ReadonlyArray<PendingFile> = [],
         wake = false,
       ) =>
         Effect.gen(function* () {
+          const { entry, files } = yield* admissionPolicy(admission, secrets)
           const invalid = checkOptions({ ...defaults, ...options })
           if (invalid) return yield* invalid
           if (originFlow(origin) === null) yield* runStore.recoverLost(threadId)
@@ -393,27 +394,22 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             )
             return yield* direct.finish(run, yield* run.settlement.await)
           }),
-        runAgent: (agentName, origin) => Effect.asVoid(admit(threadId, { kind: "agent", agentName }, settings, origin)),
+        runAgent: (agentName, origin) =>
+          Effect.asVoid(admit(threadId, { kind: "agent", agentName }, new Set(), settings, origin)),
         queueMessage: (input, secrets, origin, wake = false, subagentId) =>
-          Effect.flatMap(queuedMessage(input, secrets), ({ message, pending }) => {
-            const entry: QueueEntry = {
-              kind: "message",
-              message: { ...message, ...(subagentId && { subagent_id: subagentId }) },
-            }
-            return Effect.asVoid(admit(threadId, entry, settings, origin, false, pending, wake))
-          }),
-        queueTool: (target, args, origin, side = null, wake = false) =>
           Effect.asVoid(
             admit(
               threadId,
-              { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side },
+              { kind: "message", author: "code", input, ...(subagentId && { subagentId }) },
+              secrets.values,
               settings,
               origin,
               false,
-              [],
               wake,
             ),
           ),
+        queueTool: (target, args, origin, side = null, wake = false, secrets = new Set()) =>
+          Effect.asVoid(admit(threadId, { kind: "tool", target, args, side }, secrets, settings, origin, false, wake)),
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
       })
@@ -539,7 +535,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             const agent = yield* loadAgent(thread.agentId, true)
             const message = yield* humanMessage(roleOf(senderSide(agent)), content, attachments)
             return yield* Effect.acquireUseRelease(
-              admit(threadId, { kind: "message", message }, options, external, true),
+              admit(threadId, { kind: "message", author: "human", message }, new Set(), options, external, true),
               (admitted) => waitForDelivery(threadId, admitted, options),
               (admitted) => {
                 senders.delete(admitted.seq)

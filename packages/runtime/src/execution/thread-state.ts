@@ -1,5 +1,4 @@
 import type {
-  AttachmentRef,
   ExecutionState,
   Message,
   QueueMessageInput,
@@ -8,8 +7,9 @@ import type {
   ThreadStatus,
   ToolResult,
 } from "@standardagents/spec"
-import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
+import { Cause, Context, Data, Effect, Exit, Predicate } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import type { SecretInArguments } from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -38,9 +38,9 @@ import {
   type HookScope,
   type HookSet,
 } from "#runtime/execution/hooks.ts"
-import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "#runtime/execution/messages.ts"
+import { injectMessage, updateMessage, type WriteContext } from "#runtime/execution/messages.ts"
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
-import { isPlain, mapStrings, redactor, secretPatterns } from "#runtime/execution/redact.ts"
+import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, declaresRelationships, notAvailable } from "#runtime/execution/relationships.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
@@ -50,11 +50,8 @@ import {
   failed,
   invokeTool,
   notRun,
-  projectAttachment,
-  QueueRefused,
+  type QueueRefused,
   queueTarget,
-  REF_FIELDS,
-  safeMimeType,
   type ToolContext,
 } from "#runtime/execution/tools.ts"
 import {
@@ -67,8 +64,6 @@ import {
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
-import { toJson } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type Chain,
@@ -81,7 +76,7 @@ import {
   type ThreadBusy,
   type ThreadNotFound,
   type ThreadTerminated,
-  ValueNotJson,
+  type ValueNotJson,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
 import { registryEntry, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -100,7 +95,7 @@ interface ExecutionRecord {
 // The members of ThreadState that reach past one execution: the queue, the run status, and termination. An execution
 // that one of them starts runs with the services of the caller.
 type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired
-export type AdmissionError = WriteError | ValueNotJson | InvalidOption | FileRefused
+export type AdmissionError = WriteError | ValueNotJson | InvalidOption | FileRefused | QueueRefused | SecretInArguments
 
 export interface DirectCall {
   readonly deadlineNanos?: bigint | undefined
@@ -126,13 +121,15 @@ export interface ThreadControl {
     wake?: boolean,
     subagentId?: string,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
+  // The arguments are user data. The admission encodes them once and refuses a value of the live set (rule C9).
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
-    args: Record<string, unknown>,
+    args: unknown,
     origin: WriteOrigin,
     side?: "a" | "b" | null,
     wake?: boolean,
-  ) => Effect.Effect<void, AdmissionError, Registry | Stores>
+    secrets?: ReadonlySet<string>,
+  ) => Effect.Effect<void, AdmissionError | QueueRefused | SecretInArguments, Registry | Stores>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
   readonly terminate: (origin: WriteOrigin) => Effect.Effect<number, WriteError>
   // The control of another thread, with the settings of the execution that holds this one.
@@ -144,12 +141,6 @@ export interface ThreadControl {
 class ExecutionEnded extends Data.TaggedError("ExecutionEnded")<{ readonly flowId: string }> {
   override get message() {
     return `Execution ${this.flowId} has ended, so Spindle refused this call from a ThreadState that belongs to it`
-  }
-}
-
-class SecretInArguments extends Data.TaggedError("SecretInArguments") {
-  override get message() {
-    return "queueTool arguments contain a secret"
   }
 }
 
@@ -190,48 +181,6 @@ const refusedMethods = () =>
   ) as unknown as Pick<ThreadState, (typeof refusedOnRelayed)[number]>
 
 const isRecord = (value: unknown) => Predicate.isObject(value) && isPlain(value)
-
-// Messages section 4. A queued message is user code's text, so it is redacted before the queue stores it. Rule 23: a new
-// file is checked here and written with the queue row, and the queue holds a reference to its pending path.
-export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
-  Effect.gen(function* () {
-    const refuse = (problem: string) => new QueueRefused({ message: `queueMessage ${problem}` })
-    if (!Predicate.isObject(input)) return yield* refuse("takes an object with a role and content")
-    if (input.role !== "user" && input.role !== "assistant") return yield* refuse("takes the role user or assistant")
-    if (typeof input.content !== "string") return yield* refuse("takes content that is a string")
-    if (input.silent !== undefined && typeof input.silent !== "boolean")
-      return yield* refuse("takes silent as a boolean")
-    if (input.metadata !== undefined && !isRecord(input.metadata)) return yield* refuse("takes metadata as an object")
-    const attachments: ReadonlyArray<unknown> = input.attachments === undefined ? [] : input.attachments
-    if (!Array.isArray(attachments)) return yield* refuse("takes attachments as an array")
-    const redact = redactor(secrets.values)
-    const refs: AttachmentRef[] = []
-    const pending: PendingFile[] = []
-    for (const item of attachments) {
-      // Rule 23: each field is read once, and the snapshot alone decides between a reference and a new file.
-      const snapshot = Predicate.isObject(item)
-        ? Object.fromEntries([...REF_FIELDS, "data"].map((key) => [key, item[key]]))
-        : item
-      const ref = projectAttachment(snapshot, redact)
-      const file = ref ? undefined : newFile(snapshot)
-      if (ref) refs.push(ref)
-      else if (file === undefined) return yield* refuse("takes attachments that are file references or new files")
-      else if (Result.isFailure(file)) return yield* refuse(redact(`cannot store ${file.failure.problem}`))
-      else {
-        const typed = { ...file.success, mimeType: safeMimeType(file.success.mimeType, redact) }
-        pending.push(typed)
-        refs.push({ ...pendingRef(typed), name: redact(typed.name) })
-      }
-    }
-    const message = {
-      role: input.role,
-      content: redact(input.content),
-      ...(input.silent === undefined ? {} : { silent: input.silent }),
-      ...(input.metadata === undefined ? {} : { metadata: redactMetadata(input.metadata, redact) }),
-      ...(refs.length === 0 ? {} : { attachments: refs }),
-    } satisfies QueueMessageInput
-    return { message, pending }
-  })
 
 export interface StateContext {
   readonly promptCallback?: Callback | undefined
@@ -613,25 +562,13 @@ function toolMethods(
               ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
               : yield* agentDeclares(state.thread.agentId),
           )
-          const encoded = toJson(given)
-          if (typeof encoded !== "string") return yield* new ValueNotJson({ field: "queued arguments", ...encoded })
-          const plain = JSON.parse(encoded)
-          const patterns = secretPatterns(state.secrets.values)
-          if (patterns.length) {
-            let found = false
-            const check = (text: string) => {
-              if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
-              return text
-            }
-            mapStrings(plain, check, check)
-            if (found) return yield* new SecretInArguments()
-          }
           yield* state.control.queueTool(
             target,
-            plain,
+            given,
             origin,
             state.execution?.run.currentSide ?? null,
             state.authority !== undefined,
+            state.secrets.values,
           )
         }),
       ),
