@@ -3,6 +3,7 @@ import type {
   ExecutionState,
   Message,
   QueueMessageInput,
+  SubagentRegistryEntry,
   ThreadState,
   ThreadStatus,
   ToolResult,
@@ -691,7 +692,6 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
   const relay = (target: Thread) => relayedState(target, chain, state.control.of(target.id), threadId)
   const parentId = state.thread.parentId
   return {
-    children: Effect.runSyncWith(state.services)(registry.list(threadId)).map(registryEntry),
     getChildThread: (id: string) =>
       typeof id !== "string"
         ? invalid("getChildThread takes a string reference id")
@@ -726,7 +726,15 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     return Effect.runSyncWith(state.services)(history.read).rows.map(({ message }) => copyMessage(message))
   }
   let terminated = state.thread.terminated
+  // Rule 25: one registry snapshot per handle, read on first access so a step that never reads children pays nothing.
+  let children: SubagentRegistryEntry[] | undefined
   return {
+    get children() {
+      children ??= Effect.runSyncWith(state.services)(
+        Context.get(state.services, SubagentStore).list(threadId),
+      ).map(registryEntry)
+      return children
+    },
     threadId,
     agentId: state.thread.agentId,
     userId: null,

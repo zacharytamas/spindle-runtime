@@ -309,7 +309,7 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Spec.** Threads section 1.2.1 lists `children` as the child subagent registry (`SubagentRegistryEntry[]`, readonly).
 - **Package.** `ThreadState.children` in `@standardagents/spec` 0.45.13 is a property, not a method.
 - **Disagreement.** The registry changes while a handle lives, and a property cannot query the store on every access.
-- **Spindle.** `children` is the registry read when the handle is built. A tool that creates a child sees it only through a handle built later, such as the next tool call's state, `getParentThread()` from the child, or `subagents` through `invokeTool` (design note rule 25 and section 16 item 7). `packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field` shows it.
+- **Spindle.** `children` is the registry read once per handle, on its first access. A tool that creates a child after that read sees it only through a handle built later, such as the next tool call's state, `getParentThread()` from the child, or `subagents` through `invokeTool` (design note rule 25 and section 16 item 7). `packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field` shows it.
 
 ## Arguments of a child after a handoff
 
