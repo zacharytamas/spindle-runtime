@@ -358,6 +358,41 @@ describe("Images in requests", () => {
     }).pipe(Effect.provide(live(setup(provider))))
   })
 
+  it.effect(
+    "rule 26: once the budget refuses a reference, an older one to a file already sent keeps its description",
+    () => {
+      const provider = new ScriptedProvider([done])
+      return Effect.gen(function* () {
+        const target = yield* thread
+        const small = new Uint8Array(MiB).fill(1)
+        const shared = yield* write(target, "/shared.png", small.buffer)
+        // Oldest first. Newest first the sizes read 1, 5, 5, 5, 5, and 1 MiB.
+        const refs = [shared]
+        for (let i = 1; i <= 4; i++)
+          refs.push(yield* write(target, `/${i}.png`, new Uint8Array(5 * MiB).fill(i).buffer))
+        refs.push(shared)
+        for (const [i, ref] of refs.entries()) yield* seed(target.id, `image ${i}`, [ref])
+        yield* send(target.id)
+        const history = lastHistory(provider)
+        expect(history).toHaveLength(7)
+        for (const [i, ref] of refs.entries()) {
+          const content = history[i]?.content
+          const body = caption(`image ${i}`, ref)
+          if (i < 2) {
+            expect(content, `image ${i} is past the budget`).toBe(body)
+            continue
+          }
+          expect.assert(Array.isArray(content), `expected image ${i}`)
+          expect(content.map((part) => part.type)).toEqual(["text", "image"])
+          const part = content[1]
+          expect.assert(part?.type === "image")
+          const bytes = i === 5 ? small : new Uint8Array(5 * MiB).fill(i)
+          expect(part.data === Base64.encode(bytes), `bytes for image ${i}`).toBe(true)
+        }
+      }).pipe(Effect.provide(live(setup(provider))))
+    },
+  )
+
   it.effect("rule 28: the same side A attachment is text to A and a user image to B", () => {
     const a = new ScriptedProvider([{ text: "A done" }])
     const b = new ScriptedProvider([{ text: "B done" }])
