@@ -1,7 +1,15 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHandler, defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import {
+  defineAgent,
+  defineHandler,
+  defineHook,
+  definePrompt,
+  defineTool,
+  type ThreadState,
+} from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { z } from "zod"
 import { attempt, ok, using } from "#conformance/scenarios/harness.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
@@ -464,3 +472,49 @@ it.effect("rule 11 a handler on relay side B creates a child through invokeTool"
     expect(rest.children).toMatchObject([{ relationship: "researcher" }])
   }).pipe(Effect.provide(layer))
 })
+it.effect(
+  "rule 17 and secrets section 2.1 a create writes the child only values redacted with the parent's secrets",
+  () => {
+    const secret = "fixture-parent-secret"
+    const base = treeSetup()
+    const layer = makeLayer({
+      ...base.setup,
+      prompts: [
+        ...(base.setup.prompts ?? []).filter((p) => p.name !== "researcher"),
+        definePrompt({
+          name: "researcher",
+          toolDescription: "researcher",
+          model: "researcher",
+          prompt: [
+            { type: "text", content: "A=" },
+            { type: "env", property: "topic" },
+          ],
+          requiredSchema: z.object({ topic: z.string(), label: z.string().optional() }),
+        }),
+      ],
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* parent()
+      const state = yield* stateAtRest(id)
+      yield* Effect.promise(() => state.setEnv("PRIVATE", secret, { type: "secret" }))
+      const ref = yield* createChild(id, "researcher", "r1", {
+        topic: `about ${secret}`,
+        label: secret,
+        note: [secret],
+      })
+      yield* settled(ref)
+      const sql = yield* SqlClient
+      const [stored] = yield* sql<{
+        arguments: string
+        creation_arguments: string
+      }>`SELECT arguments, creation_arguments FROM threads WHERE id=${ref}`
+      const expected = { topic: "about [redacted]", label: "[redacted]", note: ["[redacted]"] }
+      expect(JSON.parse(stored?.arguments ?? "null")).toEqual(expected)
+      expect(JSON.parse(stored?.creation_arguments ?? "null")).toEqual(expected)
+      expect((yield* registry(id))[0]?.initialArguments).toEqual(expected)
+      const request = base.providers.researcher.requests[0]
+      expect(JSON.stringify(request)).not.toContain(secret)
+      expect(request?.messages.find((m) => m.role === "system")?.content).toContain("A=about [redacted]")
+    }).pipe(Effect.provide(layer))
+  },
+)
