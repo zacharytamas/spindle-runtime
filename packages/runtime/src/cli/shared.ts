@@ -52,15 +52,25 @@ const payloadSize = (payload: string, base64: boolean) =>
   base64
     ? base64Size(payload.replace(ESCAPE, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))))
     : new TextEncoder().encode(payload.replace(ESCAPE, "%")).length
+// A URL parser drops leading and trailing C0 controls and spaces, and a data URL's fragment carries no data.
+const parsedUrl = (text: string) => {
+  let start = 0
+  let end = text.length
+  while (start < end && text.charCodeAt(start) <= 0x20) start++
+  while (end > start && text.charCodeAt(end - 1) <= 0x20) end--
+  const url = text.slice(start, end)
+  const hash = url.indexOf("#")
+  return dataUrl(hash < 0 ? url : url.slice(0, hash))
+}
 const printedData = (data: string) => {
-  const url = dataUrl(data)
+  const url = parsedUrl(data)
   if (url === undefined) return `<${base64Size(data)} bytes>`
   if (url.payload === undefined) return data
   return `${url.header},<${payloadSize(url.payload, /;\s*base64\s*$/i.test(url.header))} bytes>`
 }
 const printedPart = (part: ContentPart): ContentPart => {
   if (part.type === "image" || part.type === "file") return { ...part, data: printedData(part.data) }
-  if (part.type === "image_url" && dataUrl(part.image_url.url) !== undefined)
+  if (part.type === "image_url" && parsedUrl(part.image_url.url) !== undefined)
     return { ...part, image_url: { ...part.image_url, url: printedData(part.image_url.url) } }
   return part
 }
