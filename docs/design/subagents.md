@@ -1,169 +1,222 @@
 # Subagents
 
-**Status.** Draft for milestone M3b, written on 2026-12-01 from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 12 lists the choices the operator can overrule. The rules on how a parent's flow and a child's flow live and end are in `docs/design/thread-ownership.md`, section "Decisions for M3b".
+**Status.** Draft for milestone M3b, revised on 2026-12-01 after GPT-6.2 Astra's adversarial review of the first draft (`ac8f25a`), which found 14 blocking defects. Written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 15 lists the choices the operator can overrule. How a parent's flow and a child's flow live and end together is in `docs/design/thread-ownership.md`, section "Decisions for M3b".
 
 Today a thread has no children. `ThreadState.children` is an empty array, `getChildThread` and `getParentThread` return `null`, `setStatus` does nothing, and `notifyParent` rejects with "It arrives with M3". A side's `subagents` declarations pass the definition check and are then ignored. M3b makes a declared relationship spawn a child thread, gives the parent a registry and three lifecycle tools, routes the child's results back, and composes the child's required parent hooks.
 
+Every rule below is written as a definition that holds by construction. Where the first draft listed cases, the review found a case it missed, so each list of cases is now derived from one stored fact.
+
 ## 1. Data shape
 
-A child is an ordinary thread. Two facts link it to its parent, and one fact is derived.
+Each fact has one home. Everything else is derived from it at read time.
 
-- **The child's `threads` row.** `parent_id` already exists (migration `0001`) and names the parent. `arguments` already exists and holds the validated creation arguments. `ThreadState.arguments` and prompt interpolation already read it through `validatedArguments` in `assemble.ts`, so a child's arguments reach both of its sides with no new code path.
-- **A registry row in a new `subagents` table** (migration `0013`). One row per child. Columns are `reference` (the child thread id, primary key, foreign key to `threads`), `parent_id` (foreign key to `threads`), `side` (`a` or `b`, the owning side), `relationship`, `agent` (the implementing agent's qualified name), `title`, `description`, `blocking`, `thread_name`, `initial_arguments`, `spawn_group_id`, `parent_communication`, `status_text`, `created_at`, and `wait_flow` and `wait_call` (section 6). An index on `(parent_id, relationship)` serves `maxInstances` and the `subagents` tool.
-- **Lifecycle status is derived, never stored.** A registry entry's `status` is computed from the child's own `threads` row at read time. `terminated_at` set gives `terminated`. `run_state` `running` gives `running`. `idle` with reason `awaiting_human` gives `awaiting_human`. Any other `idle` gives `idle`, and `failed` gives `failed`. A stored copy would need a write in every settlement, recovery, and termination path, and any path that missed it would show the parent a wrong status. The join costs one indexed lookup per child.
+**The child's `threads` row.** A child is an ordinary thread. Migration `0013` adds these columns to `threads`.
 
-`SubagentRegistryEntry` maps from the row. `reference`, `relationship`, `name` (the implementing agent's unqualified name), `title`, `description`, `blocking`, `threadName`, `initialArguments`, `spawnGroupId`, `createdAt`, and `parentCommunication` come from columns, and `status` from the derivation. Spindle adds one field, `statusText`, which holds the last label from `setStatus` or `sessionStatus` (section 5.3).
+- `parent_id` already exists (migration `0001`) and is the only record of the parent link. An index on it serves every registry read.
+- `creation_arguments`, a JSON object or null, written once at create and never updated. It is the validated `subagent_create.arguments`. `threads.arguments` keeps its M2b meaning, the arguments of the latest invocation, which a handoff replaces. Section 6 says which one `ThreadState.arguments` returns.
+- `session_id`, a UUID or null. It is set when a session opens and cleared when it closes (section 2).
+- `session_due`, `a`, `b`, or null. The side whose turn is next while the session is open and no run is live.
+- `initialized_at`, set when `after_thread_created` has run (thread-ownership M3b decision 7).
+- `wake`, an integer flag. It records a durable obligation to start the thread (thread-ownership M3b decision 6).
 
-**Message fields.** A `Message` has nine `subagent_*` fields, which `store/schema.ts` fills with `null` today. M3b stores one of them. `messages` gains a nullable `subagent_id` column in migration `0013`. The other eight (`subagent_relationship`, `subagent_name`, `subagent_title`, `subagent_description`, `subagent_status`, `subagent_blocking`, `subagent_thread_name`, `subagent_spawn_group_id`) are projected at read time from the registry row that `subagent_id` names in the same thread's registry, and are `null` when there is none. The runtime sets `subagent_id` on every message a child's traffic creates in its parent (section 5) and on the result of a lifecycle call that names one child. A `before_create_message` hook may set or clear `subagent_id`, and the store keeps what it returns (`specification:hooks:41d77a88`). A hook's values for the eight projected fields are ignored, because they are projections, not facts of the message.
+**The registry, a new `subagents` table.** One row per child, keyed by `reference`, which is the child's thread id and a foreign key to `threads`. Its other columns hold only facts no other row holds: `side` (`a` or `b`, the owning side), `relationship`, `agent` (the implementing agent's qualified name), `title`, `description`, `blocking`, `thread_name`, `spawn_group_id`, `parent_communication`, and `status_text`. It has no `parent_id`, no `created_at`, and no `initial_arguments`, because the child's `threads` row holds each of them.
 
-**Why `reference` is the child thread id.** The package documents `reference` as "Child thread UUID used as stable reference address". A separate id would need a lookup table and could drift from the thread.
+**Blocking waits, a new `subagent_waits` table.** One row per waiting invocation. Columns are `wait_id` (a UUID made when the invocation starts), `child` (the reference), `origin` (the parent flow id, plus the call message's sequence when the wait came from a model call), `entry_seq` (the child queue entry the wait admitted), `session_id` (null until the child takes that entry, section 7), and the answer, `outcome`, `result`, and `attachments`, null until the session closes.
 
-## 2. Relationships and their names
+**Messages.** `messages` gains a nullable `subagent_id` column. The other eight `subagent_*` fields of `Message` are projected from the registry row it names, and are null when there is none.
 
-1. A relationship's name is its `as`, or the unqualified part of `agent`. Names are already checked for `/`, for a collision with the side's prompt tools, and for appearing on both sides. M3b adds the reserved-name check with its own code, `subagent_relationship_reserved`, for `subagents`, `subagent_create`, and `subagent_message` (`RESERVED_RELATIONSHIP_NAMES` in the package).
-2. A relationship is **enabled** when it has no `optional`, or when `env(optional)` on the parent resolves to `true`, `1`, or `yes` in any case. A flag that does not resolve disables the relationship. Spindle evaluates the flag each time it builds a tool list and each time a lifecycle call names the relationship, so a `setEnv` takes effect at the next step.
-3. A relationship is **model-visible** when it is enabled and not `hidden`.
-4. Lifecycle calls that name an undeclared or disabled relationship fail with a tool error and create nothing (`specification:subagents:0d1b886d`). A hidden enabled relationship is accepted from code and refused from a model call, because a model call for it can only come from a model that guessed the name.
+**Derived at read time.**
 
-## 3. Lifecycle tools
+- A registry entry's `parent` is the child's `parent_id`, `createdAt` the child's `created_at`, and `initialArguments` the child's `creation_arguments`.
+- A registry entry's `status` comes from the child's row, in this order. `terminated_at` set gives `terminated`. `run_state` `running` gives `running`. `session_id` set and `session_due` naming a human-backed side gives `awaiting_human`. `run_state` `failed` gives `failed`. Anything else gives `idle`. Status reads the session's disposition, not the reason of the last run. A direct tool that runs on a parked child at rest therefore leaves it `awaiting_human` (review finding 4).
+- `SubagentRegistryEntry` maps these fields, and Spindle adds `statusText` from `status_text` (section 15 item 4).
 
-Spindle adds a fourth kind of callable to `Callable` in `turn.ts`, a runtime lifecycle tool, beside function tools, prompt tools, and agent tools. `exposedTools` appends the three lifecycle tools after the prompt's own tools when the side has at least one model-visible relationship. `executeTool` dispatches them to `execution/subagents.ts`. They are reachable from code through `state.invokeTool` and `state.queueTool` on any prompt-backed or handler-backed side that declares a relationship, hidden ones included.
+**Why `reference` is the child thread id.** The package documents `reference` as "Child thread UUID used as stable reference address".
 
-5. **`subagents`** takes no arguments. It returns a JSON array with one object per registry row of the calling side's relationships, in `created_at` order: `reference`, `relationship`, `agent`, `name` (the instance display name), `status`, `statusText`, `initialArguments`, and `createdAt`. Its description tells the model to call it before `subagent_create` so that existing instances are reused (`specification:subagents:d5c2f061`).
-6. **`subagent_create`** takes `agent`, a string whose JSON Schema `enum` is the side's model-visible relationship names, `name`, a string with `minLength: 1`, and `arguments`, an object. The description lists each relationship's description (its `description`, else the child agent's `toolDescription`) and the fields of its child's side A `requiredSchema`. The schema of `arguments` is not narrowed per relationship, because one JSON Schema cannot tie `arguments` to the value of `agent` in a form that providers accept. Spindle validates `arguments` at call time against the chosen child's side A `requiredSchema`, through the same `validatedArguments` that request assembly uses. Missing required fields fail with a tool error whose text starts `subagent_arguments_required` and names each missing field (`specification:subagents:d1a641f8`).
-7. **`subagent_message`** takes `reference` and `content`, and an optional `attachments` array of paths in the parent's file tree. It queues a `user` message on the child (section 5.1). A reference that is not a child of a relationship on the calling side fails with a tool error.
-8. **`maxInstances`** counts the parent's registry rows for that relationship whose child is not terminated. When a create would exceed it, the call fails with a tool error that names the cap and suggests `subagent_message` with the existing references (`infrastructure:runtime:b987b6e8`). The count and the insert run in one transaction under the parent's flow fence, so two sibling calls in one step cannot both pass.
-9. **Create-or-continue.** When the relationship has `blocking: true` and `maxInstances: 1` and a live instance exists, `subagent_create` messages that instance with the new initial message and waits for that session to close (`specification:subagents:2adf940e`). The new `arguments` are validated but not stored, because the spec makes the creation arguments durable for the life of the thread.
+## 2. Sessions
+
+A session is the span of turns from the first message a thread takes after it has no open session, to the settlement that closes it. M2a counts its turns in `threads.session_turns`. M3b makes the session itself durable, because the registry, the blocking waits, and delivery to the parent all read it.
+
+1. **Disposition.** Every settlement of a run has exactly one disposition, computed in one function from the run's end, and that function is the only place the mapping lives. A settlement **closes** the session when its reason is in the set that `docs/design/sides-and-turns.md` rule 12 resets `session_turns` for: `session_stop`, `state_stop_session`, `max_session_turns`, `session_fail`, `step_error`, `fatal_error`, and `execution_lost`. Every other settlement **pauses** the session. The counter reset, `session_id`, `session_due`, the registry status, waits, and delivery all read the disposition. None of them reads a reason.
+2. **Open.** The transaction that delivers a queue entry to a thread with `session_id` null sets `session_id` to a fresh UUID.
+3. **Pause.** A pausing settlement writes `session_due`, the side whose turn would come next. A handoff to a human side writes that side, whatever the reason is called (`stop_on_response`, `stop_tool`, `forced_human_turn`, or `awaiting_human`). A direct tool or a hook at rest takes no turn and does not change `session_due`.
+4. **Close.** A closing settlement clears `session_id` and `session_due`, answers the waits bound to that session (section 7), and writes its delivery to the parent (section 8), all in the settlement transaction.
+5. **Outcome and result.** A close by `session_stop`, `state_stop_session`, or `max_session_turns` succeeds. The others fail. The result of `session_stop` and `session_fail` is the bound tool's `messageProperty` argument, with its `attachmentsProperty` paths (`specification:agents:38b9d170`). The result of `state_stop_session` is its `result` option. The result of `max_session_turns` is the text of the child's last message in the side A role. The result of a failure close by error is the run's error text. A result is redacted with the child's secrets before it leaves the child (section 9).
+
+## 3. Relationships
+
+6. A relationship's name is its `as`, or the unqualified part of `agent`. The definition check refuses a reserved name with `subagent_relationship_reserved_name`, the code the package's validator already uses.
+7. A relationship is **enabled** when it has no `optional`, or when the flag named by `optional` resolves on the parent to `true`, `1`, or `yes` in any case. A flag that does not resolve disables it.
+8. A relationship is **model-visible** when it is enabled and not `hidden`.
+9. Enablement and visibility are read at the moment they are used, never from a prepared copy. The lifecycle tool definitions in a request are computed when that request is assembled. A lifecycle call checks the relationship again when it runs. `turn.ts` prepares a prompt's tool map once per side, so the lifecycle tools are not entries of that map. They are a function of the parent's current flags (review finding 11).
+10. A lifecycle call that names an undeclared or disabled relationship fails and creates nothing (`specification:subagents:0d1b886d`). A call from a model that names a hidden relationship fails the same way. A call from code may name a hidden enabled relationship.
+
+## 4. Lifecycle tools
+
+Spindle adds a runtime lifecycle tool to `Callable` in `turn.ts`, beside function, prompt, and agent tools. A request offers the three lifecycle tools after the prompt's own tools when the side has at least one model-visible relationship. Code reaches them through `state.invokeTool` and `state.queueTool` on any prompt-backed or handler-backed side that declares a relationship.
+
+11. **The caller's view.** Each lifecycle call has a view, the set of relationships it may see. For a model call, that set is the side's model-visible relationships. For a call from code, it is the side's enabled relationships. Every lifecycle tool filters by the view, so a hidden child never appears in a model's result.
+12. **`subagents`** takes no arguments. It returns one object per registry row of a relationship in the view, in creation order: `reference`, `relationship`, `agent`, `name` (the display name), `status`, `statusText`, `initialArguments`, and `createdAt` (`specification:subagents:d5c2f061`). Its description tells the model to call it before `subagent_create`.
+13. **`subagent_create`** takes `agent`, a string whose `enum` is the view's relationship names, `name`, a string with `minLength: 1`, and `arguments`, an object. Spindle validates `arguments` against the chosen child's side A `requiredSchema` when the call runs, because one JSON Schema cannot tie `arguments` to the value of `agent` in a form that providers accept. Missing or invalid fields fail with a `ToolResult` whose `error_code` is `subagent_arguments_required` and whose `error_data` is `{ missing: [paths], invalid: [paths] }` (`specification:subagents:d1a641f8`).
+14. **`subagent_message`** takes `agent` (the same `enum`), `reference`, `content`, and an optional `attachments` array of paths in the parent's tree. The reference must name a child of the parent spawned under that relationship, or the call fails. It queues a `user` message on the child (section 6).
+15. **`maxInstances`** counts the parent's registry rows for that relationship whose child is not terminated. A create that would exceed it fails with `error_code` `subagent_max_instances`, and its text names the cap and the existing references, and suggests `subagent_message` (`infrastructure:runtime:b987b6e8`). The count and the insert share one transaction fenced on the parent's origin.
+16. **Create-or-continue.** With `blocking: true`, `maxInstances: 1`, and a live instance, `subagent_create` messages that instance and waits for the session that takes the message (section 7). The new `arguments` are validated and not stored.
 
 ### What a create writes
 
-10. One transaction, fenced on the parent's flow, inserts the child's `threads` row with `parent_id`, `agent_id`, and `arguments`, the registry row, the child's copied `scopedEnv` values (section 8), the copied attachments (section 7), and the child's initial queue entry. The initial entry is a `user` message whose content is `arguments[initUserMessageProperty]` when that property is set and holds a string, else the JSON text of `arguments`. `initAgentNameProperty` names the field whose string becomes `thread_name`, else the `name` argument does (`infrastructure:runtime:8e8fb06b`, `df77dcf4`).
-11. After commit, the supervisor claims the child and starts its run, exactly as an external `send` to an idle thread does. A crash between the commit and the claim leaves the child with a pending entry and no run, which the next trigger delivers, as `docs/design/thread-ownership.md` decision 5 already accepts for queued work.
-12. After commit, `after_subagent_created` runs on the parent with the parent's `ThreadState` and the child's (section 9). Its failure is logged and does not undo the create, as with every `after_*` hook.
-13. The tool result is a JSON object with `reference`, `relationship`, and `status`. A blocking create returns the session result instead (section 6).
+17. One transaction, fenced on the parent's origin, writes the child's `threads` row (`parent_id`, `agent_id`, `creation_arguments`, `arguments` equal to it, and `wake` set), the registry row, the child's transferred values (section 10), the copied attachments (section 11), and the child's first queue entry. That entry is a `user` message whose content is `arguments[initUserMessageProperty]` when that is a string, else the JSON text of `arguments`. `initAgentNameProperty` names the field whose string becomes `thread_name`, else `name` does (`infrastructure:runtime:8e8fb06b`, `df77dcf4`).
+18. The child's run starts from its `wake` flag, as thread-ownership M3b decision 6 defines. The child's first run calls `after_thread_created` before it takes any entry (decision 7).
+19. `after_subagent_created` runs on the parent after commit, with the parent's state and a relayed handle on the child (section 6). Its failure is logged and does not undo the create.
+20. A non-blocking create returns `{ reference, relationship, status }`. A blocking create returns the answer of its wait (section 7).
 
-## 4. `ThreadState` across threads
+## 5. Perspective and provenance
 
-14. `children` reads the registry rows of this thread, mapped as in section 1, as a snapshot taken when the handle was built. It is a property in the package type, so it cannot be a fresh read on every access without a getter that queries SQLite synchronously. A handle built for a later step sees later children.
-15. `getChildThread(reference)` returns a handle on the child when the registry row names this thread as its parent, else `null` (`specification:threads:28e54701`). `getParentThread()` returns a handle on `parent_id`, or `null` on a root thread.
-16. A handle on another thread is a **relayed handle**. It carries the origin of the handle that produced it, so a write through it is fenced on the origin's flow or invocation and expires with it (`docs/design/thread-ownership.md` decision 6). Against the target thread it acts as an external caller. It can read, `queueMessage`, `injectMessage`, `queueTool`, `runAgent`, `invokeTool` at rest, `setEnv`, `terminate`, and use the file methods. It has `execution: null`, because it does not belong to the target's flow. It cannot `stopSession` or `notifyParent` on the target, because those act on the calling thread's own session. Its `parent`-relative methods walk on from the target, so `(await state.getParentThread())?.getParentThread()` reaches the grandparent.
-17. A relayed handle on a parent may write only what the child could write as an external caller. The parent's own registry and session are not writable through it.
+21. Traffic from a parent enters the child as `role: 'user'`.
+22. Traffic from a child enters the parent as `user` when the relationship is owned by side A and `assistant` when it is owned by side B (`specification:threads/messages:3170d519`). The registry row's `side` decides it, so a later edit of the parent's definition cannot reroute an existing child.
+23. Every message a child's traffic creates in its parent carries `subagent_id`, and `metadata.subagent_id`, set to the child's reference. A message a parent sends a child carries `metadata.forwarded_from`, the parent's thread id. Routing never reads them (`specification:threads/messages:5199f30e`).
+24. A `before_create_message` hook may set `subagent_id` to null or to the reference of a child of this thread. Any other value fails the hook, as a hook that returns a taken message id fails it today (`specification:hooks:41d77a88`). A hook's values for the eight projected fields are ignored.
 
-## 5. Child to parent
+## 6. `ThreadState` across threads
 
-### 5.1 Perspective
+25. `children` is the registry of this thread, read when the handle is built. It is a property in the package type, so it cannot query SQLite on every access. A handle built later sees later children.
+26. `getChildThread(reference)` returns a relayed handle on a child of this thread, else `null`. `getParentThread()` returns a relayed handle on the parent, or `null` on a root (`specification:threads:28e54701`).
+27. **Authority is a chain.** A relayed handle carries the origins of every handle it was reached through. A write through it, and every write by work it starts, such as a direct tool that `invokeTool` runs on an idle child, commits only if every origin in its chain is still valid at commit and the target thread accepts an external write. The direct tool's own context inherits the chain, so when the parent's hook expires, the child tool's later writes are refused (review finding 7). This extends `docs/design/thread-ownership.md` decision 6 from one handle to a chain.
+28. A relayed handle acts on its target as an external caller. It has `execution: null`. It cannot call `stopSession` or `notifyParent` for the target, because both act on the caller's own session.
+29. **`ThreadState.arguments` on a child** is `creation_arguments`, on every run and through every handle (`specification:threads:ef0531e9`). A handoff inside the child changes `threads.arguments`, which the new agent's prompts validate, and does not change `ThreadState.arguments`. This is recorded in `DIVERGENCES.md`.
+30. **Interpolation on a child.** Both sides of a child render with the top-level keys of `creation_arguments`, in every included prompt as well (`specification:subagents:3890a235`). A side whose prompt declares a `requiredSchema` validates them as today. A side without one renders them as stored, which side A's schema already validated at create. Today `assemble.ts` passes arguments to rendering only after a schema validates them, so side B of a child would see none (review finding 6).
 
-18. Traffic from a parent enters the child as `role: 'user'`, the side B perspective (`specification:subagents` section 6.1).
-19. Traffic from a child enters the parent in the perspective that prompts the owning side, `user` for a relationship on side A and `assistant` for one on side B (`specification:threads/messages:3170d519`). The registry row's `side` column decides it, so a later edit of the parent's agent definition cannot reroute an existing child.
-20. Every message that crosses a thread boundary carries `metadata.subagent_id`, the child's reference. A message a parent sends a child also carries `metadata.forwarded_from`, the parent thread's id. Routing never reads either key (`specification:threads/messages:5199f30e`).
+## 7. Blocking waits
 
-### 5.2 Session close
+31. **A wait is bound to one session by the entry it admitted.** A blocking create or create-or-continue makes a `wait_id`, admits its message to the child, and inserts its `subagent_waits` row with that entry's sequence, in one transaction fenced on the caller's origin. Two concurrent invocations make two rows and never share one (review finding 2).
+32. The transaction that delivers entry `entry_seq` to the child writes the child's current `session_id` (rule 2 opens one if none is open) into every wait with that `entry_seq`. A wait whose entry has not been taken has no session, so a close of an earlier session cannot answer it.
+33. A closing settlement writes `outcome`, `result`, and the copied result attachments into every wait bound to its `session_id`.
+34. The waiting invocation observes its row in SQLite. The supervisor's 250 ms tick wakes it, and an in-process signal wakes it at once when the child ran locally. The child can settle in another process.
+35. **Acknowledgement is atomic with the tool result.** The parent's transaction that stores the lifecycle call's result also deletes the answered wait row. A wait from a handler's or a hook's `invokeTool` has no stored result, so the invocation deletes its row in a fenced transaction before it returns the answer to user code (review finding 3).
+36. **A wait holds** while the child's session is open and the child either runs or has `session_due` on a human-backed side. **It ends without an answer** when the child is terminated, or when the child is not running, its session is open, and its due side is not human-backed. Then nothing will move the child except a new message. The invocation returns an error result that names the child's state and says the child stays addressable with `subagent_message`. This replaces the first draft's list of reasons.
+37. The wait has no time limit. A lifecycle tool is not user code, so the tool time limit does not apply. Abort, terminate, and recovery end it (thread-ownership M3b decisions 2 to 4).
 
-21. **A child session closes** when a run of the child settles with a reason that resets `threads.session_turns`, as `docs/design/sides-and-turns.md` rule 12 defines it: `idle` with `session_stop`, `state_stop_session`, or `max_session_turns`, and `failed` with `session_fail`, `step_error`, `fatal_error`, or `execution_lost`. There is one definition, and the session-turn reset and the subagent lifecycle both read it. A settlement that pauses without closing the session (`awaiting_human`, `stop_on_response`, `handler_idle`, `max_total_steps`, `aborted`, and the rest of rule 12's list) closes nothing.
-22. **The session result.** For `session_stop` and `session_fail`, the bound tool's `messageProperty` argument, and its `attachmentsProperty` paths (`specification:agents:38b9d170`). For `state_stop_session`, the `result` option. For `max_session_turns`, the text of the child's last message in the side A role. For `step_error`, `fatal_error`, and `execution_lost`, the run's error text, redacted. An absent result is the empty string.
-23. **Implicit delivery.** When the effective `parentCommunication` is `implicit` and no blocking call waits on the session (section 6), the transaction that closes the session also inserts a silent queue entry on the parent in the perspective of rule 19. A successful close uses the spec's text, `Subagent (reference: {uuid}) has returned the following result:` then a blank line and the result. A failed close uses `Subagent (reference: {uuid}) failed:` then a blank line and the result. The entry carries the result's attachments, copied (section 7). After commit, the supervisor wakes the parent as an external admission does. It claims an idle parent, and a running parent takes the entry at its next step.
-24. **Explicit mode.** When the effective mode is `explicit`, no close queues anything to the parent (`specification:subagents:ce7cb361`).
-25. Writing the parent's entry in the child's settlement transaction makes delivery exactly once. A crash before commit leaves neither, and recovery settles the child `execution_lost`, which is itself a close and writes the failure entry in the recovery transaction.
+## 8. Child to parent
 
-### 5.3 Escalation from the child
+38. **What a close delivers.** One table decides it. "Queued" means a silent message on the parent in the perspective of rule 22.
 
-26. `state.notifyParent(content)` rejects an empty string. On a child it queues a silent message with `content` on the parent in the perspective of rule 19, with `metadata.subagent_id`. On a root thread it queues nothing and resolves (`infrastructure:runtime:9a6fefbb`). It is fenced on the calling handle and does not end the session.
-27. `state.setStatus(status)` rejects an empty string. On a child it writes `status_text` on the registry row, fenced on the calling handle. On a root thread it resolves and writes nothing. It never changes the derived `status`.
-28. A `sessionStatus` binding writes its `messageProperty` argument to `status_text` the same way (`infrastructure:runtime:2d21d911`).
-29. `state.stopSession({ result, notifyParent, status })` does its `status` write, then its `notifyParent` write, then ends the session with reason `state_stop_session` and the given `result` as the session result (`infrastructure:runtime:1a18a5ea`).
+| Close | `implicit` | `explicit` |
+|---|---|---|
+| `session_stop` | Queued `Subagent (reference: {uuid}) has returned the following result:`, a blank line, then the result | Nothing |
+| `session_fail` | Queued `Subagent (reference: {uuid}) failed:`, a blank line, then the result | Nothing |
+| `step_error`, `fatal_error`, `execution_lost` | Queued failure message, as for `session_fail` | Nothing |
+| `max_session_turns` | Queued result message, as for `session_stop` | Nothing |
+| `state_stop_session` | Nothing from `result`. `notifyParent`, when given, is queued. | The same |
 
-## 6. Blocking calls
+Waits are answered by rule 33 in every row, whatever the mode. A blocking create in `implicit` mode therefore receives its answer as the tool result and also leaves the queued message, because Subagents section 6.2 queues it whenever the session ends by `sessionStop` and says nothing that exempts a blocking caller (review finding 10). `state.stopSession({ result })` sends no message, as its package documentation and Threads section 9.3 say, and runtime section 8.3's "treat this as a successful terminal child run" is satisfied by the close itself. Rows 3 and 4 are Spindle's choice, recorded in `DIVERGENCES.md`.
 
-30. A blocking `subagent_create`, and create-or-continue, write `wait_flow` and `wait_call` on the registry row in the transaction that admits the child's message. They name the parent flow and the parent's call message. The tool then waits until the row's wait is answered.
-31. When the waited session closes, its closing transaction writes the session result to the waiting call instead of queuing it. The result is a row in a new `subagent_results` table keyed by `(parent_id, wait_flow, wait_call)`, holding `outcome`, `result`, and the copied attachments, and the transaction clears `wait_flow` and `wait_call`. The waiting tool reads the row, deletes it, and returns the result. A `session_fail` or error close returns an error tool result.
-32. The wait is observed from SQLite, not from memory, because the child's run can settle in another process. A human may answer an `awaiting_human` child with `spindle send` from a second terminal. The waiting tool is woken by the supervisor's existing 250 ms tick in its own process and at once by an in-process signal when the child ran locally.
-33. The blocking wait also ends, with an error tool result, when the child's run settles without closing the session and without `awaiting_human`. The result text names the reason and says the child stays addressable by `subagent_message`. Without this, a child that stops at `max_total_steps` or `handler_idle` would hold the parent's call, and the parent's thread, forever. `awaiting_human` keeps the wait, because an approval gate is the spec's own example.
-34. The wait has no time limit of its own. The parent's tool time limit does not apply to a lifecycle tool, because the waiting is the runtime's, not user code's. Abort, terminate, and recovery end it (`docs/design/thread-ownership.md`, section "Decisions for M3b").
+39. **The delivery is part of the close, and the close always commits.** The settlement transaction writes the parent's queue entry, the waits' answers, `status_text`, and the parent's `wake`. If a result attachment cannot be copied, because its file is missing or its reference names a version the path no longer holds, the delivery degrades. It carries the outcome and the result text with a note naming the attachment, and it copies nothing. If the parent is terminated, the queue entry is dropped. Nothing in the delivery can roll back the child's settlement (review finding 9).
+40. **`notifyParent(content)`** rejects an empty string. On a child it queues a silent message on the parent in the perspective of rule 22, and sets the parent's `wake`. On a root it resolves and queues nothing (`infrastructure:runtime:9a6fefbb`).
+41. **`setStatus(status)`** rejects an empty string. On a child it writes `status_text`. On a root it resolves and writes nothing. A `sessionStatus` binding writes its `messageProperty` argument the same way (`infrastructure:runtime:2d21d911`).
+42. **`stopSession({ result, notifyParent, status })`** records its options and ends the session at the next boundary. The settlement transaction writes `status_text`, the notification, and the close together, so a crash can never leave the notification without the close (review finding 10).
 
-## 7. Files across threads
+## 9. Secrets across threads
 
-35. **One rule for every crossing.** When a write names attachments and its target thread differs from the thread whose files the paths refer to, Spindle copies each named file into the target's `/attachments/<uuid>` in the write's own transaction and rewrites the reference to the target-local path (`specification:subagents:99c0788e`, `specification:tools:1bd04cf2`). The crossings are `initAttachmentsProperty` at create, `subagent_message` attachments, `queueMessage` and `injectMessage` through a relayed handle, and a session result's attachments into the parent's queue entry or `subagent_results` row.
-36. A copy inserts one `files` row that names the source's `content_id`, so it copies no bytes. `docs/design/thread-files.md` section 1 built the content rule for this. The copy keeps `name`, `mime_type`, `size`, `metadata`, `width`, and `height`.
-37. A path that does not exist in the source thread fails the write with an error that names the path, and nothing is copied. A directory fails the same way. The copy does not count toward the 256 MiB transaction limit, because it writes no chunk.
+43. **Text that leaves a child is redacted with the child's secrets before it is admitted to the parent.** This covers results, error texts, notifications, `status_text`, and the display name and metadata of a copied attachment. The parent cannot redact a value only the child knows (review finding 8). The parent's own redaction then applies as for any insert.
+44. `subagent_id` holds only null or a child reference (rule 24), so it carries no free text.
+45. Projected registry fields come from the parent's registry, which holds only values the parent or the runtime wrote, `status_text` redacted by rule 43.
 
-## 8. Values across threads
+## 10. Values across threads
 
-38. **`scopedEnv`.** At create, for each name in the relationship's `scopedEnv` (and, for an immediate spawn, the object form's `scopedEnv`), Spindle resolves the name on the parent with `env()` and `envType()` and writes the value and its type to the child's `thread_env` in the create transaction. A name that does not resolve fails the create with a tool error that names it, the `subagent_env_required` code without a bootstrap request id, because the bootstrap endpoints need M4's server.
-39. Copied values are runtime-only. They reach a model only when the child's own prompt names them, as any thread value does. Encryption at rest stays deferred with the two M2b statements, because Spindle has no key boundary (`infrastructure:runtime:021cec7c`).
-40. **`setEnv` propagation.** `state.setEnv(name, value, options)` on a thread also writes the value and type to every descendant whose `terminated_at` is null, recursively, in the same transaction (`specification:threads:4e919532`). A descendant skips a name that appears in the `scopedEnv` of the relationship that spawned it, because that value was chosen for that child.
-41. Thread key-value data and every other thread fact are not copied or synchronized (`infrastructure:runtime:eb83472c`, `specification:threads:318dc3fd`).
+46. **Transfer.** At create, for each name in the relationship's `scopedEnv`, and in the immediate object form's `scopedEnv`, Spindle resolves the name on the parent, reading value and type together in one lookup, and writes both to the child's `thread_env` with a `transfer` mark. A name that does not resolve fails the create with `error_code` `subagent_env_required` and `error_data` `{ missing: [names] }`, without a bootstrap request id until M4.
+47. **A transferred value never reaches a model** unless the immediate object form names it in `nameEnv` or `descriptionEnv` (`specification:subagents:bf140dbe`). Prompt interpolation refuses a transferred value whatever its type, and tools read it with `env()` as any value. The `transfer` mark, not the display type, decides this (review finding 1).
+48. **Propagation.** `setEnv(name, value, options)` on thread T writes T, then walks T's descendants whose `terminated_at` is null. At a descendant D whose agent graph declares `name` with `scoped: true` on a tool or prompt, the walk stops, so D and everything below D keep their own value. Otherwise D is written with the same value and type, and the walk goes on to D's children. This follows the package's `VariableDefinition.scoped`: scoped variables do not inherit parent values, and the declarer's own descendants inherit from the declarer (`specification:threads:4e919532`). The whole walk is one transaction.
+49. Key-value data and every other thread fact are never copied or synchronized (`infrastructure:runtime:eb83472c`).
 
-## 9. Parent hooks
+## 11. Files across threads
 
-42. **Composition sources.** For an active prompt, the child sources are the side A relationships in declaration order, then the side B relationships in declaration order, then the active prompt's agent tools (handoffs) in prompt tool order. Only enabled relationships count, hidden ones included (`specification:agents:ad921477`). The order of `specification:hooks:9633e5d2` decides relationships. Handoffs come after them because `specification:agents:33001fe2` composes them too and gives no order.
-43. **Hook order at one position.** Every child's `before_parent` hooks in source order and `parentHooks` order, then the parent's base set (the prompt's `hooks`, else the agent's), then every child's `after_parent` hooks in the same order. A requirement without `stage` is `after_parent`.
-44. **At rest** the base set is the agent's `hooks`, and the child sources are the relationships of both sides. Requirements "remain active for the lifetime of the enabled relationship", which an at-rest operation is inside.
-45. **Resolution.** A requirement's hook id resolves in the child agent's package namespace, or in the global namespace for an unpacked agent, and runs with the parent's `ThreadState`. A hook that does not resolve, is not a thread hook, or is user-scoped fails closed. The definition check already refuses an unresolved id. At run time, a requirement that fails to load settles the run `failed` with `fatal_error` before the hook position runs, and names the relationship and the hook.
-46. **Provenance.** A child hook receives `{ source: { kind: 'child', relationshipName, agentName, package } }`, with `package` the child's `PackageSignature` when it is packed (`specification:hooks:44aec096`). A handoff source uses the agent's unqualified name as `relationshipName`.
-47. **Deduplication.** The same hook definition reached twice at one position runs once, at its first place, matching `selectHooks` today.
-48. Requirements apply only to direct relationships. A grandchild's `parentHooks` never run on its grandparent.
+50. **One rule for every crossing.** When a write names attachments and its target thread is not the thread the paths belong to, Spindle copies each file into the target's `/attachments/<uuid>` in the write's transaction, and the stored reference names the target-local path. The crossings are `initAttachmentsProperty`, `subagent_message` attachments, `queueMessage` and `injectMessage` through a relayed handle, and a close's result attachments.
+51. A reference names a version. An `AttachmentRef` carries the `id` that names one version of the file (`docs/design/thread-files.md` section 1). The copy checks that the source path still holds that `id`. A path alone, from a tool argument, names the file the path holds when the write runs.
+52. A copy inserts one `files` row naming the source's `content_id`, so no bytes are copied and the 256 MiB transaction limit does not count it. It keeps `name` (redacted by rule 43 when crossing upward), `mime_type`, `size`, `metadata`, `width`, and `height`.
+53. Outside a close, a missing path, a changed version, or a directory fails the write and copies nothing. Inside a close, rule 39 applies.
 
-## 10. Immediate spawning
+## 12. Parent hooks
 
-49. When a thread is created, before `after_thread_created` and before any side takes a turn, Spindle spawns every enabled `immediate` relationship of both sides, in the order of rule 42. Each spawn writes the registry row, the child thread, and copied `scopedEnv` values, with no initial message, so the child waits idle for traffic. All immediate children of one thread share one `spawn_group_id`.
-50. In the object form, `nameEnv` resolves to the child's `thread_name` and `descriptionEnv` to the registry `description`. Spindle runs no bootstrap model pass (`specification:subagents:34e53437`, a MAY).
-51. Spawning recurses. An immediate child's own immediate relationships spawn when the child is created, in the same transaction.
-52. A cycle of immediate relationships would spawn without end, so the definition check refuses it with the new code `subagent_immediate_cycle`. This is a Spindle addition, to record in `DIVERGENCES.md`.
+54. **Sources.** For an active prompt, the child sources are the enabled relationships of side A in declaration order, then of side B, then the active prompt's agent tools (handoffs) in prompt tool order. Hidden enabled relationships count (`specification:agents:ad921477`). Relationships follow Hooks section 1.3. Handoffs come after, because Agents section 6 composes them and gives no order.
+55. **Order at one position.** All sources' `before_parent` requirements in source order and `parentHooks` order, then the base set (the prompt's `hooks`, else the agent's), then all sources' `after_parent` requirements in the same order. A requirement with no `stage` is `after_parent`.
+56. **Every requirement runs as its own invocation.** Two aliases that require the same hook each run it, each with its own provenance, `{ kind: 'child', relationshipName, agentName, package }` (`specification:hooks:44aec096`). Deduplication applies only inside the base set, as `selectHooks` does today (review finding 12).
+57. **At rest**, an ordinary operation has no active prompt, and its hooks are the agent's `hooks` only, as Hooks section 1.3 says.
+58. **`after_thread_created`** is composed. Its sources are the relationships of both sides, and its base set is the agent's `hooks`. A composition failure here refuses the thread's creation. A root thread is not created, and a child create fails with a tool error, before any execution begins.
+59. **Resolution.** A requirement resolves in the child agent's package namespace, or the global namespace for an unpacked agent, and runs with the parent's `ThreadState`. A hook that does not resolve, is not a thread hook, or is user-scoped fails closed. The definition check refuses what it can see. At run time a requirement that fails to load settles the run `failed` with `fatal_error`, naming the relationship and the hook, before the position runs.
+60. Requirements apply only to direct relationships.
 
-## 11. Failure modes
+## 13. Immediate spawning
+
+61. When a thread is created, every enabled `immediate` relationship of both sides spawns in the creation transaction, in the order of rule 54, before `after_thread_created` and before any turn. Each spawn writes the registry row, the child row, and the transferred values, and no first message, so the child waits idle. One thread's immediate children share a `spawn_group_id`.
+62. In the object form, `nameEnv` resolves to `thread_name` and `descriptionEnv` to the registry `description`. No bootstrap model pass runs (`specification:subagents:34e53437`, a MAY).
+63. Spawning recurses in the same transaction.
+64. The definition check refuses a cycle of immediate relationships with `subagent_immediate_cycle`, a Spindle addition.
+
+## 14. Failure modes
+
+Each row names what the model, the network, user code, or the process can do wrong, and the rule that answers it.
 
 | What goes wrong | Where | What Spindle does |
 |---|---|---|
-| The model calls `subagent_create` with an `agent` outside the enum | Tool argument validation | Tool error. Nothing is created. |
-| Two sibling calls in one step both create under `maxInstances: 1` | Create transaction | The count and insert share one fenced transaction, so the second fails with the cap error. |
-| The model omits `name` or passes an empty one | Tool argument validation | Tool error from `minLength: 1`. Nothing is created. |
-| A required child argument is missing | Create | `subagent_arguments_required` error naming the fields. Nothing is created. |
-| A `scopedEnv` name does not resolve on the parent | Create | `subagent_env_required` error naming it. Nothing is created. |
-| An attachment path is missing in the source thread | Any crossing | The write fails naming the path. Nothing is copied. |
-| The parent's flow ends between the tool call and the create's commit | Create transaction | The fence refuses the commit with `FlowEnded`. No child exists. |
-| The process dies after the create commits and before the child is claimed | Supervisor | The child holds a pending entry. The next trigger delivers it. |
-| The child's run is lost | Recovery | `execution_lost` is a session close, so recovery writes the implicit failure entry, or answers a blocking wait, in its own transaction. |
-| A child never closes its session and does not await a human | Blocking wait | Rule 33 returns an error result when its run settles. |
-| A child awaits a human that never answers | Blocking wait | The wait holds. Abort or terminate the parent, or answer the child with `spindle send`. |
-| A child's hook or tool throws while delivering to the parent | Child settlement | The parent entry is part of the settlement transaction, so a failed transaction rolls both back and the run settles as it would without a parent. |
-| A required parent hook fails to load | Hook resolution | The parent's run settles `failed` with `fatal_error` naming the relationship and hook. |
-| A secret reaches a result or a status label | Session result, `status_text` | The child's redaction applies before the result leaves the child. `status_text` is redacted with the child's secrets at write time. |
-| `setEnv` meets a terminated descendant | Propagation | It is skipped. |
+| The model names a relationship outside the enum, or a hidden one | Lifecycle call | Tool error, nothing created (rules 10 and 11). |
+| The model omits `name`, or required child arguments | Lifecycle call | Tool error from `minLength`, or `subagent_arguments_required` with field paths (rule 13). |
+| Two sibling calls in one step both create under `maxInstances: 1` | Create transaction | Count and insert share one fenced transaction, so the second fails (rule 15). |
+| Two handler invocations continue one singleton at once | Blocking wait | Each has its own wait row, bound to the session that takes its own entry (rules 31 and 32). |
+| A continuation is admitted while the child's previous session is closing | Blocking wait | Its entry is not yet taken, so that close cannot answer it (rule 32). |
+| The parent's origin ends between the call and the create's commit | Create transaction | The fence refuses the commit. No child exists. |
+| The process dies after a create or a delivery commits and before the target starts | Supervisor | The target's `wake` flag survives, and thread-ownership M3b decision 6 starts it. |
+| The child's run is lost | Recovery | `execution_lost` closes the session, so recovery answers bound waits and writes the delivery in its transaction (rule 4, rule 38). |
+| The parent dies after the child answered its wait | Recovery | Recovery writes the committed answer as the call's result instead of the unknown-outcome error (thread-ownership M3b decision 4). |
+| A child stalls without closing its session | Blocking wait | The wait ends with an error result (rule 36). |
+| A child awaits a human who never answers | Blocking wait | The wait holds. Abort, terminate, or answer the child. |
+| A result attachment was deleted or replaced before the close | Close | The delivery degrades to text with a note, and the close commits (rule 39). |
+| The parent is terminated when the child closes | Close | The queue entry is dropped, and the close commits. |
+| A child's secret reaches a result, an error, a notification, a label, or a file name | Upward crossing | Redacted with the child's secrets before admission (rule 43). |
+| A hook returns a free-text `subagent_id` | `before_create_message` | The hook fails (rule 24). |
+| A parent's hook starts a tool on a child and then expires | Relayed write | The chain check refuses the tool's later writes (rule 27). |
+| A required parent hook fails to load | Hook resolution | `fatal_error` naming the relationship and the hook, or a refused creation for `after_thread_created` (rules 58 and 59). |
+| `setEnv` meets a terminated descendant or a scoped declaration | Propagation | It skips the terminated one, and stops the walk at the declarer (rule 48). |
+| A transferred `text` value is named in a child's prompt | Interpolation | Refused, because the `transfer` mark decides (rule 47). |
+| Immediate relationships form a cycle | Definition check | `subagent_immediate_cycle`. |
+| A parent and a child keep messaging each other | Durable wake | Each claimed run has its own step cap, and the wake starts the next. The tree runs until Ctrl-C, abort, or terminate, as two prompt sides with no `maxSessionTurns` run until `stepCap`. |
 
-## 12. Decisions the spec leaves open
+## 15. Decisions the spec leaves open
 
 ### For the operator
 
-1. **The blocking wait ends early when a child stops without closing its session** (rule 33). The spec says only that a blocking create awaits the session's close. A literal reading would hold the parent's thread until someone messages an idle child. The alternative is the literal reading, with abort or terminate as the way out.
-2. **Terminating a parent terminates its descendants** (thread-ownership M3b decision 3). The spec allows a "parent teardown policy" and defines none. The alternative leaves children running with a parent that rejects their completions.
-3. **`spindle run` waits for the tree its message started** (thread-ownership M3b decision 5). The alternative exits when the root settles, as today, which cancels running children in `:memory:` and leaves them `execution_lost` in a file database.
-4. **`status` is derived and the label is `statusText`** (rules 1 and 27). The package type has one `status` field, which the spec says lifecycle transitions and `setStatus` both write. One shared field would let a settlement erase a label, or a label hide a failure. The alternative stores one field that the last writer wins.
+1. **A blocking wait ends without an answer when nothing but a new message can move the child** (rule 36). A literal reading of Subagents section 3.3 holds the parent's call, and its thread, until someone messages a stalled child. A child awaiting a human keeps the wait.
+2. **Terminating a parent terminates its descendants** (thread-ownership M3b decision 3). The spec allows a "parent teardown policy" and defines none.
+3. **`spindle run` waits for the tree its message started, and asks for a parked child's human answer on its own terminal** (thread-ownership M3b decision 5).
+4. **`status` is derived and the label is `statusText`** (section 1). The package type has one `status` field, which lifecycle and `setStatus` would both write, so a settlement would erase a label, or a label would hide a failure.
+5. **An error close delivers a failure message, and a turn-cap close delivers a result message, in `implicit` mode** (rule 38). The spec names only `sessionStop` and `sessionFail`. Without these, a non-blocking parent never learns that its child failed.
 
 ### Decided by this note
 
-- The registry is a table of its own, not a JSON column on the parent, because `maxInstances` and status need indexed reads under concurrent creates.
-- `subagent_create.arguments` is one object schema, validated per relationship at call time.
-- Session results that a blocking call waits on go to `subagent_results`, so a wait survives the child settling in another process.
-- No bootstrap model pass for immediate spawns, and no scoped-variable bootstrap endpoints before M4.
+- The registry, the waits, and the session are tables and columns, not JSON on the parent, because `maxInstances`, status, and waits need indexed reads under concurrent writers.
+- `subagent_create.arguments` is one object schema, validated per relationship when the call runs.
+- No bootstrap model pass, no scoped-variable bootstrap endpoints before M4, and no synthesized lifecycle status messages (Threads section 9.2, a MAY).
 
-## 13. To record in `DIVERGENCES.md` during the build
+## 16. To record in `DIVERGENCES.md` during the build
 
-1. `statusText` on registry entries and in the `subagents` tool, and a derived `status` (rule 4 of section 12).
-2. The early end of a blocking wait (rule 33).
-3. Cascading termination (section 12 item 2).
-4. `subagent_immediate_cycle` (rule 52).
+1. `statusText`, and a derived `status`.
+2. The end of a blocking wait over a stalled child (rule 36).
+3. Cascading termination.
+4. `subagent_immediate_cycle`.
 5. `subagent_env_required` without a bootstrap request id, until M4.
-6. `specification:runtime` section 7.3.1 orders child hooks "in prompt tool order", and Hooks section 1.3 orders them by side and declaration. Spindle follows Hooks section 1.3 for relationships and uses prompt tool order only for handoffs (rule 42).
-7. `children` is a snapshot per handle (rule 14).
+6. Runtime section 7.3.1 orders child hooks "in prompt tool order", and Hooks section 1.3 by side and declaration. Spindle follows Hooks section 1.3 for relationships and uses prompt tool order only for handoffs.
+7. `children` is a snapshot per handle.
+8. On a child, a handoff does not change `ThreadState.arguments` (rule 29).
+9. Rows 3 and 4 of rule 38's table.
+10. `subagent_max_instances` as an `error_code`.
 
-## 14. Not in M3b
+## 17. Not in M3b
 
-- The scoped-variable bootstrap endpoints, `GET` and `POST /threads/{id}/variables/{request_id}`. They move to M4 with the server: `infrastructure:runtime:875c2e22`, `100eb1d6`, `c36ba9d1`, and `specification:subagents:c300b4f1`, `1c066041`.
-- Encryption of `scopedEnv` values at rest: `infrastructure:runtime:021cec7c`, deferred with M2b's two statements.
-- The bootstrap model pass for immediate spawns: `specification:subagents:34e53437` becomes `not-implemented` with a reason, as a MAY.
-- Archival or eviction of idle children. The spec leaves retention to the runtime, and Spindle keeps every child.
+- The scoped-variable bootstrap endpoints. They move to M4 with the server.
+- Encryption of transferred values at rest, deferred with M2b's two statements.
+- The bootstrap model pass for immediate spawns, a MAY.
+- The disclosure of a child's hook ID, reason, and stage before a composition UI enables a relationship (Agents section 6). Spindle has no composition UI. The statement goes to M5 with the client API.
+- Archival or eviction of idle children.
 
-## 15. Ledger mapping
+## 18. Ledger mapping
 
 The ledger names 103 statements for M3b, about twice the 50 that `docs/plans/milestones.md` estimated. Each pull request below settles the statements listed for it. A statement listed for a later pull request stays `planned` or `partial` until then. The five bootstrap statements move to M4, one MAY becomes `not-implemented`, and one stays deferred with the M2b encryption statements.
 
@@ -176,4 +229,12 @@ The ledger names 103 statements for M3b, about twice the 50 that `docs/plans/mil
 - **not-implemented** (1): `specification:subagents:34e53437`.
 - **deferred** (1): `infrastructure:runtime:021cec7c`.
 
-The pull requests are M3b-1 spawn and registry (sections 1 to 4), M3b-2 child to parent (section 5), M3b-3 blocking calls and the tree (section 6 and the thread-ownership decisions), M3b-4 files, values, and immediate spawning (sections 7, 8, and 10), and M3b-5 parent hooks (section 9). Each build reads the Subagents page and Runtime sections 7, 8, and 10 for statements that carry no keyword, and adds the ones it finds to `requirements.extra.json`.
+The pull requests and what each builds:
+
+- **M3b-1, spawn and registry.** Sections 1 to 6, sessions included, and thread-ownership M3b decisions 1, 5, 6, and 7, so that a child starts from its durable wake and `spindle run` waits for it. A create or message that names attachments fails with an error that names M3b-4, so no public operation precedes the copy it needs (review finding 15).
+- **M3b-2, child to parent.** Sections 8 and 9.
+- **M3b-3, blocking waits and the tree's lifetime.** Section 7 and thread-ownership M3b decisions 2 to 4, with the CLI's human answer.
+- **M3b-4, files, values, and immediate spawning.** Sections 10, 11, and 13.
+- **M3b-5, parent hooks.** Section 12.
+
+Each build reads the Subagents page and Runtime sections 7, 8, and 10 for statements that carry no keyword, and adds the ones it finds to `requirements.extra.json`.

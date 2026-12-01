@@ -88,45 +88,55 @@ Queued work follows the end, not the abort. After a failure it stays queued for 
 
 ## Decisions for M3b: parent and child flows
 
-Written on 2026-12-01 for milestone M3b and not built yet. It wins over the sections below it. `docs/design/subagents.md` defines the registry, the lifecycle tools, a session close (its rule 21), and the blocking wait (its section 6). This section says how a parent's flow and its children's flows live and end together.
+Written on 2026-12-01 for milestone M3b and not built yet, then revised the same day after GPT-6.2 Astra's review. It wins over the sections below it. `docs/design/subagents.md` defines the registry, sessions (its section 2), the lifecycle tools, blocking waits (its section 7), and delivery to the parent (its section 8). This section says how a parent's flow and its children's flows live and end together.
 
 ### 1. A child is another thread with its own flow
 
-**Rule.** The rule "a thread has at most one flow" is unchanged. A child is a separate thread, so a parent and a child can each have a flow at the same time, in one process or in two. Nothing claims two threads at once. A parent flow never waits for a child's claim, and a child flow never waits for its parent's claim. Child traffic reaches a running parent through the parent's queue, which it takes at its next step, so neither flow can deadlock on the other.
+**Rule.** The rule "a thread has at most one flow" is unchanged. A child is a separate thread, so a parent and a child can each have a flow at the same time, in one process or in two. Nothing claims two threads at once. A parent flow never waits for a child's claim, and a child flow never waits for its parent's claim. Child traffic reaches a running parent through the parent's queue, so neither flow can deadlock on the other.
 
-A write that a parent's tool or hook makes to a child, through `getChildThread` or a lifecycle tool, is an external write to the child, fenced on the parent's origin as decision 6 fences any handle. A create is the row "Create child on behalf of parent flow" of the matrix below. It is fenced on the parent even though most of what it writes belongs to the child.
+A write that a parent's tool or hook makes to a child is an external write to the child, fenced on the chain of origins that reached it (`docs/design/subagents.md` rule 27). This extends decision 6 from one handle to a chain. A create is the row "Create child on behalf of parent flow" of the matrix below. It is fenced on the parent even though most of what it writes belongs to the child.
 
 ### 2. Abort
 
-**Rule.** An abort of a parent's run also aborts the run of every child that a blocking call of that flow is waiting on, when that child runs in this process. The waiting call ends, and its transaction clears the registry row's wait, so a later close of that child's session is delivered as an implicit message, or not at all under `explicit`. A child that runs in another process is not aborted. Its wait is cleared the same way. Children the flow did not wait on keep running.
+**Rule.** An abort of a parent's run deletes every `subagent_waits` row whose origin is that flow, in the transaction that settles the run, and aborts the run of each waited-on child that runs in this process. A child in another process keeps running. A later close of a session whose waits were deleted answers no wait and delivers as `docs/design/subagents.md` rule 38 says. Children the flow did not wait on keep running.
 
-**Reason.** A blocking child's session exists to answer one call. Once the call is gone, the session has no reader. A non-blocking child is independent work, and the spec makes every child a persistent thread whose session the parent does not own.
+**Reason.** A blocking child's session exists to answer a call. Once the call is gone, the session has no reader. A non-blocking child is independent work that the parent does not own.
 
 ### 3. Terminate
 
-**Rule.** Terminating a thread terminates every descendant whose `terminated_at` is null, in the same transaction, and settles each running descendant `idle` with `aborted`, as a terminate settles any running thread today. Local runs are cancelled after commit. A run in another process stops at its control poll, as today. A terminated child's registry status reads `terminated` through the derivation in `docs/design/subagents.md` section 1. A blocking call that waits on a child that is terminated, alone or by cascade, ends with an error tool result that says so.
+**Rule.** Terminating a thread terminates every descendant whose `terminated_at` is null, in the same transaction, and settles each running descendant `idle` with `aborted`, as terminate settles any running thread. Local runs are cancelled after commit. A run in another process stops at its control poll. A terminated child's registry status reads `terminated` by derivation. A wait on a terminated child ends without an answer (`docs/design/subagents.md` rule 36).
 
-**Reason.** A terminated parent rejects every queued message, so a child left running could never report. The spec lists "a parent teardown policy" among the ways an instance is destroyed and defines none. The operator can overrule this (`docs/design/subagents.md` section 12 item 2).
+**Reason.** A terminated parent rejects every queued message, so a child left running could never report. The spec lists "a parent teardown policy" among the ways an instance is destroyed and defines none.
 
 ### 4. Recovery
 
-**Rule.** Recovery of a lost parent closes its open calls as decision 7 says, a blocking lifecycle call included, and in the same transaction clears every registry wait that names the lost flow. Recovery of a lost child settles it `failed` with `execution_lost`, which closes its session. The same recovery transaction answers a wait or queues the implicit failure on the parent. A status read or a control poll that performs this recovery starts no run, so the parent takes the failure entry at its next trigger.
+**Rule.** Recovery of a lost parent repairs its open calls as decision 7 says, with one change. For an open lifecycle call whose wait row holds an answer, recovery writes that answer as the call's result. For every other open call it writes the unknown-outcome error as today. The same transaction deletes every wait row whose origin is the lost flow, answered or not. Recovery of a lost child settles it `failed` with `execution_lost`. That closes its session, so the same transaction answers its bound waits and writes its delivery to the parent. A status read or a control poll that performs a recovery starts no run. The delivery sets the parent's `wake`, and decision 6 starts it.
+
+**Reason.** An answer that committed before the parent died is a fact. Replacing it with "the outcome is unknown" would lose a result the child produced.
 
 ### 5. The hold, and a short-lived command
 
 **Rule.** A blocking lifecycle call is a callback under decision 5, pending from the call (M1c-4 decision 3). The parent's settlement waits for it like any tool. A non-blocking child is not a callback of the parent, and the parent settles without waiting for it.
 
-`spindle run` and `spindle send` return when their supervisor is quiet: no execution is live in this process, and no thread this process ran has a pending entry that this process would start. Implicit completions wake parents inside that window, so the command returns once the whole tree it started has settled. While a live parent waits on a child that awaits a human, the command prints, once, `waiting on child <reference> (<relationship>), which awaits a human. Answer it with spindle send --db <file> <reference>.` A first Ctrl-C aborts every live execution of the supervisor. A second exits as today. `spindle chat` keeps running between inputs as today and shows a parent turn that a completion starts.
+`spindle run` and `spindle send` return when their supervisor is quiet. No execution is live in this process, and no thread in the tree of the thread they addressed has `wake` set. The tree is that thread's root ancestor and every descendant of it. So the command returns once the work its message caused has settled.
 
-**Reason.** Before M3b, a command's work ended when its thread settled. With children, that moment can leave running children behind, which `:memory:` loses and a file database reports as `execution_lost`. The operator can overrule this (`docs/design/subagents.md` section 12 item 3).
+When the only live work is a wait on a child whose session awaits a human, the command asks for that human's answer. With a terminal on standard input it prints `child <reference> (<relationship>) awaits a human:` and sends the line it reads to the child as a `user` message. Without a terminal and with `--db <file>`, it prints `child <reference> (<relationship>) awaits a human. Answer with: spindle send --db <file> <reference> -m '<answer>'` once, and keeps waiting, so a second process can answer. Without a terminal and with `:memory:`, nobody can answer, so it aborts the tree and exits 1 with `child <reference> awaits a human, and an in-memory thread cannot be answered from another process. Run with --db <file>.` A first Ctrl-C aborts every live execution of the supervisor, and a second exits, as today. `spindle chat` reads the human's answer the same way, between its own inputs.
 
-### 6. Waking a parent
+**Reason.** Before M3b, a command's work ended when its thread settled. With children, that moment can leave running children behind, which `:memory:` loses and a file database reports as `execution_lost`. The default database is `:memory:`, so a second terminal cannot answer a parked child, and the command itself has to.
 
-**Rule.** A completion or `notifyParent` entry admitted to an idle parent is an external admission. The process that committed it claims the parent after commit and starts its run, as a `send` does. When the parent is running, the entry waits for its next step. When the parent is terminated, the admission is refused, and the child's settlement commits without it.
+### 6. A durable wake
+
+**Rule.** Every admission that the runtime makes on a thread's behalf, rather than a human sender, sets the target's `wake` flag in the admission transaction. These are a child's first entry, a parent's message to a child, and a child's delivery or notification to a parent. A run that claims a thread clears its `wake` in the claim transaction. A settlement that leaves pending entries on a thread whose `wake` is set does not leave them for the next trigger, as `continueIfQueued: false` does today. It keeps `wake` set, and the supervisor claims the thread again after commit. The process that committed an admission claims the target after commit. If that process dies first, the next supervisor that opens any thread of the same tree claims every thread of that tree with `wake` set and no live holder, at its first control poll.
+
+**Reason.** A human sender retriggers its own thread. Child traffic has no sender, so without a durable obligation an idle child never starts and an idle parent never sees its completion. A parent that settles with `session_stop` just after a completion arrived would otherwise strand it. Limiting the takeover to the tree keeps one `spindle chat` from running unrelated threads that share its database file.
+
+### 7. Initialization before the first entry
+
+**Rule.** A child's first run calls `after_thread_created`, then sets `initialized_at` in a fenced transaction, and only then takes an entry. Any process that claims the child does this, so a child created by one process and started by another is initialized once. A run that is lost between the hook and the write runs the hook again on the next claim. That is the at-least-once guarantee of every `after_*` hook.
 
 ### Choices the operator can overrule
 
-- **Cascade on terminate** (decision 3) and **waiting for the tree** (decision 5), as above.
+- **Cascade on terminate** (decision 3), **waiting for the tree** and **asking for a human's answer on the command's terminal** (decision 5).
 - **Abort reaches only waited-on children.** The other choice aborts every running descendant, which would make a parent's Ctrl-C reach a long-running watcher child that the spec says the parent does not own.
 
 ## The draft the decisions were taken from
