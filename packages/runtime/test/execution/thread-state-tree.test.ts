@@ -440,3 +440,41 @@ it.effect("rule 30 projects creation arguments into side B and included prompts 
     ).toContain("B=tides included=tides")
   }).pipe(Effect.provide(layer))
 })
+it.effect("rules 29 and 30 a nested prompt tool inside a child renders only its own call's inputs", () => {
+  const base = treeSetup({
+    byModel: {
+      researcher: { responses: [{ toolCalls: [call("nested", { topic: "waves" })] }, { text: "done" }] },
+      phase_worker: { responses: [{ text: "nested done" }] },
+    },
+  })
+  const layer = makeLayer({
+    ...base.setup,
+    prompts: [
+      ...(base.setup.prompts ?? []).map((prompt) =>
+        prompt.name === "researcher" ? definePrompt({ ...prompt, tools: ["nested"] }) : prompt,
+      ),
+      definePrompt({
+        name: "nested",
+        toolDescription: "Nested",
+        model: "phase_worker",
+        requiredSchema: z.object({ topic: z.string() }),
+        prompt: [
+          { type: "text", content: "N=" },
+          { type: "env", property: "topic" },
+        ],
+      }),
+    ],
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id)
+    yield* settled(ref)
+    const [request] = base.providers.phase_worker.requests
+    const system = request?.messages
+      .filter((m) => m.role === "system")
+      .map((m) => m.content)
+      .join(" ")
+    expect(system).toContain("N=waves")
+    expect(system).not.toContain("tides")
+  }).pipe(Effect.provide(layer))
+})
