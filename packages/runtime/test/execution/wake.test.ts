@@ -535,9 +535,10 @@ it.effect("decision 6 a human send refreshes the settings a takeover in its open
     yield* pendingWake(child.id)
     const seen: Array<string | null> = []
     yield* supervisor.send(id, "again", {
-      observe: (event) => {
-        if (event.type === "message") seen.push(event.message.content)
-      },
+      observe: (event) =>
+        Effect.sync(() => {
+          if (event.type === "message") seen.push(event.message.content)
+        }),
     })
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(child.id)
