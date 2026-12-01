@@ -453,6 +453,71 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
   }
 }
 
+// Design note rule 26: the formats that chat completions vision endpoints share, and the sizes an endpoint accepts.
+const imageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+const imageFileBytes = 5 * MiB
+export const requestImageBytes = 20 * MiB
+
+// One image reference that passed rule 26's tests on the reference itself.
+export interface ImageSlot {
+  readonly path: FilePath
+  readonly id: string
+}
+
+export interface StoredImage {
+  readonly bytes: Uint8Array
+  readonly mediaType: string
+}
+
+// A path holds no NUL, so the key names one pair.
+export const slotKey = ({ path, id }: ImageSlot) => `${path}\u0000${id}`
+
+const imageReads = ({ sql, readable }: FileQueries) => ({
+  // Rule 30: one statement over the distinct pairs, newest first, bound as one JSON array. A pair is kept while its path
+  // still holds its content id, its record has one of the four types and 1 byte to 5 MiB, and the kept pairs up to it
+  // hold at most 20 MiB. Only a kept pair joins its chunks. The result maps each kept pair's slotKey to its bytes.
+  imageBytes: (threadId: string, slots: ReadonlyArray<ImageSlot>, origin: WriteOrigin) => {
+    const distinct = new Map(slots.map((slot) => [slotKey(slot), slot]))
+    const keys = [...distinct.keys()]
+    const pairs = JSON.stringify([...distinct.values()].map(({ path, id }) => [path, id]))
+    return readable(
+      threadId,
+      origin,
+      Effect.map(
+        sql<{ ord: number; mime_type: string; size: number; data: Uint8Array }>`WITH pairs AS (
+            SELECT key AS ord, json_extract(value, '$[0]') AS path, json_extract(value, '$[1]') AS content_id
+            FROM json_each(${pairs})
+          ), kept AS (
+            SELECT p.ord, f.content_id, f.mime_type, f.size,
+              sum(f.size) OVER (ORDER BY p.ord ROWS UNBOUNDED PRECEDING) AS running
+            FROM pairs AS p JOIN files AS f
+              ON f.thread_id = ${threadId} AND f.path = p.path AND f.content_id = p.content_id
+            WHERE f.is_directory = 0 AND f.mime_type IN ${sql.in(imageTypes)}
+              AND f.size BETWEEN 1 AND ${imageFileBytes}
+          )
+          SELECT k.ord, k.mime_type, k.size, c.data FROM kept AS k JOIN file_chunks AS c ON c.content_id = k.content_id
+          WHERE k.running <= ${requestImageBytes} ORDER BY k.ord, c.idx`,
+        (rows) => {
+          const images = new Map<string, StoredImage>()
+          let at = 0
+          for (const { ord, mime_type, size, data } of rows) {
+            const key = keys[ord] ?? ""
+            let image = images.get(key)
+            if (image === undefined) {
+              image = { bytes: new Uint8Array(size), mediaType: mime_type }
+              images.set(key, image)
+              at = 0
+            }
+            image.bytes.set(data, at)
+            at += data.length
+          }
+          return images as ReadonlyMap<string, StoredImage>
+        },
+      ),
+    )
+  },
+})
+
 const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
   // Rule 10: a stream opens on one content id and reads one chunk per step while the path still holds it.
   openStream: (threadId: string, path: FilePath, origin: WriteOrigin) =>
@@ -538,6 +603,7 @@ export const makeFileStore = (db: Database) => {
     ...fileWrites(queries),
     ...fileRemovals(queries),
     ...fileReads(queries),
+    ...imageReads(queries),
     ...fileStreams(queries),
     ...fileSearches(queries),
   }
