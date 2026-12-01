@@ -570,3 +570,82 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
     expect(observed).toEqual(["awaiting_human", "terminated"])
   }).pipe(Effect.provide(layer))
 })
+it.effect("rule 27 a handoff through a relayed handle commits only while every origin of its chain holds", () => {
+  const validating = gate(),
+    requested = gate(),
+    release = gate()
+  let target: string | undefined
+  let pending: Promise<string> | undefined
+  // A request hook of the lead starts a handoff on the idle child through its relayed handle and returns while the
+  // target's argument validation still runs, so the hook's origin has expired when setAgent commits.
+  const relay = defineHook({
+    id: "relay_handoff",
+    hook: "after_system_message",
+    execute: async (s, system) => {
+      if (target === undefined || pending !== undefined) return system
+      const child = await childHandle(s, target)
+      pending = child.invokeTool("phase_worker", { phase: "hold" }).then(
+        (result) => result.status,
+        (error) => error?._tag ?? String(error),
+      )
+      await validating.opened
+      return system
+    },
+  })
+  const phase = z.string().refine(async (value) => {
+    if (value === "hold") {
+      validating.release()
+      await release.opened
+    }
+    return true
+  })
+  const lead = async () => {
+    requested.release()
+    return { text: "done" }
+  }
+  const base = treeSetup(
+    { byModel: { lead: { responses: [lead] } } },
+    { hooks: [relay], agent: { hooks: ["relay_handoff"] } },
+  )
+  const layer = makeLayer({
+    ...base.setup,
+    agents: [
+      ...(base.setup.agents ?? []),
+      defineAgent({
+        name: "phase_worker",
+        exposeAsTool: true,
+        toolDescription: "Move to the next phase",
+        sideA: { prompt: "phase" },
+        sideB: { human: true },
+      }),
+    ],
+    prompts: [
+      ...(base.setup.prompts ?? []).map((prompt) =>
+        prompt.name === "asker" ? definePrompt({ ...prompt, tools: ["phase_worker"] }) : prompt,
+      ),
+      definePrompt({
+        name: "phase",
+        model: "phase_worker",
+        toolDescription: "phase",
+        prompt: "Phase.",
+        requiredSchema: z.object({ phase }),
+      }),
+    ],
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const before = yield* row(ref)
+    target = ref
+    const run = yield* Effect.forkScoped(sendMessage(id, "start"))
+    // The lead's request leaves only after its hook returned, so the hook's call has finished.
+    yield* Effect.promise(() => requested.opened)
+    release.release()
+    expect.assert(pending, "expected the hook to start the handoff")
+    expect(yield* Effect.promise(() => pending ?? Promise.resolve(""))).not.toBe("success")
+    yield* Fiber.join(run)
+    yield* settled(ref)
+    expect(yield* row(ref)).toMatchObject({ agent_id: before?.agent_id, arguments: before?.arguments })
+  }).pipe(Effect.provide(layer))
+})
