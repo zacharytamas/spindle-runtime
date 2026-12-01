@@ -155,17 +155,20 @@ const settledQuietly = (run: Execution) => Effect.exit(run.settlement.await)
 // Ownership decisions 5 to 7 across the trees this process opened: the durable wake, the takeover of an opened tree's
 // obligations, the command's quiet wait, and Ctrl-C applied to every live execution.
 const treeMethods = ({ runStore, live, isClosing, claimStart, ambient }: TreeDeps) => {
-  let stopping = false
+  // Ownership decision 5: set by the first Ctrl-C and cleared only by a human's new send. Every claim for a start
+  // obligation reads it, so after a stop no such claim starts a run and the obligation waits for the next command.
+  let startsStopped = false
   // The threads this process opened, each with the settings a takeover in its tree starts runs with.
   const opened = new Map<string, ExecutionOptions>()
   const wake = (threadId: string, settings: ExecutionOptions) =>
-    Effect.suspend(() => (isClosing() || stopping ? Effect.void : Effect.asVoid(claimStart(threadId, settings))))
+    Effect.suspend(() => (isClosing() || startsStopped ? Effect.void : Effect.asVoid(claimStart(threadId, settings))))
   const running = () => [...live.values()].find((run) => !run.ended)
   return {
     wake,
+    startsStopped: () => startsStopped,
     // A human's new send starts the tree's work again after a Ctrl-C stopped it.
     open: (threadId: string, settings: ExecutionOptions, sending = false) => {
-      if (sending) stopping = false
+      if (sending) startsStopped = false
       if (!opened.has(threadId)) opened.set(threadId, settings)
     },
     // Every poll, after recoverLost, claims each obligation of every opened tree that no live run holds, so work whose
@@ -185,19 +188,20 @@ const treeMethods = ({ runStore, live, isClosing, claimStart, ambient }: TreeDep
             continue
           }
           const busy = yield* runStore.subtreeBusy(threadId)
-          if (busy.running === 0 && (stopping || busy.waiting === 0) && running() === undefined) return busy.waiting
+          if (busy.running === 0 && (startsStopped || busy.waiting === 0) && running() === undefined)
+            return busy.waiting
           yield* Effect.sleep(CONTROL_POLL)
         }
       }),
     stopAll: Effect.sync(() => {
-      stopping = true
+      startsStopped = true
       let accepted = false
       for (const run of live.values()) if (run.requestStop()) accepted = true
       return accepted
     }),
     abortAll: (exiting: boolean) =>
       Effect.sync(() => {
-        stopping = true
+        startsStopped = true
         const runs = [...live.values()].filter((run) => !run.ended)
         for (const run of runs) run.cancel(exiting ? "exit" : "hold")
         return runs.length > 0
@@ -339,11 +343,21 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           if (invalid) return yield* invalid
           if (originFlow(origin) === null) yield* runStore.recoverLost(threadId)
           let seq = 0
+          // A wake entry is a start obligation, so its immediate claim reads the flag every such claim reads.
+          const claims = !(wake && tree.startsStopped())
           const started = yield* claimWith(
             threadId,
             (flowId) =>
               Effect.map(
-                runStore.admit(threadId, entry, { holder: holder.id, flowId }, origin, waitForDelivery, files, wake),
+                runStore.admit(
+                  threadId,
+                  entry,
+                  claims ? { holder: holder.id, flowId } : undefined,
+                  origin,
+                  waitForDelivery,
+                  files,
+                  wake,
+                ),
                 (admitted) => {
                   seq = admitted.queued.seq
                   options.onAdmitted?.(seq)

@@ -231,7 +231,8 @@ export const makeRunStore = (db: Database) => {
       function* (
         threadId: string,
         entry: QueueEntry,
-        claim: Claim,
+        // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
+        claim: Claim | undefined,
         origin: WriteOrigin,
         waitForDelivery = false,
         files: ReadonlyArray<PendingFile> = [],
@@ -264,11 +265,11 @@ export const makeRunStore = (db: Database) => {
               RETURNING seq, kind, payload, queued_at`
         const queued = decodeQueued(yield* requireThread(threadId, rows))
         if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
-        if (waitForDelivery)
+        if (waitForDelivery && claim)
           yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
         // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
         // claimed. Checked last, as FileStore's fence does, an expired handle commits neither the files nor the queue row.
-        const claimed = yield* claimRun(threadId, row, claim, now)
+        const claimed = claim !== undefined && (yield* claimRun(threadId, row, claim, now))
         const late = yield* fence(threadId, row, origin)
         if (late) return yield* late
         return { queued, claimed }
