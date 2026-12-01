@@ -1,6 +1,6 @@
 # Subagents
 
-**Status.** Draft for milestone M3b, revised on 2026-12-01 after GPT-6.2 Astra's adversarial review of the first draft (`ac8f25a`), which found 14 blocking defects, again after its recheck of `0035aa5`, which found 8 of them partly fixed and 4 new defects, once more by the lead for the 7 edge cases its second recheck of `8e483ae` found, and a fourth time for the operator's decisions of 2026-12-01, taken after GPT-6.2 Astra and Gemini 4 Neon each answered the open questions independently (section 15). Written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 15 lists the choices the operator can overrule. How a parent's flow and a child's flow live and end together is in `docs/design/thread-ownership.md`, section "Decisions for M3b".
+**Status.** Draft for milestone M3b, revised on 2026-12-01 after GPT-6.2 Astra's adversarial review of the first draft (`ac8f25a`), which found 14 blocking defects, again after its recheck of `0035aa5`, which found 8 of them partly fixed and 4 new defects, once more by the lead for the 7 edge cases its second recheck of `8e483ae` found, a fourth time for the operator's decisions of 2026-12-01, taken after GPT-6.2 Astra and Gemini 4 Neon each answered the open questions independently (section 15), and a fifth time for section 6a, after GPT-6.2 Astra's third recheck of the M3b-1 build at `6d495d5` found six defects of one class. Written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 15 lists the choices the operator can overrule. How a parent's flow and a child's flow live and end together is in `docs/design/thread-ownership.md`, section "Decisions for M3b".
 
 Today a thread has no children. `ThreadState.children` is an empty array, `getChildThread` and `getParentThread` return `null`, `setStatus` does nothing, and `notifyParent` rejects with "It arrives with M3". A side's `subagents` declarations pass the definition check and are then ignored. M3b makes a declared relationship spawn a child thread, gives the parent a registry and three lifecycle tools, routes the child's results back, and composes the child's required parent hooks.
 
@@ -84,10 +84,189 @@ Spindle adds a runtime lifecycle tool to `Callable` in `turn.ts`, beside functio
 
 25. `children` is the registry of this thread, read once per handle, on the first access, so a step that never reads it pays nothing (M3b-1 build: reading it when the handle was built cost a step 2.1 ms to 7.1 ms at 1000 children). It is a property in the package type, so it cannot query SQLite on every access. A handle built later sees later children.
 26. `getChildThread(reference)` returns a relayed handle on a child of this thread, else `null`. `getParentThread()` returns a relayed handle on the parent, or `null` on a root (`specification:threads:28e54701`).
-27. **Authority is a chain.** A relayed handle carries the origins of every handle it was reached through. A write through it, and every write by work it runs in its own call, such as a direct tool that `invokeTool` runs on an idle child, commits only if every origin in its chain is still valid at commit and the target thread accepts an external write. The direct tool's own context inherits the chain, so when the parent's hook expires, the child tool's later writes are refused (review finding 7). This extends `docs/design/thread-ownership.md` decision 6 from one handle to a chain. An admission ends the chain. A message or tool that a relayed handle queues becomes the target's own work once its admission commits, and the flow that later takes it is not bound by the handle's expiry (recheck new defect 3).
-28. A relayed handle acts on its target as an external caller. It has `execution: null`. It cannot call `stopSession` or `notifyParent` for the target, because both act on the caller's own session.
+27. **Authority is a chain.** Section 6a defines it for every crossing. A write through a relayed handle, and every write by work it runs in its own call, such as a direct tool that `invokeTool` runs on an idle child, commits only while every authority it was reached through still holds (rules C7 and C8, review finding 7). An admission ends the chain (rule C12, recheck new defect 3).
+28. A relayed handle acts on its target as an external caller, because its authority has no flow (rule C4). It has `execution: null`. It cannot call `stopSession` or `notifyParent` for the target, because both act on the caller's own session.
 29. **Two argument objects, each with one reader.** `ThreadState.arguments` on a child is `creation_arguments`, on every run and through every handle (`specification:threads:ef0531e9`). `threads.arguments` holds the invocation arguments. A create writes it equal to `creation_arguments`, and a handoff inside a child replaces it with the handoff's own arguments, as M2b does on a root. A side prompt's `requiredSchema` validates `threads.arguments` alone, so a strict handoff target sees only the keys it was given. A nested prompt tool validates its own call's inputs, as today, and never thread arguments. The handoff rule is recorded in `DIVERGENCES.md`.
 30. **Interpolation on a child.** Both sides of a child render with the top-level keys of `creation_arguments`, then the keys of the validated `threads.arguments` that `creation_arguments` lacks, in every included prompt as well (`specification:subagents:3890a235`). Creation keys win, because Subagents section 5.1 makes them available on every activation for the life of the thread (recheck 2). A side with no `requiredSchema` renders the stored objects, which side A's schema validated at create. Today `assemble.ts` passes arguments to rendering only after a schema validates them, so side B of a child would see none (review finding 6).
+
+## 6a. Crossings
+
+A crossing is a point where work for one thread acts on another thread, or where a callback hands what it may do to code it starts. Three review rounds of M3b-1 found the same defect at a new site each time. A crossing kept the write fence and lost the source's secrets, or kept the secrets and lost the deadline, because the build threaded each fact through each call site by hand. This section replaces that threading with one value, made in one module and read in three places. It replaces rule 27, says where rule 43 applies, and extends ownership decisions 1, 5, 6, and 7. The appendix at its end lists today's sites and the rule that covers each.
+
+### The value
+
+C1. **One value, `Authority`, carries every fact a crossing must keep.** It names the thread it acts on and holds six facts.
+
+- `flowId`, the flow it acts for, or null for a caller that acts on the thread from outside, as a relayed handle and a CLI command do.
+- `chain`, the authorities it was reached through, outermost first, each as a thread id and a write origin.
+- `refusal`, a function that returns why the authority no longer holds, or nothing while it holds. It covers its own callback (returned, rejected, past its deadline, aborted), the run it belongs to (ended, aborted, handed off), and every authority it was derived from.
+- `secrets`, the classification of its thread, whose `values` set is the live set of its outermost source. It is that same object and never a copy, so a secret the source learns after a handle was taken is still redacted.
+- `deadlineNanos`, the earliest monotonic deadline of every boundary above it, or none.
+- `depth`, the hook write depth that `NestedWriteLimit` bounds. Today it travels as `writeCall` through five signatures, and a relayed write starts again at 0.
+
+An authority **crossed** when its flow is null and its chain is not empty. Only a handle on another thread, and the callbacks that handle runs, has such an authority.
+
+C2. **The settings a run reports with are a fact of the tree, not of the value.** The observer, `onHold`, the caps, the provider, the tool time limit, and the printing secret set are held by the supervisor, one entry per tree, keyed by the tree's root thread. Every run the supervisor starts in a tree reads that entry when it claims, and `childOutput` labels it for its own thread. So a run reports to the command that is current when it starts. A per-write fact would carry the observer of the command that built a handle into every run the handle starts later, which is finding 2 in another form. The fence reads no setting, and no text is redacted with one, so nothing a crossing checks depends on them.
+
+C3. **Only an admitted human send replaces a tree's settings.** `send` publishes its settings for its tree after the admission commits, and the publish takes the admission's receipt as its argument, so no path reaches it before the entry is durable. A send that admission refuses, for an invalid option or a terminated thread, changes nothing. Only an admitted send clears the stop flag that a first Ctrl-C sets (ownership decision 5). Every other caller that opens a tree, a control, `stateAtRest`, or a takeover, registers the tree with the supervisor's defaults when it has no entry and never replaces one.
+
+### Who builds it
+
+C4. **`execution/authority.ts` is the only module that makes an `Authority`, and it has four builders.** The type is nominal, through a brand that no other module can spell, so a value of the same shape made elsewhere is a type error.
+
+- `root(run, through?)` is the authority of a run. Its flow and its refusal are the run's. Without `through` its chain is empty, it has no deadline, and its depth is 0. With `through`, the authority of the caller of a direct call, its chain is `through`'s chain followed by `through`, and its secret values, deadline, and depth are `through`'s. It is refused when `through` is.
+- `external(thread, values?)` is the authority of a caller outside any execution, a CLI command, an endpoint, or `stateAtRest`. It has no flow, an empty chain, no refusal, and no deadline. Its secret values are the caller's printing set when it has one.
+- `enter(parent, limit)` is the authority of one callback, a hook call, a tool call, an argument validation, a handler call, or a nested prompt. It returns the `Callback` with it. Thread, flow, chain, and secret values are `parent`'s. Its deadline is its callback's, which starts at `parent`'s and which `limit` can only lower (`docs/design/secrets.md` section 5.3, rules 2 to 5). Its refusal adds the callback's own end to `parent`'s. A hook call's depth is `parent`'s plus 1. `Callback`'s constructor takes an `Authority`, so no user code runs with a deadline that did not come from one.
+- `cross(from, target)` is the authority of a handle on `target`. It has no flow, so it acts on `target` as an external caller (rule 28). Its chain is `from`'s chain followed by `from`. Its secret values, deadline, and depth are `from`'s, and it is refused when `from` is. Its classification is `target`'s, learned into `from`'s live set, so redaction through the handle only widens.
+
+`originOf(authority)` makes the `WriteOrigin` the store reads. A lint rule beside the two in `packages/runtime/lint/` rejects an object literal with `kind: "handle"` or `kind: "flow"` outside `authority.ts` and `store/`.
+
+C5. **Each kind of crossing derives its value from its caller's value in one call.**
+
+| Crossing | Built by |
+|---|---|
+| `getChildThread`, `getParentThread`, and the child handle of `after_subagent_created` | `cross(caller, target)`, once per hook call for `after_subagent_created` (rule 19) |
+| `invokeTool` on a thread at rest, through any handle | `root(run, caller)` for the direct run |
+| A hook call, a tool call, a validation, a handler call, a nested prompt | `enter(caller, its limit)` |
+| A lifecycle call | its tool call's `enter`, so its create transaction, its child handles, and its admissions all take it |
+| A child's initialization | `root(run)` of the run that initializes, then `enter` for each `after_thread_created` hook |
+| A queued admission (`queueMessage`, `queueTool`, `runAgent`, `subagent_message`, a create's first entry, a delivery) | none, because admission consumes the caller's authority (rule C12) |
+| A human send, a CLI command, an endpoint | `external(thread, the command's printing set)` |
+
+C6. **An execution owns one authority and one secret set.** The `Execution` constructor takes the tree's settings and an optional `through`, and makes `root(run, through)` once. Its secret values are `through`'s when given, else the settings' printing set, else a fresh set. Its initialization, its steps or its direct tool, and every boundary inside it derive from that authority by `enter`. So initialization and the run redact with one set, as they share one `state.context` (`docs/design/sides-and-turns.md` rule 6).
+
+### Where it is applied
+
+C7. **The fence reads only the authority.** Every store mutator that commits an effect user code asked for takes `originOf(authority)`. The fence (`database.fence`) checks the flow, the refusal, and every link of the chain at commit. The runtime's own transitions, claim, take, complete a turn, release, and recover, take a flow id and commit nothing user code asked for.
+
+C8. **A settlement fences what user code asked for on the chain of the run's authority.** The settlement transaction has two parts. The release, with the run status and the queue decision, is the runtime's and is checked against the flow alone. The session action, with its result, notification, and status (rules 1, 4, and 42), was asked for by code inside the run and is checked against the chain of the run's root authority. The callback that asked has always returned by then, so its own refusal is not read. When a link of the chain has ended, the session action is dropped and the release commits, so the session stays open and its waits hold. A close that the run's own end causes, `step_error`, `fatal_error`, or `execution_lost`, is the runtime's and commits as rule 39 says. For a run with an empty chain, which is every run but a direct run that a callback started, the settlement is today's.
+
+C9. **Text that crosses is redacted with the authority's live set before any hook of the target sees it.** The target's write pipeline, `prepareWrite` and `updateMessage` in `messages.ts`, takes the authority. When the authority crossed, the pipeline redacts the draft's text fields, its metadata, and its attachments' display fields with `authority.secrets.values` before the first `before_create_message` or `before_update_message` hook, runs the hooks, and redacts again as today. Admission (`queuedMessage`) already redacts before anything stores the entry. The upward texts of a close (rule 43) are written under the child run's root authority and redacted with its set. A write whose authority did not cross keeps today's order, so a thread's own hooks still see its own text. A value that passes from code to code is not text that crosses. That covers a direct call's arguments and its returned `ToolResult`, and a value read with `env()` through a handle. They reach user code and no pipeline, as within one thread, and the code that writes them redacts them with the same live set.
+
+C10. **Every user-code boundary runs under its authority's deadline.** `enter` makes every `Callback`, so every hook, tool, validation, handler, and nested prompt has a deadline taken from its caller's authority. `cross` and `root(run, through)` copy the caller's deadline. A hook of the target that a relayed write runs inherits the deadline of the hook that wrote, as a nested write's hook does within one thread (`docs/design/secrets.md` section 5.3, rule 2).
+
+### What ends it
+
+C11. **An authority ends at the first of these.** Its callback returns, rejects, times out, or is aborted (thread-ownership decision 6 of the M1-6 round). Its run ends, is aborted, or loses its claim. An authority it was derived from ends. An authority from `cross` has no lifetime of its own, so a handle lasts as long as the callback that took it, and a handle reached from `external` lasts as long as its caller holds it.
+
+C12. **Admission ends every fact of the value.** An entry that a crossing admits is redacted with the caller's live set and fenced on the caller's authority in the admission's transaction. Nothing of the authority is stored with it. The chain ends, so the flow that takes the entry is not bound by the handle. The deadline ends, so queued work runs with fresh budgets (`docs/design/secrets.md` section 5.2, the `queueMessage` row). The secret set ends, so the run that takes the entry redacts with its own set (rule C6). The depth ends. The run reports with its tree's settings at its claim (rule C2). The entry keeps only data, its text, `wake`, and its provenance (rule 23). An admission through a crossed authority sets `wake`, as the runtime's own admissions in ownership decision 6 do.
+
+### How it meets the rest
+
+- Rules 25, 29, and 30 read no fact of a crossing and are unchanged.
+- Rule 26. `getChildThread` and `getParentThread` build their handles with `cross` (rule C5).
+- Rule 27 keeps its number as a pointer to rules C7, C8, C11, and C12.
+- Rule 28 is unchanged. The null flow that `cross` gives is what makes the handle an external caller.
+- Rule 43 keeps its list of upward texts. Rule C9 says where and with which set they are redacted.
+- Section 7, built by M3b-3, and section 8, built by M3b-2, write waits, answers, and deliveries. A wait's row and its deletion take the lifecycle call's authority (rules 31 and 35). A close that user code asked for is a session action under rule C8.
+- Ownership decision 1. A write from a parent's tool or hook to a child is fenced on the authority that reached it (rule C7).
+- Ownership decisions 2 to 4. Abort, terminate, and recovery are runtime transitions under rule C7, and a lost run's close is the runtime's under rule C8.
+- Ownership decision 5. A command waits for every run this supervisor started, whatever settings it reports with. The stop flag of a first Ctrl-C clears only on an admitted send (rule C3).
+- Ownership decision 6. A claim for a start obligation reads its tree's settings (rule C2).
+- Ownership decision 7. Initialization runs under the run's root authority (rule C6).
+
+### What the build deletes
+
+- `StateContext.chain`, `source`, `secrets`, and `writeCall`, and the deadline it reads from `call`, `callback`, and `promptCallback`. They become `authority`. `call` stays for the hook name that `HookExpired` reports.
+- `ToolContext.chain`, `secrets`, `deadlineNanos`, and `expired`, and `HookScope.deadlineNanos`. They become `authority`.
+- `DirectCall.deadlineNanos`, `secrets`, `chain`, and `writeCall`, and the `writeCall` parameter of `stateFor`, `executeTool`, and `invokeTool`. They become `authority`.
+- The `chain` parameter of `attach` and of `withInitialization`, the secret sets that `initialize` and `directExecution` allocate, and the two-way copy of secret values in `direct.ts`.
+- `contextOrigin`, `chainOf`, the links that `afterCreated` and `messageChild` build by hand, and the origin that `initialize` builds.
+- The `secrets`, `chain`, and `source` options of `atRest`, and the `target`, `chain`, `source`, and `sourceSecrets` parameters of `relayedState`, which the authority replaces.
+- The settings that a `ThreadControl` captures, and the supervisor's per-thread `opened` map.
+
+The build adds `authority.ts` with four builders and `originOf`, an `Authority` parameter on the write pipeline, the settlement, and each `ThreadControl` method, the tree's settings map, and the lint rule of C4.
+
+### Findings 1 to 6 of the third recheck
+
+1. **Hooks see a secret before redaction.** Rule C9. A relayed `injectMessage` or `updateMessage` reaches the target's pipeline with a crossed authority, and the pipeline redacts with the source's live set before the first hook. No caller can skip it, because the redaction is inside the pipeline and keyed by the authority every caller must pass.
+2. **Takeover settings are keyed per thread.** Rule C2. Settings are keyed by the tree's root and read at claim, so a send to a child replaces the one entry that a takeover of its sibling reads.
+3. **A rejected send replaces the active settings.** Rule C3. The publish takes the admission's receipt, which a refused send never has.
+4. **A session close skips the chain.** Rule C8. The settlement checks the session action against the chain of the direct run's root authority, which `root(run, through)` built from the relayed caller.
+5. **No deadline through a relayed handle.** Rules C4 and C10. `cross` copies the caller's deadline, `root(run, through)` copies the handle's, and a validation's `Callback` comes from `enter`, which has no deadline but one an authority gives.
+6. **`state.context` leaks a secret across secret sets.** Rule C6. Initialization and the run derive from the one root authority the `Execution` made, so they share one secret set, as they share one context.
+
+### Choices the lead can overrule
+
+- **The write depth crosses** (rule C1). A hook chain that writes back and forth between two threads is bounded by `NestedWriteLimit`, as within one thread. Today it starts again at 0 on each crossing and is bounded only by the deadline, which rule C10 now carries.
+- **A direct call's arguments pass to the target's tool as they are** (rule C9). The target's tool and its own hooks can then see a value the caller knew. The other choice refuses a direct call whose arguments hold a secret the caller knows, as `queueTool` does (ownership decision 10 of the M1-6 round). Code on either thread can already read the other thread's values with `env()` through a handle, so refusal protects little.
+- **A direct run reports with its tree's settings** (rule C2). Today it runs with the supervisor's defaults alone, so a tool time limit or a provider that a command passed does not reach it.
+- **Only a crossed write is redacted before hooks** (rule C9). The other choice redacts every write before its hooks, which would also hide a thread's own secrets from its own hooks.
+
+### Appendix. The crossings inventory
+
+`node packages/runtime/scripts/crossings.ts` lists every site that builds or passes a write origin, a chain, a secret set, a deadline, or a run's settings in an expression that names another thread, a chain, a relayed handle, or a tree. At `6d495d5` it found 60 such sites and 53 local ones. It reads text, not types, so the list after it names the local sites that a crossing reaches without naming one. Each line gives the site, the facts, and the rule that covers it after the build.
+
+- `execution/Execution.ts:316` origin. C8, the release on the flow and the session action on the chain (finding 4).
+- `execution/ThreadSupervisor.ts:176` settings. C2 and C3, one entry per tree, published on admission (finding 2).
+- `execution/ThreadSupervisor.ts:240` settings. C2, read at claim, labelled per thread.
+- `execution/ThreadSupervisor.ts:241` settings. C2.
+- `execution/ThreadSupervisor.ts:304` chain, settings. C6, the `Execution` makes its root authority, and C2.
+- `execution/ThreadSupervisor.ts:311` settings. C2, a re-claim reads the tree's entry.
+- `execution/ThreadSupervisor.ts:324` settings. C2 and C6.
+- `execution/ThreadSupervisor.ts:346` settings. C2 and C12.
+- `execution/ThreadSupervisor.ts:359` settings. C2.
+- `execution/ThreadSupervisor.ts:375` settings. C3, registers and never replaces.
+- `execution/ThreadSupervisor.ts:376` settings. C2, a control captures no settings.
+- `execution/ThreadSupervisor.ts:380` settings. C2 and C5.
+- `execution/ThreadSupervisor.ts:381` settings. C2.
+- `execution/ThreadSupervisor.ts:391` chain, settings. C4 `root(run, through)`, and C2.
+- `execution/ThreadSupervisor.ts:433` origin. C7, a runtime transition.
+- `execution/ThreadSupervisor.ts:537` settings. C3 (finding 3).
+- `execution/ThreadSupervisor.ts:542` origin. C4 `external`, then C3.
+- `execution/child-start.ts:31` secrets. C6 (finding 6).
+- `execution/child-start.ts:33` origin, secrets. C6.
+- `execution/child-start.ts:40` to `:42` origin. C6 and C7, `originOf` the run's root authority.
+- `execution/direct.ts:35` and `:37` secrets. C6.
+- `execution/direct.ts:56` chain. C4 `root(run, through)`.
+- `execution/direct.ts:62` secrets. C6, a classification over the run's one set.
+- `execution/direct.ts:67` deadline. C4 and C10.
+- `execution/handoff.ts:99` origin. C7, `originOf` the handoff's `enter`. A handoff stays in its thread and carries the chain only inside a direct run.
+- `execution/handoff.ts:106` secrets. C6, the handoff's classification over the run's one set.
+- `execution/subagents.ts:131` chain. C4, deleted.
+- `execution/subagents.ts:177` origin. C5, `cross` of each hook call's `enter`.
+- `execution/subagents.ts:179` handle. C5.
+- `execution/subagents.ts:181` chain. C4.
+- `execution/subagents.ts:182` handle. C2 and C5.
+- `execution/subagents.ts:241` handle. C2 and C12.
+- `execution/subagents.ts:255` secrets. Not a crossing. A fresh set for a boolean flag read, with which no text is redacted.
+- `execution/subagents.ts:278` origin. C5 `cross`, then C12.
+- `execution/subagents.ts:283` chain. C4.
+- `execution/subagents.ts:287` secrets, handle. C9 at admission and C12.
+- `execution/thread-state.ts:303` origin. C7 and C11, `originOf` the state's authority.
+- `execution/thread-state.ts:407` write. C9 (finding 1).
+- `execution/thread-state.ts:438` secrets, handle. C12.
+- `execution/thread-state.ts:447` secrets, handle. C12.
+- `execution/thread-state.ts:577` handle. C12, `wake` when the authority crossed.
+- `execution/thread-state.ts:596` handle. C5, `root(run, caller)`.
+- `execution/thread-state.ts:601` deadline. C4 and C10 (finding 5).
+- `execution/thread-state.ts:603` secrets. C4 and C6.
+- `execution/thread-state.ts:621` deadline. C10, a nested call within one thread, `enter`.
+- `execution/thread-state.ts:703` chain. C4 `cross`.
+- `execution/thread-state.ts:705` secrets, handle. C4 `cross`, which carries the deadline that this call drops today (finding 5).
+- `execution/thread-state.ts:848` and `:851` secrets. C4, `external` or `cross` supplies the set.
+- `execution/thread-state.ts:867` chain. C4, deleted.
+- `execution/thread-state.ts:888` secrets. C4.
+- `execution/tool-scope.ts:31` deadline. C10, the hook scope takes the authority.
+- `execution/tool-scope.ts:63` secrets. C6.
+- `execution/tool-scope.ts:68` chain. C4 and C6.
+- `execution/tools.ts:289` and `:295` origin, chain. C7, deleted with `contextOrigin`.
+- `execution/tools.ts:304` secrets. Not a crossing. The side's own flags, read with its own set.
+
+Local to the scanner, reached by a crossing.
+
+- `execution/messages.ts:162` and `:298`, the redaction of the write pipeline. C9 (finding 1).
+- `execution/thread-state.ts:383`, the write context of a handle. C9.
+- `execution/thread-state.ts:425`, a relayed `updateMessage`. C9.
+- `execution/subagents.ts:103`, a child's argument validation. C10 (finding 5).
+- `execution/tools.ts:217` and `:232`, a tool's validation and its call. C10.
+- `execution/hooks.ts:432`, each hook call. C10, so a target's hooks under a relayed write inherit the writer's deadline.
+- `execution/prompt-tool.ts:175`, `execution/handoff.ts:54`, and `execution/handler.ts:119`. C10.
+- `execution/step.ts:450` and `:470`, a run's secret set. C6.
+- `store/RunStore.ts:304`, `claimDirect`. C7.
+- `store/RunStore.ts:523`, `settle`, whose `{ flowId }` parameter the scanner cannot see. C8 (finding 4).
+
+The other local sites build a classification over the run's live set (`registry-secrets.ts`, `prepare-sides.ts`, `learnToolVariables` in `tools.ts` and `drain.ts`), are the CLI's own printing set (`cli/shared.ts`), or are the store's runtime checks against a flow. None of them crosses.
 
 ## 7. Blocking waits
 
@@ -124,7 +303,7 @@ Waits are answered by rule 33 in every row, whatever the mode. A wait answered b
 
 ## 9. Secrets across threads
 
-43. **Text that leaves a child is redacted with the child's secrets before it is admitted to the parent.** This covers results, error texts, notifications, `status_text`, and the display name, media type, and metadata of a copied attachment. The parent cannot redact a value only the child knows (review finding 8). The parent's own redaction then applies as for any insert.
+43. **Text that leaves a child is redacted with the child's secrets before it is admitted to the parent.** This covers results, error texts, notifications, `status_text`, and the display name, media type, and metadata of a copied attachment. The parent cannot redact a value only the child knows (review finding 8). Rule C9 says where the redaction runs and with which set. The parent's own redaction then applies as for any insert.
 44. `subagent_id` holds only null or a child reference (rule 24), so it carries no free text.
 45. Projected registry fields come from the parent's registry, which holds only values the parent or the runtime wrote, `status_text` redacted by rule 43.
 
@@ -183,7 +362,7 @@ Each row names what the model, the network, user code, or the process can do wro
 | The parent is terminated when the child closes | Close | The queue entry is dropped, and the close commits. |
 | A child's secret reaches a result, an error, a notification, a label, or a file name | Upward crossing | Redacted with the child's secrets before admission (rule 43). |
 | A hook returns a free-text `subagent_id` | `before_create_message` | The hook fails (rule 24). |
-| A parent's hook starts a tool on a child and then expires | Relayed write | The chain check refuses the tool's later writes (rule 27). |
+| A parent's hook starts a tool on a child and then expires | Relayed write | The chain check refuses the tool's later writes and its session action, and the run still releases its claim (rules C7 and C8). |
 | A required parent hook fails to load | Hook resolution | `fatal_error` naming the relationship and the hook, or a refused creation for `after_thread_created` (rules 58 and 59). |
 | `setEnv` meets a terminated descendant or a scoped declaration | Propagation | It skips the terminated one, and stops the walk at the declarer (rule 48). |
 | A transferred `text` value is named in a child's prompt | Interpolation | Refused, because the `transfer` mark decides (rule 47). |
@@ -249,7 +428,7 @@ The ledger names 103 statements for M3b, about twice the 50 that `docs/plans/mil
 
 The pull requests and what each builds:
 
-- **M3b-1, spawn and registry.** Sections 1 to 6, sessions included, and thread-ownership M3b decisions 1, 5, 6, and 7, so that a child starts from its durable wake and `spindle run` waits for it. Rule 20 refuses `blocking`, `scopedEnv`, attachment properties, and `immediate` until the pull request that builds each. The human-answer part of decision 5 lands in M3b-3.
+- **M3b-1, spawn and registry.** Sections 1 to 6a, sessions included, and thread-ownership M3b decisions 1, 5, 6, and 7, so that a child starts from its durable wake and `spindle run` waits for it. Rule 20 refuses `blocking`, `scopedEnv`, attachment properties, and `immediate` until the pull request that builds each. The human-answer part of decision 5 lands in M3b-3.
 - **M3b-2, child to parent.** Sections 8 and 9.
 - **M3b-3, blocking waits and the tree's lifetime.** Section 7 and thread-ownership M3b decisions 2 to 4, with the CLI's human answer.
 - **M3b-4, files, values, and immediate spawning.** Sections 10, 11, and 13.
