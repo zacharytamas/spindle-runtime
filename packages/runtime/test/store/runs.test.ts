@@ -162,11 +162,19 @@ describe("ThreadStore", () => {
             ["failed", "handler_error"],
           ]
           for (const [state, reason] of resetReasons) {
-            const thread = yield* threads.createThread({ agentId: "assistant" })
-            yield* startRun(thread.id, claim)
-            yield* sql`UPDATE threads SET session_turns = 3 WHERE id = ${thread.id}`
-            yield* settleRun(thread.id, claim, { state, reason })
-            expect(yield* readSessionTurns(thread.id), `${state}/${reason} should reset session_turns`).toBe(0)
+            for (const tookPart of [true, false]) {
+              const thread = yield* threads.createThread({ agentId: "assistant" })
+              yield* startRun(thread.id, claim)
+              if (tookPart) expect(yield* drainEntries(thread.id, claim.flowId)).toHaveLength(1)
+              yield* sql`UPDATE threads SET session_turns = 3 WHERE id = ${thread.id}`
+              yield* settleRun(thread.id, claim, { state, reason })
+              const terminal = ["max_session_turns", "state_stop_session", "session_stop", "session_fail"].includes(
+                reason,
+              )
+              expect(yield* readSessionTurns(thread.id), `${reason}, tookPart=${tookPart}`).toBe(
+                tookPart || terminal ? 0 : 3,
+              )
+            }
           }
           for (const [state, reason] of preserveReasons) {
             const thread = yield* threads.createThread({ agentId: "assistant" })
@@ -175,14 +183,17 @@ describe("ThreadStore", () => {
             yield* settleRun(thread.id, claim, { state, reason })
             expect(yield* readSessionTurns(thread.id), `${state}/${reason} should preserve session_turns`).toBe(3)
           }
-          // Dead-holder recoverLost and forced recoverThread both settle execution_lost and reset session_turns.
           for (const mode of ["recoverLost", "recoverThread"] as const) {
-            const thread = yield* threads.createThread({ agentId: "assistant" })
-            yield* startRun(thread.id, { holder: "dead-holder", flowId: `flow-${mode}` })
-            yield* sql`UPDATE threads SET session_turns = 4 WHERE id = ${thread.id}`
-            if (mode === "recoverLost") yield* runs.recoverLost(thread.id)
-            else yield* runs.recoverThread(thread.id, true)
-            expect(yield* readSessionTurns(thread.id), `${mode} should reset session_turns`).toBe(0)
+            for (const tookPart of [true, false]) {
+              const thread = yield* threads.createThread({ agentId: "assistant" })
+              const lost = { holder: "dead-holder", flowId: `flow-${mode}` }
+              yield* startRun(thread.id, lost)
+              if (tookPart) expect(yield* drainEntries(thread.id, lost.flowId)).toHaveLength(1)
+              yield* sql`UPDATE threads SET session_turns = 4 WHERE id = ${thread.id}`
+              if (mode === "recoverLost") yield* runs.recoverLost(thread.id)
+              else yield* runs.recoverThread(thread.id, true)
+              expect(yield* readSessionTurns(thread.id), `${mode}, tookPart=${tookPart}`).toBe(tookPart ? 0 : 4)
+            }
           }
         }).pipe(Effect.provide(inMemory)),
     )

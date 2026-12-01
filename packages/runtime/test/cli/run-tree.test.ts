@@ -1,0 +1,216 @@
+import { expect, it } from "@effect/vitest"
+import { Effect, FileSystem, type Layer, type Scope } from "effect"
+import { PlatformLive } from "#platform"
+import { chat, fixture, prompt } from "#runtime/test/cli/chat-process.ts"
+import { exists, query, setupWithPrefix, spindle, threadIn, touch, until } from "#runtime/test/cli/processes.ts"
+
+const dir = fixture("subagents")
+const flags = ["--dir", dir]
+const setup = setupWithPrefix("spindle-m3b-tree-")
+const scenario = (
+  name: string,
+  body: () => Effect.Effect<void, unknown, Layer.Success<typeof PlatformLive> | Scope.Scope>,
+) => it.live(name, () => body().pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)), 40000)
+const writeScript = (path: string, byModel: Record<string, { responses: ReadonlyArray<unknown>; repeat?: boolean }>) =>
+  FileSystem.FileSystem.use((fs) =>
+    fs.writeFileString(
+      path,
+      JSON.stringify({ responses: byModel.lead?.responses ?? [{ text: "default reply" }], byModel }),
+    ),
+  )
+const call = (name: string, args: Record<string, unknown>) => ({ name, arguments: args })
+const create = (agent: string, name: string) => call("subagent_create", { agent, name, arguments: { topic: name } })
+const hold = (name: string, watch = true) => ({ toolCalls: [call("hold", { name, watch })] })
+for (const file of [false, true]) {
+  scenario(
+    `decision 5 run prints the prefixed child reply before returning on ${file ? "a file database" : ":memory:"}`,
+    () =>
+      Effect.gen(function* () {
+        const { gate, db } = yield* setup
+        const run = yield* spindle(gate, [
+          "run",
+          "lead",
+          "-m",
+          "go",
+          ...flags,
+          "--script",
+          dir + "/scripts/01-spawn.json",
+          "--db",
+          file ? db : ":memory:",
+        ])
+        expect(yield* run.exit, run.err.join("\n")).toBe(0)
+        expect(run.out.join("\n")).toMatch(/\[r1\].*Tidal reply\./)
+        if (file)
+          expect(yield* query(db, "SELECT run_state FROM threads WHERE parent_id IS NOT NULL")).toEqual([
+            { run_state: "idle" },
+          ])
+      }),
+  )
+}
+scenario("decision 5 a lead with no child work returns as soon as its own run settles", () =>
+  Effect.gen(function* () {
+    const { gate } = yield* setup
+    const alone = yield* spindle(gate, [
+      "run",
+      "lead",
+      "-m",
+      "go",
+      ...flags,
+      "--script",
+      dir + "/scripts/09-takeover.json",
+    ])
+    expect(yield* alone.exit, alone.err.join("\n")).toBe(0)
+    expect(alone.out.join("\n")).toContain("Lead settled.")
+  }),
+)
+const siblings = Effect.gen(function* () {
+  const scope = yield* setup
+  const { db, gate, at } = scope
+  yield* writeScript(at("seed.json"), {
+    lead: { responses: [{ toolCalls: [create("asker", "r1"), create("asker", "r2")] }, { text: "created" }] },
+    asker: { responses: [{ text: "ready" }], repeat: true },
+  })
+  const seed = yield* spindle(gate, ["run", "lead", "-m", "go", ...flags, "--db", db, "--script", at("seed.json")])
+  expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+  const id = yield* threadIn(seed)
+  const children = yield* query(db, "SELECT id FROM threads WHERE parent_id=? ORDER BY rowid", [id])
+  expect(children).toHaveLength(2)
+  const [r1, r2] = children.map((c) => String(c.id))
+  expect.assert(r1 && r2)
+  yield* writeScript(at("hold.json"), { asker: { responses: [hold("remote"), { text: "released" }] } })
+  yield* writeScript(at("quick.json"), {
+    lead: { responses: [{ text: "quick" }] },
+    asker: { responses: [{ text: "quick" }] },
+  })
+  const send = (thread: string, script: string) =>
+    spindle(gate, ["send", thread, "-m", "next", ...flags, "--db", db, "--script", at(script)])
+  const remote = yield* send(r2, "hold.json")
+  yield* until("remote child to enter its tool", exists(at("tool-entered-remote")))
+  return { ...scope, send, remote, id, r1, r2 }
+})
+scenario("decision 5 send to the lead waits for a child running in a second process after the lead has settled", () =>
+  Effect.gen(function* () {
+    const { at, db, id, r2, send, remote } = yield* siblings
+    const lead = yield* send(id, "quick.json")
+    const exit = yield* Effect.forkScoped(lead.exit)
+    try {
+      yield* until(
+        "lead's new flow to settle",
+        Effect.map(
+          query(
+            db,
+            "SELECT run_state FROM threads WHERE id=? AND EXISTS (SELECT 1 FROM messages WHERE thread_id=? AND content='quick')",
+            [id, id],
+          ),
+          (rows) => rows[0]?.run_state === "idle",
+        ),
+      )
+      // Let several control polls observe the other holder while the addressed thread is idle.
+      yield* Effect.sleep("750 millis")
+      expect(exit.pollUnsafe()).toBeUndefined()
+      expect(yield* query(db, "SELECT run_state FROM threads WHERE id=?", [r2])).toEqual([{ run_state: "running" }])
+    } finally {
+      yield* touch(at("release-remote"))
+    }
+    expect(yield* lead.exit).toBe(0)
+    expect(yield* remote.exit).toBe(0)
+  }),
+)
+scenario("decision 5 send to one child returns while its remotely held sibling still runs", () =>
+  Effect.gen(function* () {
+    const { at, db, r1, r2, send, remote } = yield* siblings
+    try {
+      const quick = yield* send(r1, "quick.json")
+      expect(yield* quick.exit).toBe(0)
+      expect(yield* query(db, "SELECT run_state FROM threads WHERE id=?", [r2])).toEqual([{ run_state: "running" }])
+    } finally {
+      yield* touch(at("release-remote"))
+    }
+    expect(yield* remote.exit).toBe(0)
+  }),
+)
+for (const interrupts of [1, 2, 3]) {
+  scenario(
+    `decision 5 ${interrupts} Ctrl-C ${["", "stops each child after its current operation", "aborts every live child", "ends chat after aborting the tree"][interrupts]}`,
+    () =>
+      Effect.gen(function* () {
+        const { gate, at, db } = yield* setup
+        yield* writeScript(at("hold.json"), {
+          lead: {
+            responses: [
+              { toolCalls: [create("asker", "one"), create("work_notes", "two")] },
+              { text: "lead finished" },
+            ],
+          },
+          asker: { responses: [hold("one")] },
+          notes: { responses: [hold("two")] },
+        })
+        const session = yield* chat(gate, ["lead", ...flags, "--db", db, "--script", at("hold.json")], {
+          view: "merged",
+        })
+        yield* prompt(session, 1)
+        yield* session.type("go\n")
+        const entered = Effect.all([exists(at("tool-entered-one")), exists(at("tool-entered-two"))], { concurrency: 2 })
+        yield* until(
+          "both child tools or the next chat prompt",
+          Effect.gen(function* () {
+            return (
+              (yield* entered).every(Boolean) ||
+              session
+                .out()
+                .split("\n")
+                .filter((l) => l.startsWith("> ")).length >= 2
+            )
+          }),
+        )
+        expect(yield* entered).toEqual([true, true])
+        if (interrupts === 1) {
+          yield* query(
+            db,
+            `INSERT INTO queue(thread_id,kind,payload,queued_at,wake) SELECT id,'message','{"role":"user","content":"queued for next command"}',0,1 FROM threads WHERE agent_id='asker'`,
+          )
+        }
+        yield* session.signal("SIGINT")
+        yield* until(
+          "stop acknowledgement",
+          Effect.sync(() => /stopping.*current operation/i.test(session.out())),
+        )
+        if (interrupts >= 2) {
+          yield* session.signal("SIGINT")
+          for (const name of ["one", "two"]) yield* until("abort " + name, exists(at("tool-aborted-" + name)))
+        } else {
+          expect(yield* query(db, "SELECT run_state FROM threads WHERE parent_id IS NOT NULL")).toEqual([
+            { run_state: "running" },
+            { run_state: "running" },
+          ])
+          for (const name of ["one", "two"]) yield* touch(at("release-" + name))
+        }
+        yield* prompt(session, 2)
+        if (interrupts === 3) yield* session.signal("SIGINT")
+        else yield* session.end
+        expect(yield* session.exit).toBe(0)
+        expect(yield* query(db, "SELECT id FROM threads WHERE run_state='running'")).toEqual([])
+        expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual(
+          Array.from({ length: 2 }, () => ({ run_reason: "aborted_by_user" })),
+        )
+        if (interrupts === 1) {
+          expect(session.out()).toMatch(/queued work remains on 1 thread/)
+          expect(yield* query(db, "SELECT wake FROM queue WHERE disposition='pending'")).toEqual([{ wake: 1 }])
+        }
+      }),
+  )
+}
+scenario("decision 5 chat prints the child's labeled reply before the next prompt", () =>
+  Effect.gen(function* () {
+    const { gate } = yield* setup
+    const session = yield* chat(gate, ["lead", ...flags, "--script", dir + "/scripts/01-spawn.json"], {
+      view: "merged",
+    })
+    yield* prompt(session, 1)
+    yield* session.type("go\n")
+    yield* prompt(session, 2)
+    expect(session.out()).toMatch(/\[r1\].*Tidal reply\.[\s\S]*\n> $/)
+    yield* session.end
+    expect(yield* session.exit).toBe(0)
+  }),
+)
