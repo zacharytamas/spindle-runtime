@@ -732,18 +732,30 @@ const ownSession = (bridge: Bridge, member: string) => async () => {
 
 // Rules 25 to 28 and brief answer 9: the registry snapshot, the relayed handles, and the members a child or a relayed
 // handle does not offer yet.
+const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => ({
+  threadId: state.thread.id,
+  origin: bridge.ownOrigin,
+  chain: state.chain,
+  secrets: state.secrets.values,
+  caller: state.caller,
+  authority: state.authority,
+})
+
+// Review finding 3: the crossing each state's own lookups make, so an after_subagent_created hook's child argument is
+// the same crossing as a lookup through the hook's state.
+const crossings = new WeakMap<ThreadState, { readonly source: CrossingSource; readonly control: ThreadControl }>()
+
+export const relayFrom = (state: ThreadState, target: Thread) => {
+  const crossing = crossings.get(state)
+  if (crossing === undefined) return Effect.die(new Error("Spindle made this ThreadState without its crossing"))
+  return Effect.flatMap(cross(crossing.source, target), (authority) => relayedState(authority, crossing.control))
+}
+
 const treeMembers = (state: StateContext, bridge: Bridge) => {
   const threadId = state.thread.id
   const registry = Context.get(state.services, SubagentStore)
   const threads = Context.get(state.services, ThreadStore)
-  const source: CrossingSource = {
-    threadId,
-    origin: bridge.ownOrigin,
-    chain: state.chain,
-    secrets: state.secrets.values,
-    caller: state.caller,
-    authority: state.authority,
-  }
+  const source = crossingSource(state, bridge)
   // Rule C5: each lookup derives its handle's authority in one call.
   const relay = (target: Thread) =>
     Effect.flatMap(cross(source, target), (authority) => relayedState(authority, state.control))
@@ -852,7 +864,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
   let terminated = state.thread.terminated
   // Rule 25: one registry snapshot per handle, read on first access so a step that never reads children pays nothing.
   let children: SubagentRegistryEntry[] | undefined
-  return {
+  const handle: ThreadState = {
     get children() {
       children ??= Effect.runSyncWith(state.services)(Context.get(state.services, SubagentStore).list(threadId)).map(
         registryEntry,
@@ -889,6 +901,8 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...treeMembers(state, bridge),
     ...(state.authority !== undefined && refusedMethods()),
   }
+  crossings.set(handle, { source: crossingSource(state, bridge), control: state.control })
+  return handle
 }
 
 // Hooks section 1.3 and Execution State section 1: an operation at rest has no active prompt, so the agent's hooks

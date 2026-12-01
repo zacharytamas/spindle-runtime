@@ -5,7 +5,7 @@ import { z } from "zod"
 import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
-import { countHooks, observeHooks } from "#runtime/execution/hooks.ts"
+import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import {
   callerView,
@@ -18,18 +18,14 @@ import {
   notAvailable,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
-import { relayedState } from "#runtime/execution/thread-state.ts"
+import { relayFrom } from "#runtime/execution/thread-state.ts"
 import { describe, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/execution/turn.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
 import { toJson } from "#runtime/store/json.ts"
-import {
-  type FlowEnded,
-  originFlow,
-  type ThreadNotFound,
-  type ThreadTerminated,
-  type WriteOrigin,
-} from "#runtime/store/model.ts"
+import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
 import { SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Design note section 4: the three lifecycle tools, run for a model call or for code.
@@ -129,7 +125,8 @@ const checkArguments = Effect.fnUntraced(function* (
 })
 
 // Rule C5: a lifecycle call crosses from its own origin, after the chain its context was reached through.
-const lifecycleSource = (call: LifecycleCall, origin: WriteOrigin = call.origin): CrossingSource => {
+const lifecycleSource = (call: LifecycleCall): CrossingSource => {
+  const { origin } = call
   const own: WriteOrigin = origin.kind === "handle" ? { ...origin, chain: [] } : origin
   return {
     threadId: call.context.thread.id,
@@ -165,36 +162,24 @@ const refused = (
   return Effect.fail(error)
 }
 
-// Rule 19: each hook's child handle is cross of that hook call, after the creating call's origin, so it expires with
-// that hook's own callback, and work a returned or timed-out hook left running cannot write to the child.
+// Rule 19 and review finding 3: the hooks run with the creating call's inherited deadline, and each hook's state writes
+// under the lifecycle call's origin. Each hook's child handle is cross of that hook's own state, the same crossing as a
+// lookup through the state, so both end with that hook call and with the lifecycle call before it.
 const afterCreated = Effect.fnUntraced(
   function* (call: LifecycleCall, reference: string) {
-    const { context, origin } = call
-    const count = countHooks(context.hooks, "after_subagent_created")
-    if (count === 0) return
-    const calls: Array<Callback | undefined> = []
+    const { context } = call
+    if (countHooks(context.hooks, "after_subagent_created") === 0) return
     const target = yield* (yield* ThreadStore).getThread(reference)
-    const handles = yield* Effect.forEach(
-      Array.from({ length: count }, (_, index) => index),
-      (index) => {
-        const expired = () => {
-          const own = calls[index]
-          return own === undefined || own.finished || own.pastDeadline || (origin.kind === "handle" && origin.expired())
-        }
-        const hookCall: WriteOrigin = { kind: "handle", flowId: originFlow(origin), terminated: null, expired }
-        return Effect.flatMap(cross(lifecycleSource(call, hookCall), target), (authority) =>
-          relayedState(authority, context.control),
-        )
-      },
-      { concurrency: 1 },
-    )
-    const [first] = handles
-    if (first === undefined) return
-    yield* observeHooks(context.hooks, "after_subagent_created", [first], {
-      argsFor: (own, index) => {
-        calls[index] = own
-        return [handles[index] ?? first]
-      },
+    const services = yield* Effect.context<Registry | Stores>()
+    const own = lifecycleSource(call)
+    const link = { threadId: own.threadId, origin: own.origin }
+    const hooks: HookScope = {
+      ...context.hooks,
+      deadlineNanos: context.deadlineNanos,
+      stateFor: (hook, hookCall) => context.hooks.stateFor(hook, hookCall, [link]),
+    }
+    yield* observeHooks(hooks, "after_subagent_created", [], {
+      argsFor: (state) => [Effect.runSyncWith(services)(relayFrom(state, target))],
     })
   },
   Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),

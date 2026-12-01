@@ -14,6 +14,7 @@ import { isToolResult, readResult } from "#runtime/execution/tools.ts"
 import { type Loaded, lookup, type PromptSideValue, SetupError } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
+import type { Chain } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
@@ -28,7 +29,8 @@ export const NestedWriteLimit = Context.Reference<number>("spindle/NestedWriteLi
 
 interface ObserverArgs {
   after_thread_created: []
-  after_subagent_created: [ThreadState]
+  // The child handle comes from argsFor, made from each hook call's own state (design note rule 19).
+  after_subagent_created: []
   after_create_message: [Message]
   after_update_message: [Message]
   tool_call_started: [HookToolCall, string | undefined]
@@ -274,7 +276,8 @@ export interface HookScope {
   readonly execution?: Execution
   readonly onInterrupt?: (call: Callback) => Effect.Effect<void>
   readonly set: HookSet
-  readonly stateFor: (hook: SelectedHook, call: HookCall) => ThreadState
+  // A chain extends the state's own, for a hook that a lifecycle call runs (design note rule 19).
+  readonly stateFor: (hook: SelectedHook, call: HookCall, chain?: Chain) => ThreadState
 }
 
 export const countHooks = (scope: HookScope, position: Position) => scope.set.byPosition.get(position)?.length ?? 0
@@ -358,13 +361,14 @@ const invoke = Effect.fnUntraced(function* (
   scope: HookScope,
   hook: SelectedHook,
   call: HookCall,
-  args: () => readonly unknown[],
+  args: (state: ThreadState) => readonly unknown[],
   timeout: Duration.Duration,
   onInvoke: (() => void) | undefined,
 ) {
   const execute = () => {
     onInvoke?.()
-    return hook.execute(scope.stateFor(hook, call), ...args(), { source: { ...scope.set.source } })
+    const state = scope.stateFor(hook, call)
+    return hook.execute(state, ...args(state), { source: { ...scope.set.source } })
   }
   const work = Effect.tryPromise({
     try: () => (scope.execution ? scope.execution.call(call, `hook ${hook.id}`, execute) : call.invoke(execute)),
@@ -394,8 +398,8 @@ interface HookOptions<V> {
   skip?: number
   // Passes the arguments as they are, for a ThreadState that a structured clone cannot copy.
   shared?: boolean
-  // Builds the arguments for each hook from its own callback, for a handle whose lifetime is that callback's.
-  argsFor?: (call: Callback, index: number) => readonly unknown[]
+  // Builds the arguments for each hook from its own state, for a handle that crosses from that state.
+  argsFor?: (state: ThreadState) => readonly unknown[]
   onInvoke?: () => void
 }
 
@@ -422,9 +426,7 @@ const pipeline = <V, E = never>(
     const timeout = yield* HookTimeout
     const transform = typeof contract === "string" ? undefined : contract
     let current = initial
-    let index = options.skip ?? 0
     for (const hook of options.skip ? hooks.slice(options.skip) : hooks) {
-      const hookIndex = index++
       const cleanup =
         options.cleanup === true &&
         scope.deadlineNanos !== undefined &&
@@ -439,9 +441,9 @@ const pipeline = <V, E = never>(
         scope,
         hook,
         call,
-        () => {
+        (state) => {
           const args = options.argsFor
-            ? [...options.argsFor(call, hookIndex)]
+            ? [...options.argsFor(state)]
             : options.shared
               ? [...prefix]
               : prefix.map((arg) => structuredClone(arg))

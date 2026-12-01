@@ -41,10 +41,11 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
         }),
     }),
     set,
-    stateFor: (hook, call) =>
+    stateFor: (hook, call, chain) =>
       makeThreadState({
         ...thread,
         ...(call.cleanup && { promptCallback: undefined }),
+        ...(chain && { chain: [...(thread.chain ?? []), ...chain] }),
         execution,
         hooks,
         scope,
