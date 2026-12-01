@@ -220,8 +220,9 @@ export interface StateContext {
   // Design note section 6a: set on a relayed handle, which acts on its target as an external caller fenced on the
   // authority's chain.
   readonly authority?: Authority | undefined
-  // A relayed handle's classification of its target, read when an env read needs it (rule C18).
-  readonly classification?: Effect.Effect<Secrets, Effect.Error<ReturnType<typeof classify>>, Registry | Stores>
+  // A relayed handle's classification of its target and the scope its env reads resolve in, read when an env read needs
+  // them (rule C18).
+  readonly classification?: Effect.Effect<Classification, ClassificationError, Registry | Stores>
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -531,14 +532,14 @@ function environment(
   const { secrets } = state
   const store = Context.get(state.services, ThreadStore)
   // Rule C18: a relayed handle classifies with its target's declarations, into its source's live set.
-  const classified = state.classification ?? Effect.succeed(secrets)
+  const classified = state.classification ?? Effect.succeed({ secrets, scope: state.scope })
   return {
     env: async (name) => {
       if (typeof name !== "string") return invalid("env takes a string name")
       const found = await run(
         Effect.flatMap(classified, (known) =>
-          Effect.map(lookupEnv(state.scope, name, known, origin), (found) => {
-            if (found?.secret) known.values.add(found.value)
+          Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (found) => {
+            if (found?.secret) known.secrets.values.add(found.value)
             return found
           }),
         ),
@@ -556,7 +557,9 @@ function environment(
       if (typeof name !== "string") return invalid("envType takes a string name")
       return run(
         Effect.flatMap(classified, (known) =>
-          Effect.map(store.getEnv(state.thread.id, name, origin), (row) => (row ? learnRow(known, row) : "secret")),
+          Effect.map(store.getEnv(state.thread.id, name, origin), (row) =>
+            row ? learnRow(known.secrets, row) : "secret",
+          ),
         ),
       )
     },
@@ -938,6 +941,27 @@ export const relayedState = (authority: Authority, control: ThreadControl) =>
       hooks,
       control: control.of(target.id),
       authority,
-      classification: yield* Effect.cached(classify(target, authority.secrets)),
+      classification: currentClassification(authority),
     })
   })
+
+interface Classification {
+  readonly secrets: Secrets
+  readonly scope: EnvScope
+}
+type ClassificationError = Effect.Error<ReturnType<typeof classify>>
+
+// Review finding 4: a retained handle classifies by its target's current agent, so a handoff that declares a value
+// secret makes the next read learn it. The classification is read again only when the assignment changed.
+const currentClassification = (authority: Authority) => {
+  let cached: { readonly agentId: string; readonly value: Classification } | undefined
+  return Effect.gen(function* () {
+    const current = yield* (yield* ThreadStore).getThread(authority.target.id)
+    if (cached?.agentId === current.agentId) return cached.value
+    const secrets = yield* classify(current, authority.secrets)
+    const agent = yield* assignedAgent(current.agentId)
+    const value = { secrets, scope: { agent: agent?.value.env, toolEntry: undefined, prompt: undefined } }
+    cached = { agentId: current.agentId, value }
+    return value
+  })
+}
