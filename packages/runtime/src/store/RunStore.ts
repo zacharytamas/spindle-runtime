@@ -342,15 +342,19 @@ export const makeRunStore = (db: Database) => {
     ),
 
     // Ownership decision 5: the addressed thread and its live descendants are busy while one runs in any process or
-    // holds a start obligation. One snapshot reads them all.
+    // holds a start obligation. One snapshot counts both.
     subtreeBusy: Effect.fn("RunStore.subtreeBusy")(
       (threadId: string) =>
         Effect.map(
-          sql<{ busy: number }>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
+          sql<{
+            running: number
+            waiting: number
+          }>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
               UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id WHERE t.terminated_at IS NULL)
-            SELECT EXISTS (SELECT 1 FROM tree JOIN threads t ON t.id = tree.id
-              WHERE t.run_state = 'running' OR ${sql.literal(startObligation("t"))}) AS busy`,
-          (rows) => rows[0]?.busy === 1,
+            SELECT coalesce(sum(t.run_state = 'running'), 0) AS running,
+              coalesce(sum(t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}), 0) AS waiting
+            FROM tree JOIN threads t ON t.id = tree.id`,
+          (rows) => ({ running: rows[0]?.running ?? 0, waiting: rows[0]?.waiting ?? 0 }),
         ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
       unyielding,
     ),

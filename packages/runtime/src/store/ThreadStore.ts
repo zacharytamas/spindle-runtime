@@ -1,5 +1,5 @@
 import { Context, Effect } from "effect"
-import { authorize, type Database, json, nowMicros, requireThread, unyielding } from "#runtime/store/database.ts"
+import { type Database, json, nowMicros, requireThread, unyielding } from "#runtime/store/database.ts"
 import {
   KeyNotWellFormed,
   type NewThread,
@@ -20,13 +20,13 @@ import {
 // A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
 const loneSurrogate = /[\uD800-\uDFFF]/u
 
-export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
+export const makeThreadStore = ({ sql, threadRows, selectRun, fence }: Database) => {
   const readEnv = <A, E>(threadId: string, origin: WriteOrigin | undefined, read: Effect.Effect<A, E>) =>
     origin === undefined
       ? read
       : sql.withTransaction(
           Effect.gen(function* () {
-            const refusal = authorize(threadId, yield* selectRun(threadId), origin)
+            const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
             // A terminated thread remains readable at rest. Expired handles and displaced flows cannot read through it.
             if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
             return yield* read
@@ -62,7 +62,11 @@ export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
         owner: { flowId: string; expired: () => boolean },
         handoffEntry: Thread["handoffEntry"],
       ) {
-        const refusal = authorize(threadId, yield* selectRun(threadId), { kind: "handle", terminated: null, ...owner })
+        const refusal = yield* fence(threadId, yield* selectRun(threadId), {
+          kind: "handle",
+          terminated: null,
+          ...owner,
+        })
         if (refusal) return yield* refusal
         const encoded = yield* json("handoff arguments", args)
         const entry = handoffEntry && JSON.stringify(handoffEntry)
@@ -107,7 +111,7 @@ export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
         origin: WriteOrigin,
       ) {
         if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
-        const refusal = authorize(threadId, yield* selectRun(threadId), origin)
+        const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
         if (refusal) return yield* refusal
         const value = stored(input)
         const rows = yield* sql<Pick<ThreadEnv, "type">>`
@@ -136,7 +140,7 @@ export const makeThreadStore = ({ sql, threadRows, selectRun }: Database) => {
       return yield* sql.withTransaction(
         Effect.gen(function* () {
           const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
-          const refusal = authorize(threadId, yield* selectRun(threadId), origin)
+          const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
           if (refusal) return yield* refusal
           if (text === null) {
             yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
