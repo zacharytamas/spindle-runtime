@@ -1,10 +1,12 @@
 import { assert, describe, expect, it } from "@effect/vitest"
 import {
+  defineHook,
   defineModel,
   defineProvider,
   defineTool,
   type ProviderError,
   type ProviderFactoryWithOptions,
+  type ProviderMessage,
   type ProviderReasoningDetail,
   type ProviderRequest,
   type ProviderStreamChunk,
@@ -13,12 +15,16 @@ import {
 } from "@standardagents/spec"
 import { ConfigProvider, Effect, Exit } from "effect"
 import { FetchHttpClient } from "effect/http"
+import { png } from "#conformance/fixtures/files/png.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ok, using } from "#conformance/scenarios/harness.ts"
+import { liftToolImages } from "#runtime/execution/assemble.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
+import { fromLLMMessage, isRequestHistory } from "#runtime/execution/llm-history.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import { providerFor } from "#runtime/providers/config.ts"
 import { openaiCompatible, requestBody } from "#runtime/providers/openai-compatible.ts"
+import { groupsAreContiguous } from "#runtime/test/execution/image-assertions.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 interface Sent {
@@ -1032,6 +1038,213 @@ describe("openaiCompatible request fields", () => {
       expect(JSON.stringify(body)).not.toContain("4093")
       expect(body).not.toHaveProperty("reasoning")
       expect(body).not.toHaveProperty("max_tokens")
+    }
+  })
+})
+
+describe("Images on the chat completions wire", () => {
+  const image = { type: "image" as const, mediaType: png.mimeType, data: png.data }
+  const imageUrl = { type: "image_url" as const, image_url: { url: "https://images.test/second.png" } }
+  const wireImage = { type: "image_url", image_url: { url: `data:image/png;base64,${png.data}` } }
+  const text = (value: string) => ({ type: "text" as const, text: value })
+  const call = (id: string, name: string) => ({ id, name, arguments: {} })
+  const assistant = (...calls: ReturnType<typeof call>[]) => ({
+    role: "assistant" as const,
+    content: null,
+    toolCalls: calls,
+  })
+  const wireCalls = (...calls: ReturnType<typeof call>[]) => ({
+    role: "assistant",
+    content: null,
+    tool_calls: calls.map(({ id, name }) => ({ id, type: "function", function: { name, arguments: "{}" } })),
+  })
+  const wireResult = (id: string, content: string) => ({ role: "tool", tool_call_id: id, content })
+  const user = (content: unknown) => ({ role: "user", content })
+  const wire = async (request: ProviderRequest) => {
+    const { fetch, sent } = transport(() => Response.json(generated))
+    await openaiCompatible({ apiKey: "", fetch }).generate(request)
+    expect(sent).toHaveLength(1)
+    const body = sent[0]?.body.messages
+    groupsAreContiguous(body)
+    return body
+  }
+
+  it("rule 31: the stored PNG and a mixed-case data URL retain a known secret in their base64", async () => {
+    const provider = new ScriptedProvider([{ toolCalls: [call("A", "draw")] }, { text: "done" }])
+    const secret = png.data.slice(12, 24)
+    const mixed = `DaTa:image/png;base64,${png.data}`
+    const viaUrl = { type: "image_url", image_url: { url: mixed } }
+    const viaData = { ...image, data: mixed }
+    const hook = defineHook({
+      id: "url",
+      hook: "prefilter_llm_history",
+      execute: async (state, rows) => {
+        await state.env("PAYLOAD_FRAGMENT")
+        return rows.map((row) =>
+          row.role === "user" ? { ...row, content: [text(String(row.content)), viaUrl, viaData] } : row,
+        )
+      },
+    })
+    await using(
+      spindleDriver,
+      {
+        provider,
+        model: { capabilities: { supportsImages: true } },
+        hooks: [hook],
+        prompt: { hooks: ["url"] },
+        tools: {
+          draw: defineTool({
+            description: "Return a PNG",
+            execute: async () => ({ ...ok("drawn"), attachments: [png] }),
+          }),
+        },
+      },
+      async (session, id) => {
+        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+      },
+      { instanceEnv: { PAYLOAD_FRAGMENT: secret } },
+    )
+    const bodies: unknown[] = []
+    for (const req of provider.requests) {
+      groupsAreContiguous(req.messages)
+      bodies.push(await wire(req))
+    }
+    expect(bodies).toHaveLength(2)
+    // Only the scheme is case-insensitive. The payload must compare byte for byte.
+    const intact = {
+      type: "image_url",
+      image_url: {
+        url: expect.stringMatching(
+          new RegExp(`^[dD][aA][tT][aA]:image/png;base64,${png.data.replaceAll("+", "\\+")}$`),
+        ),
+      },
+    }
+    for (const body of bodies) expect.soft(body).toContainEqual(user([text("go"), intact, intact]))
+    expect(provider.requests[1]?.messages).toContainEqual(user([text("[Images from tool call A (draw)]"), image]))
+    expect(bodies[1]).toContainEqual(user([text("[Images from tool call A (draw)]"), wireImage]))
+  })
+
+  const a = call("shared", "draw")
+  const b = call("B", "noop")
+  const c = call("shared", "lookup")
+  const first = assistant(a, b)
+  const resultA = {
+    role: "tool" as const,
+    toolCallId: a.id,
+    toolName: a.name,
+    content: [text("one"), image, text("two")],
+  }
+  const resultB = {
+    role: "tool" as const,
+    toolCallId: b.id,
+    toolName: b.name,
+    content: { type: "error" as const, error: "unavailable" },
+  }
+  const group: ProviderMessage[] = [first, resultA, resultB]
+  const expectedGroup = [
+    wireCalls(a, b),
+    wireResult(a.id, "one\ntwo"),
+    wireResult(b.id, "unavailable"),
+    user([text("[Images from tool call shared (draw)]"), wireImage]),
+  ]
+  const group2: ProviderMessage[] = [
+    assistant(c),
+    { role: "tool", toolCallId: c.id, toolName: c.name, content: [imageUrl] },
+  ]
+  const expected2 = [
+    wireCalls(c),
+    wireResult(c.id, "[image content]"),
+    user([text("[Images from tool call shared (lookup)]"), imageUrl]),
+  ]
+  const after = { role: "user" as const, content: "after the group" }
+  const assertLift = async (input: Parameters<typeof liftToolImages>[0], expected: unknown[]) => {
+    const messages = liftToolImages(input)
+    groupsAreContiguous(messages)
+    const body = requestBody({ model: "vision", messages }, false)
+    groupsAreContiguous(body.messages)
+    expect(body.messages).toEqual(expected)
+    expect(await wire({ model: "vision", messages })).toEqual(expected)
+  }
+
+  it("rule 29: sibling results and an error precede one labelled image at the end of the wire history", async () => {
+    await assertLift(group, expectedGroup)
+  })
+
+  it("rule 29: two wire groups reusing an ID each keep their own image before the next message", async () => {
+    await assertLift([...group, ...group2, after], [...expectedGroup, ...expected2, after])
+  })
+
+  it("rule 29: reordered sibling images follow their results, including a hook's error parts", async () => {
+    const errorParts = [
+      {
+        role: "tool",
+        tool_call_id: b.id,
+        name: b.name,
+        tool_status: "error",
+        content: [text("unavailable"), imageUrl],
+      },
+    ]
+    expect.assert(isRequestHistory(errorParts), "a hook can return an error result with image parts")
+    await assertLift(
+      [first, ...errorParts.map(fromLLMMessage), resultA],
+      [
+        wireCalls(a, b),
+        wireResult(b.id, "unavailable"),
+        wireResult(a.id, "one\ntwo"),
+        user([
+          text("[Images from tool call B (noop)]"),
+          imageUrl,
+          text("[Images from tool call shared (draw)]"),
+          wireImage,
+        ]),
+      ],
+    )
+  })
+
+  it("rule 29: a direct provider caller's tool image becomes the wire placeholder", async () => {
+    const input: ProviderMessage[] = [assistant(a), { ...resultA, content: [image] }]
+    expect(await wire({ model: "vision", messages: input })).toEqual([
+      wireCalls(a),
+      wireResult(a.id, "[image content]"),
+    ])
+  })
+
+  it("rule 29, final secret check: joining tool text around an image redacts the two-line secret on the wire", async () => {
+    const lines = ["credential first line", "credential second line"] as const
+    const hook = defineHook({
+      id: "split",
+      hook: "prefilter_llm_history",
+      execute: async (state, rows) => {
+        await state.env("TWO_LINES")
+        return rows.map((row) =>
+          row.role === "tool" ? { ...row, content: [text(lines[0]), image, text(lines[1])] } : row,
+        )
+      },
+    })
+    const provider = new ScriptedProvider([{ toolCalls: [call("A", "noop")] }, { text: "done" }])
+    await using(
+      spindleDriver,
+      {
+        provider,
+        model: { capabilities: { supportsImages: true } },
+        hooks: [hook],
+        prompt: { hooks: ["split"] },
+        tools: { noop: defineTool({ description: "Return text", execute: async () => ok("plain") }) },
+      },
+      async (session, id) => {
+        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+      },
+      { instanceEnv: { TWO_LINES: lines.join("\n") } },
+    )
+    expect(provider.requests).toHaveLength(2)
+    for (const [step, req] of provider.requests.entries()) {
+      const messages = await wire(req)
+      if (step === 1) {
+        expect.soft(messages).toContainEqual(wireResult("A", "[redacted]"))
+        for (const line of lines) expect.soft(JSON.stringify(messages)).not.toContain(line)
+        expect.soft(messages).toContainEqual(user([text("[Images from tool call A (noop)]"), wireImage]))
+      }
+      groupsAreContiguous(req.messages)
     }
   })
 })

@@ -1,0 +1,1 @@
+{ "responses": [{ "toolCalls": [{ "name": "png_attachment", "arguments": {} }] }, { "text": "done" }] }

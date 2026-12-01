@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, ConfigProvider, Console, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Queue } from "effect"
 import { Command } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
+import { png } from "#conformance/fixtures/files/png.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, project } from "#conformance/scenarios/harness.ts"
 import { Interrupts, PlatformLive, SqliteLive } from "#platform"
@@ -14,6 +15,7 @@ import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer as sqliteStore } from "#runtime/store/sqlite.ts"
 import { query, until } from "#runtime/test/cli/processes.ts"
+import { groupsAreContiguous } from "#runtime/test/execution/image-assertions.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -334,6 +336,28 @@ describe("spindle run", () => {
       )
     }),
   )
+
+  for (const [agent, tool] of [
+    ["vision", "png_attachment"],
+    ["vision_error", "error_image"],
+  ] as const) {
+    it.effect(`rule 32: spindle run ${agent} dumps the PNG byte count and hides its base64`, () =>
+      Effect.gen(function* () {
+        const { exit, out, err } = yield* run(
+          [agent, "-m", "go", "--script", `@${tool}.json`, "--dump-requests"],
+          {},
+          "files",
+        )
+        expect(Exit.isSuccess(exit), err.join("\n")).toBe(true)
+        const dumps = out.filter((line) => line.startsWith("{"))
+        expect(dumps).toHaveLength(2)
+        for (const dump of dumps) groupsAreContiguous(JSON.parse(dump).messages)
+        const byteCount = atob(png.data).length
+        expect(dumps[1]).toContain(`"data": "<${byteCount} bytes>"`)
+        expect([...out, ...err].join("\n")).not.toMatch(/[A-Za-z0-9+/]{65}/)
+      }),
+    )
+  }
 
   it.effect("prints each request as JSON with --dump-requests, with no abort signal and every secret redacted", () =>
     Effect.gen(function* () {

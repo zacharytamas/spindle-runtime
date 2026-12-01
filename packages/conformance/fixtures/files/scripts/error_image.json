@@ -1,0 +1,1 @@
+{ "responses": [{ "toolCalls": [{ "name": "error_image", "arguments": {} }] }, { "text": "done" }] }
