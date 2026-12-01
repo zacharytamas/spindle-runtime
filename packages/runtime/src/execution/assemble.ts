@@ -509,16 +509,10 @@ const attachImages = ({ messages, emitted }: Rendered, images: RowImages): Array
   return attached
 }
 
-// Runtime section 4: a side's own turns are assistant turns, the other side's are user turns, and the other
-// side's tool calls stay hidden. History before the message that started the turn is past history, which
-// includeChat and includePastTools admit. A call and its result are shown or hidden together.
-const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryView): Rendered => {
-  const own = roleOf(view.side)
-  const other = roleOf(view.side === "a" ? "b" : "a")
-  const shownCalls = new Map<string, boolean>()
-  const shownBySeq = new Map<number, ReadonlyArray<ProviderToolCallPart>>()
-  const messages: Array<ProviderMessage> = []
-  // Only a legacy or synthetic result needs to resolve its holder by id. A hidden holder can shadow a visible id.
+// The calls each row shows: its own calls when the view admits them, and none otherwise. Only a legacy or synthetic
+// result needs to resolve its holder by id, so a hidden row's call ids are kept only then. A hidden holder can shadow
+// a visible id.
+const callsOfRows = (history: ReadonlyArray<RequestRow>, view: HistoryView, own: string, other: string) => {
   const needsIds = someIndex(history, ({ message, callerSeq }) => message.role === "tool" && callerSeq == null)
   const hiddenIds = new Map<number, Array<{ id: string }>>()
   const extras: Extras = new WeakMap()
@@ -529,15 +523,36 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
     if (needsIds) hiddenIds.set(index, callEntries(message))
     return NO_CALLS
   })
-  const callsAt = (index: number) => hiddenIds.get(index) ?? parsed[index] ?? NO_CALLS
-  const visitResult = ({ message, seq, callerSeq, filtered }: RequestRow) => {
-    if (seq !== undefined) {
-      const id = message.tool_call_id ?? ""
-      const calls = callerSeq == null ? undefined : shownBySeq.get(callerSeq)
-      const visible = callerSeq == null ? shownCalls.get(id) : someIndex(calls ?? [], (call) => call.id === id)
-      const hidden = callerSeq == null ? visible === false : calls?.length === 0
-      if (!visible && (!filtered || hidden)) return
-    }
+  return { needsIds, parsed, callsAt: (index: number) => hiddenIds.get(index) ?? parsed[index] ?? NO_CALLS }
+}
+
+// A stored result is shown with its call. A hook's filtered result whose holder is not hidden is shown as well.
+const resultShown = (
+  { message, seq, callerSeq, filtered }: RequestRow,
+  shownCalls: ReadonlyMap<string, boolean>,
+  shownBySeq: ReadonlyMap<number, ReadonlyArray<ProviderToolCallPart>>,
+) => {
+  if (seq === undefined) return true
+  const id = message.tool_call_id ?? ""
+  const calls = callerSeq == null ? undefined : shownBySeq.get(callerSeq)
+  const visible = callerSeq == null ? shownCalls.get(id) : someIndex(calls ?? [], (call) => call.id === id)
+  const hidden = callerSeq == null ? visible === false : calls?.length === 0
+  return visible === true || (filtered === true && !hidden)
+}
+
+// Runtime section 4: a side's own turns are assistant turns, the other side's are user turns, and the other
+// side's tool calls stay hidden. History before the message that started the turn is past history, which
+// includeChat and includePastTools admit. A call and its result are shown or hidden together.
+const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryView): Rendered => {
+  const own = roleOf(view.side)
+  const other = roleOf(view.side === "a" ? "b" : "a")
+  const shownCalls = new Map<string, boolean>()
+  const shownBySeq = new Map<number, ReadonlyArray<ProviderToolCallPart>>()
+  const messages: Array<ProviderMessage> = []
+  const { needsIds, parsed, callsAt } = callsOfRows(history, view, own, other)
+  const visitResult = (row: RequestRow) => {
+    if (!resultShown(row, shownCalls, shownBySeq)) return
+    const { message } = row
     const text = textOf(message, "")
     messages.push({
       role: "tool",

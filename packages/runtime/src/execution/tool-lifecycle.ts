@@ -2,7 +2,7 @@ import type { HookToolCall, Message, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { StreamedCalls } from "#runtime/execution/call.ts"
 import { countHooks, type HookScope, observeHooks, transformHooks } from "#runtime/execution/hooks.ts"
-import { commitMessage } from "#runtime/execution/messages.ts"
+import { commitMessage, type WriteContext } from "#runtime/execution/messages.ts"
 import { argumentsOf } from "#runtime/execution/response.ts"
 import type { ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import {
@@ -63,6 +63,26 @@ export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): Streamed
       }
     : undefined
 
+// A call that never ran is stored as the error Spindle wrote, whatever a hook returned for it.
+const commitResult =
+  (write: WriteContext, skipped: boolean) =>
+  ({ message, pending }: StoredResult) =>
+    commitMessage(write, message, {
+      fields: ["content", "metadata", "attachments"],
+      files: pending,
+      keepErrorCode: !skipped,
+      ...(skipped && {
+        finish: (redacted: Message) => ({
+          ...redacted,
+          role: message.role,
+          name: message.name ?? null,
+          tool_call_id: message.tool_call_id ?? null,
+          tool_status: "error" as const,
+          content: message.content ?? null,
+        }),
+      }),
+    })
+
 // Hooks section 5: the branch the tool's own outcome picks, then before_store_tool_result, then the stored
 // message, then tool_call_done with what was stored.
 export const completeCall = (
@@ -98,22 +118,7 @@ export const completeCall = (
         try: () => storedResult(turn, call, result),
         catch: (cause) => new ResultUnreadable({ message: `reading it threw: ${describe(cause)}` }),
       })
-    const commit = ({ message, pending }: StoredResult) =>
-      commitMessage({ ...write, callerSeq }, message, {
-        fields: ["content", "metadata", "attachments"],
-        files: pending,
-        keepErrorCode: !skipped,
-        ...(skipped && {
-          finish: (redacted: Message) => ({
-            ...redacted,
-            role: message.role,
-            name: message.name ?? null,
-            tool_call_id: message.tool_call_id ?? null,
-            tool_status: "error" as const,
-            content: message.content ?? null,
-          }),
-        }),
-      })
+    const commit = commitResult({ ...write, callerSeq }, skipped)
     // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call. Rule 21:
     // commitMessage stores the result again without its new files when the store refuses one.
     const { message: stored } = yield* read(final).pipe(

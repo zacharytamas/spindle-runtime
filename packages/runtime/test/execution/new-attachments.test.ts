@@ -474,6 +474,32 @@ describe("New file attachments", () => {
     }).pipe(Effect.provide(live(fixture)))
   })
 
+  it.effect("rule 21: the refusal note names each file the store tried, by the name its final reference holds", () => {
+    const rename = defineHook({
+      id: "rename",
+      hook: "before_create_message",
+      execute: async (_, message) => {
+        if (message.role !== "tool" || !message.attachments) return message
+        const [first] = message.attachments
+        return first ? { ...message, attachments: [{ ...first, name: "renamed.txt" }] } : message
+      },
+    })
+    const fixture = setup(async () => result(sample, { ...sample, name: "dropped.txt" }), {
+      hooks: [rename],
+      prompt: { hooks: ["rename"] },
+    })
+    return Effect.gen(function* () {
+      const { id, state } = yield* thread
+      yield* Effect.promise(() => state.writeFile("/attachments", "kept", "text/plain"))
+      yield* sendMessage(id, "go")
+      const row = yield* toolRow(id)
+      expect(row.tool_status).toBe("error")
+      expect(row.content).toContain("Spindle did not store the new file renamed.txt, because")
+      expect(row.content).not.toContain(sample.name)
+      expect(row.content).not.toContain("dropped.txt")
+    }).pipe(Effect.provide(live(fixture)))
+  })
+
   it.effect("rule 21: untrusted getters are read at most once; accepted references agree with the first bytes", () => {
     const reads = { data: 0, name: 0, mimeType: 0 }
     const untrusted = {
