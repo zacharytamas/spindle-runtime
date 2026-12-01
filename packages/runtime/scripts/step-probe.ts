@@ -5,14 +5,20 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import process from "node:process"
+import type { ProviderRequest } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
+import { png } from "#conformance/fixtures/files/png.ts"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
-import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
-import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
+import type { ExecutionEvent } from "#runtime/execution/step.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
+import { external } from "#runtime/store/model.ts"
 import { layer } from "#runtime/store/sqlite.ts"
 
 const USAGE = `Usage: step-probe <command>
@@ -23,7 +29,9 @@ const USAGE = `Usage: step-probe <command>
 
 Both commands take --fixture <name> and --agent <name>. The defaults are step-loop and bench. The hooks fixture
 has bench_hooks, which adds a no-op hook at each of the thirteen hook positions. --seed <n> stores n earlier
-messages in the thread before the run, and --steps <n> stops the run after n steps instead of 200.
+messages in the thread before the run, and --steps <n> stops the run after n steps instead of 200. --image stores a
+small PNG before the timer starts and attaches it to the timed message. The files fixture has vision_bench for it,
+and the run is ok only when the first request holds every earlier message and the new one with the PNG's bytes.
 
 Each child runs with --conditions=spindle-source, so the probe times the source and needs no build.`
 
@@ -36,6 +44,7 @@ const fixture = option("--fixture", "step-loop")
 const agent = option("--agent", "bench")
 const seed = Number(option("--seed", "0"))
 const cap = Number(option("--steps", "200"))
+const image = args.includes("--image")
 const project = path.join(import.meta.dirname, "../../conformance/fixtures", fixture)
 
 const median = (values: ReadonlyArray<number>) => {
@@ -44,9 +53,39 @@ const median = (values: ReadonlyArray<number>) => {
   return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
 }
 
+// --image: the PNG is stored and referenced before the timer starts, so the timed step only reads and sends it.
+const probeImage = (threadId: string) =>
+  Effect.gen(function* () {
+    if (!image) return undefined
+    const files = yield* FileStore
+    const path = parseFilePath("/probe/image.png")
+    yield* files.writeFile(threadId, path, Buffer.from(png.data, "base64"), png.mimeType, undefined, external)
+    return [yield* files.attachmentRef(threadId, path, external)]
+  })
+
+// Only the first request is kept, so a long run holds no growing list. With --image it must carry every seeded message
+// and the new one, and the new one must hold the PNG's bytes.
+const firstRequest = () => {
+  let first: ProviderRequest | undefined
+  const observe = (event: ExecutionEvent) =>
+    Effect.sync(() => {
+      if (event.type === "request" && first === undefined) first = event.request
+    })
+  const carriesImage = () =>
+    first?.messages.length === seed + 2 &&
+    first.messages.some(
+      (message) =>
+        message.role === "user" &&
+        Array.isArray(message.content) &&
+        message.content.some((part) => part.type === "image" && part.data === png.data),
+    )
+  return { observe, carriesImage }
+}
+
 const run = async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-step-probe-"))
   const filename = path.join(dir, "probe.db")
+  const request = firstRequest()
   try {
     const text = fs.readFileSync(path.join(project, "scripts/bench.json"), "utf8")
     const result = await Effect.runPromise(
@@ -59,8 +98,10 @@ const run = async () => {
           content: `Earlier message ${index}. ${"A sentence of ordinary length that pads the message. ".repeat(3)}`,
         }))
         yield* appendMessages(thread.id, earlier)
+        const attachments = yield* probeImage(thread.id)
+        const options = { provider, stepCap: cap, observe: request.observe, ...(attachments && { attachments }) }
         const started = performance.now()
-        const { outcome } = yield* sendMessage(thread.id, "go", { provider, stepCap: cap })
+        const { outcome } = yield* (yield* ThreadSupervisor).send(thread.id, "go", options)
         if (outcome === undefined) return yield* Effect.die("the run had no outcome")
         const elapsed = performance.now() - started
         const { total } = yield* store.getMessages(thread.id, { includeSilent: true, limit: 0 })
@@ -78,12 +119,14 @@ const run = async () => {
       result.outcome.status === "idle" &&
       result.outcome.reason === (cap < 200 ? "max_total_steps" : "max_side_steps") &&
       result.outcome.steps === cap &&
-      result.rows === seed + 1 + 2 * cap
+      result.rows === seed + 1 + 2 * cap &&
+      (!image || request.carriesImage())
     console.log(
       JSON.stringify({
         runtime: platformName,
         agent,
         seed,
+        image,
         ok,
         reason: result.outcome.reason,
         steps: result.outcome.steps,
@@ -106,6 +149,7 @@ const interleaved = () => {
   for (let round = 1; round <= rounds; round++)
     for (const runtime of round % 2 === 1 ? (["node", "bun"] as const) : (["bun", "node"] as const)) {
       const probe = ["run", "--fixture", fixture, "--agent", agent, "--seed", String(seed), "--steps", String(cap)]
+      if (image) probe.push("--image")
       const child = spawnSync(runtime, ["--conditions=spindle-source", import.meta.filename, ...probe], {
         encoding: "utf8",
       })
