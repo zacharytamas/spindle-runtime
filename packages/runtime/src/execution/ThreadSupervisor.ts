@@ -81,6 +81,15 @@ const checkOptions = (options: ExecutionOptions) => {
   return undefined
 }
 
+// Admission and startup spread the options, so attachments leaves them first. Object rest syntax would not do, because
+// V8 reads an excluded getter too.
+const withoutAttachments = (options: SendOptions) => {
+  const attachments: unknown = options.attachments
+  const rest: Record<string, unknown> = {}
+  for (const key of Object.keys(options)) if (key !== "attachments") rest[key] = Reflect.get(options, key)
+  return { attachments, options: rest as Omit<SendOptions, "attachments"> }
+}
+
 // The caller's attachments are read once, each entry into a snapshot of its reference fields, and only the snapshots
 // are checked and stored. The human's message is stored as written, so nothing is redacted.
 const humanMessage = (role: QueueMessageInput["role"], content: string, attachments: unknown) => {
@@ -394,11 +403,12 @@ export const layer = (defaults: ExecutionOptions = {}) =>
 
       return ThreadSupervisor.of({
         holderId: holder.id,
-        send: (threadId, content, options = {}) =>
+        send: (threadId, content, sendOptions = {}) =>
           Effect.gen(function* () {
+            const { attachments, options } = withoutAttachments(sendOptions)
             const thread = yield* threadStore.getThread(threadId)
             const agent = yield* loadAgent(thread.agentId, true)
-            const message = yield* humanMessage(roleOf(senderSide(agent)), content, options.attachments)
+            const message = yield* humanMessage(roleOf(senderSide(agent)), content, attachments)
             return yield* Effect.acquireUseRelease(
               admit(threadId, { kind: "message", message }, options, external, true),
               (admitted) => waitForDelivery(threadId, admitted, options),
