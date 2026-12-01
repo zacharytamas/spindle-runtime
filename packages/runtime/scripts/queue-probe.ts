@@ -32,8 +32,8 @@ const USAGE = `Usage: queue-probe <command> --dir <project> --db <file>
                                                  it queues the next, so every message is its own run.
 
 Each command goes through the ThreadState that an endpoint sees at rest and prints one line: ok and the run status,
-or refused and the error. A queue command that starts an execution here waits until it and the thread's subtree
-settle. Every command but
+or refused and the error. A queue command that starts an execution here waits until it settles, and until each
+child run it started here settles. Every command but
 bench takes --script <file>, a scripted provider that answers each model request of the runs it starts.
 Run with --conditions=spindle-source, or run pnpm build first, because #platform resolves to dist otherwise.`
 
@@ -155,8 +155,9 @@ const main = Effect.gen(function* () {
   }
   const supervisor = yield* ThreadSupervisor
   yield* supervisor.settled(threadId)
-  // Children the command started here run to rest before the process exits (ownership decision 5).
-  yield* supervisor.awaitQuiet(threadId)
+  // A child that this command started here runs to rest before the process exits. A run in another process is not
+  // waited for, so a probe never waits on a thread that another command holds.
+  for (const child of (yield* stateAtRest(threadId)).children) yield* supervisor.settled(child.reference)
   console.log(`ok ${JSON.stringify(yield* supervisor.status(threadId))}`)
 })
 
