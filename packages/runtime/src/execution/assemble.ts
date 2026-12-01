@@ -776,6 +776,12 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const { turn, view } = side
   const { hooks, parent } = side.write
   const { history, secrets, run, record, observe, thread } = scope
+  // A required tool choice counts the tools this request offers, the lifecycle tools of rule 9 included.
+  const lifecycle = yield* lifecycleDefinitions(turn, secrets)
+  if (turn.prompt.value.toolChoice === "required" && turn.tools.size + lifecycle.length === 0)
+    return yield* new SetupError({
+      message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but its request offers no tools`,
+    })
   // Runtime section 4 orders the seven steps of an assembly. Creation arguments render only on a child's side prompts
   // (rule 30). A nested prompt tool, which has a parent message, renders its own call's inputs alone (rule 29).
   const args = yield* renderArguments(turn.prompt, parent ? { ...thread, creationArguments: null } : thread)
@@ -800,7 +806,7 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   yield* record("assemble", `prefilter_llm_history, ${countHooks(hooks, "prefilter_llm_history")} hooks`)
   const beforeRequest = run.stopAtBoundary()
   if (beforeRequest || run.turns.handoff) return undefined
-  const request = buildRequest(turn, system, messages, run.signal, yield* lifecycleDefinitions(turn, secrets))
+  const request = buildRequest(turn, system, messages, run.signal, lifecycle)
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))

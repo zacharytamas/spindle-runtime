@@ -312,10 +312,6 @@ export const preparePrompt = Effect.fnUntraced(function* (
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
   const tools = yield* exposedTools(prompt, model, agent)
-  if (prompt.value.toolChoice === "required" && tools.size === 0)
-    return yield* new SetupError({
-      message: `Prompt ${prompt.qualifiedName} sets toolChoice to required but lists no tools`,
-    })
   return {
     agent,
     side,
