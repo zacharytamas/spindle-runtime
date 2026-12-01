@@ -158,7 +158,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 - [x] `packages/runtime/test/execution/new-attachments.test.ts` gains rules 19 to 25. Run `pnpm vitest run packages/runtime/test/execution/new-attachments.test.ts`. Evidence: CI at `4195a1d`, and `pnpm check` at `b6cfd48`.
 - [x] `packages/runtime/test/execution/prompt-tools.test.ts` and `packages/runtime/test/execution/handoff-tools.test.ts` gain the missing-path cases of rule 24. Run both files with `pnpm vitest run`. Evidence: CI at `4195a1d`.
-- [x] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`. Evidence: `pnpm check`, `bun --bun run check`, and `pnpm fallow` at the final head, 1117 tests on each runtime.
+- [x] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`. Evidence: `pnpm check`, `bun --bun run check`, and `pnpm fallow` at the final head, 1119 tests on each runtime.
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on `proxied/gpt-6.2-astra:xhigh` at the PR head, per the boot recipe.
 
