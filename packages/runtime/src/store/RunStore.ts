@@ -233,11 +233,12 @@ export const makeRunStore = (db: Database) => {
         if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
         if (waitForDelivery)
           yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
-        // The write lock keeps the row as read, but a handle can expire while the files are written. Checked last, as
-        // FileStore's fence does, an expired handle commits neither the files nor the queue row.
+        // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
+        // claimed. Checked last, as FileStore's fence does, an expired handle commits neither the files nor the queue row.
+        const claimed = yield* claimRun(threadId, row, claim, now)
         const late = authorize(threadId, row, origin)
         if (late) return yield* late
-        return { queued, claimed: yield* claimRun(threadId, row, claim, now) }
+        return { queued, claimed }
       },
       sql.withTransaction,
       unyielding,
