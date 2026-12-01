@@ -1,6 +1,6 @@
-import type { AttachmentRef, FileRecord, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
+import type { AttachmentRef, FileRecord, Message, ThreadStatus } from "@standardagents/spec"
 import { Option, Predicate, Schema } from "effect"
-import type { NewMessage, Queued, QueueEntry, Thread, ThreadEnv } from "#runtime/store/model.ts"
+import type { NewMessage, Queued, QueuedMessage, QueueEntry, Thread, ThreadEnv } from "#runtime/store/model.ts"
 
 type Text = string | Uint8Array
 
@@ -305,9 +305,10 @@ const matchesMessage = Schema.is(
     silent: Schema.optional(Schema.Boolean),
     metadata: Schema.optional(record),
     attachments: Schema.optional(Schema.mutable(Schema.Array(attachment))),
+    subagent_id: Schema.optional(Schema.String),
   }),
 )
-const isQueueMessage = (value: unknown): value is QueueMessageInput => matchesMessage(value)
+const isQueueMessage = (value: unknown): value is QueuedMessage => matchesMessage(value)
 const isQueueTool = Schema.is(
   Schema.Struct({
     toolName: Schema.String,

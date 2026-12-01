@@ -404,10 +404,14 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             return yield* direct.finish(run, yield* run.settlement.await)
           }),
         runAgent: (agentName, origin) => Effect.asVoid(admit(threadId, { kind: "agent", agentName }, settings, origin)),
-        queueMessage: (input, secrets, origin, wake = false) =>
-          Effect.flatMap(queuedMessage(input, secrets), ({ message, pending }) =>
-            Effect.asVoid(admit(threadId, { kind: "message", message }, settings, origin, false, pending, wake)),
-          ),
+        queueMessage: (input, secrets, origin, wake = false, subagentId) =>
+          Effect.flatMap(queuedMessage(input, secrets), ({ message, pending }) => {
+            const entry: QueueEntry = {
+              kind: "message",
+              message: { ...message, ...(subagentId && { subagent_id: subagentId }) },
+            }
+            return Effect.asVoid(admit(threadId, entry, settings, origin, false, pending, wake))
+          }),
         queueTool: (target, args, origin, side = null, wake = false) =>
           Effect.asVoid(
             admit(

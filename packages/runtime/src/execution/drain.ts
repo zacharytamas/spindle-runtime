@@ -1,4 +1,4 @@
-import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
+import type { AttachmentRef } from "@standardagents/spec"
 import { Effect } from "effect"
 import { learnDefaults } from "#runtime/execution/env.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
@@ -17,18 +17,19 @@ import {
 } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import type { NewMessage, Queued } from "#runtime/store/model.ts"
+import type { NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
-// references through.
-const draftOf = (input: QueueMessageInput): NewMessage => ({
+// references through, and only the runtime sets subagent_id.
+const draftOf = (input: QueuedMessage): NewMessage => ({
   role: input.role,
   content: input.content,
   status: "completed",
   ...(input.silent === undefined ? {} : { silent: input.silent }),
   ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
   ...((input.attachments ?? []).length === 0 ? {} : { attachments: input.attachments as Array<AttachmentRef> }),
+  ...(input.subagent_id === undefined ? {} : { subagent_id: input.subagent_id }),
 })
 
 // Synthetic calls use the owning side’s role and hooks. A handler has no result prompt.

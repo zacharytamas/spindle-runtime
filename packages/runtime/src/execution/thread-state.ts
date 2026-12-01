@@ -110,11 +110,13 @@ export interface ThreadControl {
     origin: WriteOrigin,
   ) => Effect.Effect<ToolResult, WriteError | ThreadBusy | SetupError, Registry | Stores>
   readonly runAgent: (agentName: string, origin: WriteOrigin) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  // subagentId is the child reference the runtime sets on a message a child sends up. It never comes from input.
   readonly queueMessage: (
     input: QueueMessageInput,
     secrets: Secrets,
     origin: WriteOrigin,
     wake?: boolean,
+    subagentId?: string,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
@@ -436,8 +438,13 @@ function messageMethods(
       if (!relayed || !Predicate.isObject(input)) return run(state.control.queueMessage(input, state.secrets, origin))
       const { role, content, silent, metadata, attachments } = input
       if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
-      const tagged = { role, content, ...(silent !== undefined && { silent }), ...provenance(metadata) }
-      return run(state.control.queueMessage(tagged, state.secrets, origin, true))
+      const { subagent_id, ...tagged } = {
+        role,
+        content,
+        ...(silent !== undefined && { silent }),
+        ...provenance(metadata),
+      }
+      return run(state.control.queueMessage(tagged, state.secrets, origin, true, subagent_id))
     },
   }
 }

@@ -49,9 +49,12 @@ export type NewMessage = Pick<Message, "role"> &
     >
   >
 
+// A queued message, with the child reference that only the runtime sets on traffic a child sends up (rule 23).
+export type QueuedMessage = QueueMessageInput & { readonly subagent_id?: string }
+
 export type QueueEntry =
   | { readonly kind: "agent"; readonly agentName: string }
-  | { readonly kind: "message"; readonly message: QueueMessageInput }
+  | { readonly kind: "message"; readonly message: QueuedMessage }
   | {
       readonly kind: "tool"
       readonly side?: "a" | "b" | null
