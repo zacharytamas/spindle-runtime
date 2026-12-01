@@ -251,10 +251,10 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 ## Close the program
 
-- [ ] Every box above is checked with its evidence.
-- [ ] Every statement that design note section 11 settles is out of `planned`, and the 15 copying statements carry `M3b` with a reason that names the child thread.
-- [ ] Every partial statement that design note section 11 lists names its remaining milestone, or is `covered`.
-- [ ] `docs/plans/milestones.md` records what M3a cost, in pull requests and in days, against this plan's three.
+- [ ] Every box above is checked with its evidence. Not yet: M3a-3's merge boxes wait on the operator, and the arming boxes were never checked in this file.
+- [x] Every statement that design note section 11 settles is out of `planned`, and the 15 copying statements carry `M3b` with a reason that names the child thread. Evidence: no ledger entry is `planned` for M3a, and the 15 are `planned` for M3b.
+- [x] Every partial statement that design note section 11 lists names its remaining milestone, or is `covered`. Evidence: `specification:threads:a22d57c1` names M4 and M7, `specification:models:57723af5` names M7, and `ef670bb` says that no milestone owes the rest of `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9`, which wait on the package.
+- [x] `docs/plans/milestones.md` records what M3a cost, in pull requests and in days, against this plan's three. Evidence: `83d8abb`.
 - [ ] Reply to the operator with the report the execution playbook names.
 
 ## Appendix A. Prototype evidence
