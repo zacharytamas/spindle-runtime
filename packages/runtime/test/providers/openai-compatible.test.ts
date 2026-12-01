@@ -1209,6 +1209,33 @@ describe("Images on the chat completions wire", () => {
     ])
   })
 
+  it("rule 29: the lift keeps a result's text and file parts in their order on the wire", async () => {
+    const file = { type: "file" as const, data: "JVBERi0xLjQ=", mediaType: "application/pdf" }
+    const hook = defineHook({
+      id: "file",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) => (row.role === "tool" ? { ...row, content: [text("before"), file, text("after")] } : row)),
+    })
+    const provider = new ScriptedProvider([{ toolCalls: [call("A", "noop")] }, { text: "done" }])
+    await using(
+      spindleDriver,
+      {
+        provider,
+        model: { capabilities: { supportsImages: true } },
+        hooks: [hook],
+        prompt: { hooks: ["file"] },
+        tools: { noop: defineTool({ description: "Return text", execute: async () => ok("plain") }) },
+      },
+      async (session, id) => {
+        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+      },
+    )
+    expect(provider.requests).toHaveLength(2)
+    const messages = await wire(provider.requests[1] as ProviderRequest)
+    expect(messages).toContainEqual(wireResult("A", "before\n[file content]\nafter"))
+  })
+
   it("rule 29, final secret check: joining tool text around an image redacts the two-line secret on the wire", async () => {
     const lines = ["credential first line", "credential second line"] as const
     const hook = defineHook({
