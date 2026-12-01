@@ -506,3 +506,67 @@ it.effect("rule 23 an upward queueMessage stores the runtime's child reference a
     expect(messages.find((m) => m.content === "own queued")).toMatchObject({ subagent_id: null })
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+it.effect("rule 24 every message a caller or a hook receives carries the projection as of that read", () => {
+  const hooked: unknown[] = []
+  const observed: unknown[] = []
+  const entered = gate(),
+    release = gate()
+  const record = defineHook({
+    id: "record",
+    hook: "after_create_message",
+    execute: async (_s, m) => {
+      if (m.content === "up") hooked.push([m.subagent_id, m.subagent_relationship])
+    },
+  })
+  const observe = defineTool({
+    description: "Read the cached history",
+    execute: async (s: ThreadState) => {
+      observed.push(s.execution?.messageHistory.find((m) => m.content === "up")?.subagent_status)
+      return ok("observed")
+    },
+  })
+  const { layer } = treeSetup(
+    {
+      byModel: {
+        lead: {
+          responses: [
+            { toolCalls: [call("observe")] },
+            async () => {
+              entered.release()
+              await release.opened
+              return { toolCalls: [call("observe")] }
+            },
+            { text: "done" },
+          ],
+        },
+      },
+    },
+    { tools: { observe }, hooks: [record], agent: { hooks: ["record"] } },
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const child = yield* stateAtRest(ref)
+    const injected = yield* Effect.promise(async () => {
+      const parent = await child.getParentThread()
+      expect.assert(parent, "expected a handle on the parent")
+      return parent.injectMessage({ role: "assistant", content: "up" })
+    })
+    expect(injected).toMatchObject({
+      subagent_id: ref,
+      subagent_relationship: "asker",
+      subagent_status: "awaiting_human",
+    })
+    expect(hooked).toEqual([[ref, "asker"]])
+    const run = yield* Effect.forkScoped(sendMessage(id, "go"))
+    yield* Effect.promise(() => entered.opened)
+    try {
+      yield* RunStore.use((s) => s.terminate(ref, external))
+    } finally {
+      release.release()
+    }
+    yield* Fiber.join(run)
+    expect(observed).toEqual(["awaiting_human", "terminated"])
+  }).pipe(Effect.provide(layer))
+})
