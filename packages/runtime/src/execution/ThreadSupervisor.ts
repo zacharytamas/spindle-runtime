@@ -344,20 +344,12 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           if (originFlow(origin) === null) yield* runStore.recoverLost(threadId)
           let seq = 0
           // A wake entry is a start obligation, so its immediate claim reads the flag every such claim reads.
-          const claims = !(wake && tree.startsStopped())
+          const claim = (flowId: string) => (wake && tree.startsStopped() ? undefined : { holder: holder.id, flowId })
           const started = yield* claimWith(
             threadId,
             (flowId) =>
               Effect.map(
-                runStore.admit(
-                  threadId,
-                  entry,
-                  claims ? { holder: holder.id, flowId } : undefined,
-                  origin,
-                  waitForDelivery,
-                  files,
-                  wake,
-                ),
+                runStore.admit(threadId, entry, claim(flowId), origin, waitForDelivery, files, wake),
                 (admitted) => {
                   seq = admitted.queued.seq
                   options.onAdmitted?.(seq)
