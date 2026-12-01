@@ -2512,7 +2512,8 @@
 		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
-			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model"
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 12 and 13 the request's lifecycle descriptions carry the child's argument schema and send the model to subagents first"
 		],
 		"reason": ""
 	},
@@ -2540,7 +2541,8 @@
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 uses the relationship description or the child's toolDescription and enumerates aliases",
-			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child"
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 12 and 13 the request's lifecycle descriptions carry the child's argument schema and send the model to subagents first"
 		],
 		"reason": ""
 	},
