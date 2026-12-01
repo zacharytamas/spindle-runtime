@@ -10,8 +10,10 @@ const USAGE = `Usage: crossings [--all] [<source dir>]
 Lists the sites in the runtime's source that build or pass a fact a thread crossing must keep: a write origin or its
 chain, a secret set, a deadline, or the execution settings a run reports with, or that hand one of them to a control
 or a handle on another thread. A site is a crossing when the expression around it names another thread, a chain, a
-relayed handle, or the settings of a tree. Prints one line per crossing site, then the number of local sites. With
---all it prints the local sites too. The source dir defaults to packages/runtime/src.
+relayed handle, or the settings of a tree, or when it sits inside a ThreadState or ThreadControl member that a relayed
+handle shares. A crossing is refused when that member is one a relayed handle refuses, and allowed otherwise. Prints
+one line per crossing site, labelled allowed or refused, then the counts. With --all it prints the local sites too.
+The source dir defaults to packages/runtime/src.
 
 Design note: docs/design/subagents.md section 6a. This is a dev probe. It reads text, not types, so a site it cannot
 see is one that does not spell a fact by these names, and review has to catch that.`
@@ -20,12 +22,12 @@ see is one that does not spell a fact by these names, and review has to catch th
 const FACTS: ReadonlyArray<readonly [string, RegExp]> = [
   [
     "origin",
-    /kind: "(?:handle|flow)"|:\s*WriteOrigin\s*=|\bcontextOrigin\(|[(,]\s*external\s*[,)]|(?:^\s*|,\s*)\{\s*flowId(?::\s*[\w.]+)?\s*\}/,
+    /kind: "(?:handle|flow)"|:\s*WriteOrigin\s*=|\bcontextOrigin\(|[(,]\s*external\s*[,)]|(?:^\s*|,\s*)\{\s*flowId(?::\s*[\w.]+)?\s*\}|[(,]\s*origin\s*\)/,
   ],
   ["chain", /\bchain\??:\s*[a-z[(]|:\s*Chain\s*=|\bchainOf\(|\bwithInitialization\(|[(,]\s*[\w.?]*\.chain\s*[,)]/],
   [
     "secrets",
-    /\bnewSecrets\(|\bloadThreadSecrets\(|\bsecrets\??:\s*[a-z[{(.]|\bsourceSecrets\b|[(,]\s*[\w.?]*\.secrets(?:\??\.values)?\s*[,)]/,
+    /\bnewSecrets\(|\bloadThreadSecrets\(|\bsecrets\??:\s*[a-z[{(.]|\bsourceSecrets\b|[(,]\s*[\w.?]*\.secrets(?:\??\.values)?\s*[,)]|[(,]\s*secrets\s*,/,
   ],
   ["deadline", /\bnew Callback\(|\bdeadlineNanos\??:\s*[a-z(]|[(,]\s*[\w.?]*deadlineNanos\s*[,)]|^\s*deadlineNanos,/],
   ["settings", /\bchildOutput\(|\btree\.(?:open|wake)\(|\bopened\.set\(|\bthreadControl\(|\battach\(|\bclaimWith\(/],
@@ -37,6 +39,51 @@ const FACTS: ReadonlyArray<readonly [string, RegExp]> = [
 // Words that name another thread, a handle on one, or the tree's settings.
 const CROSSING =
   /\.of\(|\brelayedState\(|\.direct\(|\bgetChildThread\b|\bgetParentThread\b|\bchain\b|\bchainOf\b|(?<!\.\.)\.source\b|\bsourceSecrets\b|\breference\b|\bparentId\b|\bcall\.(?:secrets|chain|deadlineNanos)\b|\bchildOutput\(|\btree\.|\bopened\b|\bwithInitialization\(|\bthreadControl\(|\brelayed\b|\bdirect(?:Watermark|Execution)\b|\bdirect:/
+
+// Design note rule C1: the members a relayed handle refuses, and the control method and the run that only a refused
+// invokeTool reaches from a handle. A relayed handle is made by the same makeThreadState as a local one, so a site
+// inside any of these members is reached by a relayed handle, which refuses before it gets there. Rule 28's stopSession
+// and notifyParent are refused today and pass no fact.
+const REFUSED = new Set([
+  "invokeTool",
+  "injectMessage",
+  "updateMessage",
+  "deleteMessage",
+  "setEnv",
+  "writeFile",
+  "unlinkFile",
+  "mkdirFile",
+  "rmdirFile",
+  "moveFile",
+  "renameFile",
+  "runAgent",
+  "direct",
+  "directExecution",
+])
+
+// The members a relayed handle keeps that pass a fact, and the admission they and the lifecycle calls share. A site
+// inside one of them is an allowed crossing even when the text around it names no other thread, as in
+// state.control.queueMessage.
+const ALLOWED = new Set([
+  "queueMessage",
+  "queueTool",
+  "terminate",
+  "setValue",
+  "env",
+  "envType",
+  "instanceEnv",
+  "readFile",
+  "readFileStream",
+  "statFile",
+  "readdirFile",
+  "getFileStats",
+  "grepFiles",
+  "findFiles",
+  "getFileThumbnail",
+  "admit",
+])
+
+const MEMBER = /^\s*(?:async\s+)?([\w$]+)\s*(?::|\()/
 
 const DECLARATION = [
   /^\s*(?:export\s+)?(?:const|let|function\*?|class)\s+([\w$]+)/,
@@ -111,12 +158,34 @@ const enclosingName = (lines: ReadonlyArray<string>, index: number) => {
   return declared(lines[index] ?? "") ?? "(module)"
 }
 
+const memberIn = (line: string) => {
+  const name = declared(line) ?? MEMBER.exec(line)?.[1]
+  return name !== undefined && (REFUSED.has(name) || ALLOWED.has(name)) ? name : undefined
+}
+
+// The member or declaration of REFUSED or ALLOWED that the line opens, or else the nearest one whose body holds it,
+// walking out through each enclosing scope.
+const enclosingMember = (lines: ReadonlyArray<string>, index: number) => {
+  const own = memberIn(lines[index] ?? "")
+  if (own !== undefined) return own
+  let limit = indent(lines[index] ?? "")
+  for (let i = index - 1; i >= 0 && limit > 0; i--) {
+    const line = lines[i] ?? ""
+    // A line that opens with a closing bracket ends a parameter list or a block, so it holds no scope of its own.
+    if (line.trim() === "" || /^\s*[)\]}]/.test(line) || indent(line) >= limit) continue
+    limit = indent(line)
+    const name = memberIn(line)
+    if (name !== undefined) return name
+  }
+}
+
 interface Site {
   readonly file: string
   readonly line: number
   readonly facts: ReadonlyArray<string>
   readonly name: string
   readonly crossing: boolean
+  readonly refused: boolean
   readonly code: string
 }
 
@@ -126,12 +195,14 @@ const sitesIn = (file: string, lines: ReadonlyArray<string>): Array<Site> => {
     if (isSkipped(line)) return
     const facts = FACTS.filter(([, pattern]) => pattern.test(line)).map(([fact]) => fact)
     if (facts.length === 0) return
+    const member = enclosingMember(lines, index)
     sites.push({
       file,
       line: index + 1,
       facts,
-      name: enclosingName(lines, index),
-      crossing: CROSSING.test(expressionAround(lines, index)),
+      name: member ?? enclosingName(lines, index),
+      crossing: member !== undefined || CROSSING.test(expressionAround(lines, index)),
+      refused: member !== undefined && REFUSED.has(member),
       code: line.trim(),
     })
   })
@@ -164,6 +235,24 @@ const selfCheck = () => {
     "}",
   ])
   assert.equal(commented[0]?.crossing, true)
+  assert.equal(commented[0]?.refused, false)
+  // Design review note 17: a member that a relayed handle shares is a crossing even when its text names no other thread.
+  const members = sitesIn("e.ts", [
+    "  return {",
+    "    runAgent: async (name) => {",
+    "      return run(state.control.runAgent(agent.qualifiedName, origin))",
+    "    },",
+    "    queueMessage: (input) =>",
+    "      run(state.control.queueMessage(input, state.secrets, origin)),",
+    "  }",
+  ])
+  assert.deepEqual(
+    members.map((site) => [site.name, site.crossing, site.refused]),
+    [
+      ["runAgent", true, true],
+      ["queueMessage", true, false],
+    ],
+  )
 }
 
 const filesUnder = (dir: string): Array<string> =>
@@ -192,8 +281,11 @@ const main = () => {
     sitesIn(path.relative(root, file), fs.readFileSync(file, "utf8").split("\n")),
   )
   const crossing = sites.filter((site) => site.crossing)
-  for (const site of crossing) console.log(format(site))
-  console.log(`\n${crossing.length} crossing sites, ${sites.length - crossing.length} local sites`)
+  for (const site of crossing) console.log(`${site.refused ? "refused" : "allowed"}  ${format(site)}`)
+  const refused = crossing.filter((site) => site.refused).length
+  console.log(
+    `\n${crossing.length - refused} allowed crossing sites, ${refused} refused crossing sites, ${sites.length - crossing.length} local sites`,
+  )
   if (all) for (const site of sites.filter((site) => !site.crossing)) console.log(`local  ${format(site)}`)
 }
 
