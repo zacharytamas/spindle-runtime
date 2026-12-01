@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -241,6 +242,70 @@ it.effect("rule 27 a parent flow lost during a relayed write refuses the write w
     const child = yield* stateAtRest(ref)
     expect(yield* Effect.promise(() => child.getValue("lost"))).toBeNull()
     yield* Fiber.await(run)
+  }).pipe(Effect.provide(layer))
+})
+it.effect("rule 27 a create through a relayed handle commits only while every origin of its chain holds", () => {
+  const entered = gate(),
+    release = gate(),
+    finished = gate()
+  let outcome = ""
+  const writer = defineTool({
+    description: "Create a grandchild through the child while the lead's flow is taken over",
+    execute: async (s: ThreadState) => {
+      const [entry] = s.children
+      expect.assert(entry, "expected a child for the relayed create")
+      const child = await childHandle(s, entry.reference)
+      try {
+        outcome = await child
+          .invokeTool("subagent_create", { agent: "researcher", name: "g", arguments: { topic: "hold" } })
+          .then(
+            (result) => result.status,
+            (error) => error?._tag ?? String(error),
+          )
+      } finally {
+        finished.release()
+      }
+      return ok("finished")
+    },
+  })
+  const base = treeSetup({ byModel: { lead: { responses: [{ toolCalls: [call("writer")] }] } } }, { tools: { writer } })
+  // The child's validation of the grandchild's arguments is user code that runs after the direct run's claim and
+  // before the create commits, so the takeover lands between the two.
+  const topic = z.string().refine(async (value) => {
+    if (value === "hold") {
+      entered.release()
+      await release.opened
+    }
+    return true
+  })
+  const layer = makeLayer({
+    ...base.setup,
+    agents: (base.setup.agents ?? []).map((agent) =>
+      agent.name === "asker"
+        ? defineAgent({ ...agent, sideA: { prompt: "asker", subagents: [{ agent: "researcher" }] } })
+        : agent,
+    ),
+    prompts: (base.setup.prompts ?? []).map((prompt) =>
+      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt,
+    ),
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const run = yield* Effect.forkScoped(sendMessage(id, "start"))
+    yield* Effect.promise(() => entered.opened)
+    try {
+      yield* RunStore.use((s) => s.recoverThread(id, true))
+    } finally {
+      release.release()
+    }
+    yield* Effect.promise(() => finished.opened)
+    yield* Fiber.await(run)
+    expect(outcome).not.toBe("success")
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${ref}`).toEqual([])
+    expect(yield* sql`SELECT reference FROM subagents WHERE reference <> ${ref}`).toEqual([])
   }).pipe(Effect.provide(layer))
 })
 it.effect(
