@@ -589,3 +589,32 @@ it.effect("finding 6 rule C6 a direct run at rest redacts a value its tree's pri
     expect(yield* delivered(id)).toContain("echo [redacted]")
   }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer))
 })
+
+it.effect("finding 5 rule C1 copying a definition read through a handle invokes none of its getters", () => {
+  let reads = 0
+  const base = treeSetup()
+  const agents = (base.setup.agents ?? []).map((agent) => {
+    if (agent.name !== "asker") return agent
+    const copy = defineAgent({ ...agent })
+    Object.defineProperty(copy, "note", {
+      enumerable: true,
+      get: () => {
+        reads += 1
+        return "authored"
+      },
+    })
+    return copy
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const before = reads
+    const loaded = yield* Effect.promise(async () =>
+      (await childHandle(root, ref)).loadAgent<{ note?: string }>("asker"),
+    )
+    expect(reads - before).toBe(0)
+    expect(loaded.note).toBe("authored")
+  }).pipe(Effect.provide(makeLayer({ ...base.setup, agents })))
+})

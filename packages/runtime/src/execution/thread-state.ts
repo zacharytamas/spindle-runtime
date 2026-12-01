@@ -497,14 +497,21 @@ const relayedAttachments = (member: string) =>
   )
 
 // Review finding 5: a definition a handle reads is the caller's own copy of its plain data, so editing it changes nothing
-// the registry or a later run reads. Functions and class instances, such as a schema, are shared as they are.
+// the registry or a later run reads. Functions and class instances, such as a schema, are shared as they are. The copy
+// reads property descriptors, so it invokes no getter that user code defined.
 const isolated = (value: unknown, copies = new WeakMap<object, unknown>()): unknown => {
   if (!Predicate.isObject(value) || typeof value === "function" || !isPlain(value)) return value
   const known = copies.get(value)
   if (known !== undefined) return known
-  const copy = (Array.isArray(value) ? [] : {}) as Record<PropertyKey, unknown>
+  const copy: object = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value))
   copies.set(value, copy)
-  for (const key of Reflect.ownKeys(value)) copy[key] = isolated(Reflect.get(value, key), copies)
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) continue
+    const own =
+      "value" in descriptor ? { ...descriptor, value: isolated(descriptor.value, copies), writable: true } : descriptor
+    Reflect.defineProperty(copy, key, own)
+  }
   return copy
 }
 
