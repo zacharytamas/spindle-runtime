@@ -130,6 +130,18 @@ describe("New file attachments", () => {
     }).pipe(Effect.provide(live(setup(async () => result(image)))))
   })
 
+  it.effect("rule 19: a zero-byte attachment becomes a reference to an empty file", () =>
+    Effect.gen(function* () {
+      const { id, state } = yield* thread
+      yield* sendMessage(id, "go")
+      const row = yield* toolRow(id)
+      expect(row.tool_status).toBe("success")
+      const ref = onlyRef(row)
+      expect(ref).toMatchObject({ path: expect.stringMatching(attachmentPath), name: "empty.txt", size: 0 })
+      expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(new ArrayBuffer(0))
+    }).pipe(Effect.provide(live(setup(async () => result({ name: "empty.txt", mimeType: "text/plain", data: "" }))))),
+  )
+
   it.effect("rule 19; failure 11: the secret name never reaches any message or file column", () => {
     const secret = "sensitive-name-token"
     return Effect.gen(function* () {
@@ -571,6 +583,24 @@ describe("New file attachments", () => {
         expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(hello)
       }).pipe(Effect.provide(live({ provider })))
     },
+  )
+
+  it.effect("rule 23: queueMessage stores a zero-byte attachment as an empty file", () =>
+    Effect.gen(function* () {
+      const { id, state, sql, control, flowId } = yield* heldThread
+      const empty = { name: "empty.txt", mimeType: "text/plain", data: "" }
+      yield* control.queueMessage({ role: "user", content: "empty", attachments: [empty] }, newSecrets(), {
+        kind: "handle",
+        flowId,
+        terminated: null,
+        expired: () => false,
+      })
+      const [row] = yield* sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id = ${id}`
+      expect.assert(row, "expected the queue row")
+      const [ref] = JSON.parse(row.payload).attachments as AttachmentRef[]
+      expect(ref).toMatchObject({ path: expect.stringMatching(attachmentPath), name: "empty.txt", size: 0 })
+      expect(yield* Effect.promise(() => state.readFile(ref?.path ?? ""))).toEqual(new ArrayBuffer(0))
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
   it.effect("rule 23: expiry during a chunk insert commits neither queue row nor file", () =>
