@@ -214,3 +214,39 @@ scenario("decision 5 chat prints the child's labeled reply before the next promp
     expect(yield* session.exit).toBe(0)
   }),
 )
+scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wait", () =>
+  Effect.gen(function* () {
+    const { gate, at, db } = yield* setup
+    yield* writeScript(at("presses.json"), {
+      lead: { responses: [{ toolCalls: [create("asker", "one"), call("hold", { name: "lead", watch: true })] }] },
+      asker: { responses: [hold("one")] },
+    })
+    const run = yield* spindle(gate, ["run", "lead", "-m", "go", ...flags, "--db", db, "--script", at("presses.json")])
+    const output = () => run.err.join("\n")
+    try {
+      for (const name of ["one", "lead"]) yield* until(`${name} to enter its hold`, exists(at(`tool-entered-${name}`)))
+      yield* run.signal("SIGINT")
+      yield* until(
+        "stop acknowledgement",
+        Effect.sync(() => /stopping thread/.test(output())),
+      )
+      yield* touch(at("release-lead"))
+      yield* until(
+        "the lead to settle",
+        Effect.map(query(db, "SELECT run_state FROM threads WHERE parent_id IS NULL"), (rows) =>
+          rows.every((row) => row.run_state !== "running"),
+        ),
+      )
+      yield* run.signal("SIGINT")
+      yield* until("the child to see the abort", exists(at("tool-aborted-one")))
+    } finally {
+      yield* touch(at("release-one"))
+    }
+    expect(yield* run.exit, run.err.join("\n")).toBe(0)
+    expect(output().match(/stopping thread/g)).toHaveLength(1)
+    expect(output()).toMatch(/aborting thread/)
+    expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual([
+      { run_reason: "aborted_by_user" },
+    ])
+  }),
+)
