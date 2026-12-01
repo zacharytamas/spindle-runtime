@@ -34,7 +34,7 @@ for (const file of [false, true]) {
           "go",
           ...flags,
           "--script",
-          dir + "/scripts/01-spawn.json",
+          `${dir}/scripts/01-spawn.json`,
           "--db",
           file ? db : ":memory:",
         ])
@@ -57,7 +57,7 @@ scenario("decision 5 a lead with no child work returns as soon as its own run se
       "go",
       ...flags,
       "--script",
-      dir + "/scripts/09-takeover.json",
+      `${dir}/scripts/09-takeover.json`,
     ])
     expect(yield* alone.exit, alone.err.join("\n")).toBe(0)
     expect(alone.out.join("\n")).toContain("Lead settled.")
@@ -177,13 +177,13 @@ for (const interrupts of [1, 2, 3]) {
         )
         if (interrupts >= 2) {
           yield* session.signal("SIGINT")
-          for (const name of ["one", "two"]) yield* until("abort " + name, exists(at("tool-aborted-" + name)))
+          for (const name of ["one", "two"]) yield* until(`abort ${name}`, exists(at(`tool-aborted-${name}`)))
         } else {
           expect(yield* query(db, "SELECT run_state FROM threads WHERE parent_id IS NOT NULL")).toEqual([
             { run_state: "running" },
             { run_state: "running" },
           ])
-          for (const name of ["one", "two"]) yield* touch(at("release-" + name))
+          for (const name of ["one", "two"]) yield* touch(at(`release-${name}`))
         }
         yield* prompt(session, 2)
         if (interrupts === 3) yield* session.signal("SIGINT")
@@ -203,7 +203,7 @@ for (const interrupts of [1, 2, 3]) {
 scenario("decision 5 chat prints the child's labeled reply before the next prompt", () =>
   Effect.gen(function* () {
     const { gate } = yield* setup
-    const session = yield* chat(gate, ["lead", ...flags, "--script", dir + "/scripts/01-spawn.json"], {
+    const session = yield* chat(gate, ["lead", ...flags, "--script", `${dir}/scripts/01-spawn.json`], {
       view: "merged",
     })
     yield* prompt(session, 1)

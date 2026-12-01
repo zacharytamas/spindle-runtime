@@ -30,7 +30,7 @@ export function treeSetup(
   options: Partial<ExtendedSetup> = {},
 ) {
   const provider = (name: string) =>
-    new ScriptedProvider(script.byModel?.[name]?.responses ?? [{ text: name + " reply" }])
+    new ScriptedProvider(script.byModel?.[name]?.responses ?? [{ text: `${name} reply` }])
   const providers = {
     lead: provider("lead"),
     researcher: provider("researcher"),
@@ -63,8 +63,8 @@ export function treeSetup(
     agents: names.map((name) =>
       defineAgent({
         name,
-        title: name + " title",
-        toolDescription: name + " description",
+        title: `${name} title`,
+        toolDescription: `${name} description`,
         sideA: { prompt: name, stopOnResponse: true },
         sideB: { human: true },
       }),
@@ -102,7 +102,7 @@ export const registry = (id: string) =>
   })
 export const childHandle = async (state: ThreadState, id: string) => {
   const handle = await state.getChildThread(id)
-  if (!handle) throw new Error("No handle for child " + id)
+  if (!handle) throw new Error(`No handle for child ${id}`)
   return handle
 }
 export const settled = (id: string) => ThreadSupervisor.use((s) => s.settled(id))

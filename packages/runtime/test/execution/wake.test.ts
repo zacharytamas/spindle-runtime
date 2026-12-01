@@ -268,7 +268,7 @@ it.live(
     Effect.gen(function* () {
       const { gate, db } = yield* setupWithPrefix("spindle-m3b-wake-")
       const dir = fixture("subagents")
-      const options = ["--db", db, "--dir", dir, "--script", dir + "/scripts/09-takeover.json"]
+      const options = ["--db", db, "--dir", dir, "--script", `${dir}/scripts/09-takeover.json`]
       const parent = yield* spindle(gate, ["run", "lead", "-m", "start", ...options])
       expect(yield* parent.exit, parent.err.join("\n")).toBe(0)
       const id = yield* threadIn(parent)

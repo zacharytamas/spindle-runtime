@@ -106,7 +106,7 @@ it.effect("rules 10 and 11 refuse undeclared, disabled and hidden model creates 
     expect(yield* results(id)).toMatchObject(
       names.map((n) => ({
         tool_status: "error",
-        content: expect.stringContaining(n + " is not a relationship this side can use"),
+        content: expect.stringContaining(`${n} is not a relationship this side can use`),
       })),
     )
     expect(yield* empty).toEqual([])
