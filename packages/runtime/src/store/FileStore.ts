@@ -258,13 +258,13 @@ export const pendingFiles = (db: Database) => {
           ...(file.width !== undefined && { width: file.width }),
           ...(file.height !== undefined && { height: file.height }),
         }
-        const { contentId } = yield* write(threadId, {
+        const { record, contentId } = yield* write(threadId, {
           path: file.path,
           bytes: file.bytes,
           mimeType: file.mimeType,
           options,
         })
-        written.set(file.path, { ...pendingRef(file), id: contentId })
+        written.set(file.path, { ...pendingRef(file), mimeType: record.mimeType, id: contentId })
       }
       return refs.map((ref, index) => {
         const facts = written.get(paths[index] ?? ref.path)
