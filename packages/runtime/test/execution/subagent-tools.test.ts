@@ -541,3 +541,32 @@ it.effect(
     }).pipe(Effect.provide(layer))
   },
 )
+it.effect("rule 9 a required tool choice counts the lifecycle tools its request offers", () => {
+  const { layer, providers } = treeSetup(
+    { byModel: { lead: { responses: [{ toolCalls: [call("subagents")] }] } } },
+    { prompt: { toolChoice: "required" }, side: { subagents: relationships, maxSteps: 1 } },
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* parent()
+    const delivery = yield* sendMessage(id, "go")
+    expect(delivery.outcome?.status).not.toBe("failed")
+    const [request] = providers.lead.requests
+    expect(request?.toolChoice).toBe("required")
+    expect(request?.tools?.map((t) => t.function.name)).toEqual(lifecycle)
+  }).pipe(Effect.provide(layer))
+})
+it.effect("rule 9 a required tool choice whose request offers no tool fails the run", () => {
+  const { layer, providers } = treeSetup(
+    {},
+    { prompt: { toolChoice: "required" }, side: { subagents: [{ agent: "watcher", hidden: true }] } },
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* parent()
+    const delivery = yield* sendMessage(id, "go")
+    expect(delivery.outcome).toMatchObject({
+      status: "failed",
+      error: { message: expect.stringContaining("toolChoice") },
+    })
+    expect(providers.lead.requests).toEqual([])
+  }).pipe(Effect.provide(layer))
+})
