@@ -14,6 +14,26 @@ export class SecretInArguments extends Data.TaggedError("SecretInArguments") {
   }
 }
 
+export class SecretInValue extends Data.TaggedError("SecretInValue") {
+  override get message() {
+    return "setValue through a handle on another thread holds a secret of the caller, so Spindle wrote nothing"
+  }
+}
+
+// True when any of the texts, or any string or key inside the plain value, contains a value of the set.
+const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: ReadonlyArray<string>) => {
+  const patterns = secretPatterns(secrets)
+  if (!patterns.length) return false
+  let found = false
+  const check = (text: string) => {
+    if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
+    return text
+  }
+  for (const text of texts) check(text)
+  mapStrings(plain, check, check)
+  return found
+}
+
 // What a caller asks the queue to hold. Who wrote a message is the caller's trusted fact, never read from the payload.
 export type Admission =
   | { readonly kind: "message"; readonly author: "human"; readonly message: QueueMessageInput }
@@ -84,14 +104,7 @@ const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: Rea
     const encoded = toJson(admission.args === undefined ? {} : admission.args)
     if (typeof encoded !== "string") return yield* new ValueNotJson({ field: "queued arguments", ...encoded })
     const args: Record<string, unknown> = JSON.parse(encoded)
-    const patterns = secretPatterns(secrets)
-    let found = false
-    const check = (text: string) => {
-      if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
-      return text
-    }
-    if (patterns.length) mapStrings(args, check, check)
-    if (found) return yield* new SecretInArguments()
+    if (holdsSecret(secrets, args)) return yield* new SecretInArguments()
     const { target, side } = admission
     const entry = { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side } as const
     return { entry: entry satisfies QueueEntry, files: [] as ReadonlyArray<PendingFile> }
@@ -114,3 +127,17 @@ export const admissionPolicy = (admission: Admission, secrets: ReadonlySet<strin
     })
   return codeMessage(admission.input, secrets, admission.subagentId)
 }
+
+// Design note rule C17: a value written to another thread's key-value store is encoded once, and the key and every
+// string and key of the encoding are checked against the source's live set. A value with a secret is refused, not
+// redacted, because code reads it back as data. Null and undefined delete the key.
+export const relayedValue = (key: string, value: unknown, secrets: ReadonlySet<string>) =>
+  Effect.gen(function* () {
+    if (value == null) return null
+    const encoded = toJson(value)
+    if (typeof encoded !== "string")
+      return yield* new ValueNotJson({ field: `the value of key ${JSON.stringify(key)}`, ...encoded })
+    const plain: unknown = JSON.parse(encoded)
+    if (holdsSecret(secrets, plain, key)) return yield* new SecretInValue()
+    return plain
+  })

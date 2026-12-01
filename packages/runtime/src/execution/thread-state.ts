@@ -9,7 +9,7 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import type { SecretInArguments } from "#runtime/execution/admission.ts"
+import { relayedValue, type SecretInArguments } from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -814,9 +814,15 @@ export const makeThreadState = (state: StateContext): ThreadState => {
         ? (run(threadStore.getValue(threadId, key)) as Promise<never>)
         : invalid("getValue takes a string key"),
     setValue: (key, value) =>
-      typeof key === "string"
-        ? run(threadStore.setValue(threadId, key, value, origin))
-        : invalid("setValue takes a string key"),
+      typeof key !== "string"
+        ? invalid("setValue takes a string key")
+        : run(
+            state.authority
+              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
+                  threadStore.setValue(threadId, key, plain, origin),
+                )
+              : threadStore.setValue(threadId, key, value, origin),
+          ),
     user: () => run(Effect.succeed(null)),
     status: () => run(state.control.status),
     ...treeMembers(state, bridge),
