@@ -570,3 +570,22 @@ it.effect("finding 9 rule C4 a relayed control is bound to its authority's targe
     expect((yield* delivered(second)).filter((content) => content?.startsWith("bound"))).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
+
+it.effect("finding 6 rule C6 a direct run at rest redacts a value its tree's printing set already holds", () => {
+  const printed = "printing-only-6640"
+  const echo = defineTool({
+    description: "Write a value into the thread's history",
+    execute: async (state: ThreadState) => {
+      await state.injectMessage({ role: "assistant", content: `echo ${printed}`, silent: true })
+      return ok("echoed")
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const retained = yield* stateAtRest(id)
+    yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install", { secrets: new Set([printed]) }))
+    const result = yield* Effect.promise(() => retained.invokeTool("echo", {}))
+    expect(result, result.error).toMatchObject({ status: "success" })
+    expect(yield* delivered(id)).toContain("echo [redacted]")
+  }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer))
+})

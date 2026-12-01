@@ -7,6 +7,7 @@ import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { childOutput, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
+import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
@@ -325,7 +326,9 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             },
             watermark,
             start,
-            secrets ?? settings.secrets ?? new Set(),
+            secrets && settings.secrets && secrets !== settings.secrets
+              ? new LinkedSecrets(secrets, settings.secrets)
+              : (secrets ?? settings.secrets ?? new Set()),
           )
           const prior = live.get(threadId)
           if (prior && !prior.ended) prior.cancel("displace")
