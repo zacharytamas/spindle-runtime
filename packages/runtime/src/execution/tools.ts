@@ -73,7 +73,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly toolTimeout: ((qualifiedName: string) => Duration.Duration | undefined) | undefined
   readonly execution: Execution
   readonly turn: T
-  // The hooks of the agent or prompt this context runs under, and the relayed chain it was reached through.
+  // The hooks of the agent or prompt this context runs under, and the chain of a direct run at rest.
   readonly hooks: HookScope
   readonly chain?: Chain | undefined
   readonly control: ThreadControl
@@ -282,8 +282,9 @@ export const readResult = (value: unknown): ToolResult | undefined => {
 }
 
 // The origin of every store write a tool context makes itself, a lifecycle call's or a handoff's. A context reached
-// through a handle, or through a relayed chain, gives a handle origin, so the fence checks the handle's expiry and every
-// origin of the chain at commit (rule 27). A write with a shorter lifetime than its context passes its own expiry.
+// through a handle, or inside a direct run at rest with a chain, gives a handle origin, so the fence checks the
+// handle's expiry and every origin of the chain at commit (rule 27). A write with a shorter lifetime than its context
+// passes its own expiry.
 export const contextOrigin = (context: ToolContext, expired = context.expired): WriteOrigin =>
   expired === undefined && (context.chain?.length ?? 0) === 0
     ? { kind: "flow", flowId: context.execution.flowId }

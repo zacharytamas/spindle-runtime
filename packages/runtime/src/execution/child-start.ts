@@ -17,7 +17,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // What the supervisor adds to a child's run: its initialization before the first take, and its output's label.
 // Ownership decision 7: a child's first run runs after_thread_created under its own flow, then records it. Inside a
-// relayed direct call both write under the call's chain (rule 27), so they stop when the call's authority ends.
+// direct call at rest both write under the call's chain (rule 27), so they stop when the caller's handle ends.
 const initialize = Effect.fnUntraced(function* (
   threadId: string,
   run: Execution,

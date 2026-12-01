@@ -132,7 +132,7 @@ export interface ThreadControl {
   ) => Effect.Effect<void, AdmissionError | QueueRefused | SecretInArguments, Registry | Stores>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
   readonly terminate: (origin: WriteOrigin) => Effect.Effect<number, WriteError>
-  // The control of another thread, with the settings of the execution that holds this one.
+  // The control of another thread. A run it starts reports with its tree's settings (design note rule C2).
   readonly of: (threadId: string) => ThreadControl
   // Ownership decision 6: claims this thread for a start obligation, unless the supervisor is stopping.
   readonly wake: Effect.Effect<void, never, Registry | Stores>

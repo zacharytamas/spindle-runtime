@@ -9,7 +9,7 @@ import { makeThreadState } from "#runtime/execution/thread-state.ts"
 import { scopeFor, type ToolContext, type ToolEnvironment } from "#runtime/execution/tools.ts"
 import type { Chain } from "#runtime/store/model.ts"
 
-// A direct run that a relayed handle started carries the handle's chain, and so does every state and hook inside it.
+// A direct run at rest carries its caller's chain, and so does every state and hook inside it (design note rule 27).
 type Shared = Pick<
   ThreadScope,
   "thread" | "control" | "run" | "services" | "history" | "context" | "secrets" | "durableHistory" | "promptCallback"
