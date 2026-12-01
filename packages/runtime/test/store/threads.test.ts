@@ -58,6 +58,8 @@ describe("ThreadStore", () => {
           terminated: null,
           status: { state: "idle", since: 0, reason: null },
           handoffEntry: null,
+          creationArguments: null,
+          initializedAt: null,
         })
         expect(parent.id).not.toBe(child.id)
       }).pipe(Effect.provide(inMemory)),

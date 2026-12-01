@@ -274,7 +274,7 @@ it("rule 19 a throwing after_subagent_created sees the committed child with an a
     const ref = JSON.parse(result.result).reference
     expect(observations).toEqual([[id, ref, null, ref]])
     expect((await session.state(id)).children.map((c) => c.reference)).toEqual([ref])
-    expect(session.logs().join("\n")).toMatch(/observe.*after_subagent_created.*observer failed/s)
+    expect(session.logs().join("\n")).toMatch(/observe \(after_subagent_created.*threw an error\. Spindle went on\./s)
   })
 })
 it.effect(
