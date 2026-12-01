@@ -124,6 +124,8 @@ type SessionReason = "session_stop" | "session_fail" | "state_stop_session"
 
 export class Execution {
   readonly flowId: string
+  // Sides-and-turns rule 6: one ThreadState.context per execution, shared by its initialization and everything after.
+  readonly context: Record<string, unknown> = {}
   readonly #abort = new AbortController()
   readonly signal = this.#abort.signal
   readonly #pending = new Map<symbol, string>()

@@ -32,7 +32,7 @@ const initialize = Effect.fnUntraced(function* (
   yield* learnRegistrySecrets(known)
   const secrets = yield* loadThreadSecrets(threadId, known, { kind: "flow", flowId: run.flowId })
   const services = yield* Effect.context<Registry | Stores>()
-  const base = { thread, control, run, services, history: makeHistory(threadId), context: {}, secrets, chain }
+  const base = { thread, control, run, services, history: makeHistory(threadId), context: run.context, secrets, chain }
   const { hooks } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
   yield* strictHooks(hooks, "after_thread_created", []).pipe(
     Effect.mapError((error) => new SetupError({ message: error.message })),

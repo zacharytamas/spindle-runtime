@@ -471,7 +471,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
         control,
         history,
         run,
-        context: {},
+        context: run.context,
         stepCap,
         ...log,
         deliveries,

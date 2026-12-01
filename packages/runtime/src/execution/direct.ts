@@ -51,7 +51,7 @@ export function directExecution(call: DirectCall) {
         run,
         services,
         history: makeHistory(threadId),
-        context: {},
+        context: run.context,
         secrets,
         chain: call.chain,
       }
