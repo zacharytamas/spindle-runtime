@@ -28,8 +28,16 @@ const ORIGIN = `provider:${NAME}` as const
 
 type Json = Record<string, unknown>
 
+// The scheme of a data URL is case-insensitive. Its header is the text before the first comma, or all of it when there
+// is no comma, and its payload is the text after that comma.
+export const dataUrl = (text: string): { readonly header: string; readonly payload?: string } | undefined => {
+  if (!/^data:/i.test(text)) return undefined
+  const comma = text.indexOf(",")
+  return comma < 0 ? { header: text } : { header: text.slice(0, comma), payload: text.slice(comma + 1) }
+}
+
 const dataUri = (mediaType: string, data: string) =>
-  data.startsWith("data:") ? data : `data:${mediaType};base64,${data}`
+  dataUrl(data) === undefined ? `data:${mediaType};base64,${data}` : data
 
 const nativeContent = (content: string | ReadonlyArray<ContentPart>) =>
   typeof content === "string"

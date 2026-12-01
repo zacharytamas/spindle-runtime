@@ -1,5 +1,6 @@
 import type { ContentPart, ProviderMessage, ProviderReasoningDetail, ProviderToolCallPart } from "@standardagents/spec"
 import { Predicate, Schema } from "effect"
+import { dataUrl } from "#runtime/providers/openai-compatible.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 
 const string = Schema.String
@@ -23,19 +24,25 @@ export const isDetail = Schema.is(
 )
 const unchanged = (text: string) => text
 
+// Rule 31: a secret is never searched for in encoded bytes, so only the header of a data URL is redacted.
+const redactDataUrl = (text: string, redact: (text: string) => string) => {
+  const url = dataUrl(text)
+  if (url === undefined) return undefined
+  return url.payload === undefined ? redact(text) : `${redact(url.header)},${url.payload}`
+}
+
 export function projectPart(part: ContentPart, redact = unchanged): ContentPart {
   const type = part.type
   if (type === "text") return { type, text: redact(part.text) }
   if (type === "image_url") {
     const { url, detail } = part.image_url
-    return { type, image_url: { url: redact(url), ...(detail !== undefined && { detail }) } }
+    return {
+      type,
+      image_url: { url: redactDataUrl(url, redact) ?? redact(url), ...(detail !== undefined && { detail }) },
+    }
   }
   const mediaType = redact(part.mediaType)
-  let data = part.data
-  if (/^data:/i.test(data)) {
-    const comma = data.indexOf(",")
-    data = comma < 0 ? redact(data) : redact(data.slice(0, comma)) + data.slice(comma)
-  }
+  const data = redactDataUrl(part.data, redact) ?? part.data
   if (type === "image") return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
   return { type, data, mediaType, ...(part.filename !== undefined && { filename: redact(part.filename) }) }
 }
