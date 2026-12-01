@@ -1,4 +1,4 @@
-import type { GetMessagesOptions, MessageUpdates } from "@standardagents/spec"
+import type { GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
@@ -23,10 +23,10 @@ export const makeMessageStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const writeFiles = pendingFiles(db)
   const project = projected(sql)
-  const one = (rows: ReadonlyArray<MessageRow>) =>
-    rows[0] === undefined
-      ? Effect.succeed(null)
-      : Effect.map(project([toMessage(rows[0])]), ([message]) => message ?? null)
+  // Design note rule 24: every message the store hands out carries the registry's projection as of that read.
+  const projectOne = (row: MessageRow) =>
+    Effect.map(project([toMessage(row)]), ([message]) => message ?? toMessage(row))
+  const one = (rows: ReadonlyArray<MessageRow>) => (rows[0] === undefined ? Effect.succeed(null) : projectOne(rows[0]))
   const messageIdTaken = (id: string) =>
     Effect.map(sql`SELECT 1 FROM messages WHERE id = ${id}`, (rows) => rows.length > 0)
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
@@ -96,7 +96,7 @@ export const makeMessageStore = (db: Database) => {
             yield* sql`UPDATE threads SET ${deliveryCursor(deliveredTo)} = ${inserted.seq} WHERE id = ${threadId}`
           // The insert trigger added one, and BEGIN IMMEDIATE kept every other writer out since the read.
           return {
-            message: toMessage(row),
+            message: yield* projectOne(row),
             seq: inserted.seq,
             callerSeq: facts.caller_seq,
             revision: nested ? null : thread.revision + 1,
@@ -105,6 +105,8 @@ export const makeMessageStore = (db: Database) => {
       )
     }, unyielding),
 
+    // The messages as stored, without the projection. An execution caches them by the thread's revision, which a
+    // child's change does not move, so its reader projects each read with project.
     history: Effect.fn("MessageStore.history")(
       (threadId: string) =>
         Effect.gen(function* () {
@@ -112,14 +114,9 @@ export const makeMessageStore = (db: Database) => {
           const rows = yield* sql<
             MessageRow & { seq: number; caller_seq: number | null }
           >`${selectMessages(sql.and([sql`thread_id = ${threadId}`]))} ORDER BY seq`
-          const messages = yield* project(rows.map(toMessage))
           return {
             revision: current,
-            rows: rows.map((row, index) => ({
-              message: messages[index] ?? toMessage(row),
-              seq: row.seq,
-              callerSeq: row.caller_seq,
-            })),
+            rows: rows.map((row) => ({ message: toMessage(row), seq: row.seq, callerSeq: row.caller_seq })),
           }
         }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), (read) =>
           Effect.zipWith(
@@ -205,10 +202,10 @@ export const makeMessageStore = (db: Database) => {
             ...JSON.parse(patch),
           })
         }
-        if (Object.keys(changes).length === 0) return toMessage(current)
+        if (Object.keys(changes).length === 0) return yield* projectOne(current)
         const updated =
           yield* sql<MessageRow>`UPDATE messages SET ${sql.update(changes)} WHERE ${where} RETURNING ${sql.literal(messageColumns)}`
-        return toMessage(yield* first(updated, () => new MessageNotFound({ threadId, messageId })))
+        return yield* projectOne(yield* first(updated, () => new MessageNotFound({ threadId, messageId })))
       },
       sql.withTransaction,
       unyielding,
@@ -250,6 +247,8 @@ export const makeMessageStore = (db: Database) => {
     ),
 
     revision: Effect.fn("MessageStore.revision")(revision, unyielding),
+
+    project: <M extends Message>(messages: ReadonlyArray<M>) => unyielding(project(messages)),
 
     messageIdTaken: Effect.fn("MessageStore.messageIdTaken")(messageIdTaken, unyielding),
   }

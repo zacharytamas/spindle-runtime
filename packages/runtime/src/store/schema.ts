@@ -179,7 +179,7 @@ export const messageColumns = [
 
 // The registry fills these on every read that projects (store/database.ts projected). A message without a subagent_id
 // has none of them.
-const noSubagent = {
+export const noSubagent = {
   subagent_relationship: null,
   subagent_name: null,
   subagent_title: null,

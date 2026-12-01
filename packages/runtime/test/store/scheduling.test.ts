@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest"
+import type { Message } from "@standardagents/spec"
 import { Effect, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
@@ -45,6 +46,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         revision: messages.revision(id),
         messageIdTaken: messages.messageIdTaken("m"),
         deleteMessage: messages.deleteMessage(id, "m", external),
+        project: messages.project([{ id: "m", role: "assistant", subagent_id: "missing" } as Message]),
       } satisfies Calls<typeof messages>,
       {
         acquireHolder: Effect.scoped(runs.acquireHolder({ id: claim.holder, pid: 0 })),
