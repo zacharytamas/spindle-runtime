@@ -250,3 +250,30 @@ scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wa
     ])
   }),
 )
+scenario("decision 5 chat prints a child's handler reply that run prints", () =>
+  Effect.gen(function* () {
+    const { gate, at } = yield* setup
+    yield* writeScript(at("echo.json"), {
+      lead: {
+        responses: [
+          { toolCalls: [call("subagent_create", { agent: "echo", name: "e1", arguments: {} })] },
+          { text: "Lead settled." },
+        ],
+        repeat: true,
+      },
+      asker: { responses: [{ text: "Asker reply." }], repeat: true },
+    })
+    const handlerReply = /\[e1\] Echo handler reply\./
+    const run = yield* spindle(gate, ["run", "echo_lead", "-m", "go", ...flags, "--script", at("echo.json")])
+    expect(yield* run.exit, run.err.join("\n")).toBe(0)
+    expect(run.out.join("\n")).toMatch(handlerReply)
+    const session = yield* chat(gate, ["echo_lead", ...flags, "--script", at("echo.json")], { view: "merged" })
+    yield* prompt(session, 1)
+    yield* session.type("go\n")
+    yield* prompt(session, 2)
+    expect(session.out()).toMatch(/\[e1\] Asker reply\./)
+    expect(session.out()).toMatch(handlerReply)
+    yield* session.end
+    expect(yield* session.exit).toBe(0)
+  }),
+)
