@@ -90,9 +90,10 @@ export const prepareSides = Effect.fn("prepareSides")(function* (
   agent: AgentSides["agent"],
   secrets: Secrets,
   entryEnv?: PromptSideValue["entryEnv"],
+  schemas = true,
 ) {
-  const a = yield* Effect.result(prepareSideValue(agent, "a", entryEnv))
-  const b = yield* Effect.result(prepareSideValue(agent, "b", entryEnv))
+  const a = yield* Effect.result(prepareSideValue(agent, "a", entryEnv, schemas))
+  const b = yield* Effect.result(prepareSideValue(agent, "b", entryEnv, schemas))
   const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
   for (const turn of prompts) {
     for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)

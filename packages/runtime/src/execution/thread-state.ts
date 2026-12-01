@@ -14,6 +14,7 @@ import {
   type Authority,
   type CrossingSource,
   chainExpired,
+  classify,
   cross,
   originOf,
   sourceOf,
@@ -219,6 +220,8 @@ export interface StateContext {
   // Design note section 6a: set on a relayed handle, which acts on its target as an external caller fenced on the
   // authority's chain.
   readonly authority?: Authority | undefined
+  // A relayed handle's classification of its target, read when an env read needs it (rule C18).
+  readonly classification?: Effect.Effect<Secrets, Effect.Error<ReturnType<typeof classify>>, Registry | Stores>
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -482,6 +485,18 @@ const relayedAttachments = (member: string) =>
     new InvalidArguments({ message: notAvailable(`${member} with attachments through a relayed handle`, "M3b-4") }),
   )
 
+// Review finding 5: a definition a handle reads is the caller's own copy of its plain data, so editing it changes nothing
+// the registry or a later run reads. Functions and class instances, such as a schema, are shared as they are.
+const isolated = (value: unknown, copies = new WeakMap<object, unknown>()): unknown => {
+  if (!Predicate.isObject(value) || typeof value === "function" || !isPlain(value)) return value
+  const known = copies.get(value)
+  if (known !== undefined) return known
+  const copy = (Array.isArray(value) ? [] : {}) as Record<PropertyKey, unknown>
+  copies.set(value, copy)
+  for (const key of Reflect.ownKeys(value)) copy[key] = isolated(Reflect.get(value, key), copies)
+  return copy
+}
+
 function definitions(state: StateContext, { run, check }: Bridge) {
   const registry = Context.get(state.services, Registry)
   const load =
@@ -490,7 +505,7 @@ function definitions(state: StateContext, { run, check }: Bridge) {
       if (typeof name !== "string") return invalid(`load ${kind} takes a string name`)
       return run(lookup(kind, name, state.from)).then((found) => {
         if (found === undefined) throw new Error(`No ${kind} named ${name} is defined`)
-        return found.value as T
+        return isolated(found.value) as T
       })
     }
   const names = (kind: "model" | "prompt" | "agent") => () => {
@@ -515,12 +530,20 @@ function environment(
 ): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> {
   const { secrets } = state
   const store = Context.get(state.services, ThreadStore)
+  // Rule C18: a relayed handle classifies with its target's declarations, into its source's live set.
+  const classified = state.classification ?? Effect.succeed(secrets)
   return {
     env: async (name) => {
       if (typeof name !== "string") return invalid("env takes a string name")
-      const found = await run(lookupEnv(state.scope, name, secrets, origin))
+      const found = await run(
+        Effect.flatMap(classified, (known) =>
+          Effect.map(lookupEnv(state.scope, name, known, origin), (found) => {
+            if (found?.secret) known.values.add(found.value)
+            return found
+          }),
+        ),
+      )
       if (found === undefined) throw new Error(`Environment variable ${name} has no value`)
-      if (found.secret) secrets.values.add(found.value)
       return found.value
     },
     instanceEnv: async (name) => {
@@ -531,8 +554,11 @@ function environment(
     },
     envType: async (name) => {
       if (typeof name !== "string") return invalid("envType takes a string name")
-      const row = await run(store.getEnv(state.thread.id, name, origin))
-      return row ? learnRow(secrets, row) : "secret"
+      return run(
+        Effect.flatMap(classified, (known) =>
+          Effect.map(store.getEnv(state.thread.id, name, origin), (row) => (row ? learnRow(known, row) : "secret")),
+        ),
+      )
     },
     setEnv: async (name, value, options) => {
       if (typeof name !== "string" || !name.length) return invalid("setEnv takes a non-empty string name")
@@ -890,9 +916,28 @@ export const atRest = (
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
 // target's control. Its writes are fenced on its authority's chain. It redacts with the outermost source's live secret
 // set, so a value only the source knows, even one it learns after taking the handle, never reaches the target in plain
-// text (rule 43). The target's secrets joined that set when cross made the authority.
+// text (rule 43). Review finding 5: building it runs none of the target's authored code. A relayed handle runs none of
+// its target's hooks (rule C1), so their bindings are not resolved, and a missing one cannot block a terminate.
 export const relayedState = (authority: Authority, control: ThreadControl) =>
-  Effect.map(
-    atRest(authority.target, control.of(authority.target.id), { learn: true, secrets: authority.secrets, authority }),
-    (rest) => rest.state,
-  )
+  Effect.gen(function* () {
+    const services = yield* Effect.context<Registry | Stores>()
+    const target = authority.target
+    const agent = yield* assignedAgent(target.agentId)
+    const hooks: HookScope = {
+      set: { source: { kind: "agent", agentName: target.agentId }, byPosition: new Map() },
+      stateFor: () => Effect.runSync(Effect.die(new Error("A handle on another thread runs no hook of its target"))),
+    }
+    return makeThreadState({
+      thread: target,
+      services,
+      execution: undefined,
+      scope: { agent: agent?.value.env, toolEntry: undefined, prompt: undefined },
+      from: agent,
+      context: {},
+      secrets: newSecrets(authority.secrets),
+      hooks,
+      control: control.of(target.id),
+      authority,
+      classification: yield* Effect.cached(classify(target, authority.secrets)),
+    })
+  })

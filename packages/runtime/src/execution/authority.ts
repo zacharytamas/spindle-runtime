@@ -1,7 +1,6 @@
 import { Effect } from "effect"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
-import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
 import type { Chain, Thread, WriteOrigin } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -23,20 +22,21 @@ export interface CrossingSource {
 // A relayed handle's own link adds no expiry of its own. Its prefix already holds every expiry it has.
 const held: WriteOrigin = { kind: "handle", flowId: null, terminated: null, expired: () => false }
 
-// Design note rule C4: the target's registry and thread secrets and the values its sides declare join the source's set,
-// so redaction through the handle only widens.
-const learnTarget = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
-  const known = newSecrets(values)
-  yield* learnRegistrySecrets(known)
-  const secrets = yield* loadThreadSecrets(target.id, known)
+// Design note rule C4: the target's thread values and the values and secret names its sides declare join the source's
+// set, so redaction through the handle only widens. Review finding 5: the read runs none of the target's authored code,
+// so no schema is converted. Every source's set already holds the registry's secrets, which its own setup learned.
+export const classify = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
+  const secrets = yield* loadThreadSecrets(target.id, newSecrets(values))
   const agent = yield* assignedAgent(target.agentId)
-  if (agent)
-    yield* Effect.ignore(
-      Effect.flatMap(
-        Effect.orElseSucceed(handoffEntryEnv(target, target.agentId), () => undefined),
-        (env) => prepareSides(agent, secrets, env),
-      ),
-    )
+  if (agent === undefined) return secrets
+  yield* Effect.ignore(
+    Effect.flatMap(
+      Effect.orElseSucceed(handoffEntryEnv(target, target.agentId), () => undefined),
+      (env) => prepareSides(agent, secrets, env, false),
+    ),
+  )
+  // A row stored as text that a side declares secret is learned again with the declared names.
+  return yield* loadThreadSecrets(target.id, secrets)
 })
 
 // Design note section 6a: what the crossings a relayed handle keeps read. The fields are ECMAScript private fields, so
@@ -78,7 +78,7 @@ export class Authority {
   static readonly cross = Effect.fnUntraced(function* (source: CrossingSource, target: Thread) {
     const outer = source.authority
     const secrets = outer?.secrets ?? source.secrets
-    yield* learnTarget(target, secrets)
+    yield* classify(target, secrets)
     const chain: Chain = outer
       ? [...outer.chain, { threadId: source.threadId, origin: held }]
       : [...(source.chain ?? []), { threadId: source.threadId, origin: source.origin }]
