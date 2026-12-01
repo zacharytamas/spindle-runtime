@@ -233,6 +233,57 @@ it.effect("decision 6 the first control poll claims obligations only in an opene
     expect(yield* sql`SELECT thread_id FROM queue WHERE wake=1`).toEqual([{ thread_id: unrelated.id }])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+const pendingWake = (threadId: string) =>
+  SqlClient.use(
+    (sql) =>
+      sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${threadId},'message','{"role":"user","content":"pending"}',0,1)`,
+  )
+const contents = (threadId: string) => Effect.map(storedMessages(threadId), (r) => r.messages.map((m) => m.content))
+it.effect("decision 6 every control poll claims an opened tree's obligation once its remote holder is gone", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadStore
+    const { id } = yield* threads.createThread({ agentId: "assistant" })
+    const child = yield* seedChild(id)
+    const sql = yield* SqlClient
+    const holder = { id: "other-supervisor", pid: processId }
+    yield* RunStore.use((s) => s.acquireHolder(holder))
+    yield* sql`UPDATE threads SET initialized_at=1,run_state='running',holder_id=${holder.id},flow_id=${claim.flowId} WHERE id=${child.id}`
+    yield* pendingWake(child.id)
+    const supervisor = yield* ThreadSupervisor
+    supervisor.control(id)
+    const waiting = yield* Effect.forkScoped(supervisor.awaitQuiet(id))
+    yield* TestClock.adjust("250 millis")
+    expect(yield* row(child.id)).toMatchObject({ run_state: "running", holder_id: holder.id })
+    // The remote holder dies after the opening scan. Its claim now names a holder this process never registered.
+    yield* sql`INSERT INTO holders(id,pid) VALUES ('dead-supervisor',${processId})`
+    yield* sql`UPDATE threads SET holder_id='dead-supervisor' WHERE id=${child.id}`
+    yield* TestClock.adjust("250 millis")
+    yield* supervisor.settled(child.id)
+    expect(yield* contents(child.id)).toContain("pending")
+    yield* TestClock.adjust("250 millis")
+    expect(yield* Fiber.join(waiting)).toBe(0)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+it.effect("decision 6 a human send after a Ctrl-C lets the next control poll claim the opened tree's obligation", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadStore
+    const { id } = yield* threads.createThread({ agentId: "assistant" })
+    const child = yield* seedChild(id)
+    const sql = yield* SqlClient
+    yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child.id}`
+    yield* pendingWake(child.id)
+    const supervisor = yield* ThreadSupervisor
+    yield* supervisor.stopAll
+    supervisor.control(id)
+    yield* TestClock.adjust("250 millis")
+    expect(yield* row(child.id)).toMatchObject({ run_state: "idle" })
+    expect(yield* supervisor.awaitQuiet(id)).toBe(1)
+    yield* supervisor.send(id, "again")
+    yield* TestClock.adjust("250 millis")
+    yield* supervisor.settled(child.id)
+    expect(yield* contents(child.id)).toContain("pending")
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
 it.effect(
   "decision 5 awaitQuiet holds across a pending wake and a remotely held run and releases after both clear",
   () =>
