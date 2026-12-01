@@ -601,7 +601,9 @@ function toolMethods(
               deadlineNanos,
               writeCall,
               secrets: state.secrets,
-              chain: state.chain,
+              // Rule 27: the direct run writes under the caller's own handle as well as the chain it was reached
+              // through, so it stops when the hook or tool that started it ends.
+              chain: origin.kind === "handle" ? [...(state.chain ?? []), { threadId: state.thread.id, origin }] : state.chain,
             },
             origin,
           ),
