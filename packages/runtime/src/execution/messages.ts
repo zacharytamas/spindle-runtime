@@ -228,13 +228,18 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     id = original.id
   }
   // Rule 21: a file the store refuses rolls the insert back, and the prepared message is stored again without its new
-  // files. No hook runs again, so a hook's side effects happen once. The note names user text, so it is redacted.
+  // files. No hook runs again, so a hook's side effects happen once. The note names the files the store tried, which
+  // are those a final reference names, by that reference's name. It names user text, so it is redacted.
   const files = policy.files ?? []
+  const pendingPaths = new Set<string>(files.map((file) => file.path))
+  const tried = new Map<string, string>()
+  for (const ref of message.attachments ?? [])
+    if (pendingPaths.has(ref.path) && !tried.has(ref.path)) tried.set(ref.path, ref.name)
   const insertOnce = (id: string) =>
     insert(id).pipe(
       Effect.catchTag("FileRefused", (error) => {
         const reason = `the path ${JSON.stringify(error.path)} ${error.reason}`
-        const retry = withoutFiles({ message, pending: files }, reason).message
+        const retry = withoutFiles({ message, pending: files }, reason, [...tried.values()]).message
         return insert(id, { ...retry, content: redact(retry.content ?? "") }, [])
       }),
     )
