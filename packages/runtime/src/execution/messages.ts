@@ -124,7 +124,7 @@ interface WritePolicy {
 }
 
 // Rule 19: a path is never redacted, so a reference whose path holds a secret is not stored, and the text says so.
-// Every name here is redacted already.
+// A secret can span the content and the note, or the joined names, so the joined text is redacted as a whole.
 const withoutSecretPaths = (message: Message, redact: (text: string) => string): Message => {
   const refs = message.attachments ?? []
   const unsafe = refs.filter((ref) => redact(ref.path) !== ref.path)
@@ -133,7 +133,7 @@ const withoutSecretPaths = (message: Message, redact: (text: string) => string):
   const note = `Spindle did not store the ${unsafe.length === 1 ? "attachment" : "attachments"} ${unsafe.map((ref) => ref.name).join(", ")}, because a stored path may not hold a secret value.`
   return {
     ...message,
-    content: [message.content ?? "", note].filter((part) => part !== "").join("\n\n"),
+    content: redact([message.content ?? "", note].filter((part) => part !== "").join("\n\n")),
     attachments: kept.length === 0 ? null : kept,
   }
 }
