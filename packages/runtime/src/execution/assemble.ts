@@ -421,7 +421,8 @@ export const selectImages = (
 }
 
 // Rule 26's request budget counts the images sent. Newest first, a reference becomes a part while the parts hold at most
-// 20 MiB, and every older reference keeps its description.
+// 20 MiB, and once the budget refuses one, every older reference keeps its description. A reference that fails a file
+// test keeps its description without ending the walk.
 const sentImages = (
   selected: ReadonlyMap<number, ReadonlyArray<ImageSlot>>,
   stored: ReadonlyMap<string, StoredImage>,
@@ -434,8 +435,8 @@ const sentImages = (
       const key = slotKey(slot)
       const image = stored.get(key)
       if (image === undefined) continue
-      if (image.bytes.length > room) return parts
-      room -= image.bytes.length
+      if (image.bytes === undefined || image.size > room) return parts
+      room -= image.size
       const data = encoded.get(key) ?? Base64.encode(image.bytes)
       encoded.set(key, data)
       const sent = parts.get(index) ?? []

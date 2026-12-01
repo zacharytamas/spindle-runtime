@@ -465,8 +465,10 @@ export interface ImageSlot {
 }
 
 export interface StoredImage {
-  readonly bytes: Uint8Array
   readonly mediaType: string
+  readonly size: number
+  // Absent when the newer pairs spent the request budget first, so the bytes were never read.
+  readonly bytes?: Uint8Array
 }
 
 // A path holds no NUL, so the key names one pair.
@@ -475,7 +477,8 @@ export const slotKey = ({ path, id }: ImageSlot) => `${path}\u0000${id}`
 const imageReads = ({ sql, readable }: FileQueries) => ({
   // Rule 30: one statement over the distinct pairs, newest first, bound as one JSON array. A pair is kept while its path
   // still holds its content id, its record has one of the four types and 1 byte to 5 MiB, and the kept pairs up to it
-  // hold at most 20 MiB. Only a kept pair joins its chunks. The result maps each kept pair's slotKey to its bytes.
+  // hold at most 20 MiB. Only a kept pair joins its chunks. The result maps the slotKey of each pair that passes the file
+  // tests to its record, with bytes only when it fits the budget, so the caller can tell the budget from a failed test.
   imageBytes: (threadId: string, slots: ReadonlyArray<ImageSlot>, origin: WriteOrigin) => {
     const distinct = new Map(slots.map((slot) => [slotKey(slot), slot]))
     const keys = [...distinct.keys()]
@@ -484,7 +487,7 @@ const imageReads = ({ sql, readable }: FileQueries) => ({
       threadId,
       origin,
       Effect.map(
-        sql<{ ord: number; mime_type: string; size: number; data: Uint8Array }>`WITH pairs AS (
+        sql<{ ord: number; mime_type: string; size: number; spent: number; data: Uint8Array | null }>`WITH pairs AS (
             SELECT key AS ord, json_extract(value, '$[0]') AS path, json_extract(value, '$[1]') AS content_id
             FROM json_each(${pairs})
           ), kept AS (
@@ -495,20 +498,23 @@ const imageReads = ({ sql, readable }: FileQueries) => ({
             WHERE f.is_directory = 0 AND f.mime_type IN ${sql.in(imageTypes)}
               AND f.size BETWEEN 1 AND ${imageFileBytes}
           )
-          SELECT k.ord, k.mime_type, k.size, c.data FROM kept AS k JOIN file_chunks AS c ON c.content_id = k.content_id
-          WHERE k.running <= ${requestImageBytes} ORDER BY k.ord, c.idx`,
+          SELECT k.ord, k.mime_type, k.size, k.running > ${requestImageBytes} AS spent, c.data FROM kept AS k
+          LEFT JOIN file_chunks AS c ON c.content_id = k.content_id AND k.running <= ${requestImageBytes}
+          ORDER BY k.ord, c.idx`,
         (rows) => {
           const images = new Map<string, StoredImage>()
           let at = 0
-          for (const { ord, mime_type, size, data } of rows) {
+          for (const { ord, mime_type, size, spent, data } of rows) {
             const key = keys[ord] ?? ""
-            let image = images.get(key)
-            if (image === undefined) {
-              image = { bytes: new Uint8Array(size), mediaType: mime_type }
-              images.set(key, image)
+            if (spent) images.set(key, { mediaType: mime_type, size })
+            if (spent || data === null) continue
+            let bytes = images.get(key)?.bytes
+            if (bytes === undefined) {
+              bytes = new Uint8Array(size)
+              images.set(key, { mediaType: mime_type, size, bytes })
               at = 0
             }
-            image.bytes.set(data, at)
+            bytes.set(data, at)
             at += data.length
           }
           return images as ReadonlyMap<string, StoredImage>
