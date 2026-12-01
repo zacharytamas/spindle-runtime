@@ -4,7 +4,7 @@ import { Duration, Effect, Fiber, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, callsOf, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { startRun } from "#runtime/scripts/store-fixtures.ts"
@@ -25,10 +25,14 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // GPT-6.2 Astra's design review of 56df693, findings 1 to 9. Each test fails at the commit before its fix.
 
-const queued = (threadId: string) =>
-  SqlClient.use(
-    (sql) => sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id=${threadId} AND kind='tool'`,
-  )
+// Queued work wakes its thread, and the run deletes each entry it takes, so the tests read what the run stored.
+const queuedTools = (threadId: string) =>
+  Effect.gen(function* () {
+    yield* settled(threadId)
+    return (yield* storedMessages(threadId)).messages
+      .filter((m) => m.metadata?.queued === true)
+      .map((m) => callsOf(m)[0]?.function.name)
+  })
 
 it.effect(
   "finding 1 rule C15 a relayed queueTool compares the resolved callables of uses, lifecycle tools included",
@@ -86,8 +90,8 @@ it.effect(
         "asker:subagents": "QueueRefused",
         "asker:subagent_create": "done",
       })
-      expect((yield* queued(worker)).map((row) => JSON.parse(row.payload).toolName)).toEqual([])
-      expect((yield* queued(asker)).map((row) => JSON.parse(row.payload).toolName)).toEqual(["send", "subagent_create"])
+      expect(yield* queuedTools(worker)).toEqual([])
+      expect(yield* queuedTools(asker)).toEqual(["send", "subagent_create"])
     }).pipe(Effect.provide(layer))
   },
 )
@@ -209,13 +213,11 @@ it.live(
   },
 )
 
-const queuedText = (threadId: string) =>
-  SqlClient.use((sql) =>
-    Effect.map(
-      sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id=${threadId} AND kind='message' ORDER BY seq`,
-      (rows) => rows.map((row) => String(JSON.parse(row.payload).content)),
-    ),
-  )
+const delivered = (threadId: string) =>
+  Effect.gen(function* () {
+    yield* settled(threadId)
+    return (yield* storedMessages(threadId)).messages.map((m) => m.content)
+  })
 
 it.effect("finding 4 rule C18 a retained handle classifies env reads by its target's current agent", () => {
   const value = "plain-until-handoff-4471"
@@ -256,7 +258,9 @@ it.effect("finding 4 rule C18 a retained handle classifies env reads by its targ
       expect(await child.env("X_VALUE")).toBe(value)
       await root.queueMessage({ role: "user", content: `after ${value}` })
     })
-    expect(yield* queuedText(id)).toEqual([`before ${value}`, "after [redacted]"])
+    const contents = yield* delivered(id)
+    expect(contents).toEqual(expect.arrayContaining([`before ${value}`, "after [redacted]"]))
+    expect(contents).not.toContain(`after ${value}`)
   }).pipe(Effect.provide(layer))
 })
 
@@ -371,7 +375,7 @@ it.effect(
       expect(result, result.error).toMatchObject({ status: "success" })
       expect(seen).toEqual({ init: true, tool: true })
       yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
-      expect(yield* queuedText(ref)).toContain("[redacted] [redacted]")
+      expect(yield* delivered(ref)).toContain("[redacted] [redacted]")
     }).pipe(Effect.provide(layer))
   },
 )

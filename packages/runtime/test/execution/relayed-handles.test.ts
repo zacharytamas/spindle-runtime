@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { ok } from "#conformance/scenarios/harness.ts"
+import { attempt, ok } from "#conformance/scenarios/harness.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { childHandle, createChild, invoke, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 
@@ -100,3 +100,180 @@ for (const method of methods)
       expect(yield* footprint(ref, id)).toEqual(before)
     }).pipe(Effect.provide(treeSetup({}, { tools: { keep } }).layer))
   })
+
+// Rules C1 and C14: the methods a relayed handle keeps. Each works while its chain holds and rejects with HandleExpired
+// once a link has ended. A tool's handle ends when the tool returns.
+const kept = () => {
+  const handles: { retained?: ThreadState } = {}
+  const keep = defineTool({
+    description: "Keep a child handle past this call",
+    execute: async (s: ThreadState) => {
+      const [entry] = s.children
+      expect.assert(entry, "expected a child")
+      handles.retained = await childHandle(s, entry.reference)
+      return ok("kept")
+    },
+  })
+  return { handles, keep }
+}
+
+// A parent, a settled child with a file and a text value, a live handle on the child, and an expired one.
+const withHandles = <A>(
+  body: (handles: {
+    id: string
+    ref: string
+    live: ThreadState
+    expired: ThreadState
+    root: ThreadState
+  }) => Effect.Effect<A, unknown, never>,
+) => {
+  const { handles, keep } = kept()
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const own = yield* stateAtRest(ref)
+    yield* Effect.promise(async () => {
+      await own.writeFile("/note.txt", "hello", "text/plain")
+      await own.setEnv("NOTE", "plain note", { type: "text" })
+    })
+    const root = yield* stateAtRest(id)
+    const live = yield* Effect.promise(() => childHandle(root, ref))
+    yield* invoke(id, "keep")
+    expect.assert(handles.retained, "expected the tool to keep a handle")
+    return yield* body({ id, ref, live, expired: handles.retained, root })
+  }).pipe(Effect.provide(treeSetup({}, { tools: { keep } }).layer))
+}
+
+const reads = (messageId: string): Record<string, (handle: ThreadState) => unknown> => ({
+  getMessages: (handle) => handle.getMessages(),
+  getMessage: (handle) => handle.getMessage(messageId),
+  getValue: (handle) => handle.getValue("k"),
+  status: (handle) => handle.status(),
+  user: (handle) => handle.user(),
+  loadModel: (handle) => handle.loadModel("asker"),
+  loadPrompt: (handle) => handle.loadPrompt("asker"),
+  loadAgent: (handle) => handle.loadAgent("asker"),
+  getPromptNames: (handle) => handle.getPromptNames(),
+  getAgentNames: (handle) => handle.getAgentNames(),
+  getModelNames: (handle) => handle.getModelNames(),
+  readFile: (handle) => handle.readFile("/note.txt"),
+  readFileStream: (handle) => handle.readFileStream("/note.txt"),
+  statFile: (handle) => handle.statFile("/note.txt"),
+  readdirFile: (handle) => handle.readdirFile("/"),
+  getFileStats: (handle) => handle.getFileStats(),
+  grepFiles: (handle) => handle.grepFiles("hello"),
+  findFiles: (handle) => handle.findFiles("*.txt"),
+  getFileThumbnail: (handle) => handle.getFileThumbnail("/note.txt"),
+  getChildThread: (handle) => handle.getChildThread("missing"),
+  getParentThread: (handle) => handle.getParentThread(),
+  env: (handle) => handle.env("NOTE"),
+  envType: (handle) => handle.envType("NOTE"),
+  instanceEnv: (handle) => handle.instanceEnv?.("NOT_SET"),
+})
+
+for (const method of Object.keys(reads("")))
+  it.effect(`rules C1 and C14 a relayed ${method} reads while its chain holds and rejects once it has ended`, () =>
+    withHandles(({ ref, live, expired }) =>
+      Effect.gen(function* () {
+        const [first] = yield* SqlClient.use(
+          (sql) => sql<{ id: string }>`SELECT id FROM messages WHERE thread_id=${ref}`,
+        )
+        const read = reads(first?.id ?? "")[method]
+        expect.assert(read)
+        expect(yield* Effect.promise(() => attempt(() => read(live)))).toBe("done")
+        expect(yield* Effect.promise(() => attempt(() => read(expired)))).toBe("HandleExpired")
+      }),
+    ),
+  )
+
+const secret = "source-secret-3307"
+
+const queueRows = (threadId: string) =>
+  SqlClient.use(
+    (sql) => sql<{ kind: string; payload: string }>`SELECT kind, payload FROM queue WHERE thread_id=${threadId}`,
+  )
+
+it.effect(
+  "rules C7, C9 and C12 a relayed queueMessage redacts with the source's live set and is fenced on its chain",
+  () =>
+    withHandles(({ id, ref, live, expired, root }) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => root.setEnv("SOURCE_TOKEN", secret, { type: "secret" }))
+        const outcomes = yield* Effect.promise(async () => [
+          await attempt(() =>
+            live.queueMessage({ role: "user", content: `down ${secret}`, metadata: { note: secret } }),
+          ),
+          await attempt(() => expired.queueMessage({ role: "user", content: "late" })),
+        ])
+        expect(outcomes).toEqual(["done", "HandleExpired"])
+        const rows = yield* queueRows(ref)
+        expect(rows.map((row) => JSON.parse(row.payload))).toEqual([
+          { role: "user", content: "down [redacted]", metadata: { note: "[redacted]", forwarded_from: id } },
+        ])
+      }),
+    ),
+)
+
+it.effect("rules C7, C9 and C15 a relayed queueTool refuses a secret of the source and is fenced on its chain", () =>
+  withHandles(({ ref, live, expired, root }) =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => root.setEnv("SOURCE_TOKEN", secret, { type: "secret" }))
+      const outcomes = yield* Effect.promise(async () => [
+        await attempt(() => live.queueTool("keep", { note: secret })),
+        await attempt(() => live.queueTool("keep", { [secret]: true })),
+        await attempt(() => expired.queueTool("keep", {})),
+        await attempt(() => live.queueTool("keep", {})),
+      ])
+      expect(outcomes).toEqual(["SecretInArguments", "SecretInArguments", "HandleExpired", "done"])
+      expect((yield* queueRows(ref)).map((row) => JSON.parse(row.payload).args)).toEqual([{}])
+    }),
+  ),
+)
+
+it.effect("rules C7 and C17 a relayed setValue refuses a secret of the source and is fenced on its chain", () =>
+  withHandles(({ ref, live, expired, root }) =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => root.setEnv("SOURCE_TOKEN", secret, { type: "secret" }))
+      const outcomes = yield* Effect.promise(async () => [
+        await attempt(() => live.setValue("result", { text: `holds ${secret}` })),
+        await attempt(() => expired.setValue("late", "value")),
+        await attempt(() => live.setValue("result", { text: "plain" })),
+      ])
+      expect(outcomes).toEqual(["SecretInValue", "HandleExpired", "done"])
+      const own = yield* stateAtRest(ref)
+      expect(yield* Effect.promise(async () => [await own.getValue("result"), await own.getValue("late")])).toEqual([
+        { text: "plain" },
+        null,
+      ])
+    }),
+  ),
+)
+
+it.effect("rules C7 and C16 a relayed terminate is fenced on its chain at commit", () =>
+  withHandles(({ ref, live, expired }) =>
+    Effect.gen(function* () {
+      expect(yield* Effect.promise(() => attempt(() => expired.terminate()))).toBe("HandleExpired")
+      const row = () =>
+        SqlClient.use((sql) => sql<{ terminated_at: number | null }>`SELECT terminated_at FROM threads WHERE id=${ref}`)
+      expect(yield* row()).toEqual([{ terminated_at: null }])
+      yield* Effect.promise(() => live.terminate())
+      expect(yield* row()).toEqual([{ terminated_at: live.terminated }])
+    }),
+  ),
+)
+
+it.effect("rule C18 a value read with env through a relayed handle joins the source's live set", () =>
+  withHandles(({ id, ref, live, root }) =>
+    Effect.gen(function* () {
+      const own = yield* stateAtRest(ref)
+      const value = yield* Effect.promise(async () => {
+        await own.setEnv("CHILD_TOKEN", secret, { type: "secret" })
+        return live.env("CHILD_TOKEN")
+      })
+      expect(value).toBe(secret)
+      yield* Effect.promise(() => root.queueMessage({ role: "user", content: `echo ${value}` }))
+      expect((yield* queueRows(id)).map((row) => JSON.parse(row.payload).content)).toEqual(["echo [redacted]"])
+    }),
+  ),
+)
