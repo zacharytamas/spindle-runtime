@@ -396,6 +396,7 @@ describe("spindle run", () => {
             { type: "image_url", image_url: { url: " data:image/svg+xml,%3Csvg%2F%3E" } },
             { type: "image_url", image_url: { url: "data:image/svg+xml,%3Csvg%2F%3E#icon" } },
             { type: "image", data: "\ndata:image/png;base64,YWJj#x ", mediaType: "image/png" },
+            { type: "image", data: "data:image/png;base64#preview,YWJj", mediaType: "image/png" },
           ],
         },
       ],
@@ -404,6 +405,7 @@ describe("spindle run", () => {
       { type: "image_url", image_url: { url: "data:image/svg+xml,<6 bytes>" } },
       { type: "image_url", image_url: { url: "data:image/svg+xml,<6 bytes>" } },
       { type: "image", data: "data:image/png;base64,<3 bytes>", mediaType: "image/png" },
+      { type: "image", data: "data:image/png;base64", mediaType: "image/png" },
     ])
     for (const payload of ["%3Csvg", "YWJj"]) expect(dump).not.toContain(payload)
   })
