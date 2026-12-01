@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook } from "@standardagents/spec"
+import { defineAgent, defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -284,6 +284,49 @@ it.effect("decision 6 a human send after a Ctrl-C lets the next control poll cla
     expect(yield* contents(child.id)).toContain("pending")
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entry that no claim starts", () => {
+  const entered = gate(),
+    release = gate()
+  const relay = defineTool({
+    description: "Queue to the child after the stop",
+    execute: async (s: ThreadState) => {
+      const [entry] = s.children
+      expect.assert(entry, "expected a child to queue to")
+      const child = await s.getChildThread(entry.reference)
+      expect.assert(child, "expected a handle on the child")
+      entered.release()
+      await release.opened
+      await child.queueMessage({ role: "user", content: "late" })
+      return { status: "success", result: "queued" }
+    },
+  })
+  const { layer } = treeSetup(
+    { byModel: { lead: { responses: [{ toolCalls: [{ name: "relay", arguments: {} }] }, { text: "done" }] } } },
+    { tools: { relay } },
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const supervisor = yield* ThreadSupervisor
+    const run = yield* Effect.forkScoped(supervisor.send(id, "go"))
+    yield* Effect.promise(() => entered.opened)
+    try {
+      expect(yield* supervisor.stopAll).toBe(true)
+    } finally {
+      release.release()
+    }
+    yield* Fiber.join(run)
+    yield* settled(ref)
+    for (let n = 0; n < 4; n++) yield* TestClock.adjust("250 millis")
+    expect(yield* contents(ref)).not.toContain("late")
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT wake,disposition FROM queue WHERE thread_id=${ref}`).toEqual([
+      { wake: 1, disposition: "pending" },
+    ])
+    expect(yield* supervisor.awaitQuiet(id)).toBe(1)
+  }).pipe(Effect.provide(layer))
+})
 it.effect(
   "decision 5 awaitQuiet holds across a pending wake and a remotely held run and releases after both clear",
   () =>
