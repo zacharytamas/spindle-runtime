@@ -478,6 +478,33 @@ describe("Images in requests", () => {
     })
   }
 
+  it("rule 29: a hook's error result holding a file part is refused, as every error with parts was", async () => {
+    const provider = new ScriptedProvider([{ toolCalls: [call("A", "noop")] }, done])
+    const file = { type: "file" as const, data: "JVBERi0xLjQ=", mediaType: "application/pdf" }
+    const hook = defineHook({
+      id: "fail",
+      hook: "prefilter_llm_history",
+      execute: async (_, messages) =>
+        messages.map((m) =>
+          m.role === "tool" ? { ...m, tool_status: "error" as const, content: [text("failed"), file] } : m,
+        ),
+    })
+    const fixture = setup(provider, {
+      tools: { noop: stubTool("Return text", "plain") },
+      hooks: [hook],
+      prompt: { hooks: ["fail"] },
+    })
+    await using(spindleDriver, fixture, async (session, id) => {
+      expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+    })
+    expect(lastHistory(provider)).toEqual([
+      { role: "user", content: "go" },
+      { role: "assistant", content: null, toolCalls: [call("A", "noop")] },
+      { role: "tool", toolCallId: "A", toolName: "noop", content: "plain" },
+    ])
+    expect(JSON.stringify(provider.requests)).not.toContain("[file content]")
+  })
+
   it("rule 26: hooks can add redacted user and tool images on a model without vision", async () => {
     const provider = new ScriptedProvider([{ toolCalls: [call("A", "noop")] }, done])
     const secret = "MEDIA-SECRET-124"
