@@ -14,7 +14,7 @@ export class SecretInArguments extends Data.TaggedError("SecretInArguments") {
   }
 }
 
-export class SecretInValue extends Data.TaggedError("SecretInValue") {
+class SecretInValue extends Data.TaggedError("SecretInValue") {
   override get message() {
     return "setValue through a handle on another thread holds a secret of the caller, so Spindle wrote nothing"
   }

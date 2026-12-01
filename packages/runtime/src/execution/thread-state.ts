@@ -161,7 +161,7 @@ class ExecutionEnded extends Data.TaggedError("ExecutionEnded")<{ readonly flowI
 }
 
 // Design note rule C13: the one error of every method that rule C1 refuses on a handle to another thread.
-export class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
+class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
   readonly method: string
 }> {
   readonly code = "relayed_handle_unsupported"
@@ -969,7 +969,7 @@ export const atRest = (
 // set, so a value only the source knows, even one it learns after taking the handle, never reaches the target in plain
 // text (rule 43). Review finding 5: building it runs none of the target's authored code. A relayed handle runs none of
 // its target's hooks (rule C1), so their bindings are not resolved, and a missing one cannot block a terminate.
-export const relayedState = (authority: Authority, control: ThreadControl) =>
+const relayedState = (authority: Authority, control: ThreadControl) =>
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
     const target = authority.target
