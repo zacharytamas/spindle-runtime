@@ -10,6 +10,14 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import {
+  type Authority,
+  type CrossingSource,
+  chainExpired,
+  cross,
+  originOf,
+  sourceOf,
+} from "#runtime/execution/authority.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import {
@@ -243,10 +251,11 @@ export interface StateContext {
   readonly control: ThreadControl
   // The tool whose ThreadState this is. Its uses list limits what queueTool and invokeTool reach.
   readonly caller?: Loaded<FunctionTool>
-  // Design note rule 27: the origins of the handles a relayed handle was reached through, and the thread it was reached
-  // from. A relayed handle writes as an external caller fenced on its chain.
+  // A local state's chain, which only a direct run at rest sets (design note rule 27).
   readonly chain?: Chain | undefined
-  readonly source?: string | undefined
+  // Design note section 6a: set on a relayed handle, which acts on its target as an external caller fenced on the
+  // authority's chain.
+  readonly authority?: Authority | undefined
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -328,21 +337,28 @@ const stateBridge = (state: StateContext) => {
           : owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation
             ? new HandleExpired()
             : undefined
-  const chain = state.chain ?? []
-  const chainExpired = () => someIndex(chain, (link) => link.origin.kind === "handle" && link.origin.expired())
-  const expired = () => ownExpiry() ?? (chainExpired() ? new HandleExpired() : undefined)
+  const { authority } = state
+  const chain = authority?.chain ?? state.chain ?? []
+  const expired = () => ownExpiry() ?? (chainExpired(chain) ? new HandleExpired() : undefined)
   const check = () => {
     const refusal = expired()
     if (refusal) throw refusal
   }
   const services = state.services
-  const origin: WriteOrigin = {
+  // The state's own link, without the chain it was reached through, which a crossing from it extends (rule C4).
+  const ownOrigin: WriteOrigin = {
     kind: "handle",
     flowId: owner?.flowId ?? null,
     terminated: state.thread.terminated,
-    expired: () => expired() !== undefined,
-    ...(chain.length > 0 && { chain }),
+    expired: () => ownExpiry() !== undefined,
   }
+  const origin: WriteOrigin = authority
+    ? originOf(authority)
+    : {
+        ...ownOrigin,
+        expired: () => expired() !== undefined,
+        ...(chain.length > 0 && { chain }),
+      }
   const runPromise = Effect.runPromiseWith(services)
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
   const signal = owner === undefined ? undefined : { signal: owner.signal }
@@ -369,7 +385,7 @@ const stateBridge = (state: StateContext) => {
     if (Exit.isSuccess(exit)) return exit.value
     throw Cause.squash(exit.cause)
   }
-  return { check, origin, run, runSync, runPromise, signal }
+  return { check, origin, ownOrigin, run, runSync, runPromise, signal }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -422,7 +438,7 @@ function messageMethods(
     history: state.execution?.history,
     origin,
   }
-  const relayed = state.source !== undefined
+  const relayed = state.authority !== undefined
   const provenance = relayProvenance(state)
   const writeFailure = (error: HookFailed) =>
     Effect.fail(state.callback?.pastDeadline || state.promptCallback?.pastDeadline ? new HandleExpired() : error)
@@ -487,7 +503,7 @@ function messageMethods(
 // Brief answer 5: a relayed write keeps the caller's role. A write toward a child names the thread it came from, and a
 // write toward a parent names the child it came from. A value that is not an object is left for the check to refuse.
 const relayProvenance = (state: StateContext) => (metadata: unknown) => {
-  const source = state.source
+  const source = state.authority && sourceOf(state.authority)
   const given = metadata === undefined ? {} : metadata
   if (source === undefined || !isRecord(given))
     return metadata === undefined ? {} : { metadata: metadata as Record<string, unknown> }
@@ -586,8 +602,9 @@ function toolMethods(
             return yield* new InvalidArguments({
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
+          // Rule C15: a relayed handle checks the uses list of the tool whose state took the outermost handle.
           const target = yield* queueTarget(
-            state.caller,
+            state.authority ? state.authority.caller : state.caller,
             state.from,
             toolName,
             state.thread.id,
@@ -614,7 +631,7 @@ function toolMethods(
             plain,
             origin,
             state.execution?.run.currentSide ?? null,
-            state.source !== undefined,
+            state.authority !== undefined,
           )
         }),
       ),
@@ -735,9 +752,17 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
   const threadId = state.thread.id
   const registry = Context.get(state.services, SubagentStore)
   const threads = Context.get(state.services, ThreadStore)
-  const chain: Chain = [...(state.chain ?? []), { threadId, origin: bridge.origin }]
+  const source: CrossingSource = {
+    threadId,
+    origin: bridge.ownOrigin,
+    chain: state.chain,
+    secrets: state.secrets.values,
+    caller: state.caller,
+    authority: state.authority,
+  }
+  // Rule C5: each lookup derives its handle's authority in one call.
   const relay = (target: Thread) =>
-    relayedState(target, chain, state.control.of(target.id), threadId, state.secrets.values)
+    Effect.flatMap(cross(source, target), (authority) => relayedState(authority, target, state.control.of(target.id)))
   const parentId = state.thread.parentId
   return {
     getChildThread: (id: string) =>
@@ -755,7 +780,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
       setStatus: laterMember(bridge, "setStatus"),
       notifyParent: laterMember(bridge, "notifyParent"),
     }),
-    ...(state.source !== undefined && {
+    ...(state.authority !== undefined && {
       stopSession: ownSession(bridge, "stopSession"),
       notifyParent: ownSession(bridge, "notifyParent"),
     }),
@@ -858,7 +883,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     user: () => run(Effect.succeed(null)),
     status: () => run(state.control.status),
     ...treeMembers(state, bridge),
-    ...(state.source !== undefined && refusedMethods()),
+    ...(state.authority !== undefined && refusedMethods()),
   }
 }
 
@@ -870,8 +895,7 @@ export const atRest = (
   options: {
     readonly learn: boolean
     readonly secrets?: Set<string>
-    readonly chain?: Chain
-    readonly source?: string
+    readonly authority?: Authority
   },
 ) =>
   Effect.gen(function* () {
@@ -900,8 +924,7 @@ export const atRest = (
       context: {},
       secrets,
       control,
-      chain: options.chain,
-      source: options.source,
+      authority: options.authority,
     }
     const hooks: HookScope = {
       set,
@@ -911,14 +934,8 @@ export const atRest = (
   })
 
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
-// target's hooks and control. Its writes are fenced on the chain of handles it was reached through, and source names
-// the thread it was reached from. It redacts with its source's live secret set, so a value only the source knows, even
-// one it learns after taking the handle, never reaches the target in plain text (rule 43). The target's secrets join
-// that set, which only widens the source's redaction.
-export const relayedState = (
-  target: Thread,
-  chain: Chain,
-  control: ThreadControl,
-  source: string,
-  sourceSecrets: Set<string>,
-) => Effect.map(atRest(target, control, { learn: true, chain, source, secrets: sourceSecrets }), (rest) => rest.state)
+// target's control. Its writes are fenced on its authority's chain. It redacts with the outermost source's live secret
+// set, so a value only the source knows, even one it learns after taking the handle, never reaches the target in plain
+// text (rule 43). The target's secrets joined that set when cross made the authority.
+export const relayedState = (authority: Authority, target: Thread, control: ThreadControl) =>
+  Effect.map(atRest(target, control, { learn: true, secrets: authority.secrets, authority }), (rest) => rest.state)

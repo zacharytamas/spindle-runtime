@@ -2,6 +2,7 @@ import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec
 import { Duration, Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
+import { type CrossingSource, cross, originOf } from "#runtime/execution/authority.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, observeHooks } from "#runtime/execution/hooks.ts"
@@ -22,7 +23,6 @@ import { describe, type ToolContext, type ToolOutcome, toolFailure } from "#runt
 import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/execution/turn.ts"
 import { toJson } from "#runtime/store/json.ts"
 import {
-  type Chain,
   type FlowEnded,
   originFlow,
   type ThreadNotFound,
@@ -128,7 +128,16 @@ const checkArguments = Effect.fnUntraced(function* (
   )
 })
 
-const chainOf = (origin: WriteOrigin): Chain => (origin.kind === "handle" ? (origin.chain ?? []) : [])
+// Rule C5: a lifecycle call crosses from its own origin, after the chain its context was reached through.
+const lifecycleSource = (call: LifecycleCall, origin: WriteOrigin = call.origin): CrossingSource => {
+  const own: WriteOrigin = origin.kind === "handle" ? { ...origin, chain: [] } : origin
+  return {
+    threadId: call.context.thread.id,
+    origin: own,
+    chain: origin.kind === "handle" ? origin.chain : undefined,
+    secrets: call.context.secrets.values,
+  }
+}
 
 const maxInstancesResult = (error: SubagentMaxInstances) => {
   const live = error.references.length
@@ -156,8 +165,8 @@ const refused = (
   return Effect.fail(error)
 }
 
-// Rule 19: each hook's child handle relays through the creating call's origin and expires with that hook's own
-// callback, so work a returned or timed-out hook left running cannot write to the child.
+// Rule 19: each hook's child handle is cross of that hook call, after the creating call's origin, so it expires with
+// that hook's own callback, and work a returned or timed-out hook left running cannot write to the child.
 const afterCreated = Effect.fnUntraced(
   function* (call: LifecycleCall, reference: string) {
     const { context, origin } = call
@@ -172,16 +181,9 @@ const afterCreated = Effect.fnUntraced(
           const own = calls[index]
           return own === undefined || own.finished || own.pastDeadline || (origin.kind === "handle" && origin.expired())
         }
-        const link = {
-          threadId: context.thread.id,
-          origin: { kind: "handle", flowId: originFlow(origin), terminated: null, expired } as const,
-        }
-        return relayedState(
-          target,
-          [...chainOf(origin), link],
-          context.control.of(reference),
-          context.thread.id,
-          context.secrets.values,
+        const hookCall: WriteOrigin = { kind: "handle", flowId: originFlow(origin), terminated: null, expired }
+        return Effect.flatMap(cross(lifecycleSource(call, hookCall), target), (authority) =>
+          relayedState(authority, target, context.control.of(reference)),
         )
       },
       { concurrency: 1 },
@@ -261,7 +263,7 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
 
 // Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
 const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {
-  const { context, origin } = call
+  const { context } = call
   const parsed = inputOf(messageInput, "subagent_message", input)
   if (Result.isFailure(parsed)) return parsed.failure
   const relationship = inView(call, parsed.success.agent)
@@ -275,16 +277,11 @@ const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: un
     return toolFailure(
       `No child of this thread with reference ${reference} was created under relationship ${relationship.success.name}.`,
     )
-  const relayed: WriteOrigin = {
-    kind: "handle",
-    flowId: null,
-    terminated: null,
-    expired: () => false,
-    chain: [...chainOf(origin), { threadId: context.thread.id, origin }],
-  }
+  // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12).
+  const authority = yield* cross(lifecycleSource(call), yield* (yield* ThreadStore).getThread(reference))
   const message = { role: "user" as const, content, metadata: { forwarded_from: context.thread.id } }
   const admitted = yield* Effect.result(
-    context.control.of(reference).queueMessage(message, context.secrets, relayed, true),
+    context.control.of(reference).queueMessage(message, context.secrets, originOf(authority), true),
   )
   // A terminated child refuses the entry, which is this call's error and not the parent's.
   if (Result.isFailure(admitted))
