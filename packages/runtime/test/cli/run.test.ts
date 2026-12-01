@@ -7,7 +7,7 @@ import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, project } from "#conformance/scenarios/harness.ts"
 import { Interrupts, PlatformLive, SqliteLive } from "#platform"
 import { spindle } from "#runtime/cli/main.ts"
-import { withProject } from "#runtime/cli/shared.ts"
+import { requestText, withProject } from "#runtime/cli/shared.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
@@ -358,6 +358,33 @@ describe("spindle run", () => {
       }),
     )
   }
+
+  it("rule 32: a dump prints every data URL payload as its decoded byte count", () => {
+    const pdf = "JVBERi0xLjQ="
+    const dump = requestText({
+      model: "vision",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", data: "data:image/png; base64,YWJj", mediaType: "image/png" },
+            { type: "image", data: "data:image/svg+xml,%3Csvg%3E", mediaType: "image/svg+xml" },
+            { type: "image_url", image_url: { url: "data:image/png;base64,%2Bw%3D%3D" } },
+            { type: "file", data: `data:application/pdf;base64,${pdf}`, mediaType: "application/pdf" },
+            { type: "file", data: pdf, mediaType: "application/pdf" },
+          ],
+        },
+      ],
+    })
+    expect(JSON.parse(dump).messages[0].content).toEqual([
+      { type: "image", data: "data:image/png; base64,<3 bytes>", mediaType: "image/png" },
+      { type: "image", data: "data:image/svg+xml,<5 bytes>", mediaType: "image/svg+xml" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,<1 bytes>" } },
+      { type: "file", data: "data:application/pdf;base64,<8 bytes>", mediaType: "application/pdf" },
+      { type: "file", data: "<8 bytes>", mediaType: "application/pdf" },
+    ])
+    for (const payload of ["YWJj", "%3Csvg%3E", "%2Bw%3D%3D", pdf]) expect(dump).not.toContain(payload)
+  })
 
   it.effect("prints each request as JSON with --dump-requests, with no abort signal and every secret redacted", () =>
     Effect.gen(function* () {
