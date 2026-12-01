@@ -518,3 +518,26 @@ it.effect(
     }).pipe(Effect.provide(layer))
   },
 )
+it.effect(
+  "rules 12 and 13 the request's lifecycle descriptions carry the child's argument schema and send the model to subagents first",
+  () => {
+    const { layer, providers } = treeSetup()
+    return Effect.gen(function* () {
+      const { id } = yield* parent()
+      yield* sendMessage(id, "go")
+      const tools = providers.lead.requests[0]?.tools ?? []
+      const describe = (name: string) => tools.find((t) => t.function.name === name)?.function.description ?? ""
+      expect(describe("subagents")).toContain("Call it before subagent_create")
+      expect(describe("subagent_create")).toContain("Call subagents first")
+      const line = describe("subagent_create")
+        .split("\n")
+        .find((l) => l.startsWith("- researcher:"))
+      const schema = JSON.parse(line?.split(" Arguments: ")[1] ?? "null")
+      expect(schema).toMatchObject({
+        type: "object",
+        properties: { topic: { type: "string" }, label: { type: "string" } },
+        required: ["topic"],
+      })
+    }).pipe(Effect.provide(layer))
+  },
+)
