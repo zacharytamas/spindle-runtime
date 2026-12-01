@@ -13,6 +13,7 @@ import {
   createChild,
   invoke,
   relationships,
+  row,
   settled,
   treeSetup,
 } from "#runtime/test/execution/tree-fixtures.ts"
@@ -250,5 +251,74 @@ it.effect("finding 4 rule C18 a retained handle classifies env reads by its targ
       await root.queueMessage({ role: "user", content: `after ${value}` })
     })
     expect(yield* queuedText(id)).toEqual([`before ${value}`, "after [redacted]"])
+  }).pipe(Effect.provide(layer))
+})
+
+it.effect("finding 5 rule C4 a child or parent lookup runs no authored schema conversion", () => {
+  let conversions = 0
+  const args = z.object({ note: z.string().optional() })
+  const convert = args.toJSONSchema.bind(args)
+  Object.assign(args, {
+    toJSONSchema: (...options: Parameters<typeof convert>) => {
+      conversions += 1
+      return convert(...options)
+    },
+  })
+  const probe = defineTool({ description: "A tool with an authored schema", args, execute: async () => ok("probed") })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const own = yield* stateAtRest(ref)
+    const before = conversions
+    yield* Effect.promise(async () => {
+      const child = await childHandle(root, ref)
+      expect(await child.getParentThread()).toMatchObject({ threadId: id })
+      expect(await own.getParentThread()).toMatchObject({ threadId: id })
+    })
+    expect(conversions - before).toBe(0)
+  }).pipe(Effect.provide(treeSetup({}, { tools: { probe } }).layer))
+})
+
+it.effect("finding 5 rule C1 definitions read through a handle are isolated from the live registry", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const titles = yield* Effect.promise(async () => {
+      const child = await childHandle(root, ref)
+      const loaded = await child.loadAgent<{ title?: string; sideA: { stopOnResponse?: boolean } }>("asker")
+      loaded.title = "edited through a handle"
+      loaded.sideA.stopOnResponse = false
+      const again = await child.loadAgent<{ title?: string; sideA: { stopOnResponse?: boolean } }>("asker")
+      const fresh = await (await childHandle(root, ref)).loadAgent<{ title?: string }>("asker")
+      return [again.title, again.sideA.stopOnResponse, fresh.title]
+    })
+    expect(titles).toEqual(["asker title", true, "asker title"])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("finding 5 rule C16 a child whose hook binding is missing can still be looked up and terminated", () => {
+  const base = treeSetup()
+  const layer = makeLayer({
+    ...base.setup,
+    agents: (base.setup.agents ?? []).map((agent) =>
+      agent.name === "asker" ? defineAgent({ ...agent, hooks: ["no_such_hook"] }) : agent,
+    ),
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const terminated = yield* Effect.promise(async () => {
+      const child = await childHandle(root, ref)
+      await child.terminate()
+      return child.terminated
+    })
+    expect(terminated).toEqual(expect.any(Number))
+    expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
   }).pipe(Effect.provide(layer))
 })
