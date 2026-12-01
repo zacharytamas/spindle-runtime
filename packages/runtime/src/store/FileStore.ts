@@ -212,7 +212,10 @@ const pendingWriter =
       if (existing?.is_directory === 1) return yield* refuse(path, "is a directory, so a file cannot be written there")
       yield* ensureParents(threadId, path, now)
       const contentId = crypto.randomUUID()
-      for (let idx = 0; idx < chunkCount(bytes.length); idx++) {
+      // node:sqlite before Node 26 binds a byte array over a zero-length ArrayBuffer as NULL, so an empty file's one
+      // chunk is a SQL literal.
+      if (bytes.length === 0) yield* sql`INSERT INTO file_chunks (content_id, idx, data) VALUES (${contentId}, 0, X'')`
+      for (let idx = 0; idx * chunkBytes < bytes.length; idx++) {
         const data = bytes.subarray(idx * chunkBytes, (idx + 1) * chunkBytes)
         yield* sql`INSERT INTO file_chunks ${sql.insert({ content_id: contentId, idx, data })}`
       }
