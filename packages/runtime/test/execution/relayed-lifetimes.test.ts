@@ -1,9 +1,12 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook } from "@standardagents/spec"
+import { defineHook, definePrompt } from "@standardagents/spec"
 import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { z } from "zod"
 import { attempt, gate } from "#conformance/scenarios/harness.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { createChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("rule 43 a relayed write to the parent redacts a secret only the child knows", () =>
@@ -60,5 +63,54 @@ it.effect("rule 19 each after_subagent_created hook's child handle expires when 
     const child = yield* stateAtRest(ref)
     const stored = yield* Effect.promise(() => child.getValue("late"))
     expect({ lateWrite, stored }).toEqual({ lateWrite: "HandleExpired", stored: null })
+  }).pipe(Effect.provide(layer))
+})
+
+it.effect("rule 27 a lifecycle call an at-rest hook starts commits only while that hook's own handle holds", () => {
+  const entered = gate()
+  const release = gate()
+  let created: Promise<string> | undefined
+  const starter = defineHook({
+    id: "starter",
+    hook: "before_create_message",
+    execute: async (state, message) => {
+      if (message.content === "spawn now") {
+        created = state
+          .invokeTool("subagent_create", { agent: "researcher", name: "late", arguments: { topic: "hold" } })
+          .then(
+            (result) => result.status,
+            (error) => error?._tag ?? String(error),
+          )
+        await entered.opened
+      }
+      return message
+    },
+  })
+  const topic = z.string().refine(async (value) => {
+    if (value === "hold") {
+      entered.release()
+      await release.opened
+    }
+    return true
+  })
+  const base = treeSetup({}, { hooks: [starter], agent: { hooks: ["starter"] } })
+  const layer = makeLayer({
+    ...base.setup,
+    prompts: (base.setup.prompts ?? []).map((prompt) =>
+      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt,
+    ),
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const root = yield* stateAtRest(id)
+    try {
+      yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: "spawn now" }))
+    } finally {
+      release.release()
+    }
+    const status = yield* Effect.promise(() => Promise.resolve(created))
+    expect(status).not.toBe("success")
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${id}`).toEqual([])
   }).pipe(Effect.provide(layer))
 })
