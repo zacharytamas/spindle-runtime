@@ -9171,5 +9171,65 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "When `capabilities` is not specified or a property is omitted: `supportsImages`: Defaults to `false`"
+	},
+	{
+		"id": "specification:subagents:ec6c8d61",
+		"page": "specification:subagents",
+		"line": 74,
+		"section": "2.3 Aliases",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Everything model-facing — tool schemas, registries, lifecycle references — uses the relationship name. The `agent` argument of `subagent_create` / `subagent_message` enumerates relationship names, not agent names."
+	},
+	{
+		"id": "specification:subagents:c0fd2d3a",
+		"page": "specification:subagents",
+		"line": 147,
+		"section": "4.2 Registry",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`relationship` is the composition identity (which declared relationship spawned this instance); `name` is the implementing agent. Aliased relationships targeting the same agent are distinguished by `relationship`."
+	},
+	{
+		"id": "specification:subagents:c78e83fa",
+		"page": "specification:subagents",
+		"line": 153,
+		"section": "4.3 Human-in-the-Loop Children",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "A child whose current turn belongs to a human-backed side parks with registry status `awaiting_human`."
+	},
+	{
+		"id": "specification:subagents:c0d4d64d",
+		"page": "specification:subagents",
+		"line": 161,
+		"section": "5. Lifecycle Tools",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`subagent_message` — queues a message to an existing instance by reference."
+	},
+	{
+		"id": "specification:subagents:60d30d26",
+		"page": "specification:subagents",
+		"line": 191,
+		"section": "6.1 Parent → Child",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Parent traffic enters the child in the side B perspective (`role: 'user'`): the child's side A acts on it, exactly as it would for an external caller."
+	},
+	{
+		"id": "infrastructure:runtime:8d8eb7e2",
+		"page": "infrastructure:runtime",
+		"line": 129,
+		"section": "7.2 Lifecycle Tooling",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Handler-backed sides need no injected tools; they reach children through `ThreadState`."
 	}
 ]
