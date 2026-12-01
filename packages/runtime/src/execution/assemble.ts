@@ -776,8 +776,10 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const { turn, view } = side
   const { hooks, parent } = side.write
   const { history, secrets, run, record, observe, thread } = scope
-  // Runtime section 4 orders the seven steps of an assembly.
-  const rendered = yield* renderSystemPrompt(turn, secrets, yield* renderArguments(turn.prompt, thread))
+  // Runtime section 4 orders the seven steps of an assembly. Creation arguments render only on a child's side prompts
+  // (rule 30). A nested prompt tool, which has a parent message, renders its own call's inputs alone (rule 29).
+  const args = yield* renderArguments(turn.prompt, parent ? { ...thread, creationArguments: null } : thread)
+  const rendered = yield* renderSystemPrompt(turn, secrets, args)
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
