@@ -2,29 +2,83 @@
 
 Spindle is a self-hosted runtime for [Standard Agent Specification](https://standardagentspec.org/) 0.2.0, written in TypeScript on Effect v4. It runs on Node and on Bun.
 
-Spindle is in its first milestone. Today the `spindle` command prints only its version and its help. The plan for milestone 1 is in [docs/plans/m1-core-loop.md](docs/plans/m1-core-loop.md).
+## What works today
+
+Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped.
+
+- Project loading and validation for local `agents/` definitions and packed packages.
+- Durable SQLite storage for threads, messages, queues, key-value data, thread environment values, and per-thread file trees.
+- Process-bound execution claims, cross-process message queueing, and lost-execution recovery.
+- Single-prompt and two-prompt agents, handler sides, session turns with `maxSessionTurns`, `forceTurn`, `stopSession`, and direct `invokeTool` and `runAgent` calls.
+- Function tools, prompt tools, handoff tools, session tools, and lifecycle hooks with configurable timeouts.
+- Typed thread environment values (`setEnv`), validated thread arguments in prompt interpolation, and secret redaction across tool output, hooks, and model requests.
+- Per-thread file storage through `ThreadState`, new file attachments from tools and queued messages, and recent PNG, JPEG, GIF, and WebP image attachments sent to vision models.
+- An OpenAI-compatible provider (`openaiCompatible`) and a JSON-scripted provider (`--script`) for local testing.
+- CLI commands for validating projects, running agents, chatting, sending messages, checking status, and recovering threads.
 
 ## Requirements
 
 - Node 22.19.0 or later, or Bun 1.4.5 or later.
-- pnpm 10.
+- pnpm 12 (`package.json` pins `pnpm@12.23.0`).
 
-## Build and check
+## Install, build, and check
 
 ```sh
 pnpm install
-pnpm check
 pnpm build
-node packages/runtime/dist/cli/main.js --version
+pnpm check
 ```
 
-`pnpm check` runs Biome, `tsc`, Vitest, the requirement check, and the ledger check. To run the same steps under Bun, run `bun --bun run check`.
+`pnpm build` writes the compiled output to `packages/runtime/dist`. `pnpm check` runs Biome, `effect-tsgo`, Vitest, the requirement check, and the ledger check. To run the same checks under Bun, run `bun --bun run check`.
 
-## Track conformance
+## CLI
 
-`packages/conformance/requirements.json` holds every normative statement in the spec, extracted from the commit that `packages/conformance/spec.lock.json` pins. `packages/conformance/ledger.json` maps each statement to a status and to the tests that cover it. A statement counts as implemented only when the ledger names a passing test for it.
+Run the compiled CLI with `node packages/runtime/dist/cli/main.js` or `bun packages/runtime/dist/cli/main.js`. Pass `--version` to print the version, spec version, and active platform. Pass `--help` to any command to see all flags.
 
-To check `requirements.json` against the pinned spec, run `node scripts/spec-requirements.mjs --refresh --check`. To rewrite it after you change the pinned commit, run `node scripts/spec-requirements.mjs --refresh`, then run `node scripts/seed-ledger.mjs` to add ledger entries for the new ids.
+```sh
+node packages/runtime/dist/cli/main.js --version
+node packages/runtime/dist/cli/main.js validate ./my-project
+node packages/runtime/dist/cli/main.js run my-agent --dir ./my-project --db ./threads.sqlite -m "Hello"
+node packages/runtime/dist/cli/main.js chat my-agent --dir ./my-project --db ./threads.sqlite
+```
+
+Subcommands:
+
+- `validate [<dir>]` loads definitions in a project directory (default `.`) and reports issues. Flags are `--list`, `--json`, and `--load-timeout`.
+- `run <agent>` sends one message to an agent and prints its replies. Without `--db`, the thread lives in memory and ends with the run. Flags are `--message` (`-m`), `--dir`, `--db`, `--script`, `--trace`, `--dump-requests`, `--tool-timeout`, `--hook-timeout`, and `--load-timeout`.
+- `chat <agent>` opens an interactive chat on one thread until end of input or Ctrl-C. Pass `--thread` with `--db` to resume an existing thread. Flags are `--dir`, `--db`, `--thread`, `--script`, `--tool-timeout`, `--load-timeout`, `--full-results`, `--trace`, and `--dump-requests`.
+- `send <thread>` sends one message to an existing thread in `--db`. An idle thread runs in this process, and a running thread queues the message before its next model call. Flags are `--message` (`-m`), `--dir`, `--db`, `--script`, `--trace`, `--dump-requests`, `--tool-timeout`, `--hook-timeout`, and `--load-timeout`.
+- `status <thread>` prints a thread's run status (`idle`, `running`, or `failed`), reason, timestamp, and queue count. Flag is `--db`.
+- `recover <thread>` settles a thread whose execution was lost. Flags are `--db`, `--discard-failed`, and `--force`.
+
+Global flags on every command are `--help` (`-h`), `--version` (`-v`), `--wizard`, `--completions`, and `--log-level`.
+
+## Roadmap
+
+The full milestone plan is in [docs/plans/milestones.md](docs/plans/milestones.md). Version 1 covers M1 through M4.
+
+- M3b (next) adds subagents, child thread registries and lifecycle tools, cross-thread file and value copying, and parent hooks. See [docs/plans/m3b-subagents.md](docs/plans/m3b-subagents.md) and [docs/design/subagents.md](docs/design/subagents.md).
+- M4 adds a long-lived HTTP server on Node and Bun, scheduled effects, `decide()`, and thread endpoints.
+- M5 adds the Thread Client API over HTTP and WebSocket.
+- M6 adds sandboxed `runCode` execution.
+- M7 adds model fallbacks and pricing, provider tools, type registry generation, agent skills, and runtime streams.
+- Users support waits until the Users page leaves Draft.
+
+## Conformance
+
+`packages/conformance/requirements.json` holds 984 normative statements extracted from the spec commit pinned in `packages/conformance/spec.lock.json`. `packages/conformance/ledger.json` maps each statement to a status and to the passing tests that cover it. A statement counts as implemented only when the ledger names a passing test for it.
+
+Current ledger counts:
+
+- 483 covered
+- 36 partial
+- 382 planned
+- 60 deferred
+- 23 not-testable
+
+[packages/conformance/DIVERGENCES.md](packages/conformance/DIVERGENCES.md) documents disagreements between the spec text and `@standardagents/spec`, along with runtime limits.
+
+To check `requirements.json` against the pinned spec, run `node scripts/spec-requirements.mjs --refresh --check`. To rewrite it after updating the pinned commit, run `node scripts/spec-requirements.mjs --refresh` and then `node scripts/seed-ledger.mjs` to add ledger entries for new ids.
 
 ## License
 
