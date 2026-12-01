@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Duration, Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { attempt, gate } from "#conformance/scenarios/harness.ts"
@@ -168,5 +168,32 @@ it.effect("sides-and-turns rule 6 a child's initialization shares state.context 
     const child = yield* stateAtRest(ref)
     yield* Effect.promise(() => child.invokeTool("peek", {}))
     expect({ attempts, seen }).toEqual({ attempts: 2, seen: "by init" })
+  }).pipe(Effect.provide(layer))
+})
+
+it.live("rule 13 validating a child's arguments is user code that the tool time limit bounds", () => {
+  const stalls = z.string().refine(() => new Promise<boolean>(() => {}))
+  const base = treeSetup()
+  const layer = makeLayer(
+    {
+      ...base.setup,
+      prompts: (base.setup.prompts ?? []).map((prompt) =>
+        prompt.name === "researcher"
+          ? definePrompt({ ...prompt, requiredSchema: z.object({ topic: stalls }) })
+          : prompt,
+      ),
+    },
+    { toolTimeout: () => Duration.millis(100) },
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const root = yield* stateAtRest(id)
+    const result = yield* Effect.promise(() =>
+      root.invokeTool("subagent_create", { agent: "researcher", name: "slow", arguments: { topic: "x" } }),
+    ).pipe(Effect.timeout("3 seconds"))
+    expect(result.status).toBe("error")
+    expect(result.error).toContain("timed out")
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${id}`).toEqual([])
   }).pipe(Effect.provide(layer))
 })

@@ -107,6 +107,7 @@ export const makeLayer = (
     readonly logs?: Array<string>
     readonly stores?: typeof inMemory
     readonly filename?: string
+    readonly toolTimeout?: (name: string) => Duration.Duration | undefined
   } = {},
 ) => {
   const db =
@@ -116,7 +117,9 @@ export const makeLayer = (
   const registry = registryOf(buildProject(setup))
   return Layer.mergeAll(
     registry,
-    Layer.provideMerge(supervisorLayer(), db).pipe(Layer.provide(registry)),
+    Layer.provideMerge(supervisorLayer(options.toolTimeout ? { toolTimeout: options.toolTimeout } : {}), db).pipe(
+      Layer.provide(registry),
+    ),
     ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
     options.logs
       ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
