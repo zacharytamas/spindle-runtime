@@ -478,3 +478,31 @@ it.effect("rules 29 and 30 a nested prompt tool inside a child renders only its 
     expect(system).not.toContain("tides")
   }).pipe(Effect.provide(layer))
 })
+it.effect("rule 23 an upward queueMessage stores the runtime's child reference and never a caller's subagent_id", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    const other = yield* createChild(id, "work_notes")
+    yield* settled(ref)
+    yield* settled(other)
+    const child = yield* stateAtRest(ref)
+    const root = yield* stateAtRest(id)
+    yield* Effect.promise(async () => {
+      const parent = await child.getParentThread()
+      expect.assert(parent, "expected a handle on the parent")
+      const up = { role: "user" as const, content: "up queued", subagent_id: other }
+      await parent.queueMessage(up)
+      const own = { role: "user" as const, content: "own queued", subagent_id: ref }
+      await root.queueMessage(own)
+    })
+    yield* settled(id)
+    const messages = (yield* storedMessages(id)).messages
+    expect(messages.find((m) => m.content === "up queued")).toMatchObject({
+      role: "user",
+      subagent_id: ref,
+      subagent_relationship: "asker",
+      metadata: { subagent_id: ref },
+    })
+    expect(messages.find((m) => m.content === "own queued")).toMatchObject({ subagent_id: null })
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
