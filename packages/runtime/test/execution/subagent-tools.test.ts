@@ -621,7 +621,7 @@ it.effect(
     const base = treeSetup()
     const layer = makeLayer({
       ...base.setup,
-      prompts: base.setup.prompts?.map((p) =>
+      prompts: (base.setup.prompts ?? []).map((p) =>
         p.name === "asker" ? definePrompt({ ...p, toolChoice: "required" }) : p,
       ),
     })
