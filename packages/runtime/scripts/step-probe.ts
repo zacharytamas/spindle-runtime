@@ -7,7 +7,6 @@ import path from "node:path"
 import process from "node:process"
 import type { ProviderRequest } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
-import { png } from "#conformance/fixtures/files/png.ts"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -51,6 +50,12 @@ const median = (values: ReadonlyArray<number>) => {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
+}
+
+// One red pixel, 70 bytes. A small image keeps a constant cost from hiding growth in the ratio of the seed medians.
+const png = {
+  mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
 }
 
 // --image: the PNG is stored and referenced before the timer starts, so the timed step only reads and sends it.
