@@ -114,3 +114,23 @@ it.effect("rule 27 a lifecycle call an at-rest hook starts commits only while th
     expect(yield* sql`SELECT id FROM threads WHERE parent_id=${id}`).toEqual([])
   }).pipe(Effect.provide(layer))
 })
+
+it.effect("rule 43 a retained parent handle redacts a secret the child learns after taking it", () =>
+  Effect.gen(function* () {
+    const secret = "late-child-secret-8841"
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const child = yield* stateAtRest(ref)
+    yield* Effect.promise(async () => {
+      const parent = await child.getParentThread()
+      expect.assert(parent, "expected a handle on the parent")
+      await child.setEnv("LATE_TOKEN", secret, { type: "secret" })
+      await parent.injectMessage({ role: "assistant", content: `injected ${secret}`, silent: true })
+      await parent.queueMessage({ role: "user", content: `queued ${secret}` })
+    })
+    yield* settled(id)
+    const contents = (yield* storedMessages(id)).messages.map((m) => m.content ?? "")
+    expect(contents.filter((c) => c.includes(secret))).toEqual([])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
