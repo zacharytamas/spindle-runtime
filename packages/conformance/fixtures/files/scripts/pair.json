@@ -1,0 +1,8 @@
+{
+  "responses": [
+    { "toolCalls": [{ "name": "queue_png", "arguments": {} }] },
+    { "text": "queued" },
+    { "text": "seen" },
+    { "text": "done" }
+  ]
+}

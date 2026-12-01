@@ -1,0 +1,34 @@
+# real-endpoint at head 1f1d8bb, node v22.22.3; base URL http://localhost:8317/v1, model claude-haiku-5-5, key from ANTHROPIC_API_KEY (never printed)
+$ node packages/runtime/dist/cli/main.js run vision -m "In this single turn, call png_attachment and noop together as two parallel tool calls. Afterwards, tell me the colour of the pixel in the image." --dir /tmp/swarm-m3a3/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3/work/real/siblings.db   (SPINDLE_TEST_BASE_URL=http://localhost:8317/v1 SPINDLE_TEST_API_KEY=$ANTHROPIC_API_KEY)
+spindle: thread 5409d8e0-390e-4193-810d-65041dfcd4c9
+[tool call] png_attachment {}
+[tool call] noop {}
+[tool result] png_attachment success: 4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+[tool result] noop success: ok
+The pixel is red. The image is very small, so I can't read an exact RGB or hex value, but it looks like a pure or near-pure red.
+spindle: idle (stop_on_response) after 2 steps, thread 5409d8e0-390e-4193-810d-65041dfcd4c9
+exit: 
+user|completed|In this single turn, call png_attachment and noop together as two parallel tool calls. Afterwards, tell me the colour of the pixel in the image.
+assistant|completed|
+tool|completed|4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+tool|completed|ok
+assistant|completed|The pixel is red. The image is very small, so I can't read an exact RGB or hex value, but it looks like a pure or near-pure red.
+$ node packages/runtime/dist/cli/main.js run vision_error -m "Call the error_image tool now. Afterwards, say what it returned and describe any image you were given." --dir /tmp/swarm-m3a3/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3/work/real/error.db   (SPINDLE_TEST_BASE_URL=http://localhost:8317/v1 SPINDLE_TEST_API_KEY=$ANTHROPIC_API_KEY)
+spindle: thread 88419ab0-36e6-4c50-b11b-6a1ffa1ba851
+[tool call] error_image {}
+[tool result] error_image error: Image processing failed
+The tool returned the text "Image processing failed," along with an attachment named red.png (image/png). So the call reported an error but still produced a file.
+
+The image itself is very small, and the only thing I can make out is a plain red field, likely a solid red square or dot. I can't see any text, shapes, or other detail.
+spindle: idle (stop_on_response) after 2 steps, thread 88419ab0-36e6-4c50-b11b-6a1ffa1ba851
+exit: 
+user|completed|Call the error_image tool now. Afterwards, say what it returned and describe any image you were given.
+assistant|completed|
+tool|completed|Image processing failed
+assistant|completed|The tool returned the text "Image processing failed," along with an attachment named red.png (image/png). So the call reported an error but still produced a file.  The image itself is very small, and 
+
+# note: the "exit:" lines above are blank because PIPESTATUS was read after the pipeline's subshell; the CLI's own line "spindle: idle (stop_on_response) after 2 steps" shows each run finished both model calls without a provider error.
+# sibling run: two parallel tool calls (png_attachment, noop); second request, carrying the lifted image, got an answer that names the right colour (red).
+# error run: error_image returned the error text with an image attachment; second request got an answer that quotes "Image processing failed" and names the red image.
+# not re-sent through curl: the agent drove both tool calls itself, so the brief's curl fallback does not apply. The bodies were not captured because the real server is not the recording endpoint.
+PASS: real endpoint http://localhost:8317/v1 (claude-haiku-5-5) accepted both second requests (the sibling-call request and the error-image request) and answered about the image; the CLI reported no provider error and both threads went idle after 2 steps.

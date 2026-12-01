@@ -1,5 +1,5 @@
-import type { QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Duration, Effect, Layer, Scope } from "effect"
+import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
+import { Context, Data, Duration, Effect, Layer, Predicate, Scope } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { directExecution } from "#runtime/execution/direct.ts"
@@ -7,6 +7,7 @@ import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import { type AdmissionError, queuedMessage, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import { projectAttachment } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
@@ -21,6 +22,7 @@ import {
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { everyIndex } from "#runtime/untrusted.ts"
 
 const CONTROL_POLL = Duration.millis(250)
 
@@ -38,6 +40,8 @@ export interface Delivery {
 export type WaitingHolder = { kind: "remote"; pid: number } | { kind: "local"; pid: number; operation?: string }
 
 interface SendOptions extends ExecutionOptions {
+  // References to files the thread already holds, which the human's message carries.
+  readonly attachments?: ReadonlyArray<AttachmentRef>
   readonly interruptedWhileQueued?: Effect.Effect<void>
   readonly onAdmitted?: (seq: number) => void
   readonly onWaiting?: (holder: WaitingHolder) => Effect.Effect<void>
@@ -75,6 +79,35 @@ const checkOptions = (options: ExecutionOptions) => {
   if (options.stepCap !== undefined && !(isCount(options.stepCap) && options.stepCap > 0))
     return new InvalidOption({ message: `stepCap must be a whole number above 0, got ${options.stepCap}` })
   return undefined
+}
+
+const sendOnly = ["interruptedWhileQueued", "onAdmitted", "onWaiting"] as const
+
+// Admission and startup spread the options, so attachments leaves them first. Object rest syntax would not do, because
+// V8 reads an excluded getter too. Send reads its own options by name, so one on a prototype still counts. A callback
+// keeps the caller's options as its this.
+const withoutAttachments = (options: SendOptions) => {
+  const attachments: unknown = options.attachments
+  const rest: Record<string, unknown> = {}
+  const keep = (key: string) => {
+    const value: unknown = Reflect.get(options, key)
+    rest[key] = typeof value === "function" ? value.bind(options) : value
+  }
+  for (const key of Object.keys(options)) if (key !== "attachments") keep(key)
+  for (const key of sendOnly) if (!Object.hasOwn(rest, key) && key in options) keep(key)
+  return { attachments, options: rest as Omit<SendOptions, "attachments"> }
+}
+
+// The caller's attachments are read once, each entry into a snapshot of its reference fields, and only the snapshots
+// are checked and stored. The human's message is stored as written, so nothing is redacted.
+const humanMessage = (role: QueueMessageInput["role"], content: string, attachments: unknown) => {
+  if (attachments === undefined) return Effect.succeed<QueueMessageInput>({ role, content })
+  const refs = Array.isArray(attachments)
+    ? Array.from({ length: attachments.length }, (_, index) => projectAttachment(attachments[index], (text) => text))
+    : undefined
+  return refs !== undefined && everyIndex(refs, Predicate.isNotUndefined)
+    ? Effect.succeed<QueueMessageInput>({ role, content, ...(refs.length > 0 && { attachments: refs }) })
+    : Effect.fail(new InvalidOption({ message: "attachments must be an array of file references" }))
 }
 
 type SenderState = Effect.Success<ReturnType<RunStore["Service"]["senderState"]>>
@@ -378,11 +411,12 @@ export const layer = (defaults: ExecutionOptions = {}) =>
 
       return ThreadSupervisor.of({
         holderId: holder.id,
-        send: (threadId, content, options = {}) =>
+        send: (threadId, content, sendOptions = {}) =>
           Effect.gen(function* () {
+            const { attachments, options } = withoutAttachments(sendOptions)
             const thread = yield* threadStore.getThread(threadId)
             const agent = yield* loadAgent(thread.agentId, true)
-            const message: QueueMessageInput = { role: roleOf(senderSide(agent)), content }
+            const message = yield* humanMessage(roleOf(senderSide(agent)), content, attachments)
             return yield* Effect.acquireUseRelease(
               admit(threadId, { kind: "message", message }, options, external, true),
               (admitted) => waitForDelivery(threadId, admitted, options),

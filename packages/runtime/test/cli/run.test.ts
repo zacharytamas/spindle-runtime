@@ -2,11 +2,12 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, ConfigProvider, Console, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Queue } from "effect"
 import { Command } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
+import { png } from "#conformance/fixtures/files/png.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, project } from "#conformance/scenarios/harness.ts"
 import { Interrupts, PlatformLive, SqliteLive } from "#platform"
 import { spindle } from "#runtime/cli/main.ts"
-import { withProject } from "#runtime/cli/shared.ts"
+import { requestText, withProject } from "#runtime/cli/shared.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
@@ -14,6 +15,7 @@ import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer as sqliteStore } from "#runtime/store/sqlite.ts"
 import { query, until } from "#runtime/test/cli/processes.ts"
+import { groupsAreContiguous } from "#runtime/test/execution/image-assertions.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -334,6 +336,81 @@ describe("spindle run", () => {
       )
     }),
   )
+
+  for (const [agent, tool] of [
+    ["vision", "png_attachment"],
+    ["vision_error", "error_image"],
+  ] as const) {
+    it.effect(`rule 32: spindle run ${agent} dumps the PNG byte count and hides its base64`, () =>
+      Effect.gen(function* () {
+        const { exit, out, err } = yield* run(
+          [agent, "-m", "go", "--script", `@${tool}.json`, "--dump-requests"],
+          {},
+          "files",
+        )
+        expect(Exit.isSuccess(exit), err.join("\n")).toBe(true)
+        const dumps = out.filter((line) => line.startsWith("{"))
+        expect(dumps).toHaveLength(2)
+        for (const dump of dumps) groupsAreContiguous(JSON.parse(dump).messages)
+        const byteCount = atob(png.data).length
+        expect(dumps[1]).toContain(`"data": "<${byteCount} bytes>"`)
+        expect([...out, ...err].join("\n")).not.toMatch(/[A-Za-z0-9+/]{65}/)
+      }),
+    )
+  }
+
+  it("rule 32: a dump prints every data URL payload as its decoded byte count", () => {
+    const pdf = "JVBERi0xLjQ="
+    const dump = requestText({
+      model: "vision",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", data: "data:image/png; base64,YWJj", mediaType: "image/png" },
+            { type: "image", data: "data:image/svg+xml,%3Csvg%3E", mediaType: "image/svg+xml" },
+            { type: "image_url", image_url: { url: "data:image/png;base64,%2Bw%3D%3D" } },
+            { type: "file", data: `data:application/pdf;base64,${pdf}`, mediaType: "application/pdf" },
+            { type: "file", data: pdf, mediaType: "application/pdf" },
+          ],
+        },
+      ],
+    })
+    expect(JSON.parse(dump).messages[0].content).toEqual([
+      { type: "image", data: "data:image/png; base64,<3 bytes>", mediaType: "image/png" },
+      { type: "image", data: "data:image/svg+xml,<5 bytes>", mediaType: "image/svg+xml" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,<1 bytes>" } },
+      { type: "file", data: "data:application/pdf;base64,<8 bytes>", mediaType: "application/pdf" },
+      { type: "file", data: "<8 bytes>", mediaType: "application/pdf" },
+    ])
+    for (const payload of ["YWJj", "%3Csvg%3E", "%2Bw%3D%3D", pdf]) expect(dump).not.toContain(payload)
+  })
+
+  it("rule 32: a dump reads a data URL as a URL parser does, past surrounding spaces and without its fragment", () => {
+    const dump = requestText({
+      model: "vision",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image_url", image_url: { url: " data:image/svg+xml,%3Csvg%2F%3E" } },
+            { type: "image_url", image_url: { url: "data:image/svg+xml,%3Csvg%2F%3E#icon" } },
+            { type: "image", data: "\ndata:image/png;base64,YWJj#x ", mediaType: "image/png" },
+            { type: "image", data: "data:image/png;base64#preview,YWJj", mediaType: "image/png" },
+            { type: "image_url", image_url: { url: "da\nta:image/png;base\t64,c2Vu\r\nc2l0aXZl" } },
+          ],
+        },
+      ],
+    })
+    expect(JSON.parse(dump).messages[0].content).toEqual([
+      { type: "image_url", image_url: { url: "data:image/svg+xml,<6 bytes>" } },
+      { type: "image_url", image_url: { url: "data:image/svg+xml,<6 bytes>" } },
+      { type: "image", data: "data:image/png;base64,<3 bytes>", mediaType: "image/png" },
+      { type: "image", data: "data:image/png;base64", mediaType: "image/png" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,<9 bytes>" } },
+    ])
+    for (const payload of ["%3Csvg", "YWJj", "c2Vu"]) expect(dump).not.toContain(payload)
+  })
 
   it.effect("prints each request as JSON with --dump-requests, with no abort signal and every secret redacted", () =>
     Effect.gen(function* () {

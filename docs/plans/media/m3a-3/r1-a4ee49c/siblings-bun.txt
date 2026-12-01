@@ -1,0 +1,41 @@
+# lane 6 (siblings) on bun 1.4.5, tree=head a4ee49c
+# env: SPINDLE_TEST_BASE_URL=<endpoint url> SPINDLE_TEST_API_KEY=dummy NODE_OPTIONS=--no-warnings
+$ (cd /tmp/swarm-m3a3-r1/head && bun --conditions=spindle-source packages/runtime/scripts/recording-endpoint.ts --script /tmp/swarm-m3a3-r1/head/packages/conformance/fixtures/files/scripts/siblings.json --log /tmp/swarm-m3a3-r1/work/run-6-bun-head-63432/requests.jsonl)
+endpoint: listening http://127.0.0.1:52814/v1 (pid 63444)
+$ bun packages/runtime/dist/cli/main.js run vision -m go --dir /tmp/swarm-m3a3-r1/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3-r1/work/run-6-bun-head-63432/lane.db
+spindle: thread 0a06c89b-d443-46a1-8bff-07cbee122871
+[tool call] png_attachment {}
+[tool call] noop {}
+[tool result] png_attachment success: 4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+[tool result] noop success: ok
+done
+spindle: idle (stop_on_response) after 2 steps, thread 0a06c89b-d443-46a1-8bff-07cbee122871
+exit code: 0
+--- endpoint log decoded (roles, sizes, sha256; no base64) ---
+request 1: model=claude-haiku-5-5 stream=true messages=2 rawBytes=818
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+request 2: model=claude-haiku-5-5 stream=true messages=6 rawBytes=1557
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment,call_2:noop text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/28baabcb-562f-4ed0-b84d-e35bf5e938a3]"
+  [4] tool (tool_call_id=call_2) text="ok"
+  [5] user text="[Images from tool call call_1 (png_attachment)]" IMAGE{header=data:image/png;base64, bytes=70 sha256=4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5}
+--- db (read-only) ---
+$ sqlite3 -readonly /tmp/swarm-m3a3-r1/work/run-6-bun-head-63432/lane.db "select id, role, status, substr(content,1,70) from messages order by rowid"
+user|completed|go
+assistant|completed|
+tool|completed|4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+tool|completed|ok
+assistant|completed|done
+--- checks ---
+ok   endpoint saw 2 requests (saw 2)
+ok   request 2 has an assistant message with two tool calls
+ok   the two messages after the assistant call are both tool messages
+ok   tool messages answer the calls in order
+ok   the message after both tool messages is the user message with the image (sha256 matches)
+ok   the only image message is at that position
+ok   label names the first call: "[Images from tool call call_1 (png_attachment)]"
+CHECKS OK
+PASS: lane 6 on bun (head) — all checks above are ok

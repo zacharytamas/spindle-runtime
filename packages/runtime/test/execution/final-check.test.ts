@@ -251,12 +251,6 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             toolName: secret,
             content: [
               { type: "text", text: `tool-part=[redacted] short=${shortSecret}` },
-              { type: "image_url", image_url: { url: "https://cdn.example.com/[redacted]/t.png" } },
-              {
-                type: "image",
-                data: `data:image/webp;tag=[redacted];base64,${secret}`,
-                mediaType: "image/[redacted]",
-              },
               {
                 type: "file",
                 data: `data:text/plain;owner=[redacted];base64,${secret}`,
@@ -265,7 +259,20 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               },
             ],
           })
-          expect(msgs[8]).toEqual({
+          // Rule 29 of the thread files note: a tool result's images move to a labelled user message after its group.
+          expect(msgs[7]).toEqual({
+            role: "user",
+            content: [
+              { type: "text", text: "[Images from tool call [redacted] ([redacted])]" },
+              { type: "image_url", image_url: { url: "https://cdn.example.com/[redacted]/t.png" } },
+              {
+                type: "image",
+                data: `data:image/webp;tag=[redacted];base64,${secret}`,
+                mediaType: "image/[redacted]",
+              },
+            ],
+          })
+          expect(msgs[9]).toEqual({
             role: "tool",
             toolCallId: "err-call-1",
             toolName: "helper",

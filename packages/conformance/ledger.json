@@ -1937,9 +1937,10 @@
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels",
-			"packages/runtime/test/registry/validate-shapes.test.ts > validate shapes > rejects a model capability of the wrong type and accepts every capability with a legal value"
+			"packages/runtime/test/registry/validate-shapes.test.ts > validate shapes > rejects a model capability of the wrong type and accepts every capability with a legal value",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference"
 		],
-		"reason": "Spindle reads reasoningLevels. M3a supplies image attachments for vision checks and M7 handles the remaining model capabilities."
+		"reason": "Spindle reads reasoningLevels and supportsImages. M7 handles the remaining model capabilities."
 	},
 	"specification:models:d7549987": {
 		"status": "covered",
@@ -2144,12 +2145,14 @@
 		"reason": ""
 	},
 	"specification:prompts:149b9d7b": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M3a",
 		"tests": [
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 2 filtered rows count both roles",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 10 (default) filtered rows count both roles",
 			"packages/runtime/test/conformance.test.ts > step loop > S24 keeps stored attachment references intact and describes them in the request"
 		],
-		"reason": "Spindle accepts the property. Until M3a adds attachment bytes no image reaches the model as image content, so the threshold changes nothing yet."
+		"reason": ""
 	},
 	"specification:prompts:216a047a": {
 		"status": "covered",
@@ -4817,10 +4820,15 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:a3bd2fbf": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M3a",
-		"tests": [],
-		"reason": "Until M3a adds the thread file system no attachment bytes exist, so every attachment reaches the model as a text description."
+		"tests": [
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rules 26–28: a user gets both file descriptions and the PNG's exact bytes",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 28: the same side A attachment is text to A and a user image to B",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 29: sibling results precede their image, the injected note and the next image group",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 29: error images keep the provider error envelope without hooks"
+		],
+		"reason": "A message in the assistant perspective keeps its attachment descriptions and gets no image part, because @standardagents/spec types assistant content as a string (operator choice 5 in docs/design/thread-files.md)."
 	},
 	"infrastructure:runtime:e65dd4b8": {
 		"status": "planned",
@@ -6405,16 +6413,25 @@
 		"reason": ""
 	},
 	"specification:prompts:49f402d9": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M3a",
-		"tests": [],
-		"reason": "The threshold needs attachment bytes, which the thread file system brings in M3a."
+		"tests": [
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rules 26–28: a user gets both file descriptions and the PNG's exact bytes",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 2 filtered rows count both roles",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 3 filtered rows count both roles",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 10 (default) filtered rows count both roles"
+		],
+		"reason": "A message in the assistant perspective keeps its attachment descriptions and gets no image part, because @standardagents/spec types assistant content as a string (operator choice 5 in docs/design/thread-files.md)."
 	},
 	"specification:prompts:aac9da80": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3a",
-		"tests": [],
-		"reason": "The threshold needs attachment bytes, which the thread file system brings in M3a."
+		"tests": [
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 2 filtered rows count both roles",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 3 filtered rows count both roles",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 10 (default) filtered rows count both roles"
+		],
+		"reason": ""
 	},
 	"specification:tools:b7cd3b54": {
 		"status": "covered",
@@ -6796,12 +6813,14 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:244b7d29": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M3a",
 		"tests": [
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: deprecated vision sends only descriptions and preserves the stored reference",
 			"packages/runtime/test/conformance.test.ts > step loop > S24 keeps stored attachment references intact and describes them in the request"
 		],
-		"reason": "S24 shows that stored references survive and reach the request as text descriptions. M3a adds attachment bytes, which owes image parts and their filtering for a model without vision."
+		"reason": ""
 	},
 	"specification:tools:8f7b59dd": {
 		"status": "covered",
@@ -7414,5 +7433,14 @@
 			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 25: moving, deleting or replacing the file leaves the stored reference unchanged"
 		],
 		"reason": "A new file from a tool, a hook, or queueMessage is stored as a file before its reference, and initAttachmentsProperty resolves its paths through the file store. A plain reference that a tool, a hook, or queueMessage supplies is stored without a check that its path names a file. M3b owes that check with specification:tools:1bd04cf2, which requires returned references to be valid for the receiving thread's file system. A reference stays after its file is moved or deleted, as Runtime section 4 keeps stored attachments."
+	},
+	"specification:models:b15c4c3a": {
+		"status": "covered",
+		"milestone": "M3a",
+		"tests": [
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: deprecated vision sends only descriptions and preserves the stored reference"
+		],
+		"reason": ""
 	}
 }

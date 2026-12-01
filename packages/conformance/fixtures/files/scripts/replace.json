@@ -1,0 +1,7 @@
+{
+  "responses": [
+    { "toolCalls": [{ "name": "png_attachment", "arguments": {} }] },
+    { "toolCalls": [{ "name": "replace_attachments", "arguments": {} }] },
+    { "text": "done" }
+  ]
+}

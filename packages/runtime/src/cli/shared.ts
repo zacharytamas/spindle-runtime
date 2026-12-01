@@ -1,4 +1,4 @@
-import type { Message, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
+import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
 import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
@@ -17,6 +17,7 @@ import {
   roleOf,
   senderSide,
 } from "#runtime/execution/turn.ts"
+import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
@@ -39,7 +40,36 @@ export const note = (text: string) => Console.error(`spindle: ${text}`)
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) => string) =>
   `[tool call] ${redact(call.name)} ${JSON.stringify(call.arguments)}`
-export const requestText = ({ signal: _, ...request }: ProviderRequest) => JSON.stringify(request, null, 2)
+
+// Rule 32: a dump prints how many octets a payload decodes to, never the payload. A data URL keeps its header. As
+// Fetch's data: URL processor does, a payload is percent-decoded, then base64-decoded when the header ends in base64,
+// where ASCII whitespace and up to two trailing = signs carry no data.
+const ESCAPE = /%([\da-f]{2})/gi
+const base64Size = (text: string) =>
+  Math.floor((text.replace(/[\t\n\f\r ]/g, "").replace(/={1,2}$/, "").length * 3) / 4)
+// Each escape stands for one octet, and so does the one ASCII character that replaces it.
+const payloadSize = (payload: string, base64: boolean) =>
+  base64
+    ? base64Size(payload.replace(ESCAPE, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))))
+    : new TextEncoder().encode(payload.replace(ESCAPE, "%")).length
+const printedData = (data: string) => {
+  const url = parsedDataUrl(data)
+  if (url === undefined) return `<${base64Size(data)} bytes>`
+  if (url.payload === undefined) return url.header
+  return `${url.header},<${payloadSize(url.payload, /;\s*base64\s*$/i.test(url.header))} bytes>`
+}
+const printedPart = (part: ContentPart): ContentPart => {
+  if (part.type === "image" || part.type === "file") return { ...part, data: printedData(part.data) }
+  if (part.type === "image_url" && parsedDataUrl(part.image_url.url) !== undefined)
+    return { ...part, image_url: { ...part.image_url, url: printedData(part.image_url.url) } }
+  return part
+}
+const printedMessage = (message: ProviderMessage): ProviderMessage =>
+  (message.role === "user" || message.role === "tool") && Array.isArray(message.content)
+    ? { ...message, content: message.content.map(printedPart) }
+    : message
+export const requestText = ({ signal: _, ...request }: ProviderRequest) =>
+  JSON.stringify({ ...request, messages: request.messages.map(printedMessage) }, null, 2)
 
 export class CommandFailed extends Data.TaggedError("CommandFailed") {
   override readonly [Runtime.errorReported] = false

@@ -1,0 +1,80 @@
+######## lane 1, TRUNK part ########
+# lane 1 (regression-trunk-head) on bun 1.4.5, tree=trunk e1f2ed6
+# env: SPINDLE_TEST_BASE_URL=<endpoint url> SPINDLE_TEST_API_KEY=dummy NODE_OPTIONS=--no-warnings
+# deviation: trunk has no recording-endpoint.ts, so the endpoint runs from head's checkout; the CLI and runtime under test are trunk's build with head's files fixture copied in
+$ (cd /tmp/swarm-m3a3/head && bun --conditions=spindle-source packages/runtime/scripts/recording-endpoint.ts --script /tmp/swarm-m3a3/head/packages/conformance/fixtures/files/scripts/png_attachment.json --log /tmp/swarm-m3a3/work/run-1-bun-trunk-40035/requests.jsonl)
+endpoint: listening http://127.0.0.1:59572/v1 (pid 40051)
+$ bun packages/runtime/dist/cli/main.js run vision -m go --dir /tmp/swarm-m3a3/trunk/packages/conformance/fixtures/files --db /tmp/swarm-m3a3/work/run-1-bun-trunk-40035/lane.db
+spindle: thread 2aa98c30-781a-4f60-b5ef-e2bcec787e62
+[tool call] png_attachment {}
+[tool result] png_attachment success: 4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+done
+spindle: idle (stop_on_response) after 2 steps, thread 2aa98c30-781a-4f60-b5ef-e2bcec787e62
+exit code: 0
+--- endpoint log decoded (roles, sizes, sha256; no base64) ---
+request 1: model=claude-haiku-5-5 stream=true messages=2 rawBytes=818
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+request 2: model=claude-haiku-5-5 stream=true messages=4 rawBytes=1161
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/49e0d783-b16b-4235-8f59-a749a569cfd0]"
+--- db (read-only) ---
+$ sqlite3 -readonly /tmp/swarm-m3a3/work/run-1-bun-trunk-40035/lane.db "select id, role, status, substr(content,1,70) from messages order by rowid"
+user|completed|go
+assistant|completed|
+tool|completed|4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+assistant|completed|done
+--- checks ---
+ok   endpoint saw 2 requests (saw 2)
+ok   no request on trunk carries the PNG base64
+ok   no request on trunk has an image_url part
+ok   trunk request 2 has a tool message
+info trunk tool message content: "4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/49e0d783-b16b-4235-8f59-a749a569cfd0]"
+CHECKS OK
+PASS: lane 1 on bun (trunk) — all checks above are ok
+
+######## lane 1, HEAD part ########
+# lane 1 (regression-trunk-head) on bun 1.4.5, tree=head 1f1d8bb
+# env: SPINDLE_TEST_BASE_URL=<endpoint url> SPINDLE_TEST_API_KEY=dummy NODE_OPTIONS=--no-warnings
+$ (cd /tmp/swarm-m3a3/head && bun --conditions=spindle-source packages/runtime/scripts/recording-endpoint.ts --script /tmp/swarm-m3a3/head/packages/conformance/fixtures/files/scripts/png_attachment.json --log /tmp/swarm-m3a3/work/run-1-bun-head-40092/requests.jsonl)
+endpoint: listening http://127.0.0.1:59579/v1 (pid 40104)
+$ bun packages/runtime/dist/cli/main.js run vision -m go --dir /tmp/swarm-m3a3/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3/work/run-1-bun-head-40092/lane.db
+spindle: thread cace4dae-7e0b-48fb-a04b-8ebafb718bf0
+[tool call] png_attachment {}
+[tool result] png_attachment success: 4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+done
+spindle: idle (stop_on_response) after 2 steps, thread cace4dae-7e0b-48fb-a04b-8ebafb718bf0
+exit code: 0
+--- endpoint log decoded (roles, sizes, sha256; no base64) ---
+request 1: model=claude-haiku-5-5 stream=true messages=2 rawBytes=818
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+request 2: model=claude-haiku-5-5 stream=true messages=5 rawBytes=1424
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/e6f58d05-918e-492e-b0a9-6b1e64c0cc77]"
+  [4] user text="[Images from tool call call_1 (png_attachment)]" IMAGE{header=data:image/png;base64, bytes=70 sha256=4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5}
+--- db (read-only) ---
+$ sqlite3 -readonly /tmp/swarm-m3a3/work/run-1-bun-head-40092/lane.db "select id, role, status, substr(content,1,70) from messages order by rowid"
+user|completed|go
+assistant|completed|
+tool|completed|4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+assistant|completed|done
+--- checks ---
+ok   endpoint saw 2 requests (saw 2)
+ok   request 1 has no PNG base64
+ok   request 2 has a tool message
+ok   tool message carries the tool's text (sha256 string)
+ok   tool message has no image part
+ok   the message after the tool message is role user
+ok   user message first part is the label [Images from tool call call_1 (png_attachment)] (got "[Images from tool call call_1 (png_attachment)]")
+ok   user message holds one image_url that decodes to 4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5 (70 bytes sha256=4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5)
+ok   data URL header is data:image/png;base64, (got data:image/png;base64,)
+ok   PNG base64 appears exactly once in request 2
+CHECKS OK
+PASS: lane 1 on bun (head) — all checks above are ok
+
+PASS: lane 1 on bun — trunk's next request carries no base64 and head's carries the PNG's bytes in a user message after the tool message

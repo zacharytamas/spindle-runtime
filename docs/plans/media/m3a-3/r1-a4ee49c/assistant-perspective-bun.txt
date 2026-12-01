@@ -1,0 +1,53 @@
+# lane 9 (assistant-perspective) on bun 1.4.5, tree=head a4ee49c
+# env: SPINDLE_TEST_BASE_URL=<endpoint url> SPINDLE_TEST_API_KEY=dummy NODE_OPTIONS=--no-warnings
+$ (cd /tmp/swarm-m3a3-r1/head && bun --conditions=spindle-source packages/runtime/scripts/recording-endpoint.ts --script /tmp/swarm-m3a3-r1/head/packages/conformance/fixtures/files/scripts/pair.json --log /tmp/swarm-m3a3-r1/work/run-9-bun-head-63837/requests.jsonl)
+endpoint: listening http://127.0.0.1:52874/v1 (pid 63851)
+$ bun packages/runtime/dist/cli/main.js run vision_pair -m go --dir /tmp/swarm-m3a3-r1/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3-r1/work/run-9-bun-head-63837/lane.db
+spindle: thread b3e91506-2a57-4848-b133-c9ae5a8b5c61
+[tool call] queue_png {}
+[tool result] queue_png success: queued
+queued
+Here is the picture.
+seen
+done
+spindle: idle (max_session_turns) after 4 steps, thread b3e91506-2a57-4848-b133-c9ae5a8b5c61
+exit code: 0
+--- endpoint log decoded (roles, sizes, sha256; no base64) ---
+request 1: model=claude-haiku-5-5 stream=true messages=2 rawBytes=338
+  [0] system text="Queue the picture."
+  [1] user text="go"
+request 2: model=claude-haiku-5-5 stream=true messages=4 rawBytes=531
+  [0] system text="Queue the picture."
+  [1] user text="go"
+  [2] assistant calls=call_1:queue_png text=""
+  [3] tool (tool_call_id=call_1) text="queued"
+request 3: model=claude-haiku-5-5 stream=true messages=4 rawBytes=541
+  [0] system text="Describe the picture."
+  [1] assistant text="go"
+  [2] user text="queued"
+  [3] user text="Here is the picture.\n[Attachment red.png (image/png) at /attachments/24eb0716-5f03-478c-bd19-27e0f2b665c7]" IMAGE{header=data:image/png;base64, bytes=70 sha256=4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5}
+request 4: model=claude-haiku-5-5 stream=true messages=5 rawBytes=552
+  [0] system text="Queue the picture."
+  [1] user text="go"
+  [2] assistant text="queued"
+  [3] assistant text="Here is the picture.\n[Attachment red.png (image/png) at /attachments/24eb0716-5f03-478c-bd19-27e0f2b665c7]"
+  [4] user text="seen"
+--- db (read-only) ---
+$ sqlite3 -readonly /tmp/swarm-m3a3-r1/work/run-9-bun-head-63837/lane.db "select id, role, status, substr(content,1,70) from messages order by rowid"
+user|completed|go
+assistant|completed|
+tool|completed|queued
+assistant|completed|queued
+assistant|completed|Here is the picture.
+user|completed|seen
+assistant|completed|done
+--- checks ---
+ok   endpoint saw 4 requests (saw 4)
+ok   side B's request (3rd) holds one user message with the image (sha256 matches)
+ok   that user message holds the queued text: "Here is the picture.\n[Attachment red.png (image/png) at /attachments/24eb0716-5f03-478c-bd19-27e0f2b665c7]"
+ok   side A's later request (4th) holds no image
+ok   side A's 4th request holds the queued message as an assistant message
+ok   that assistant message carries the description: "Here is the picture.\n[Attachment red.png (image/png) at /attachments/24eb0716-5f03-478c-bd19-27e0f2b665c7]"
+ok   
+CHECKS OK
+PASS: lane 9 on bun (head) — all checks above are ok

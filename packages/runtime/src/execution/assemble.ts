@@ -1,23 +1,40 @@
 import type {
   AttachmentRef,
   ContentPart,
+  FilePart,
+  ImagePart,
+  ImageUrlPart,
   Message,
   PromptDefinition,
   ProviderAssistantMessage,
   ProviderMessage,
   ProviderRequest,
   ProviderToolCallPart,
+  ProviderToolResultContent,
+  TextPart,
 } from "@standardagents/spec"
-import { Effect, Equal, Predicate, Scheduler } from "effect"
+import { Context, Effect, Equal, Predicate, Result, Scheduler } from "effect"
+import { Base64 } from "effect/encoding"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
 import { type EnvScope, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
 import { countHooks, type HookScope, transformHooks } from "#runtime/execution/hooks.ts"
-import { fromLLMMessage, isDetail, projectDetail, projectPart, toLLMMessage } from "#runtime/execution/llm-history.ts"
+import {
+  type AssembledMessage,
+  type ErrorParts,
+  errorContent,
+  fromLLMMessage,
+  isDetail,
+  projectDetail,
+  projectPart,
+  toLLMMessage,
+} from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
+import { FileStore, type ImageSlot, requestImageBytes, type StoredImage, slotKey } from "#runtime/store/FileStore.ts"
+import { toFilePath } from "#runtime/store/file-path.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -268,14 +285,17 @@ const describeAttachment = (ref: AttachmentRef) => {
   return `[Attachment ${ref.name} (${ref.mimeType}${size}) at ${ref.path}${description}]`
 }
 
-// The thread file system arrives in M3. Until then no attachment bytes exist, so every reference reaches
-// the model as the text description that Prompts section 7 gives older images.
+// Every reference reaches the model as the text description that Prompts section 7 gives older images, because the
+// description carries the path that a later tool call needs.
 const textOf = <A extends "" | null>(message: Message, empty: A): string | A => {
   if (!message.attachments?.length) return message.content ?? empty
   return [message.content ?? "", ...message.attachments.map(describeAttachment)]
     .filter((part) => part !== "")
     .join("\n")
 }
+
+type RowImages = ReadonlyMap<number, ReadonlyArray<ImagePart>>
+const NO_IMAGES: RowImages = new Map()
 
 const visibleToPeer = (message: Message) =>
   message.tool_calls == null || !!message.content || !!message.attachments?.length
@@ -299,7 +319,7 @@ const reasoningOf = (message: Message, view: HistoryView): Partial<ProviderAssis
 const NO_CALLS: Array<ProviderToolCallPart> = []
 
 // A hook can add a message that has no stored position.
-interface RequestRow {
+export interface RequestRow {
   readonly message: Message
   readonly seq?: number
   readonly callerSeq?: number | null
@@ -369,10 +389,130 @@ const requestOrder = (
   return order
 }
 
+// Rule 26's tests on a reference alone. Each field is read once, and the slot holds the parsed path.
+const imageSlot = (ref: unknown): ImageSlot | undefined => {
+  if (!Predicate.isObject(ref)) return undefined
+  const { path, id, mimeType } = ref
+  if (typeof mimeType !== "string" || !mimeType.startsWith("image/") || typeof id !== "string" || id === "")
+    return undefined
+  const parsed = typeof path === "string" ? toFilePath(path) : undefined
+  return parsed !== undefined && Result.isSuccess(parsed) ? { path: parsed.success, id } : undefined
+}
+
+// Rule 26 in order. Only a row that rendering emitted as a user or tool message can carry images. The map holds the
+// rows newest first.
+export const selectImages = (
+  rows: ReadonlyArray<RequestRow>,
+  emitted: Pick<ReadonlySet<number>, "has">,
+  options: { readonly supportsImages: boolean; readonly recentImageThreshold: number },
+): ReadonlyMap<number, ReadonlyArray<ImageSlot>> => {
+  const selected = new Map<number, ReadonlyArray<ImageSlot>>()
+  if (!options.supportsImages) return selected
+  const oldest = Math.max(0, rows.length - options.recentImageThreshold)
+  for (let index = rows.length - 1; index >= oldest; index--) {
+    if (!emitted.has(index)) continue
+    const row = rows[index]
+    if (row === undefined) continue
+    const attachments: unknown = row.message.attachments
+    const slots = Array.isArray(attachments) ? attachments.flatMap((ref) => imageSlot(ref) ?? []) : []
+    if (slots.length > 0) selected.set(index, slots)
+  }
+  return selected
+}
+
+// Rule 26's request budget counts the images sent. Newest first, a reference becomes a part while the parts hold at most
+// 20 MiB, and once the budget refuses one, every older reference keeps its description. A reference that fails a file
+// test keeps its description without ending the walk.
+const sentImages = (
+  selected: ReadonlyMap<number, ReadonlyArray<ImageSlot>>,
+  stored: ReadonlyMap<string, StoredImage>,
+): RowImages => {
+  const parts = new Map<number, Array<ImagePart>>()
+  const encoded = new Map<string, string>()
+  let room = requestImageBytes
+  for (const [index, slots] of selected)
+    for (const slot of slots) {
+      const key = slotKey(slot)
+      const image = stored.get(key)
+      if (image === undefined) continue
+      if (image.bytes === undefined || image.size > room) return parts
+      room -= image.size
+      const data = encoded.get(key) ?? Base64.encode(image.bytes)
+      encoded.set(key, data)
+      const sent = parts.get(index) ?? []
+      sent.push({ type: "image", data, mediaType: image.mediaType })
+      parts.set(index, sent)
+    }
+  return parts
+}
+
+// Section 9 rule 1: a step with no eligible reference reads no file.
+const requestImages = Effect.fnUntraced(function* (
+  rows: ReadonlyArray<RequestRow>,
+  emitted: Pick<ReadonlySet<number>, "has">,
+  { turn, write }: SideScope,
+  { services, thread }: ThreadScope,
+) {
+  const selected = selectImages(rows, emitted, {
+    supportsImages: turn.model.value.capabilities?.supportsImages === true,
+    recentImageThreshold: turn.prompt.value.recentImageThreshold ?? 10,
+  })
+  if (selected.size === 0) return NO_IMAGES
+  const slots = [...selected.values()].flat()
+  return sentImages(selected, yield* Context.get(services, FileStore).imageBytes(thread.id, slots, write.origin))
+})
+
+interface Rendered {
+  readonly messages: ReadonlyArray<ProviderMessage>
+  // The history index of each emitted user or tool message, mapped to its position in messages.
+  readonly emitted: ReadonlyMap<number, number>
+}
+
+// Rule 26: selection reads the rows that rendering emitted, so the two cannot disagree on what a request sends. A visit
+// emits at most one message.
+const renderRows = (
+  history: ReadonlyArray<RequestRow>,
+  order: ReadonlyArray<number> | undefined,
+  visit: (row: RequestRow, index: number) => void,
+  messages: ReadonlyArray<ProviderMessage>,
+): Rendered => {
+  const emitted = new Map<number, number>()
+  const step = (row: RequestRow, index: number) => {
+    const at = messages.length
+    visit(row, index)
+    const role = messages[at]?.role
+    if (role === "user" || role === "tool") emitted.set(index, at)
+  }
+  if (order === undefined) history.forEach(step)
+  else for (const index of order) step(history[index] as RequestRow, index)
+  return { messages, emitted }
+}
+
+// Rule 28: an emitted user message or tool result gets its text and descriptions, then its images. An error result
+// holds them as parts until the lift.
+const withImages = (message: ProviderMessage, images: ReadonlyArray<ImagePart>): AssembledMessage => {
+  if (message.role !== "user" && message.role !== "tool") return message
+  const content = message.content
+  if (typeof content === "string") return { ...message, content: [{ type: "text", text: content }, ...images] }
+  if (message.role === "tool" && !Array.isArray(content) && content.type === "error")
+    return { ...message, content: errorContent([{ type: "text", text: content.error }, ...images]) }
+  return message
+}
+
+const attachImages = ({ messages, emitted }: Rendered, images: RowImages): Array<AssembledMessage> => {
+  const attached: Array<AssembledMessage> = [...messages]
+  for (const [index, parts] of images) {
+    const at = emitted.get(index)
+    const message = at === undefined ? undefined : messages[at]
+    if (at !== undefined && message !== undefined) attached[at] = withImages(message, parts)
+  }
+  return attached
+}
+
 // Runtime section 4: a side's own turns are assistant turns, the other side's are user turns, and the other
 // side's tool calls stay hidden. History before the message that started the turn is past history, which
 // includeChat and includePastTools admit. A call and its result are shown or hidden together.
-const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryView): Array<ProviderMessage> => {
+const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryView): Rendered => {
   const own = roleOf(view.side)
   const other = roleOf(view.side === "a" ? "b" : "a")
   const shownCalls = new Map<string, boolean>()
@@ -442,10 +582,65 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
       }
     }
   }
-  const order = requestOrder(history, callsAt)
-  if (order === undefined) history.forEach(visit)
-  else for (const index of order) visit(history[index] as RequestRow, index)
-  return messages
+  return renderRows(history, requestOrder(history, callsAt), visit, messages)
+}
+
+const isImage = (part: ContentPart): part is ImagePart | ImageUrlPart =>
+  part.type === "image" || part.type === "image_url"
+
+// What a result keeps when its images leave: its other parts in order. Text parts that end up adjacent join into one,
+// before the final check, so that redaction sees a secret split across them. A result without a file part becomes one
+// string, and a result of only images keeps a placeholder, so no tool message is empty.
+function keptContent(parts: ErrorParts["parts"]): string
+function keptContent(parts: ReadonlyArray<ContentPart>): string | Array<TextPart | FilePart>
+function keptContent(parts: ReadonlyArray<ContentPart>): string | Array<TextPart | FilePart> {
+  const kept: Array<TextPart | FilePart> = []
+  for (const part of parts) {
+    if (isImage(part)) continue
+    const last = kept.at(-1)
+    if (part.type === "text" && last?.type === "text")
+      kept[kept.length - 1] = { type: "text", text: `${last.text}\n${part.text}` }
+    else kept.push(part)
+  }
+  const [first] = kept
+  if (kept.length > 1 || first?.type === "file") return kept
+  const text = first?.text ?? ""
+  return text === "" && someIndex(parts, isImage) ? "[image content]" : text
+}
+
+const liftResult = (content: ProviderToolResultContent | ErrorParts) => {
+  if (Array.isArray(content)) return { content: keptContent(content), images: content.filter(isImage) }
+  if (typeof content === "string" || !("parts" in content)) return { content, images: [] }
+  return {
+    content: { type: "error" as const, error: keptContent(content.parts) },
+    images: content.parts.filter(isImage),
+  }
+}
+
+// Rule 29: after the last hook, the image parts of each run of tool results move into one user message after the run,
+// each result's images after a label that names its call, in the order the results arrive. A run without images adds
+// no message, and no tool message keeps an image part.
+export const liftToolImages = (messages: ReadonlyArray<AssembledMessage>): ProviderMessage[] => {
+  const lifted: ProviderMessage[] = []
+  let images: Array<ContentPart> = []
+  const endRun = () => {
+    if (images.length > 0) lifted.push({ role: "user", content: images })
+    images = []
+  }
+  for (const message of messages) {
+    if (message.role !== "tool") {
+      endRun()
+      lifted.push(message)
+      continue
+    }
+    const result = liftResult(message.content)
+    if (result.images.length > 0)
+      images.push({ type: "text", text: `[Images from tool call ${message.toolCallId} (${message.toolName})]` })
+    images.push(...result.images)
+    lifted.push({ ...message, content: result.content })
+  }
+  endRun()
+  return lifted
 }
 
 const withoutReasoning = (message: ProviderMessage): ProviderMessage => {
@@ -547,10 +742,10 @@ const requestHistory = Effect.fnUntraced(
   Effect.provideService(Scheduler.PreventSchedulerYield, true),
 )
 
-export const assembleRequest = Effect.fnUntraced(function* (
-  { turn, view, write: { hooks, parent } }: SideScope,
-  { history, secrets, run, record, observe, thread }: ThreadScope,
-) {
+export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, scope: ThreadScope) {
+  const { turn, view } = side
+  const { hooks, parent } = side.write
+  const { history, secrets, run, record, observe, thread } = scope
   // Runtime section 4 orders the seven steps of an assembly.
   const rendered = yield* renderSystemPrompt(turn, secrets, yield* validatedArguments(turn.prompt, thread.arguments))
   yield* record("assemble", "interpolate the system prompt")
@@ -559,7 +754,8 @@ export const assembleRequest = Effect.fnUntraced(function* (
   const { rows: historyRows, total } = yield* requestHistory(history, view, hooks, !!parent)
   yield* record("assemble", `snapshot, ${total} messages`)
   yield* record("assemble", `filter_messages, ${countHooks(hooks, "filter_messages")} hooks`)
-  const transformed = toProviderMessages(historyRows, view)
+  const sent = toProviderMessages(historyRows, view)
+  const transformed = attachImages(sent, yield* requestImages(historyRows, sent.emitted, side, scope))
   yield* record("assemble", `transform, ${transformed.length} provider messages`)
   const prefiltered =
     countHooks(hooks, "prefilter_llm_history") > 0
@@ -567,7 +763,8 @@ export const assembleRequest = Effect.fnUntraced(function* (
       : transformed
   // Messages section 1.3: a prompt that sets reasoning.include to false sends no reasoning, whatever a hook
   // put back.
-  const messages = view.includeReasoning ? prefiltered : prefiltered.map(withoutReasoning)
+  const lifted = liftToolImages(prefiltered)
+  const messages = view.includeReasoning ? lifted : lifted.map(withoutReasoning)
   yield* record("assemble", `prefilter_llm_history, ${countHooks(hooks, "prefilter_llm_history")} hooks`)
   const beforeRequest = run.stopAtBoundary()
   if (beforeRequest || run.turns.handoff) return undefined

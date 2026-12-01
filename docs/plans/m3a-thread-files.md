@@ -187,7 +187,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [x] Root's clean verdict at the exact head SHA. Evidence: `docs/plans/trail/reviews/pr-55.md` sections 2 and 5.
 - [x] Bot triage done. Evidence: both Codex threads answered and resolved on 2026-12-01.
 - [x] Rebased onto current `main` after the verdict, patch id unchanged. Evidence: the branch sits on `2a17b68`, still the tip of `main` on 2026-12-01.
-- [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
+- [x] The owner reports stack-ready. The operator squash-merges with the head SHA pinned. Evidence: squash-merged as `e1f2ed6` at head `c7c73d2`, after GPT-6.2 Astra's PASS at that head.
 
 ## Send images in requests (M3a-3)
 
@@ -195,57 +195,57 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 
 **Files.**
 
-- [ ] Edit `packages/runtime/src/execution/assemble.ts`, `packages/runtime/src/execution/llm-history.ts`, `packages/runtime/src/execution/step.ts`, `packages/runtime/src/execution/ThreadSupervisor.ts` (an optional `attachments` field on `send`), and `packages/runtime/src/store/FileStore.ts`.
-- [ ] Edit `packages/runtime/src/providers/openai-compatible.ts`, `packages/runtime/src/cli/shared.ts`, and `packages/runtime/src/cli/run.ts`.
-- [ ] Edit `packages/runtime/scripts/step-probe.ts` to add `--image`, which attaches a stored PNG to the timed incoming message, and `packages/conformance/fixtures/files/` to add a vision model. Create `packages/runtime/scripts/recording-endpoint.ts` and list it in `.fallowrc.json` beside the other probes.
-- [ ] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`.
+- [x] Edit `packages/runtime/src/execution/assemble.ts`, `packages/runtime/src/execution/llm-history.ts`, `packages/runtime/src/execution/step.ts`, `packages/runtime/src/execution/ThreadSupervisor.ts` (an optional `attachments` field on `send`), and `packages/runtime/src/store/FileStore.ts`. Evidence: `git diff e1f2ed6..a4ee49c`. `step.ts` needed no change.
+- [x] Edit `packages/runtime/src/providers/openai-compatible.ts`, `packages/runtime/src/cli/shared.ts`, and `packages/runtime/src/cli/run.ts`. Evidence: `git diff e1f2ed6..a4ee49c`. `run.ts` needed no change, because it prints through `requestText`.
+- [x] Edit `packages/runtime/scripts/step-probe.ts` to add `--image`, which attaches a stored PNG to the timed incoming message, and `packages/conformance/fixtures/files/` to add a vision model. Create `packages/runtime/scripts/recording-endpoint.ts` and list it in `.fallowrc.json` beside the other probes. Evidence: `ac86f75`, `dccc8fa`, `96475c7`.
+- [x] Edit `packages/conformance/DIVERGENCES.md`, `packages/conformance/requirements.extra.json`, `packages/conformance/requirements.json`, and `packages/conformance/ledger.json`. Evidence: `8fb476f`, `b81f6d6`.
 
 **Build.**
 
-- [ ] Astra commits failing tests first for design note rules 26 to 32. Assembly tests read what reaches `ScriptedProvider`. Wire tests in `openai-compatible.test.ts` read the bodies its injected `fetch` receives, including two sibling calls where the first returns an image.
-- [ ] Add `packages/runtime/scripts/recording-endpoint.ts`, a chat completions server that replays a script and appends each request body to a log on arrival, for the live lanes.
-- [ ] Build rule 26's selection in `assemble.ts`, with the single join of rule 30, and skip the query when no reference is eligible.
-- [ ] Carry a tool result's image parts in `llm-history.ts` without losing its error envelope, and send them in `openai-compatible.ts` as one `user` message after the group's last result.
-- [ ] Print image data as `<N bytes>` under `--dump-requests`.
-- [ ] Record design note section 10 item 6. Settle `specification:prompts:aac9da80` as `covered`, and `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9` as `partial` with a reason that names assistant-perspective images. Close `specification:prompts:149b9d7b` and `infrastructure:runtime:244b7d29`, advance `specification:models:57723af5`, and add and cover note section 11 item 10.
-- [ ] Astra's 30-minute reading review checks that a model without `supportsImages` never receives converted image bytes, that a replaced file falls back to a description, and that no message sits between a call and its results.
+- [x] Astra commits failing tests first for design note rules 26 to 32. Assembly tests read what reaches `ScriptedProvider`. Wire tests in `openai-compatible.test.ts` read the bodies its injected `fetch` receives, including two sibling calls where the first returns an image. Evidence: `4c0f46d`, 35 cases, 27 failing before the build on Node and Bun.
+- [x] Add `packages/runtime/scripts/recording-endpoint.ts`, a chat completions server that replays a script and appends each request body to a log on arrival, for the live lanes. Evidence: `ac86f75`.
+- [x] Build rule 26's selection in `assemble.ts`, with the single join of rule 30, and skip the query when no reference is eligible. Evidence: `429975c`, `a88922f`, and fix round 1 `785c1a3`, `a4ee49c`.
+- [x] Carry a tool result's image parts in `llm-history.ts` without losing its error envelope, and move them in `assemble.ts` into one labelled `user` message after the group's last result, after the last hook and before the final check. The interrogate pass on 2026-12-01 moved this out of `openai-compatible.ts` (brief section 13). Evidence: `a69fd2a`, and fix round 1 `2f9029b`, `08a489b`.
+- [x] Print image data as `<N bytes>` under `--dump-requests`. Evidence: `12963e6`, and fix round 1 `d782a4d`.
+- [x] Record design note section 10 item 6. Settle `specification:prompts:aac9da80` as `covered`, and `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9` as `partial` with a reason that names assistant-perspective images. Close `specification:prompts:149b9d7b` and `infrastructure:runtime:244b7d29`, advance `specification:models:57723af5`, and add and cover note section 11 item 10. Evidence: `8fb476f`, `b81f6d6`. `ledger ok, 984 requirements, 483 covered, 36 partial`.
+- [x] Astra's 30-minute reading review checks that a model without `supportsImages` never receives converted image bytes, that a replaced file falls back to a description, and that no message sits between a call and its results. Evidence: the full audit at `80e171c` on GPT-6.2 Astra confirmed all three and found six other defects, fixed in round 1 (`8dc8679..a4ee49c`). Recheck 1 confirmed four and left two, fixed in round 2 (`0f2ae5b..9b1e941`). Recheck 2 confirmed one and found a regression in the dump fix, fixed by the root in `e4cf4ea..d4150f3` without a further recheck, because rule 4 hands the PR to the operator after two rounds.
 
 **You see.**
 
-- [ ] With a model that sets `supportsImages: true`, the request after a tool returns a PNG carries the tool message's text, then a `user` message whose content holds `{ "type": "image_url", "image_url": { "url": "data:image/png;base64,..." } }`. On `main` the tool message carries `[image content]` or the attachment description.
+- [x] With a model that sets `supportsImages: true`, the request after a tool returns a PNG carries the tool message's text, then a `user` message whose content holds `{ "type": "image_url", "image_url": { "url": "data:image/png;base64,..." } }`. On `main` the tool message carries `[image content]` or the attachment description. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/regression-trunk-head-node.txt` and `-bun.txt`.
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] `packages/runtime/test/execution/image-context.test.ts` gains rules 26 to 31. Run `pnpm vitest run packages/runtime/test/execution/image-context.test.ts`.
-- [ ] `packages/runtime/test/providers/openai-compatible.test.ts` gains the wire shape of rule 29. Run `pnpm vitest run packages/runtime/test/providers/openai-compatible.test.ts`.
-- [ ] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`.
+- [x] `packages/runtime/test/execution/image-context.test.ts` gains rules 26 to 31. Run `pnpm vitest run packages/runtime/test/execution/image-context.test.ts`. Evidence: `pnpm check` and `bun --bun run check` at `a4ee49c`, 1163 tests on each runtime.
+- [x] `packages/runtime/test/providers/openai-compatible.test.ts` gains the wire shape of rule 29. Run `pnpm vitest run packages/runtime/test/providers/openai-compatible.test.ts`. Evidence: as above.
+- [x] The full gate passes. Run `pnpm check`, `bun --bun run check`, and `pnpm fallow`. Evidence: `pnpm check`, `bun --bun run check`, and `pnpm fallow` pass at `a4ee49c`.
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Ten lanes on `proxied/gpt-6.2-astra:xhigh` at the PR head, per the boot recipe.
 
-- [ ] Lane 1. Regression lane against trunk. Run `spindle run` against `recording-endpoint.ts` with the vision model and a tool that returns a PNG, at trunk and at head. Save `regression-trunk-head.txt`. Pass when trunk's next request carries no base64 and head's carries the PNG's bytes in a `user` message after the tool message.
-- [ ] Lane 2. Lane 1's head run under Bun. Save `image-bun.txt`. Pass when the recorded request decodes to the PNG's sha256.
-- [ ] Lane 3. The same run with `supportsImages` unset. Save `no-vision.txt`. Pass when no recorded request contains the PNG's base64, and the request after the tool result carries the attachment description.
-- [ ] Lane 4. `recentImageThreshold: 1`, then two more user messages. Save `threshold.txt`. Pass when the latest request carries the description only.
-- [ ] Lane 5. A tool replaces the PNG with different bytes of the same length before the next request. Save `replaced-file.txt`. Pass when the next request carries the description and neither version's bytes.
-- [ ] Lane 6. Two sibling calls, the first returning an image. Save `siblings.txt`. Pass when both tool messages come before the `user` message that holds the image.
-- [ ] Lane 7. A tool returns an error with an image attachment. Save `error-image.txt`. Pass when the tool message keeps the error text and the image follows in a `user` message.
-- [ ] Lane 8. Lane 1 with `--dump-requests`. Save `dump-requests.txt`. Pass when the dump shows `<N bytes>` with the true size and no base64 run longer than 64 characters.
-- [ ] Lane 9. The `sides` fixture with two prompt sides, where side A's message carries an image. Save `assistant-perspective.txt`. Pass when side A's own request shows the description in its assistant message and side B's request shows the image in a user message.
-- [ ] Lane 10. A `prefilter_llm_history` hook adds an image part with `supportsImages` unset, and puts the fixture's secret in that part's `mediaType`. Save `prefilter-image.txt`. Pass when the recorded request carries the hook's image bytes, so the conversion rules did not filter it, and shows `[redacted]` where the secret was, so the final check still ran.
+- [x] Lane 1. Regression lane against trunk. Run `spindle run` against `recording-endpoint.ts` with the vision model and a tool that returns a PNG, at trunk and at head. Save `regression-trunk-head.txt`. Pass when trunk's next request carries no base64 and head's carries the PNG's bytes in a `user` message after the tool message. Evidence: `docs/plans/media/m3a-3/r0-1f1d8bb/regression-trunk-head-*.txt` (trunk and head) and `docs/plans/media/m3a-3/r1-a4ee49c/regression-trunk-head-*.txt` (head after fix round 1), Node and Bun.
+- [x] Lane 2. Lane 1's head run under Bun. Save `image-bun.txt`. Pass when the recorded request decodes to the PNG's sha256. Evidence: `docs/plans/media/m3a-3/r0-1f1d8bb/image-bun-*.txt`, and lane 1 on Bun at `a4ee49c`.
+- [x] Lane 3. The same run with `supportsImages` unset. Save `no-vision.txt`. Pass when no recorded request contains the PNG's base64, and the request after the tool result carries the attachment description. Evidence: `docs/plans/media/m3a-3/r0-1f1d8bb/no-vision-*.txt`, Node and Bun, at `1f1d8bb`. Not rerun after fix round 1, whose selection change leaves a model without `supportsImages` on the same early return. Test 2 covers it at `a4ee49c`.
+- [x] Lane 4. `recentImageThreshold: 1`, then two more user messages. Save `threshold.txt`. Pass when the latest request carries the description only. Evidence: `docs/plans/media/m3a-3/r0-1f1d8bb/threshold-*.txt`, Node and Bun, at `1f1d8bb`. Not rerun after fix round 1. Test 4 covers the window at `a4ee49c`.
+- [x] Lane 5. A tool replaces the PNG with different bytes of the same length before the next request. Save `replaced-file.txt`. Pass when the next request carries the description and neither version's bytes. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/replaced-file-*.txt`, Node and Bun.
+- [x] Lane 6. Two sibling calls, the first returning an image. Save `siblings.txt`. Pass when both tool messages come before the `user` message that holds the image. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/siblings-*.txt`, Node and Bun.
+- [x] Lane 7. A tool returns an error with an image attachment. Save `error-image.txt`. Pass when the tool message keeps the error text and the image follows in a `user` message. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/error-image-*.txt`, Node and Bun.
+- [x] Lane 8. Lane 1 with `--dump-requests`. Save `dump-requests.txt`. Pass when the dump shows `<N bytes>` with the true size and no base64 run longer than 64 characters. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/dump-requests-*.txt`, Node and Bun.
+- [x] Lane 9. The `sides` fixture with two prompt sides, where side A's message carries an image. Save `assistant-perspective.txt`. Pass when side A's own request shows the description in its assistant message and side B's request shows the image in a user message. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/assistant-perspective-*.txt`, Node and Bun, with the `vision_pair` agent of the `files` fixture (brief section 2).
+- [x] Lane 10. A `prefilter_llm_history` hook adds an image part with `supportsImages` unset, and puts the fixture's secret in that part's `mediaType`. Save `prefilter-image.txt`. Pass when the recorded request carries the hook's image bytes, so the conversion rules did not filter it, and shows `[redacted]` where the secret was, so the final check still ran. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/prefilter-image-*.txt`, Node and Bun.
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Median time of a single step whose request carries one eligible image, at seed 0 and at seed 5000, at head. Median time of a single step with no image, at seed 0 and at seed 5000, at trunk and at head.
-- [ ] Probe. Add `--image` to `step-probe`. It writes one PNG with `FileStore` before the timer starts and attaches its reference to the incoming `go` message that the timed step delivers. `ThreadSupervisor.send` gains an optional `attachments` field for this, passed into the `QueueMessageInput` that it already builds. The seeded history is identical with and without `--image`. Seed 0 has no earlier rows, and seed 5000 alternates user and assistant rows as today. The image therefore sits on the newest message, in the user perspective, at both seeds. On each runtime, run `step-probe run --steps 1 --seed 0` and `--seed 5000` five times each, interleaved across three setups. They are head with `--image`, head without it, and trunk without it. Each image run checks that the recorded request carries the PNG's bytes and fails if it does not.
-- [ ] Baseline. Record trunk's single-step medians at seed 0 and at seed 5000 first, on each runtime.
-- [ ] Rule. Gated, because this is the guard rule 6 keeps. Head's image median at seed 5000 divided by its image median at seed 0 may not exceed trunk's seed 5000 median divided by its seed 0 median by more than the spread of trunk's five rounds. Head's no-image medians against trunk's at each seed are reported, not gated.
+- [x] Metric. Median time of a single step whose request carries one eligible image, at seed 0 and at seed 5000, at head. Median time of a single step with no image, at seed 0 and at seed 5000, at trunk and at head. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/perf.txt`.
+- [x] Probe. Add `--image` to `step-probe`. It writes one PNG with `FileStore` before the timer starts and attaches its reference to the incoming `go` message that the timed step delivers. `ThreadSupervisor.send` gains an optional `attachments` field for this, passed into the `QueueMessageInput` that it already builds. The seeded history is identical with and without `--image`. Seed 0 has no earlier rows, and seed 5000 alternates user and assistant rows as today. The image therefore sits on the newest message, in the user perspective, at both seeds. On each runtime, run `step-probe run --steps 1 --seed 0` and `--seed 5000` five times each, interleaved across three setups. They are head with `--image`, head without it, and trunk without it. Each image run checks that the recorded request carries the PNG's bytes and fails if it does not. Evidence: `dccc8fa`, and `docs/plans/media/m3a-3/r1-a4ee49c/perf.txt`, every image run `ok`.
+- [x] Baseline. Record trunk's single-step medians at seed 0 and at seed 5000 first, on each runtime. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/perf.txt`.
+- [x] Rule. Gated, because this is the guard rule 6 keeps. Head's image median at seed 5000 divided by its image median at seed 0 may not exceed trunk's seed 5000 median divided by its seed 0 median by more than the spread of trunk's five rounds. Head's no-image medians against trunk's at each seed are reported, not gated. Evidence: `docs/plans/media/m3a-3/r1-a4ee49c/perf.txt`. PASS on Node (head ratio minus trunk ratio -0.149, spread 0.454) and Bun (0.094, spread 0.164). The machine was loaded, so the margins are soft. The run at `1f1d8bb` also passed, in `docs/plans/media/m3a-3/r0-1f1d8bb/perf.txt`.
 
 **Review gate.** None. The pull request changes no interaction. Lane 8 records the one changed output, `--dump-requests`.
 
 **Merge.**
 
 - [ ] Root's clean verdict at the exact head SHA.
-- [ ] Bot triage done.
+- [x] Bot triage done. Evidence: the one Codex thread, answered with `785c1a3` and resolved on 2026-12-01.
 - [ ] Rebased onto current `main` after the verdict, patch id unchanged.
 - [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
 

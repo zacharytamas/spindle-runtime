@@ -1,0 +1,8 @@
+{
+  "responses": [
+    {
+      "toolCalls": [{ "name": "png_attachment", "arguments": {} }, { "name": "noop", "arguments": {} }]
+    },
+    { "text": "done" }
+  ]
+}

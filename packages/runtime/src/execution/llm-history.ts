@@ -1,5 +1,16 @@
-import type { ContentPart, ProviderMessage, ProviderReasoningDetail, ProviderToolCallPart } from "@standardagents/spec"
+import type {
+  ContentPart,
+  ImagePart,
+  ImageUrlPart,
+  ProviderMessage,
+  ProviderReasoningDetail,
+  ProviderToolCallPart,
+  ProviderToolMessage,
+  ProviderToolResultContent,
+  TextPart,
+} from "@standardagents/spec"
 import { Predicate, Schema } from "effect"
+import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 
 const string = Schema.String
@@ -23,19 +34,30 @@ export const isDetail = Schema.is(
 )
 const unchanged = (text: string) => text
 
+// Rule 31: a secret is never searched for in encoded bytes, so a data URL keeps its payload and has the rest redacted.
+// The URL is read as a URL parser reads it, and is sent in that form.
+const redactDataUrl = (text: string, redact: (text: string) => string) => {
+  const url = parsedDataUrl(text)
+  if (url === undefined) return undefined
+  if (url.payload === undefined)
+    return redact(url.fragment === undefined ? url.header : `${url.header}#${url.fragment}`)
+  const fragment = url.fragment === undefined ? "" : `#${redact(url.fragment)}`
+  return `${redact(url.header)},${url.payload}${fragment}`
+}
+
+export function projectPart<P extends ContentPart>(part: P, redact?: (text: string) => string): P
 export function projectPart(part: ContentPart, redact = unchanged): ContentPart {
   const type = part.type
   if (type === "text") return { type, text: redact(part.text) }
   if (type === "image_url") {
     const { url, detail } = part.image_url
-    return { type, image_url: { url: redact(url), ...(detail !== undefined && { detail }) } }
+    return {
+      type,
+      image_url: { url: redactDataUrl(url, redact) ?? redact(url), ...(detail !== undefined && { detail }) },
+    }
   }
   const mediaType = redact(part.mediaType)
-  let data = part.data
-  if (/^data:/i.test(data)) {
-    const comma = data.indexOf(",")
-    data = comma < 0 ? redact(data) : redact(data.slice(0, comma)) + data.slice(comma)
-  }
+  const data = redactDataUrl(part.data, redact) ?? part.data
   if (type === "image") return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
   return { type, data, mediaType, ...(part.filename !== undefined && { filename: redact(part.filename) }) }
 }
@@ -53,10 +75,27 @@ export function projectDetail(
   }
 }
 
-const projectContent = (content: string | ContentPart[]) =>
+const projectContent = <P extends ContentPart>(content: string | P[]) =>
   typeof content === "string" ? content : content.map((part) => projectPart(part))
 
+// An error envelope holds only text, so an error result may hold images but no file part.
+type ErrorPart = TextPart | ImagePart | ImageUrlPart
+
+// Rule 29: inside assembly an error result with images holds its error text and its images as parts until the lift moves
+// the images out, so no hook and no provider sees a field outside the package's types.
+export interface ErrorParts {
+  readonly type: "error"
+  readonly parts: ReadonlyArray<ErrorPart>
+}
+export type AssembledMessage =
+  | Exclude<ProviderMessage, ProviderToolMessage>
+  | (Omit<ProviderToolMessage, "content"> & { readonly content: ProviderToolResultContent | ErrorParts })
+
+export const errorContent = (content: string | ReadonlyArray<ErrorPart>) =>
+  typeof content === "string" ? { type: "error" as const, error: content } : { type: "error" as const, parts: content }
+
 const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
+const errorParts = Schema.mutable(Schema.Array(Schema.declare((u): u is ErrorPart => isPart(u) && u.type !== "file")))
 const jsonRecord = Schema.declare(
   (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
 )
@@ -79,15 +118,16 @@ const message = Schema.Union([
       Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u)))),
     ),
   }),
-  Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: string }),
+  Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: Schema.Union([string, errorParts]) }),
   Schema.Struct({ ...tool, tool_status: Schema.optional(Schema.Literal("success")), content }),
 ])
 export type RequestMessage = typeof message.Type
 export const isRequestHistory = Schema.is(Schema.mutable(Schema.Array(message)))
 
 // Hooks section 3.3 hands prefilter_llm_history the history in chat completion format, the shape of LLMMessage.
-// A tool error keeps its kind in tool_status, the field a stored tool message uses for it.
-export const toLLMMessage = (message: ProviderMessage): RequestMessage => {
+// A tool error keeps its kind in tool_status, the field a stored tool message uses for it, and an error with images
+// gives its error as the first text part.
+export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
   switch (message.role) {
     case "system":
       return { role: "system", content: message.content }
@@ -114,9 +154,13 @@ export const toLLMMessage = (message: ProviderMessage): RequestMessage => {
       const content = message.content
       const link = { tool_call_id: message.toolCallId, name: message.toolName }
       if (typeof content === "string" || Array.isArray(content)) return { role: "tool", ...link, content }
-      return content.type === "text"
-        ? { role: "tool", ...link, content: content.text }
-        : { role: "tool", ...link, content: content.error, tool_status: "error" }
+      if (content.type === "text") return { role: "tool", ...link, content: content.text }
+      return {
+        role: "tool",
+        ...link,
+        content: "parts" in content ? [...content.parts] : content.error,
+        tool_status: "error",
+      }
     }
   }
 }
@@ -129,7 +173,7 @@ const callFrom = (entry: typeof call.Type): ProviderToolCallPart => ({
   ...(entry.extra_content === undefined ? {} : { extraContent: entry.extra_content }),
 })
 
-export const fromLLMMessage = (message: RequestMessage): ProviderMessage => {
+export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
   switch (message.role) {
     case "system":
       return { role: "system", content: message.content }
@@ -151,7 +195,9 @@ export const fromLLMMessage = (message: RequestMessage): ProviderMessage => {
         toolCallId: message.tool_call_id,
         toolName: message.name ?? "",
         content:
-          message.tool_status === "error" ? { type: "error", error: message.content } : projectContent(message.content),
+          message.tool_status === "error"
+            ? errorContent(projectContent(message.content))
+            : projectContent(message.content),
       }
   }
 }

@@ -1,0 +1,48 @@
+# lane 5 (replaced-file) on bun 1.4.5, tree=head a4ee49c
+# env: SPINDLE_TEST_BASE_URL=<endpoint url> SPINDLE_TEST_API_KEY=dummy NODE_OPTIONS=--no-warnings
+$ (cd /tmp/swarm-m3a3-r1/head && bun --conditions=spindle-source packages/runtime/scripts/recording-endpoint.ts --script /tmp/swarm-m3a3-r1/head/packages/conformance/fixtures/files/scripts/replace.json --log /tmp/swarm-m3a3-r1/work/run-5-bun-head-63302/requests.jsonl)
+endpoint: listening http://127.0.0.1:52792/v1 (pid 63314)
+$ bun packages/runtime/dist/cli/main.js run vision -m go --dir /tmp/swarm-m3a3-r1/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3-r1/work/run-5-bun-head-63302/lane.db
+spindle: thread 1371a4bf-80db-44cb-adaa-e675bada47c5
+[tool call] png_attachment {}
+[tool result] png_attachment success: 4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+[tool call] replace_attachments {}
+[tool result] replace_attachments success: {"replaced":["/attachments/2c158abe-47d6-4567-8748-3f64234e8a04"]}
+done
+spindle: idle (stop_on_response) after 3 steps, thread 1371a4bf-80db-44cb-adaa-e675bada47c5
+exit code: 0
+--- endpoint log decoded (roles, sizes, sha256; no base64) ---
+request 1: model=claude-haiku-5-5 stream=true messages=2 rawBytes=818
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+request 2: model=claude-haiku-5-5 stream=true messages=5 rawBytes=1424
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/2c158abe-47d6-4567-8748-3f64234e8a04]"
+  [4] user text="[Images from tool call call_1 (png_attachment)]" IMAGE{header=data:image/png;base64, bytes=70 sha256=4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5}
+request 3: model=claude-haiku-5-5 stream=true messages=6 rawBytes=1428
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/2c158abe-47d6-4567-8748-3f64234e8a04]"
+  [4] assistant calls=call_2:replace_attachments text=""
+  [5] tool (tool_call_id=call_2) text="{\"replaced\":[\"/attachments/2c158abe-47d6-4567-8748-3f64234e8a04\"]}"
+--- db (read-only) ---
+$ sqlite3 -readonly /tmp/swarm-m3a3-r1/work/run-5-bun-head-63302/lane.db "select id, role, status, substr(content,1,70) from messages order by rowid"
+user|completed|go
+assistant|completed|
+tool|completed|4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+assistant|completed|
+tool|completed|{"replaced":["/attachments/2c158abe-47d6-4567-8748-3f64234e8a04"]}
+assistant|completed|done
+--- checks ---
+ok   endpoint saw 3 requests (saw 3)
+ok   sanity: request 2 carries the original image
+ok   request 3 has two tool messages (2)
+ok   first tool message holds the description: "4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/2c158abe-47d6-4567-8748-3f64234e8a04]"
+ok   request 3 holds no image part
+ok   request 3 does not hold the original bytes' base64
+ok   request 3 does not hold the replaced bytes' base64
+CHECKS OK
+PASS: lane 5 on bun (head) — all checks above are ok
