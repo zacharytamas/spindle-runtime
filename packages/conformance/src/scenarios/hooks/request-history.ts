@@ -159,9 +159,29 @@ export const H11b: Scenario = {
         reasoning: "why",
         reasoningDetails: [{ type: "text", text: "detail" }],
       },
-      { role: "tool", toolCallId: "x1", toolName: "noop", content: [{ type: "text", text: "wrapped" }] },
+      // Rule 29 of the thread files note joins a result's text parts before the final check.
+      { role: "tool", toolCallId: "x1", toolName: "noop", content: "wrapped" },
       { role: "user", content: [{ type: "text", text: "look" }, image] },
     ])
+    const failed = await requestWith([
+      { role: "assistant", content: null, tool_calls: [{ id: "x4", function: { name: "noop", arguments: "{}" } }] },
+      {
+        role: "tool",
+        tool_call_id: "x4",
+        name: "noop",
+        tool_status: "error",
+        content: [
+          { type: "text", text: "e" },
+          { type: "text", text: "f" },
+        ],
+      },
+    ])
+    expect(failed.history.at(-1)).toEqual({
+      role: "tool",
+      toolCallId: "x4",
+      toolName: "noop",
+      content: { type: "error", error: "e\nf" },
+    })
     for (const odd of [
       { role: "assistant", content: [{ type: "text", text: "caption" }, image] },
       { role: "system", content: [{ type: "text", text: "rules" }] },
@@ -172,13 +192,6 @@ export const H11b: Scenario = {
       },
       { role: "user", content: [{ type: "image", data: 7 }] },
       { role: "tool", tool_call_id: "x3", name: "noop", content: { type: "text", text: "an object" } },
-      {
-        role: "tool",
-        tool_call_id: "x4",
-        name: "noop",
-        tool_status: "error",
-        content: [{ type: "text", text: "e" }],
-      },
     ] as Array<LLMMessage>) {
       const refused = await requestWith([odd])
       expect(refused.history).toEqual([{ role: "user", content: "go" }])
