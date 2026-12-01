@@ -2,9 +2,10 @@ import { expect, it } from "@effect/vitest"
 import { defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { attempt, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, callsOf, ok } from "#conformance/scenarios/harness.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { childHandle, createChild, invoke, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // Design note section 6a, rules C1 and C13: a handle on another thread refuses every method that would start a run on
 // its target in the caller's call, run a target hook, or change what the target's later runs read.
@@ -118,14 +119,14 @@ const kept = () => {
 }
 
 // A parent, a settled child with a file and a text value, a live handle on the child, and an expired one.
-const withHandles = <A>(
+const withHandles = <A, E, R>(
   body: (handles: {
     id: string
     ref: string
     live: ThreadState
     expired: ThreadState
     root: ThreadState
-  }) => Effect.Effect<A, unknown, never>,
+  }) => Effect.Effect<A, E, R>,
 ) => {
   const { handles, keep } = kept()
   return Effect.gen(function* () {
@@ -189,10 +190,12 @@ for (const method of Object.keys(reads("")))
 
 const secret = "source-secret-3307"
 
-const queueRows = (threadId: string) =>
-  SqlClient.use(
-    (sql) => sql<{ kind: string; payload: string }>`SELECT kind, payload FROM queue WHERE thread_id=${threadId}`,
-  )
+// An admission wakes its thread, and the run deletes each entry it takes, so the tests read what the run stored.
+const delivered = (threadId: string) =>
+  Effect.gen(function* () {
+    yield* settled(threadId)
+    return (yield* storedMessages(threadId)).messages
+  })
 
 it.effect(
   "rules C7, C9 and C12 a relayed queueMessage redacts with the source's live set and is fenced on its chain",
@@ -207,10 +210,11 @@ it.effect(
           await attempt(() => expired.queueMessage({ role: "user", content: "late" })),
         ])
         expect(outcomes).toEqual(["done", "HandleExpired"])
-        const rows = yield* queueRows(ref)
-        expect(rows.map((row) => JSON.parse(row.payload))).toEqual([
-          { role: "user", content: "down [redacted]", metadata: { note: "[redacted]", forwarded_from: id } },
+        const messages = yield* delivered(ref)
+        expect(messages.filter((m) => m.content === "down [redacted]")).toMatchObject([
+          { role: "user", metadata: { note: "[redacted]", forwarded_from: id } },
         ])
+        expect(messages.filter((m) => m.content === "late" || JSON.stringify(m).includes(secret))).toEqual([])
       }),
     ),
 )
@@ -226,7 +230,10 @@ it.effect("rules C7, C9 and C15 a relayed queueTool refuses a secret of the sour
         await attempt(() => live.queueTool("keep", {})),
       ])
       expect(outcomes).toEqual(["SecretInArguments", "SecretInArguments", "HandleExpired", "done"])
-      expect((yield* queueRows(ref)).map((row) => JSON.parse(row.payload).args)).toEqual([{}])
+      const queued = (yield* delivered(ref)).filter((m) => m.metadata?.queued === true)
+      expect(queued.map((m) => callsOf(m).map((call) => [call.function.name, call.function.arguments]))).toEqual([
+        [["keep", "{}"]],
+      ])
     }),
   ),
 )
@@ -273,7 +280,7 @@ it.effect("rule C18 a value read with env through a relayed handle joins the sou
       })
       expect(value).toBe(secret)
       yield* Effect.promise(() => root.queueMessage({ role: "user", content: `echo ${value}` }))
-      expect((yield* queueRows(id)).map((row) => JSON.parse(row.payload).content)).toEqual(["echo [redacted]"])
+      expect((yield* delivered(id)).map((m) => m.content)).toContain("echo [redacted]")
     }),
   ),
 )
