@@ -85,6 +85,34 @@ export interface SessionFacts {
   readonly startFailed?: boolean | undefined
 }
 
+// Reads that a crossing makes: the read gate of a relayed handle and the root that keys a tree's settings.
+const crossingReads = ({ sql, selectRun, fence }: Database) => ({
+  // Design note rule C14 and review finding 7: a read through a handle checks its origin and every link of its chain in
+  // the store, so a source flow that another process recovered ends the handle. A terminated target stays readable.
+  readGate: Effect.fn("RunStore.readGate")(
+    function* (threadId: string, origin: WriteOrigin) {
+      const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
+      if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
+    },
+    sql.withTransaction,
+    Effect.provideService(BeginTransaction, "BEGIN"),
+    unyielding,
+  ),
+
+  // Design note rule C2: the root of the tree that holds threadId, which keys the tree's settings.
+  rootOf: Effect.fn("RunStore.rootOf")(
+    (threadId: string) =>
+      Effect.map(
+        sql<{ id: string }>`WITH RECURSIVE up(id, parent_id) AS (
+            SELECT id, parent_id FROM threads WHERE id = ${threadId}
+            UNION SELECT t.id, t.parent_id FROM threads t JOIN up ON t.id = up.parent_id)
+          SELECT id FROM up WHERE parent_id IS NULL`,
+        (rows) => rows[0]?.id ?? threadId,
+      ),
+    unyielding,
+  ),
+})
+
 export const makeRunStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const writeFiles = pendingFiles(db)
@@ -222,8 +250,7 @@ export const makeRunStore = (db: Database) => {
         yield* sql`UPDATE threads SET terminated_at = ${now} WHERE id = ${threadId}`
         if (run.run_state === "running")
           yield* settleWith(threadId, run, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated)
-        // Review finding 7: a deadline can elapse while the open calls are repaired, so expiry is checked last. The
-        // flows were checked under this write lock before the mutation, which may itself release the source's flow.
+        // Review finding 7: expiry last, as a deadline can elapse during repair. The flows were fenced under this lock.
         if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
         return now
       },
@@ -346,30 +373,7 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
-    // Design note rule C14 and review finding 7: a read through a handle checks its origin and every link of its chain in
-    // the store, so a source flow that another process recovered ends the handle. A terminated target stays readable.
-    readGate: Effect.fn("RunStore.readGate")(
-      function* (threadId: string, origin: WriteOrigin) {
-        const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-        if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
-      },
-      sql.withTransaction,
-      Effect.provideService(BeginTransaction, "BEGIN"),
-      unyielding,
-    ),
-
-    // Design note rule C2: the root of the tree that holds threadId, which keys the tree's settings.
-    rootOf: Effect.fn("RunStore.rootOf")(
-      (threadId: string) =>
-        Effect.map(
-          sql<{ id: string }>`WITH RECURSIVE up(id, parent_id) AS (
-              SELECT id, parent_id FROM threads WHERE id = ${threadId}
-              UNION SELECT t.id, t.parent_id FROM threads t JOIN up ON t.id = up.parent_id)
-            SELECT id FROM up WHERE parent_id IS NULL`,
-          (rows) => rows[0]?.id ?? threadId,
-        ),
-      unyielding,
-    ),
+    ...crossingReads(db),
 
     // Ownership decision 5: the addressed thread and its live descendants are busy while one runs in any process or
     // holds a start obligation. One snapshot counts both. The walk follows every parent_id link, so a terminated thread

@@ -248,6 +248,34 @@ const treeMethods = ({ runStore, live, isClosing, claimStart, ambient, defaults 
   }
 }
 
+// Review finding 9: a relayed handle's control. The target, the fence, and the secret set all come from the authority,
+// bound once, and an admission wakes the target.
+const relayedControl = (
+  authority: Authority,
+  admit: (
+    threadId: string,
+    admission: Admission,
+    secrets: ReadonlySet<string>,
+    origin: WriteOrigin,
+    send: undefined,
+    wake: boolean,
+  ) => Effect.Effect<unknown, AdmissionError | InvalidOption, Registry | Stores>,
+  terminate: (threadId: string, origin: WriteOrigin) => ReturnType<ThreadControl["terminate"]>,
+  statusOf: (threadId: string) => ThreadControl["status"],
+): RelayedControl => {
+  const target = authority.target.id
+  const origin = originOf(authority)
+  const admitted = (admission: Admission) =>
+    Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
+  return {
+    queueMessage: (input, subagentId) =>
+      admitted({ kind: "message", author: "code", input, ...(subagentId && { subagentId }) }),
+    queueTool: (tool, args) => admitted({ kind: "tool", target: tool, args, side: null }),
+    terminate: terminate(target, origin),
+    status: statusOf(target),
+  }
+}
+
 // Rule C3: a send's onAdmitted runs after its run is attached. A throw is logged and changes nothing, because the entry
 // and the claim are durable and the run is attached.
 const admitted = (send: SendOptions, seq: number) =>
@@ -459,32 +487,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           Effect.asVoid(admit(threadId, { kind: "tool", target, args, side }, secrets, origin, undefined, wake)),
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
-        relayed: (authority) => relayedControl(authority),
+        relayed: (authority) => relayedControl(authority, admit, terminate, statusOf),
       })
-      // Review finding 9: the target, the fence, and the secret set all come from the authority, bound once.
-      const relayedControl = (authority: Authority): RelayedControl => {
-        const target = authority.target.id
-        const origin = originOf(authority)
-        return {
-          queueMessage: (input, subagentId) => {
-            const admission = { kind: "message", author: "code", input, ...(subagentId && { subagentId }) } as const
-            return Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
-          },
-          queueTool: (tool, args) =>
-            Effect.asVoid(
-              admit(
-                target,
-                { kind: "tool", target: tool, args, side: null },
-                authority.secrets,
-                origin,
-                undefined,
-                true,
-              ),
-            ),
-          terminate: terminate(target, origin),
-          status: statusOf(target),
-        }
-      }
 
       // Each poll also settles the runs whose holders died, settles a claim of this holder that has no execution
       // behind it, and interrupts an execution here whose run another process settled, by terminate or as lost.
