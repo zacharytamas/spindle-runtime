@@ -394,6 +394,8 @@ interface HookOptions<V> {
   skip?: number
   // Passes the arguments as they are, for a ThreadState that a structured clone cannot copy.
   shared?: boolean
+  // Builds the arguments for each hook from its own callback, for a handle whose lifetime is that callback's.
+  argsFor?: (call: Callback, index: number) => readonly unknown[]
   onInvoke?: () => void
 }
 
@@ -420,7 +422,9 @@ const pipeline = <V, E = never>(
     const timeout = yield* HookTimeout
     const transform = typeof contract === "string" ? undefined : contract
     let current = initial
+    let index = options.skip ?? 0
     for (const hook of options.skip ? hooks.slice(options.skip) : hooks) {
+      const hookIndex = index++
       const cleanup =
         options.cleanup === true &&
         scope.deadlineNanos !== undefined &&
@@ -436,7 +440,11 @@ const pipeline = <V, E = never>(
         hook,
         call,
         () => {
-          const args = options.shared ? [...prefix] : prefix.map((arg) => structuredClone(arg))
+          const args = options.argsFor
+            ? [...options.argsFor(call, hookIndex)]
+            : options.shared
+              ? [...prefix]
+              : prefix.map((arg) => structuredClone(arg))
           if (transform)
             args.push(
               current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current),
@@ -475,7 +483,7 @@ export const observeHooks = <K extends keyof ObserverArgs>(
   scope: HookScope,
   position: K,
   args: ObserverArgs[K],
-  options: Pick<HookOptions<void>, "depth" | "cleanup" | "skip" | "onInvoke" | "shared"> = {},
+  options: Pick<HookOptions<void>, "depth" | "cleanup" | "skip" | "onInvoke" | "shared" | "argsFor"> = {},
 ) => pipeline(scope, position, observers[position], args, undefined, options)
 
 // Ownership decision 7: a child's after_thread_created fails its start at the first hook that throws or times out.

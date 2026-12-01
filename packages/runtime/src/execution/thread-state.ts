@@ -696,7 +696,8 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
   const registry = Context.get(state.services, SubagentStore)
   const threads = Context.get(state.services, ThreadStore)
   const chain: Chain = [...(state.chain ?? []), { threadId, origin: bridge.origin }]
-  const relay = (target: Thread) => relayedState(target, chain, state.control.of(target.id), threadId)
+  const relay = (target: Thread) =>
+    relayedState(target, chain, state.control.of(target.id), threadId, state.secrets.values)
   const parentId = state.thread.parentId
   return {
     getChildThread: (id: string) =>
@@ -869,7 +870,17 @@ export const atRest = (
   })
 
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
-// target's hooks, secrets, and control. Its writes are fenced on the chain of handles it was reached through, and
-// source names the thread it was reached from.
-export const relayedState = (target: Thread, chain: Chain, control: ThreadControl, source: string) =>
-  Effect.map(atRest(target, control, { learn: true, chain, source }), (rest) => rest.state)
+// target's hooks and control. Its writes are fenced on the chain of handles it was reached through, and source names
+// the thread it was reached from. It redacts with every secret its source knows too, so a value only the source knows
+// never reaches the target in plain text (rule 43).
+export const relayedState = (
+  target: Thread,
+  chain: Chain,
+  control: ThreadControl,
+  source: string,
+  sourceSecrets: ReadonlySet<string>,
+) =>
+  Effect.map(
+    atRest(target, control, { learn: true, chain, source, secrets: new Set(sourceSecrets) }),
+    (rest) => rest.state,
+  )

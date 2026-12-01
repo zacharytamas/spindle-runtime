@@ -2,6 +2,7 @@ import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec
 import { Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
+import type { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, observeHooks } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -141,26 +142,48 @@ const refused = (
   return Effect.fail(error)
 }
 
-// Rule 19: the hook's child handle relays through the creating call's origin until the hooks have run.
+// Rule 19: each hook's child handle relays through the creating call's origin and expires with that hook's own
+// callback, so work a returned or timed-out hook left running cannot write to the child.
 const afterCreated = Effect.fnUntraced(
   function* (call: LifecycleCall, reference: string) {
     const { context, origin } = call
-    if (countHooks(context.hooks, "after_subagent_created") === 0) return
-    let done = false
-    const expired = () => done || (origin.kind === "handle" && origin.expired())
-    const link = {
-      threadId: context.thread.id,
-      origin: { kind: "handle", flowId: originFlow(origin), terminated: null, expired } as const,
-    }
+    const count = countHooks(context.hooks, "after_subagent_created")
+    if (count === 0) return
+    const calls: Array<Callback | undefined> = []
     const target = yield* (yield* ThreadStore).getThread(reference)
-    const handle = yield* relayedState(
-      target,
-      [...chainOf(origin), link],
-      context.control.of(reference),
-      context.thread.id,
+    const handles = yield* Effect.forEach(
+      Array.from({ length: count }, (_, index) => index),
+      (index) => {
+        const expired = () => {
+          const own = calls[index]
+          return own === undefined || own.finished || own.pastDeadline || (origin.kind === "handle" && origin.expired())
+        }
+        const link = {
+          threadId: context.thread.id,
+          origin: { kind: "handle", flowId: originFlow(origin), terminated: null, expired } as const,
+        }
+        return relayedState(
+          target,
+          [...chainOf(origin), link],
+          context.control.of(reference),
+          context.thread.id,
+          context.secrets.values,
+        )
+      },
     )
-    yield* observeHooks(context.hooks, "after_subagent_created", [handle], { shared: true }).pipe(
-      Effect.ensuring(Effect.sync(() => (done = true))),
+    const [first] = handles
+    if (first === undefined) return
+    yield* observeHooks(
+      context.hooks,
+      "after_subagent_created",
+      [first],
+      {
+        argsFor: (own, index) => {
+          calls[index] = own
+          return [handles[index] ?? first]
+        },
+      },
+      { concurrency: 1 },
     )
   },
   Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),
