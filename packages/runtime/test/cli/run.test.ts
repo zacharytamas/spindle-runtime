@@ -397,6 +397,7 @@ describe("spindle run", () => {
             { type: "image_url", image_url: { url: "data:image/svg+xml,%3Csvg%2F%3E#icon" } },
             { type: "image", data: "\ndata:image/png;base64,YWJj#x ", mediaType: "image/png" },
             { type: "image", data: "data:image/png;base64#preview,YWJj", mediaType: "image/png" },
+            { type: "image_url", image_url: { url: "da\nta:image/png;base\t64,c2Vu\r\nc2l0aXZl" } },
           ],
         },
       ],
@@ -406,8 +407,9 @@ describe("spindle run", () => {
       { type: "image_url", image_url: { url: "data:image/svg+xml,<6 bytes>" } },
       { type: "image", data: "data:image/png;base64,<3 bytes>", mediaType: "image/png" },
       { type: "image", data: "data:image/png;base64", mediaType: "image/png" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,<9 bytes>" } },
     ])
-    for (const payload of ["%3Csvg", "YWJj"]) expect(dump).not.toContain(payload)
+    for (const payload of ["%3Csvg", "YWJj", "c2Vu"]) expect(dump).not.toContain(payload)
   })
 
   it.effect("prints each request as JSON with --dump-requests, with no abort signal and every secret redacted", () =>
