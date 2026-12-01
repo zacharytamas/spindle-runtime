@@ -6,9 +6,9 @@ import {
   deliveryFlags,
   fail,
   holdNote,
-  isModelMessage,
   note,
   plural,
+  printsEvent,
   quietTree,
   requestText,
   toolCallLine,
@@ -39,11 +39,11 @@ const printer =
       return print(requestText(event.request))
     }
     const message = event.message
+    if (!printsEvent(event, modelRole)) return Effect.void
     if (message.role === "tool")
       return printMessage(
         `[tool result] ${clean(String(message.name))} ${message.tool_status}: ${message.content ?? ""}`,
       )
-    if (!event.handlerOutput && !isModelMessage(message, modelRole)) return Effect.void
     return Effect.gen(function* () {
       if (message.content !== null && message.content !== "") yield* printMessage(message.content)
       for (const call of toolCallsOf(message)) yield* printMessage(toolCallLine(call, clean))
