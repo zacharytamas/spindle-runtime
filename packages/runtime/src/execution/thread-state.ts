@@ -145,6 +145,42 @@ class SecretInArguments extends Data.TaggedError("SecretInArguments") {
   }
 }
 
+// Design note rule C13: the one error of every method that rule C1 refuses on a handle to another thread.
+export class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
+  readonly method: string
+}> {
+  readonly code = "relayed_handle_unsupported"
+  override get message() {
+    return `ThreadState.${this.method} is not available on a handle to another thread in this version of Spindle.`
+  }
+}
+
+// Rule C1: each of these starts a run on the target in the caller's call, runs a target hook, or changes what the
+// target's later runs read with no policy for the source's secrets.
+const refusedOnRelayed = [
+  "invokeTool",
+  "injectMessage",
+  "updateMessage",
+  "deleteMessage",
+  "setEnv",
+  "writeFile",
+  "unlinkFile",
+  "mkdirFile",
+  "rmdirFile",
+  "moveFile",
+  "renameFile",
+  "runAgent",
+] as const
+
+// Rule C13: the refusal comes before the arguments and the chain check, and registers nothing.
+const refusedMethods = () =>
+  Object.fromEntries(
+    refusedOnRelayed.map((method) => [
+      method,
+      (..._args: ReadonlyArray<unknown>) => Promise.reject(new RelayedHandleUnsupported({ method })),
+    ]),
+  ) as unknown as Pick<ThreadState, (typeof refusedOnRelayed)[number]>
+
 const isRecord = (value: unknown) => Predicate.isObject(value) && isPlain(value)
 
 // Messages section 4. A queued message is user code's text, so it is redacted before the queue stores it. Rule 23: a new
@@ -396,19 +432,18 @@ function messageMethods(
       typeof id === "string" ? run(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
       if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
-      const { role, content, silent, metadata, attachments } = input
+      const { role, content, silent, metadata } = input
       if (role !== "user" && role !== "assistant" && role !== "system")
         return invalid("injectMessage takes the role user, assistant or system")
       if (typeof content !== "string") return invalid("injectMessage takes string content")
       if (silent !== undefined && typeof silent !== "boolean") return invalid("silent must be boolean")
       if (metadata !== undefined && !isRecord(metadata)) return invalid("metadata must be an object")
-      if (relayed && Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("injectMessage")
       return run(
         injectMessage(write, {
           role,
           content,
           ...(silent !== undefined && { silent }),
-          ...provenance(metadata),
+          ...(metadata !== undefined && { metadata }),
           status: "completed",
         }).pipe(
           Effect.catchTag("HookFailed", writeFailure),
@@ -823,6 +858,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     user: () => run(Effect.succeed(null)),
     status: () => run(state.control.status),
     ...treeMembers(state, bridge),
+    ...(state.source !== undefined && refusedMethods()),
   }
 }
 

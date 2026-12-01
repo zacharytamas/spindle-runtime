@@ -19,6 +19,6 @@ export default definePrompt({
       prompt: "included_topic",
     },
   ],
-  tools: ["tree", "read_arguments", "pause_step", "hold", "end_session", "after_expiry"],
+  tools: ["tree", "read_arguments", "pause_step", "hold", "end_session"],
   requiredSchema: z.object({ topic: z.string(), label: z.string().optional() }),
 })

@@ -169,9 +169,8 @@ it.effect("rule 2 an answered child reads running through its parent's handle be
   const observe = defineTool({
     description: "Observe current status",
     execute: async (s: ThreadState) => {
-      const parent = await s.getParentThread()
-      seen.push(parent?.children.find((c) => c.reference === s.threadId)?.status)
-      if (parent) seen.push(JSON.parse((await parent.invokeTool("subagents", {})).result ?? "null")[0]?.status)
+      for (const parent of [await s.getParentThread(), await s.getParentThread()])
+        seen.push(parent?.children.find((c) => c.reference === s.threadId)?.status)
       entered.release()
       await release.opened
       return ok("observed")

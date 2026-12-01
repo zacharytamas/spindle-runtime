@@ -4,6 +4,6 @@ export default defineHook({
   id: "relay_after",
   hook: "after_create_message",
   execute: async (parent, message) => {
-    if (message.role === "user" && message.content === "check expired relay") releaseProbe(parent)
+    if (message.role === "user" && message.content === "check expired relay") await releaseProbe(parent)
   },
 })

@@ -102,11 +102,11 @@ it.effect(
         await child.setValue("relayed", "written")
         expect(await target.getValue("relayed")).toBe("written")
         expect(await root.getValue("relayed")).toBeNull()
-        await child.injectMessage({ role: "user", content: "down" })
+        await child.queueMessage({ role: "user", content: "down" })
         await child.queueMessage({ role: "assistant", content: "queued" })
         const parent = await target.getParentThread()
         expect.assert(parent)
-        await parent.injectMessage({ role: "assistant", content: "up" })
+        await parent.queueMessage({ role: "assistant", content: "up" })
         await expect(child.stopSession()).rejects.toMatchObject({
           _tag: "InvalidArguments",
           message: expect.stringContaining("another thread"),
@@ -123,10 +123,10 @@ it.effect(
           attachments: [{ type: "file", id: "f", path: "/a", name: "a", mimeType: "text/plain", size: 1 }],
         } as const
         const input = { ...attachment, attachments: [...attachment.attachments] }
-        await expect(child.injectMessage(input)).rejects.toThrow("M3b-4")
         await expect(child.queueMessage(input)).rejects.toThrow("M3b-4")
       })
       yield* settled(ref)
+      yield* settled(id)
       const down = (yield* storedMessages(ref)).messages.filter((m) =>
         ["down", "queued", "attachment"].includes(m.content ?? ""),
       )
@@ -146,21 +146,9 @@ it.effect(
     }).pipe(Effect.provide(treeSetup().layer)),
 )
 it.effect(
-  "rule 27 a parent hook's expiry fences a child direct tool but preserves its earlier admitted message",
+  "rule 27 a parent hook's expiry fences a retained child handle but preserves its earlier admitted message",
   () => {
-    const entered = gate(),
-      release = gate()
-    let write: Promise<unknown> | undefined
-    let refusal: string | undefined
-    const delayed = defineTool({
-      description: "Write after release",
-      execute: async (s: ThreadState) => {
-        entered.release()
-        await release.opened
-        refusal = await attempt(() => s.setValue("too_late", true))
-        return ok("finished")
-      },
-    })
+    let retained: ThreadState | undefined
     const hook = defineHook({
       id: "relay",
       hook: "before_create_message",
@@ -168,30 +156,25 @@ it.effect(
         if (m.content === "begin") {
           const [entry] = s.children
           expect.assert(entry, "expected a child for the relayed write")
-          const child = await childHandle(s, entry.reference)
-          write = child.invokeTool("delayed", {}).catch(() => undefined)
-          await entered.opened
-          await child.queueMessage({ role: "user", content: "admitted before expiry" })
+          retained = await childHandle(s, entry.reference)
+          await retained.queueMessage({ role: "user", content: "admitted before expiry" })
         }
         return m
       },
     })
     const { layer } = treeSetup(
       { byModel: { asker: { responses: [{ text: "ready" }, { text: "taken" }] } } },
-      { tools: { delayed }, hooks: [hook], agent: { hooks: ["relay"] } },
+      { hooks: [hook], agent: { hooks: ["relay"] } },
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const ref = yield* createChild(id, "asker")
       yield* settled(ref)
       const root = yield* stateAtRest(id)
-      try {
-        yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: "begin" }))
-      } finally {
-        release.release()
-      }
-      yield* Effect.promise(() => Promise.resolve(write))
-      expect(refusal).toBe("HandleExpired")
+      yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: "begin" }))
+      expect.assert(retained, "expected the hook to keep its handle")
+      const handle = retained
+      expect(yield* Effect.promise(() => attempt(() => handle.setValue("too_late", true)))).toBe("HandleExpired")
       yield* settled(ref)
       const target = yield* stateAtRest(ref)
       expect(yield* Effect.promise(() => target.getValue("too_late"))).toBeNull()
@@ -244,40 +227,8 @@ it.effect("rule 27 a parent flow lost during a relayed write refuses the write w
     yield* Fiber.await(run)
   }).pipe(Effect.provide(layer))
 })
-it.effect("rule 27 a create through a relayed handle commits only while every origin of its chain holds", () => {
-  const entered = gate(),
-    release = gate(),
-    finished = gate()
-  let outcome = ""
-  const writer = defineTool({
-    description: "Create a grandchild through the child while the lead's flow is taken over",
-    execute: async (s: ThreadState) => {
-      const [entry] = s.children
-      expect.assert(entry, "expected a child for the relayed create")
-      const child = await childHandle(s, entry.reference)
-      try {
-        outcome = await child
-          .invokeTool("subagent_create", { agent: "researcher", name: "g", arguments: { topic: "hold" } })
-          .then(
-            (result) => result.status,
-            (error) => error?._tag ?? String(error),
-          )
-      } finally {
-        finished.release()
-      }
-      return ok("finished")
-    },
-  })
-  const base = treeSetup({ byModel: { lead: { responses: [{ toolCalls: [call("writer")] }] } } }, { tools: { writer } })
-  // The child's validation of the grandchild's arguments is user code that runs after the direct run's claim and
-  // before the create commits, so the takeover lands between the two.
-  const topic = z.string().refine(async (value) => {
-    if (value === "hold") {
-      entered.release()
-      await release.opened
-    }
-    return true
-  })
+it.effect("rule C13 a create through a relayed handle is refused and creates nothing", () => {
+  const base = treeSetup()
   const layer = makeLayer({
     ...base.setup,
     agents: (base.setup.agents ?? []).map((agent) =>
@@ -285,24 +236,22 @@ it.effect("rule 27 a create through a relayed handle commits only while every or
         ? defineAgent({ ...agent, sideA: { prompt: "asker", subagents: [{ agent: "researcher" }] } })
         : agent,
     ),
-    prompts: (base.setup.prompts ?? []).map((prompt) =>
-      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt,
-    ),
   })
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const ref = yield* createChild(id, "asker")
     yield* settled(ref)
-    const run = yield* Effect.forkScoped(sendMessage(id, "start"))
-    yield* Effect.promise(() => entered.opened)
-    try {
-      yield* RunStore.use((s) => s.recoverThread(id, true))
-    } finally {
-      release.release()
-    }
-    yield* Effect.promise(() => finished.opened)
-    yield* Fiber.await(run)
-    expect(outcome).not.toBe("success")
+    const root = yield* stateAtRest(id)
+    const outcome = yield* Effect.promise(async () =>
+      attempt(async () =>
+        (await childHandle(root, ref)).invokeTool("subagent_create", {
+          agent: "researcher",
+          name: "g",
+          arguments: { topic: "hold" },
+        }),
+      ),
+    )
+    expect(outcome).toBe("RelayedHandleUnsupported")
     const sql = yield* SqlClient
     expect(yield* sql`SELECT id FROM threads WHERE parent_id=${ref}`).toEqual([])
     expect(yield* sql`SELECT reference FROM subagents WHERE reference <> ${ref}`).toEqual([])
@@ -511,6 +460,13 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
   const observed: unknown[] = []
   const entered = gate(),
     release = gate()
+  let reference: string | undefined
+  // A relayed handle cannot inject (rule C1), so the parent's own hook names the child on its own write.
+  const tag = defineHook({
+    id: "tag",
+    hook: "before_create_message",
+    execute: async (_s, m) => (m.content === "up" && reference ? { ...m, subagent_id: reference } : m),
+  })
   const record = defineHook({
     id: "record",
     hook: "after_create_message",
@@ -541,18 +497,15 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
         },
       },
     },
-    { tools: { observe }, hooks: [record], agent: { hooks: ["record"] } },
+    { tools: { observe }, hooks: [tag, record], agent: { hooks: ["tag", "record"] } },
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const ref = yield* createChild(id, "asker")
     yield* settled(ref)
-    const child = yield* stateAtRest(ref)
-    const injected = yield* Effect.promise(async () => {
-      const parent = await child.getParentThread()
-      expect.assert(parent, "expected a handle on the parent")
-      return parent.injectMessage({ role: "assistant", content: "up" })
-    })
+    reference = ref
+    const root = yield* stateAtRest(id)
+    const injected = yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: "up" }))
     expect(injected).toMatchObject({
       subagent_id: ref,
       subagent_relationship: "asker",
@@ -570,43 +523,8 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
     expect(observed).toEqual(["awaiting_human", "terminated"])
   }).pipe(Effect.provide(layer))
 })
-it.effect("rule 27 a handoff through a relayed handle commits only while every origin of its chain holds", () => {
-  const validating = gate(),
-    requested = gate(),
-    release = gate()
-  let target: string | undefined
-  let pending: Promise<string> | undefined
-  // A request hook of the lead starts a handoff on the idle child through its relayed handle and returns while the
-  // target's argument validation still runs, so the hook's origin has expired when setAgent commits.
-  const relay = defineHook({
-    id: "relay_handoff",
-    hook: "after_system_message",
-    execute: async (s, system) => {
-      if (target === undefined || pending !== undefined) return system
-      const child = await childHandle(s, target)
-      pending = child.invokeTool("phase_worker", { phase: "hold" }).then(
-        (result) => result.status,
-        (error) => error?._tag ?? String(error),
-      )
-      await validating.opened
-      return system
-    },
-  })
-  const phase = z.string().refine(async (value) => {
-    if (value === "hold") {
-      validating.release()
-      await release.opened
-    }
-    return true
-  })
-  const lead = async () => {
-    requested.release()
-    return { text: "done" }
-  }
-  const base = treeSetup(
-    { byModel: { lead: { responses: [lead] } } },
-    { hooks: [relay], agent: { hooks: ["relay_handoff"] } },
-  )
+it.effect("rule C13 a handoff through a relayed handle is refused and leaves the target's agent", () => {
+  const base = treeSetup()
   const layer = makeLayer({
     ...base.setup,
     agents: [
@@ -628,7 +546,7 @@ it.effect("rule 27 a handoff through a relayed handle commits only while every o
         model: "phase_worker",
         toolDescription: "phase",
         prompt: "Phase.",
-        requiredSchema: z.object({ phase }),
+        requiredSchema: z.object({ phase: z.string() }),
       }),
     ],
   })
@@ -637,15 +555,17 @@ it.effect("rule 27 a handoff through a relayed handle commits only while every o
     const ref = yield* createChild(id, "asker")
     yield* settled(ref)
     const before = yield* row(ref)
-    target = ref
-    const run = yield* Effect.forkScoped(sendMessage(id, "start"))
-    // The lead's request leaves only after its hook returned, so the hook's call has finished.
-    yield* Effect.promise(() => requested.opened)
-    release.release()
-    expect.assert(pending, "expected the hook to start the handoff")
-    expect(yield* Effect.promise(() => pending ?? Promise.resolve(""))).not.toBe("success")
-    yield* Fiber.join(run)
-    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const outcomes = yield* Effect.promise(async () => {
+      const child = await childHandle(root, ref)
+      return [
+        await attempt(() => child.invokeTool("phase_worker", { phase: "next" })),
+        await attempt(() => child.runAgent("phase_worker")),
+      ]
+    })
+    expect(outcomes).toEqual(["RelayedHandleUnsupported", "RelayedHandleUnsupported"])
     expect(yield* row(ref)).toMatchObject({ agent_id: before?.agent_id, arguments: before?.arguments })
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref} AND kind='agent'`).toEqual([])
   }).pipe(Effect.provide(layer))
 })

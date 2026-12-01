@@ -20,13 +20,12 @@ it.effect("rule 43 a relayed write to the parent redacts a secret only the child
       await child.setEnv("CHILD_TOKEN", secret, { type: "secret" })
       const parent = await child.getParentThread()
       expect.assert(parent, "expected a handle on the parent")
-      await parent.injectMessage({ role: "assistant", content: `injected ${secret}`, silent: true })
       await parent.queueMessage({ role: "user", content: `queued ${secret}` })
     })
     yield* settled(id)
     const contents = (yield* storedMessages(id)).messages.map((m) => m.content ?? "")
     expect(contents.filter((c) => c.includes(secret))).toEqual([])
-    expect(contents).toEqual(expect.arrayContaining(["injected [redacted]", "queued [redacted]"]))
+    expect(contents).toEqual(expect.arrayContaining(["queued [redacted]"]))
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 
@@ -126,12 +125,12 @@ it.effect("rule 43 a retained parent handle redacts a secret the child learns af
       const parent = await child.getParentThread()
       expect.assert(parent, "expected a handle on the parent")
       await child.setEnv("LATE_TOKEN", secret, { type: "secret" })
-      await parent.injectMessage({ role: "assistant", content: `injected ${secret}`, silent: true })
       await parent.queueMessage({ role: "user", content: `queued ${secret}` })
     })
     yield* settled(id)
     const contents = (yield* storedMessages(id)).messages.map((m) => m.content ?? "")
     expect(contents.filter((c) => c.includes(secret))).toEqual([])
+    expect(contents).toEqual(expect.arrayContaining(["queued [redacted]"]))
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 
