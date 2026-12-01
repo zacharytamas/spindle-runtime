@@ -7407,12 +7407,12 @@
 		"reason": ""
 	},
 	"specification:threads/messages:fabe486e": {
-		"status": "covered",
-		"milestone": "M3a",
+		"status": "partial",
+		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 19: a two-MiB attachment becomes a reference to the exact decoded bytes",
 			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 25: moving, deleting or replacing the file leaves the stored reference unchanged"
 		],
-		"reason": ""
+		"reason": "A new file from a tool, a hook, or queueMessage is stored as a file before its reference, and initAttachmentsProperty resolves its paths through the file store. A plain reference that a tool, a hook, or queueMessage supplies is stored without a check that its path names a file. M3b owes that check with specification:tools:1bd04cf2, which requires returned references to be valid for the receiving thread's file system. A reference stays after its file is moved or deleted, as Runtime section 4 keeps stored attachments."
 	}
 }
