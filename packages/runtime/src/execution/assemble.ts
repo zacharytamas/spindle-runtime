@@ -1,19 +1,30 @@
 import type {
   AttachmentRef,
   ContentPart,
+  ImagePart,
+  ImageUrlPart,
   Message,
   PromptDefinition,
   ProviderAssistantMessage,
   ProviderMessage,
   ProviderRequest,
   ProviderToolCallPart,
+  ProviderToolResultContent,
 } from "@standardagents/spec"
 import { Effect, Equal, Predicate, Scheduler } from "effect"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
 import { type EnvScope, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
 import { countHooks, type HookScope, transformHooks } from "#runtime/execution/hooks.ts"
-import { fromLLMMessage, isDetail, projectDetail, projectPart, toLLMMessage } from "#runtime/execution/llm-history.ts"
+import {
+  type AssembledMessage,
+  type ErrorParts,
+  fromLLMMessage,
+  isDetail,
+  projectDetail,
+  projectPart,
+  toLLMMessage,
+} from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "#runtime/execution/turn.ts"
@@ -448,6 +459,57 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
   return messages
 }
 
+const isImage = (part: ContentPart): part is ImagePart | ImageUrlPart =>
+  part.type === "image" || part.type === "image_url"
+
+// What a result keeps when its images leave. Its text parts become one text, joined before the final check so that
+// redaction sees a secret split across parts. A file part stays after that text. A result of only images keeps a
+// placeholder, so no tool message is empty.
+const keptContent = (parts: ReadonlyArray<ContentPart>): string | Array<ContentPart> => {
+  const text = parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+  const files = parts.filter((part) => part.type === "file")
+  if (files.length > 0) return text === "" ? files : [{ type: "text", text }, ...files]
+  return text === "" && someIndex(parts, isImage) ? "[image content]" : text
+}
+
+// An error envelope holds only text, so a file part in an error keeps the placeholder the wire gives it.
+const liftResult = (content: ProviderToolResultContent | ErrorParts) => {
+  if (Array.isArray(content)) return { content: keptContent(content), images: content.filter(isImage) }
+  if (typeof content === "string" || !("parts" in content)) return { content, images: [] }
+  const kept = keptContent(content.parts)
+  const error =
+    typeof kept === "string"
+      ? kept
+      : kept.map((part) => (part.type === "text" ? part.text : "[file content]")).join("\n")
+  return { content: { type: "error" as const, error }, images: content.parts.filter(isImage) }
+}
+
+// Rule 29: after the last hook, the image parts of each run of tool results move into one user message after the run,
+// each result's images after a label that names its call, in the order the results arrive. A run without images adds
+// no message, and no tool message keeps an image part.
+export const liftToolImages = (messages: ReadonlyArray<AssembledMessage>): ProviderMessage[] => {
+  const lifted: ProviderMessage[] = []
+  let images: Array<ContentPart> = []
+  const endRun = () => {
+    if (images.length > 0) lifted.push({ role: "user", content: images })
+    images = []
+  }
+  for (const message of messages) {
+    if (message.role !== "tool") {
+      endRun()
+      lifted.push(message)
+      continue
+    }
+    const result = liftResult(message.content)
+    if (result.images.length > 0)
+      images.push({ type: "text", text: `[Images from tool call ${message.toolCallId} (${message.toolName})]` })
+    images.push(...result.images)
+    lifted.push({ ...message, content: result.content })
+  }
+  endRun()
+  return lifted
+}
+
 const withoutReasoning = (message: ProviderMessage): ProviderMessage => {
   if (message.role !== "assistant") return message
   const { reasoning: _reasoning, reasoningDetails: _details, ...rest } = message
@@ -567,7 +629,8 @@ export const assembleRequest = Effect.fnUntraced(function* (
       : transformed
   // Messages section 1.3: a prompt that sets reasoning.include to false sends no reasoning, whatever a hook
   // put back.
-  const messages = view.includeReasoning ? prefiltered : prefiltered.map(withoutReasoning)
+  const lifted = liftToolImages(prefiltered)
+  const messages = view.includeReasoning ? lifted : lifted.map(withoutReasoning)
   yield* record("assemble", `prefilter_llm_history, ${countHooks(hooks, "prefilter_llm_history")} hooks`)
   const beforeRequest = run.stopAtBoundary()
   if (beforeRequest || run.turns.handoff) return undefined

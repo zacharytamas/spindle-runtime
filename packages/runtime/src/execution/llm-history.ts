@@ -1,4 +1,11 @@
-import type { ContentPart, ProviderMessage, ProviderReasoningDetail, ProviderToolCallPart } from "@standardagents/spec"
+import type {
+  ContentPart,
+  ProviderMessage,
+  ProviderReasoningDetail,
+  ProviderToolCallPart,
+  ProviderToolMessage,
+  ProviderToolResultContent,
+} from "@standardagents/spec"
 import { Predicate, Schema } from "effect"
 import { dataUrl } from "#runtime/providers/openai-compatible.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
@@ -63,6 +70,19 @@ export function projectDetail(
 const projectContent = (content: string | ContentPart[]) =>
   typeof content === "string" ? content : content.map((part) => projectPart(part))
 
+// Rule 29: inside assembly an error result keeps its images beside its error until the lift moves them, so no hook and no
+// provider sees a field outside the package's types.
+export interface ErrorParts {
+  readonly type: "error"
+  readonly parts: ReadonlyArray<ContentPart>
+}
+export type AssembledMessage =
+  | Exclude<ProviderMessage, ProviderToolMessage>
+  | (Omit<ProviderToolMessage, "content"> & { readonly content: ProviderToolResultContent | ErrorParts })
+
+export const errorContent = (content: string | ReadonlyArray<ContentPart>) =>
+  typeof content === "string" ? { type: "error" as const, error: content } : { type: "error" as const, parts: content }
+
 const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
 const jsonRecord = Schema.declare(
   (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
@@ -86,15 +106,16 @@ const message = Schema.Union([
       Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u)))),
     ),
   }),
-  Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: string }),
+  Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content }),
   Schema.Struct({ ...tool, tool_status: Schema.optional(Schema.Literal("success")), content }),
 ])
 export type RequestMessage = typeof message.Type
 export const isRequestHistory = Schema.is(Schema.mutable(Schema.Array(message)))
 
 // Hooks section 3.3 hands prefilter_llm_history the history in chat completion format, the shape of LLMMessage.
-// A tool error keeps its kind in tool_status, the field a stored tool message uses for it.
-export const toLLMMessage = (message: ProviderMessage): RequestMessage => {
+// A tool error keeps its kind in tool_status, the field a stored tool message uses for it, and an error with images
+// gives its error as the first text part.
+export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
   switch (message.role) {
     case "system":
       return { role: "system", content: message.content }
@@ -121,9 +142,13 @@ export const toLLMMessage = (message: ProviderMessage): RequestMessage => {
       const content = message.content
       const link = { tool_call_id: message.toolCallId, name: message.toolName }
       if (typeof content === "string" || Array.isArray(content)) return { role: "tool", ...link, content }
-      return content.type === "text"
-        ? { role: "tool", ...link, content: content.text }
-        : { role: "tool", ...link, content: content.error, tool_status: "error" }
+      if (content.type === "text") return { role: "tool", ...link, content: content.text }
+      return {
+        role: "tool",
+        ...link,
+        content: "parts" in content ? [...content.parts] : content.error,
+        tool_status: "error",
+      }
     }
   }
 }
@@ -136,7 +161,7 @@ const callFrom = (entry: typeof call.Type): ProviderToolCallPart => ({
   ...(entry.extra_content === undefined ? {} : { extraContent: entry.extra_content }),
 })
 
-export const fromLLMMessage = (message: RequestMessage): ProviderMessage => {
+export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
   switch (message.role) {
     case "system":
       return { role: "system", content: message.content }
@@ -158,7 +183,9 @@ export const fromLLMMessage = (message: RequestMessage): ProviderMessage => {
         toolCallId: message.tool_call_id,
         toolName: message.name ?? "",
         content:
-          message.tool_status === "error" ? { type: "error", error: message.content } : projectContent(message.content),
+          message.tool_status === "error"
+            ? errorContent(projectContent(message.content))
+            : projectContent(message.content),
       }
   }
 }
