@@ -170,21 +170,16 @@ const afterCreated = Effect.fnUntraced(
           context.secrets.values,
         )
       },
+      { concurrency: 1 },
     )
     const [first] = handles
     if (first === undefined) return
-    yield* observeHooks(
-      context.hooks,
-      "after_subagent_created",
-      [first],
-      {
-        argsFor: (own, index) => {
-          calls[index] = own
-          return [handles[index] ?? first]
-        },
+    yield* observeHooks(context.hooks, "after_subagent_created", [first], {
+      argsFor: (own, index) => {
+        calls[index] = own
+        return [handles[index] ?? first]
       },
-      { concurrency: 1 },
-    )
+    })
   },
   Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),
 )
