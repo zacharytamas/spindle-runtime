@@ -32,7 +32,7 @@ export function directExecution(call: DirectCall) {
       const agent = yield* loadAgent(thread.agentId, true)
       run.directSide = agent.value.sideA.human ? "b" : "a"
       const services = yield* Effect.context<Registry | Stores>()
-      const known = newSecrets(call.secrets?.values ?? options.secrets)
+      const known = newSecrets(run.secrets)
       yield* learnRegistrySecrets(known)
       const secrets = yield* loadThreadSecrets(threadId, known, {
         kind: "flow",

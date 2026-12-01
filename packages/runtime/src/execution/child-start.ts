@@ -28,7 +28,8 @@ const initialize = Effect.fnUntraced(function* (
   const thread = yield* (yield* ThreadStore).getThread(threadId)
   if (thread.parentId === null || thread.initializedAt !== null) return
   const agent = yield* loadAgent(thread.agentId, true)
-  const known = newSecrets(options.secrets)
+  // Design note rule C6: initialization redacts with its run's one set.
+  const known = newSecrets(run.secrets)
   yield* learnRegistrySecrets(known)
   const secrets = yield* loadThreadSecrets(threadId, known, { kind: "flow", flowId: run.flowId })
   const services = yield* Effect.context<Registry | Stores>()

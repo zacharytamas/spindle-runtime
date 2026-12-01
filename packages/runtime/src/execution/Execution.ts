@@ -162,11 +162,21 @@ export class Execution {
   readonly #start: boolean
   // Design note rule 3: the human side a handler's last event handed the turn to, or null.
   handlerDue: Side | null = null
-  constructor(flowId: string, onTake?: (seq: number, run: Execution) => void, directWatermark?: number, start = false) {
+  // Design note rule C6: the one secret set that the execution, its initialization, and every callback in it redact
+  // with.
+  readonly secrets: Set<string>
+  constructor(
+    flowId: string,
+    onTake?: (seq: number, run: Execution) => void,
+    directWatermark?: number,
+    start = false,
+    secrets: Set<string> = new Set(),
+  ) {
     this.directWatermark = directWatermark
     this.#onTake = onTake
     this.flowId = flowId
     this.#start = start
+    this.secrets = secrets
   }
   recordTaken(seq: number) {
     this.#tookEntry = true

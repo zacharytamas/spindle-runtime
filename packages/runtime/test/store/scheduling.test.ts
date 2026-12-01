@@ -79,6 +79,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         terminate: runs.terminate(id, external),
         claimStart: runs.claimStart(id, claim),
         treeObligations: runs.treeObligations(id),
+        rootOf: runs.rootOf(id),
         subtreeBusy: runs.subtreeBusy(id),
         markInitialized: runs.markInitialized(agentRun.id, { kind: "flow", flowId: claim.flowId }),
       } satisfies Calls<typeof runs>,

@@ -342,6 +342,19 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
+    // Design note rule C2: the root of the tree that holds threadId, which keys the tree's settings.
+    rootOf: Effect.fn("RunStore.rootOf")(
+      (threadId: string) =>
+        Effect.map(
+          sql<{ id: string }>`WITH RECURSIVE up(id, parent_id) AS (
+              SELECT id, parent_id FROM threads WHERE id = ${threadId}
+              UNION SELECT t.id, t.parent_id FROM threads t JOIN up ON t.id = up.parent_id)
+            SELECT id FROM up WHERE parent_id IS NULL`,
+          (rows) => rows[0]?.id ?? threadId,
+        ),
+      unyielding,
+    ),
+
     // Ownership decision 5: the addressed thread and its live descendants are busy while one runs in any process or
     // holds a start obligation. One snapshot counts both. The walk follows every parent_id link, so a terminated thread
     // still connects its descendants, and only the counts leave terminated threads out.

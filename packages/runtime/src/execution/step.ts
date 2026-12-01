@@ -447,7 +447,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
   control: ThreadControl,
   options: ExecutionOptions,
 ) {
-  const secrets = newSecrets(options.secrets)
+  const secrets = newSecrets(run.secrets)
   const log = stepLog(threadId, run, secrets, options)
   const stepCap = options.stepCap ?? 1000
   const setup = yield* Effect.cached(
