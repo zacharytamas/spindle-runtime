@@ -296,3 +296,38 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Package.** `ProviderAssistantMessage.content` in `@standardagents/spec` 0.45.13 is `string | null`, and `ProviderToolResultContent` allows `ContentPart[]`.
 - **Disagreement.** The spec keeps every attachment multimodal, but the package gives an assistant message no content parts, so an attachment on a message in the assistant perspective cannot become an image part. The spec and the package let a tool result hold image parts, and chat completions endpoints take images only in a `user` message.
 - **Spindle.** Only a PNG, JPEG, GIF, or WebP file, by the type in its file record, becomes an image part, and every other attachment keeps its text description. A message in the user perspective and a tool result get their text, the description of each attachment, and then their image parts. A message in the assistant perspective keeps its text and descriptions, so the ledger keeps `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9` partial (operator choice 5 in `docs/design/thread-files.md`). After the last request hook, the image parts of each run of tool results move into one `user` message right after the run, each result's images after the label `[Images from tool call <id> (<name>)]`, so no tool message holds an image part and every provider receives only the package's types. The payload of a data URL is never searched for a secret, and only its header is redacted. `packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 28: the same side A attachment is text to A and a user image to B`, `... > rule 29: sibling results precede their image, the injected note and the next image group`, and `... > rule 29: error images keep the provider error envelope without hooks` show it.
+
+## A child's status and its working label
+
+- **Spec.** Threads section 9 types `SubagentRegistryEntry.status` as a string, and section 9.3 shows `stopSession({ status: 'waiting for clarification' })` reading back as that label. Subagents section 4.2 lists `running`, `idle`, `failed`, `awaiting_human`, `terminated`, or custom text, and section 5 asks `subagents` for "status, working-status text" (`specification:subagents:d5c2f061`).
+- **Package.** `SubagentRegistryEntry.status` in `@standardagents/spec` 0.45.13 is one string, documented as a lifecycle state or custom text. The type has no separate field for the label.
+- **Disagreement.** One string cannot hold both a lifecycle state that needs attention and a label that a child set. Neither text says which wins.
+- **Spindle.** `status` shows the label over `running` and `idle`, and never over `terminated`, `failed`, or `awaiting_human`, so a label never hides a state that needs attention. Every registry entry, in `ThreadState.children` and in the `subagents` result, also carries `statusText`, the raw label or `null` (design note section 1 and section 16 item 1). `packages/runtime/test/store/subagents.test.ts > section 1 lifecycle precedence preserves the raw label over idle, running, parked, failed and terminated states` shows it.
+
+## ThreadState.children is a snapshot
+
+- **Spec.** Threads section 1.2.1 lists `children` as the child subagent registry (`SubagentRegistryEntry[]`, readonly).
+- **Package.** `ThreadState.children` in `@standardagents/spec` 0.45.13 is a property, not a method.
+- **Disagreement.** The registry changes while a handle lives, and a property cannot query the store on every access.
+- **Spindle.** `children` is the registry read when the handle is built. A tool that creates a child sees it only through a handle built later, such as the next tool call's state, `getParentThread()` from the child, or `subagents` through `invokeTool` (design note rule 25 and section 16 item 7). `packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field` shows it.
+
+## Arguments of a child after a handoff
+
+- **Spec.** Threads section 6.1 says a subagent thread restores the creation-time `subagent_create.arguments` into `ThreadState.arguments` on every run (`specification:threads:ef0531e9`). Agents section 5 makes a handoff transfer the same thread to its target agent, and Threads section 6.1 calls `arguments` the object supplied when the thread was created or invoked (`specification:threads:e6e64d26`), which for a handoff is the handoff tool call's arguments.
+- **Package.** `ThreadState.arguments` in `@standardagents/spec` 0.45.13 is one `Record<string, unknown>`.
+- **Disagreement.** A handoff inside a child gives the thread new invocation arguments, and the spec also says the child's arguments are its creation arguments for its whole life. One object cannot be both.
+- **Spindle.** On a child, `ThreadState.arguments` is always the creation arguments, through every run and every handle. A handoff writes its own arguments to the thread's invocation arguments, which the target's `requiredSchema` validates alone. Both sides and every included prompt render the creation keys over the validated invocation keys, so creation keys win (design note rules 29 and 30, section 16 item 8). `packages/runtime/test/execution/thread-state-tree.test.ts > rules 29 and 30 preserve creation arguments across a compatible handoff and render creation keys ahead of handoff keys` shows it.
+
+## The error code of a create past maxInstances
+
+- **Spec.** Subagents section 1 says a create past `maxInstances` SHOULD return a tool error explaining the cap and suggesting messaging an existing instance (`specification:subagents:fe1c0e17`), and Runtime section 7.2 asks for actionable guidance (`infrastructure:runtime:b987b6e8`). Neither names an error code.
+- **Package.** `ToolResult.error_code` in `@standardagents/spec` 0.45.13 is a free string.
+- **Disagreement.** None. The code is a Spindle addition, as `subagent_arguments_required` is the spec's own.
+- **Spindle.** The refused create returns `error_code` `subagent_max_instances` and `error_data` `{ maxInstances, references }`, and its text names the cap, the live references, and `subagent_message` (design note rule 15, section 16 item 10). `packages/runtime/test/execution/subagent-tools.test.ts > rule 15 refuses a second sibling create past maxInstances and accepts a replacement after termination` shows it.
+
+## A hook's values for the projected subagent fields
+
+- **Spec.** Hooks section 4.1 says the message that `before_create_message` returns MUST be used for insertion (`specification:hooks:41d77a88`). Messages section 1 lists `subagent_id` and eight more `subagent_*` fields that describe the child a message came from.
+- **Package.** `Message` in `@standardagents/spec` 0.45.13 carries all nine fields.
+- **Disagreement.** The eight fields beside `subagent_id` describe the registry row that `subagent_id` names. A stored copy could disagree with the registry, and a hook could write a child's status or name that no child has.
+- **Spindle.** The store keeps a hook's `subagent_id` only when it is null or names a child of the thread written to, and fails the hook otherwise, as it fails a taken message id. It ignores a hook's values for the other eight fields, and every read fills them from the registry row (design note rule 24, brief answer 12). `packages/runtime/test/execution/subagent-tools.test.ts > rule 24 a hook may name only a direct child and its eight projected fields always come from the registry` shows it.
