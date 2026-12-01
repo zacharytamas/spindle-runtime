@@ -771,17 +771,84 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
   }
 }
 
-export const makeThreadState = (state: StateContext): ThreadState => {
-  const bridge = stateBridge(state)
-  const { run, runPromise, origin, check } = bridge
+// The members that act on the thread's session, its queue of agents, and its status.
+const sessionMembers = (
+  state: StateContext,
+  { run, check, origin, relayed }: Bridge,
+): Pick<ThreadState, "runAgent" | "stopSession" | "setStatus" | "emit" | "user" | "status"> => ({
+  runAgent: async (name) => {
+    if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
+    return run(
+      Effect.gen(function* () {
+        const agent = yield* lookup("agent", name, state.from)
+        if (!agent) return yield* new SetupError({ message: `No agent named ${name} is defined` })
+        yield* state.control.runAgent(agent.qualifiedName, origin)
+      }),
+    )
+  },
+  stopSession: async (options = {}) => {
+    check()
+    if (!state.execution) return invalid("stopSession needs an active execution")
+    if (
+      !isRecord(options) ||
+      Array.isArray(options) ||
+      someIndex(
+        ["result", "notifyParent", "status"] as const,
+        (key) => options[key] !== undefined && typeof options[key] !== "string",
+      )
+    )
+      return invalid("stopSession takes an options object with optional string result, notifyParent and status")
+    state.execution.run.stopSession()
+  },
+  setStatus: (status) => (typeof status === "string" ? run(Effect.void) : invalid("setStatus takes a string")),
+  // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
+  emit: (event) => {
+    check()
+    if (typeof event !== "string") throw new InvalidArguments({ message: "emit takes a string event name" })
+  },
+  user: () => run(Effect.succeed(null)),
+  status: () => run(relayed?.status ?? state.control.status),
+})
+
+// The thread's key-value store. A relayed setValue refuses a secret of its source (rule C17).
+const valueMethods = (state: StateContext, { run, origin }: Bridge): Pick<ThreadState, "getValue" | "setValue"> => {
   const threadStore = Context.get(state.services, ThreadStore)
   const threadId = state.thread.id
-  // A read of the store finishes in the call that starts it, because no transaction spans an await. Each read gets
-  // its own copy, so a tool or a hook that changes it changes nothing that a later read sees.
-  const readHistory = (history: History) => () => {
+  return {
+    getValue: (key) =>
+      typeof key === "string"
+        ? (run(threadStore.getValue(threadId, key)) as Promise<never>)
+        : invalid("getValue takes a string key"),
+    setValue: (key, value) =>
+      typeof key !== "string"
+        ? invalid("setValue takes a string key")
+        : run(
+            state.authority
+              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
+                  threadStore.setValue(threadId, key, plain, origin),
+                )
+              : threadStore.setValue(threadId, key, value, origin),
+          ),
+  }
+}
+
+// A read of the store finishes in the call that starts it, because no transaction spans an await. Each read gets its
+// own copy, so a tool or a hook that changes it changes nothing that a later read sees.
+const executionOf = (state: StateContext, check: () => void) => {
+  const record = state.execution
+  if (record === undefined) return null
+  const history = record.durableHistory ?? record.history
+  const readHistory = () => {
     check()
     return Effect.runSyncWith(state.services)(history.read).rows.map(({ message }) => copyMessage(message))
   }
+  return executionState(record, readHistory, check)
+}
+
+export const makeThreadState = (state: StateContext): ThreadState => {
+  const bridge = stateBridge(state)
+  const { runPromise, origin, check } = bridge
+  const threadId = state.thread.id
   let terminated = state.thread.terminated
   // Rule 25: one registry snapshot per handle, read on first access so a step that never reads children pays nothing.
   let children: SubagentRegistryEntry[] | undefined
@@ -804,74 +871,21 @@ export const makeThreadState = (state: StateContext): ThreadState => {
       unknown
     >,
     context: state.context,
-    execution:
-      state.execution === undefined
-        ? null
-        : executionState(
-            state.execution,
-            readHistory(state.execution.durableHistory ?? state.execution.history),
-            check,
-          ),
-
+    execution: executionOf(state, check),
     ...messageMethods(state, bridge),
     ...definitions(state, bridge),
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
     ...fileMethods(state, bridge),
-    runAgent: async (name) => {
-      if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
-      return run(
-        Effect.gen(function* () {
-          const agent = yield* lookup("agent", name, state.from)
-          if (!agent) return yield* new SetupError({ message: `No agent named ${name} is defined` })
-          yield* state.control.runAgent(agent.qualifiedName, origin)
-        }),
-      )
-    },
-    stopSession: async (options = {}) => {
-      check()
-      if (!state.execution) return invalid("stopSession needs an active execution")
-      if (
-        !isRecord(options) ||
-        Array.isArray(options) ||
-        someIndex(
-          ["result", "notifyParent", "status"] as const,
-          (key) => options[key] !== undefined && typeof options[key] !== "string",
-        )
-      )
-        return invalid("stopSession takes an options object with optional string result, notifyParent and status")
-      state.execution.run.stopSession()
-    },
-    setStatus: (status) => (typeof status === "string" ? run(Effect.void) : invalid("setStatus takes a string")),
+    ...sessionMembers(state, bridge),
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.
     terminate: async () => {
       if (state.call?.pastDeadline) throw new HookExpired({ hook: state.call.hook, position: state.call.position })
       if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline) throw new HandleExpired()
       terminated = await runPromise(bridge.relayed?.terminate ?? state.control.terminate(origin))
     },
-    // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
-    emit: (event) => {
-      check()
-      if (typeof event !== "string") throw new InvalidArguments({ message: "emit takes a string event name" })
-    },
-
-    getValue: (key) =>
-      typeof key === "string"
-        ? (run(threadStore.getValue(threadId, key)) as Promise<never>)
-        : invalid("getValue takes a string key"),
-    setValue: (key, value) =>
-      typeof key !== "string"
-        ? invalid("setValue takes a string key")
-        : run(
-            state.authority
-              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
-                  threadStore.setValue(threadId, key, plain, origin),
-                )
-              : threadStore.setValue(threadId, key, value, origin),
-          ),
-    user: () => run(Effect.succeed(null)),
-    status: () => run(bridge.relayed?.status ?? state.control.status),
+    ...valueMethods(state, bridge),
     ...treeMembers(state, bridge),
     ...(state.authority !== undefined && refusedMethods()),
   }
