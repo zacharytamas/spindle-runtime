@@ -1,4 +1,4 @@
-**Status. The first section, "Decisions for the M1-6 fix round", is built in PR 8. The operator confirmed its four marked choices on 2026-11-26. The second section, "Decisions for M1c-4", is designed for PR M1c-4 and not built yet.**
+**Status. The first section, "Decisions for the M1-6 fix round", is built in PR 8. The operator confirmed its four marked choices on 2026-11-26. The second section, "Decisions for M1c-4", is designed for PR M1c-4 and not built yet. The third, "Decisions for M3b: parent and child flows", is designed for milestone M3b and not built yet.**
 
 # Thread ownership
 
@@ -85,6 +85,49 @@ Queued work follows the end, not the abort. After a failure it stays queued for 
 - **Discard and never retry.** A `--retry-failed <seq>` that admits the payload again at the tail would rescue an entry that a newer Spindle can read. No Spindle version writes such an entry yet.
 - **No note in the thread.** A system message about the failed entry would tell the model, but it is a write nobody asked for, about content Spindle could not read.
 - **A failure leaves the queue after an abort in the wait.** The other choice starts a fresh flow, as an abort in the middle of a step does, so that a Ctrl-C a moment earlier or later treats the queue the same way. This note keeps the failure rule in one place instead.
+
+## Decisions for M3b: parent and child flows
+
+Written on 2026-12-01 for milestone M3b and not built yet. It wins over the sections below it. `docs/design/subagents.md` defines the registry, the lifecycle tools, a session close (its rule 21), and the blocking wait (its section 6). This section says how a parent's flow and its children's flows live and end together.
+
+### 1. A child is another thread with its own flow
+
+**Rule.** The rule "a thread has at most one flow" is unchanged. A child is a separate thread, so a parent and a child can each have a flow at the same time, in one process or in two. Nothing claims two threads at once. A parent flow never waits for a child's claim, and a child flow never waits for its parent's claim. Child traffic reaches a running parent through the parent's queue, which it takes at its next step, so neither flow can deadlock on the other.
+
+A write that a parent's tool or hook makes to a child, through `getChildThread` or a lifecycle tool, is an external write to the child, fenced on the parent's origin as decision 6 fences any handle. A create is the row "Create child on behalf of parent flow" of the matrix below. It is fenced on the parent even though most of what it writes belongs to the child.
+
+### 2. Abort
+
+**Rule.** An abort of a parent's run also aborts the run of every child that a blocking call of that flow is waiting on, when that child runs in this process. The waiting call ends, and its transaction clears the registry row's wait, so a later close of that child's session is delivered as an implicit message, or not at all under `explicit`. A child that runs in another process is not aborted. Its wait is cleared the same way. Children the flow did not wait on keep running.
+
+**Reason.** A blocking child's session exists to answer one call. Once the call is gone, the session has no reader. A non-blocking child is independent work, and the spec makes every child a persistent thread whose session the parent does not own.
+
+### 3. Terminate
+
+**Rule.** Terminating a thread terminates every descendant whose `terminated_at` is null, in the same transaction, and settles each running descendant `idle` with `aborted`, as a terminate settles any running thread today. Local runs are cancelled after commit. A run in another process stops at its control poll, as today. A terminated child's registry status reads `terminated` through the derivation in `docs/design/subagents.md` section 1. A blocking call that waits on a child that is terminated, alone or by cascade, ends with an error tool result that says so.
+
+**Reason.** A terminated parent rejects every queued message, so a child left running could never report. The spec lists "a parent teardown policy" among the ways an instance is destroyed and defines none. The operator can overrule this (`docs/design/subagents.md` section 12 item 2).
+
+### 4. Recovery
+
+**Rule.** Recovery of a lost parent closes its open calls as decision 7 says, a blocking lifecycle call included, and in the same transaction clears every registry wait that names the lost flow. Recovery of a lost child settles it `failed` with `execution_lost`, which closes its session. The same recovery transaction answers a wait or queues the implicit failure on the parent. A status read or a control poll that performs this recovery starts no run, so the parent takes the failure entry at its next trigger.
+
+### 5. The hold, and a short-lived command
+
+**Rule.** A blocking lifecycle call is a callback under decision 5, pending from the call (M1c-4 decision 3). The parent's settlement waits for it like any tool. A non-blocking child is not a callback of the parent, and the parent settles without waiting for it.
+
+`spindle run` and `spindle send` return when their supervisor is quiet: no execution is live in this process, and no thread this process ran has a pending entry that this process would start. Implicit completions wake parents inside that window, so the command returns once the whole tree it started has settled. While a live parent waits on a child that awaits a human, the command prints, once, `waiting on child <reference> (<relationship>), which awaits a human. Answer it with spindle send --db <file> <reference>.` A first Ctrl-C aborts every live execution of the supervisor. A second exits as today. `spindle chat` keeps running between inputs as today and shows a parent turn that a completion starts.
+
+**Reason.** Before M3b, a command's work ended when its thread settled. With children, that moment can leave running children behind, which `:memory:` loses and a file database reports as `execution_lost`. The operator can overrule this (`docs/design/subagents.md` section 12 item 3).
+
+### 6. Waking a parent
+
+**Rule.** A completion or `notifyParent` entry admitted to an idle parent is an external admission. The process that committed it claims the parent after commit and starts its run, as a `send` does. When the parent is running, the entry waits for its next step. When the parent is terminated, the admission is refused, and the child's settlement commits without it.
+
+### Choices the operator can overrule
+
+- **Cascade on terminate** (decision 3) and **waiting for the tree** (decision 5), as above.
+- **Abort reaches only waited-on children.** The other choice aborts every running descendant, which would make a parent's Ctrl-C reach a long-running watcher child that the spec says the parent does not own.
 
 ## The draft the decisions were taken from
 

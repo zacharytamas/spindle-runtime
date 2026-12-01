@@ -1,0 +1,4 @@
+ts	phase	decision	why	evidence	result
+2026-12-01T00:00:00Z	plan	split M3b into five code pull requests and assign all 103 ledger statements, moving five bootstrap statements to M4	the ledger names 103 statements, twice the estimate, and the bootstrap endpoints need a server	docs/design/subagents.md section 15	draft
+2026-12-01T00:00:00Z	design	derive registry status from the child thread row, store the setStatus label as statusText, and define a session close as the settlement that resets session_turns	one source of truth per fact; sides-and-turns rule 12 already defines the session-ending set	docs/design/subagents.md sections 1 and 5.2	draft, under cross-family review
+2026-12-01T00:00:00Z	review	GPT-6.2 Astra reviews the design note adversarially before the plan is final; Claude Opus 5.5 drafts the plan in parallel	the note is Claude-written, so its review goes cross-family	T3 child threads	running
