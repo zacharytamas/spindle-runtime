@@ -1,0 +1,67 @@
+# lane 4 (threshold) on bun 1.4.5, tree=head 1f1d8bb
+# env: SPINDLE_TEST_BASE_URL=<endpoint url> SPINDLE_TEST_API_KEY=dummy NODE_OPTIONS=--no-warnings
+$ (cd /tmp/swarm-m3a3/head && bun --conditions=spindle-source packages/runtime/scripts/recording-endpoint.ts --script /tmp/swarm-m3a3/head/packages/conformance/fixtures/files/scripts/recent.json --log /tmp/swarm-m3a3/work/run-4-bun-head-40289/requests.jsonl)
+endpoint: listening http://127.0.0.1:59609/v1 (pid 40301)
+$ bun packages/runtime/dist/cli/main.js run vision_recent -m go --dir /tmp/swarm-m3a3/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3/work/run-4-bun-head-40289/lane.db
+spindle: thread 00113f45-ae36-4df0-b021-68df3f4c7554
+[tool call] png_attachment {}
+[tool result] png_attachment success: 4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+done
+spindle: idle (stop_on_response) after 2 steps, thread 00113f45-ae36-4df0-b021-68df3f4c7554
+exit code: 0
+$ bun packages/runtime/dist/cli/main.js send 00113f45-ae36-4df0-b021-68df3f4c7554 -m second message --dir /tmp/swarm-m3a3/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3/work/run-4-bun-head-40289/lane.db
+spindle: thread 00113f45-ae36-4df0-b021-68df3f4c7554
+done
+spindle: idle (stop_on_response) after 1 step, thread 00113f45-ae36-4df0-b021-68df3f4c7554
+exit code: 0
+$ bun packages/runtime/dist/cli/main.js send 00113f45-ae36-4df0-b021-68df3f4c7554 -m third message --dir /tmp/swarm-m3a3/head/packages/conformance/fixtures/files --db /tmp/swarm-m3a3/work/run-4-bun-head-40289/lane.db
+spindle: thread 00113f45-ae36-4df0-b021-68df3f4c7554
+done
+spindle: idle (stop_on_response) after 1 step, thread 00113f45-ae36-4df0-b021-68df3f4c7554
+exit code: 0
+--- endpoint log decoded (roles, sizes, sha256; no base64) ---
+request 1: model=claude-haiku-5-5 stream=true messages=2 rawBytes=364
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+request 2: model=claude-haiku-5-5 stream=true messages=5 rawBytes=970
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/3c2f2737-f626-4449-ad41-31b46bd4966f]"
+  [4] user text="[Images from tool call call_1 (png_attachment)]" IMAGE{header=data:image/png;base64, bytes=70 sha256=4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5}
+request 3: model=claude-haiku-5-5 stream=true messages=6 rawBytes=788
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/3c2f2737-f626-4449-ad41-31b46bd4966f]"
+  [4] assistant text="done"
+  [5] user text="second message"
+request 4: model=claude-haiku-5-5 stream=true messages=8 rawBytes=868
+  [0] system text="Use the image tool when asked."
+  [1] user text="go"
+  [2] assistant calls=call_1:png_attachment text=""
+  [3] tool (tool_call_id=call_1) text="4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/3c2f2737-f626-4449-ad41-31b46bd4966f]"
+  [4] assistant text="done"
+  [5] user text="second message"
+  [6] assistant text="done"
+  [7] user text="third message"
+--- db (read-only) ---
+$ sqlite3 -readonly /tmp/swarm-m3a3/work/run-4-bun-head-40289/lane.db "select id, role, status, substr(content,1,70) from messages order by rowid"
+user|completed|go
+assistant|completed|
+tool|completed|4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5
+assistant|completed|done
+user|completed|second message
+assistant|completed|done
+user|completed|third message
+assistant|completed|done
+--- checks ---
+ok   endpoint saw at least 4 requests (saw 4)
+ok   latest request holds the first run's tool message
+ok   tool message holds the description: "4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5\n[Attachment red.png (image/png) at /attachments/3c2f2737-f626-4449-ad41-31b46bd4966f]"
+ok   latest request holds no image part
+ok   latest request holds no PNG base64
+ok   latest request holds three user messages (3)
+ok   sanity: request 2 (first run) did carry the image
+CHECKS OK
+PASS: lane 4 on bun (head) — all checks above are ok

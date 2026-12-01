@@ -1,0 +1,105 @@
+M3a-3 perf box, re-run at the new head. Measured on 2026-11-30 on one arm64 Mac (Apple M2 Ultra, 24 cores), Node v22.22.3 and Bun 1.4.5. Trunk is e1f2ed6 (origin/main). Head is a4ee49c (the earlier receipt, /tmp/perf-m3a3/out/perf.txt, measured 1f1d8bb).
+Load: uptime before the worktrees showed load averages 7.72 5.06 4.02; at the start of the rounds 9.11 5.72 4.31; after 7.01 5.53 4.29. 24 cores, so the machine was not saturated, but another agent's m3a3-recheck work (vitest forks, queue-probe, spindle CLI runs under /tmp/m3a3-recheck) ran on and off throughout, as did other claude sessions. I did not start or kill any of those. Setups are interleaved, so both sides saw the same noise, but the rounds were not on a quiet machine.
+Every setup ran: step-probe run --fixture files --agent vision_bench --steps 1 --seed <0|5000> [--image], with --conditions=spindle-source. Trunk's files fixture was replaced with head's (diff -r confirmed identical). pnpm install --frozen-lockfile ran in each worktree. 5 rounds per runtime, setups rotated each round (round 1: head-image, head-plain, trunk-plain; round 2: head-plain, trunk-plain, head-image; round 3: trunk-plain, head-image, head-plain; rounds 4 and 5 repeat 1 and 2). Seed order alternates by round: seed 0 first in odd rounds, seed 5000 first in even rounds. Time is totalMs (steps is 1, so it equals perStepMs). All 60 runs exited 0 and reported ok:true; head --image runs confirmed the first request carried the PNG and every seeded message (ok requires it). One unreported smoke run preceded the rounds.
+
+## Raw runs (driver: /tmp/perf-m3a3-r1/drive.mjs)
+round 1 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.46,"perStepMs":20.464}
+round 1 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":40.87,"perStepMs":40.8739}
+round 1 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.35,"perStepMs":20.3515}
+round 1 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":40.29,"perStepMs":40.2852}
+round 1 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":19.8,"perStepMs":19.7969}
+round 1 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":39.79,"perStepMs":39.7858}
+round 2 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":40.87,"perStepMs":40.8748}
+round 2 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.86,"perStepMs":20.8626}
+round 2 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":39.12,"perStepMs":39.1199}
+round 2 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":18.75,"perStepMs":18.7498}
+round 2 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":43.68,"perStepMs":43.6769}
+round 2 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.74,"perStepMs":20.7371}
+round 3 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":19.82,"perStepMs":19.8231}
+round 3 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":38.22,"perStepMs":38.2183}
+round 3 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.44,"perStepMs":20.4413}
+round 3 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":36.8,"perStepMs":36.7968}
+round 3 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":21.73,"perStepMs":21.7333}
+round 3 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":36.27,"perStepMs":36.2725}
+round 4 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":36.41,"perStepMs":36.4135}
+round 4 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.58,"perStepMs":20.5821}
+round 4 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":36.13,"perStepMs":36.1281}
+round 4 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":21.92,"perStepMs":21.919}
+round 4 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":39.29,"perStepMs":39.2936}
+round 4 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":18.41,"perStepMs":18.4096}
+round 5 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":19.16,"perStepMs":19.1599}
+round 5 head-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":35.92,"perStepMs":35.9186}
+round 5 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":24.36,"perStepMs":24.3589}
+round 5 trunk-plain node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":40.93,"perStepMs":40.9306}
+round 5 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.86,"perStepMs":20.8635}
+round 5 head-image node exit 0 {"runtime":"node","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":37.77,"perStepMs":37.7697}
+round 1 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":24.33,"perStepMs":24.3309}
+round 1 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":34.09,"perStepMs":34.0915}
+round 1 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":21.36,"perStepMs":21.3569}
+round 1 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":28.47,"perStepMs":28.4681}
+round 1 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":21.62,"perStepMs":21.6246}
+round 1 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":30.06,"perStepMs":30.0551}
+round 2 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":31.6,"perStepMs":31.598}
+round 2 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":23.31,"perStepMs":23.3083}
+round 2 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":29.95,"perStepMs":29.952}
+round 2 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.73,"perStepMs":20.7293}
+round 2 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":35.6,"perStepMs":35.6012}
+round 2 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":22.24,"perStepMs":22.236}
+round 3 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":24.61,"perStepMs":24.6083}
+round 3 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":31.51,"perStepMs":31.5112}
+round 3 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":22.6,"perStepMs":22.6003}
+round 3 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":31.32,"perStepMs":31.324}
+round 3 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":22.25,"perStepMs":22.2461}
+round 3 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":30.7,"perStepMs":30.7033}
+round 4 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":33.54,"perStepMs":33.5355}
+round 4 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":23.21,"perStepMs":23.2079}
+round 4 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":31.59,"perStepMs":31.5894}
+round 4 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.95,"perStepMs":20.9508}
+round 4 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":27.56,"perStepMs":27.5615}
+round 4 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":21.14,"perStepMs":21.1397}
+round 5 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":20.89,"perStepMs":20.8895}
+round 5 head-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":false,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":30.12,"perStepMs":30.119}
+round 5 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":22.34,"perStepMs":22.34}
+round 5 trunk-plain bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":30.23,"perStepMs":30.2263}
+round 5 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":0,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":3,"totalMs":21.57,"perStepMs":21.5732}
+round 5 head-image bun exit 0 {"runtime":"bun","agent":"vision_bench","seed":5000,"image":true,"ok":true,"reason":"max_total_steps","steps":1,"rows":5003,"totalMs":33.55,"perStepMs":33.5525}
+
+## Medians, ratios, spread, gate (summary: /tmp/perf-m3a3-r1/summarize.mjs)
+unparsed, failed, or not-ok runs: 0
+
+## node
+head-image seed 0: median 20.58 ms, range 20.44 to 20.86, n 5
+head-image seed 5000: median 37.77 ms, range 36.41 to 43.68, n 5
+head-plain seed 0: median 20.86 ms, range 19.16 to 21.92, n 5
+head-plain seed 5000: median 36.27 ms, range 35.92 to 40.87, n 5
+trunk-plain seed 0: median 19.80 ms, range 18.41 to 24.36, n 5
+trunk-plain seed 5000: median 39.29 ms, range 38.22 to 40.93, n 5
+trunk r_i (seed5000/seed0): 2.010, 2.086, 1.928, 2.134, 1.680
+spread (max r_i - min r_i): 0.454
+head image ratio 1.835; trunk ratio 1.984; head no-image ratio 1.739
+head image ratio minus trunk ratio: -0.149 (allowed 0.454)
+head-plain vs trunk-plain median: seed 0 20.86 vs 19.80 ms; seed 5000 36.27 vs 39.29 ms
+head-image minus head-plain median: seed 0 -0.28 ms; seed 5000 1.50 ms
+gate: PASS (node: head image ratio 1.835 - trunk ratio 1.984 = -0.149 vs spread 0.454)
+
+## bun
+head-image seed 0: median 22.60 ms, range 21.57 to 24.33, n 5
+head-image seed 5000: median 33.55 ms, range 31.32 to 35.60, n 5
+head-plain seed 0: median 21.36 ms, range 20.89 to 23.31, n 5
+head-plain seed 5000: median 30.70 ms, range 28.47 to 31.60, n 5
+trunk-plain seed 0: median 21.62 ms, range 20.73 to 24.61, n 5
+trunk-plain seed 5000: median 30.06 ms, range 27.56 to 31.51, n 5
+trunk r_i (seed5000/seed0): 1.390, 1.445, 1.280, 1.304, 1.353
+spread (max r_i - min r_i): 0.164
+head image ratio 1.485; trunk ratio 1.390; head no-image ratio 1.437
+head image ratio minus trunk ratio: 0.094 (allowed 0.164)
+head-plain vs trunk-plain median: seed 0 21.36 vs 21.62 ms; seed 5000 30.70 vs 30.06 ms
+head-image minus head-plain median: seed 0 1.24 ms; seed 5000 2.85 ms
+gate: PASS (bun: head image ratio 1.485 - trunk ratio 1.390 = 0.094 vs spread 0.164)
+
+## Notes
+- Both gates pass, but the Node trunk ratio is unstable across the two receipts: 1.984 here against 1.541 in the earlier run, driven by trunk's seed 5000 median (39.29 ms here, 35.86 ms there) and a trunk seed 0 range of 18.41 to 24.36 ms. Trunk's spread is 0.454 on Node here, so the Node allowance is wide because trunk itself was noisy, not because head is cheap.
+- Head's image ratio on Node (1.835) sits below trunk's (1.984) here, and above it by 0.220 in the earlier run. The sign changes between runs, so the difference is noise at about 20 ms per step, not a measured image cost or saving.
+- Bun's margin is the tighter one this time: 0.094 against 0.164 allowed. Head-image minus head-plain is 1.24 ms at seed 0 and 2.85 ms at seed 5000 on Bun, and 1.50 ms at seed 5000 on Node; those are the constant image cost plus noise, and the image walk does not add a cost that grows with the seed count beyond the 2 to 3 ms.
+- Each timed run is one step at about 20 to 40 ms, so a 1 ms scheduling blip moves a ratio by about 0.03 to 0.05, and 5 rounds is a small sample. Head's no-image medians against trunk's are reported, not gated: Node seed 0 20.86 vs 19.80 ms, seed 5000 36.27 vs 39.29 ms; Bun seed 0 21.36 vs 21.62 ms, seed 5000 30.70 vs 30.06 ms.
+- Limiter not profiled: the rule gates a ratio, not a speedup claim, so no profile run was made.
