@@ -1,5 +1,5 @@
 import type { Message, MessageUpdates } from "@standardagents/spec"
-import { Effect, Predicate } from "effect"
+import { Effect, Predicate, Result } from "effect"
 import type { Secrets } from "#runtime/execution/env.ts"
 import type { History } from "#runtime/execution/history.ts"
 import {
@@ -17,6 +17,7 @@ import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, withoutFiles } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
+import { toFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 
@@ -159,7 +160,19 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     if (taken && (yield* taken(next.id))) return "returned the id of a message that already exists"
     owner = hook
   })
-  const hooked = yield* before(write.hooks, "before_create_message", [], original, { depth, check })
+  const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check })
+  // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so the
+  // secret check and a refusal retry read it too. Every other reference stays as the hook wrote it.
+  const pending = new Set<string>(policy.files?.map((file) => file.path))
+  const hooked = returned.attachments
+    ? {
+        ...returned,
+        attachments: returned.attachments.map((ref) => {
+          const path = Result.getOrElse(toFilePath(ref.path), () => ref.path)
+          return pending.has(path) ? { ...ref, path } : ref
+        }),
+      }
+    : returned
   const replacements: Record<string, unknown> = {}
   for (const field of FIELDS)
     if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
