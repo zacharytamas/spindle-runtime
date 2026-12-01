@@ -41,22 +41,27 @@ export const plural = (count: number, word: string) => `${count} ${word}${count 
 export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) => string) =>
   `[tool call] ${redact(call.name)} ${JSON.stringify(call.arguments)}`
 
-// Rule 32: a dump prints how many bytes base64 text encodes, never the text. A data URL keeps its header.
-const encodedSize = (base64: string) => {
-  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
-  return `<${Math.floor((base64.length * 3) / 4) - padding} bytes>`
-}
-const printedUrl = (url: string) => {
-  const parts = dataUrl(url)
-  return parts?.payload === undefined || !/;base64$/i.test(parts.header)
-    ? url
-    : `${parts.header},${encodedSize(parts.payload)}`
+// Rule 32: a dump prints how many octets a payload decodes to, never the payload. A data URL keeps its header. As
+// Fetch's data: URL processor does, a payload is percent-decoded, then base64-decoded when the header ends in base64,
+// where ASCII whitespace and up to two trailing = signs carry no data.
+const ESCAPE = /%([\da-f]{2})/gi
+const base64Size = (text: string) =>
+  Math.floor((text.replace(/[\t\n\f\r ]/g, "").replace(/={1,2}$/, "").length * 3) / 4)
+// Each escape stands for one octet, and so does the one ASCII character that replaces it.
+const payloadSize = (payload: string, base64: boolean) =>
+  base64
+    ? base64Size(payload.replace(ESCAPE, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))))
+    : new TextEncoder().encode(payload.replace(ESCAPE, "%")).length
+const printedData = (data: string) => {
+  const url = dataUrl(data)
+  if (url === undefined) return `<${base64Size(data)} bytes>`
+  if (url.payload === undefined) return data
+  return `${url.header},<${payloadSize(url.payload, /;\s*base64\s*$/i.test(url.header))} bytes>`
 }
 const printedPart = (part: ContentPart): ContentPart => {
-  if (part.type === "image")
-    return { ...part, data: dataUrl(part.data) === undefined ? encodedSize(part.data) : printedUrl(part.data) }
-  if (part.type === "image_url")
-    return { ...part, image_url: { ...part.image_url, url: printedUrl(part.image_url.url) } }
+  if (part.type === "image" || part.type === "file") return { ...part, data: printedData(part.data) }
+  if (part.type === "image_url" && dataUrl(part.image_url.url) !== undefined)
+    return { ...part, image_url: { ...part.image_url, url: printedData(part.image_url.url) } }
   return part
 }
 const printedMessage = (message: ProviderMessage): ProviderMessage =>
