@@ -558,6 +558,25 @@ describe("Images in requests", () => {
     )
   }
 
+  it.effect("rule 26, send admission: options.attachments is read exactly once", () => {
+    const provider = new ScriptedProvider([done])
+    return Effect.gen(function* () {
+      const target = yield* thread
+      const ref = yield* write(target, "/input.png")
+      let reads = 0
+      const options = Object.defineProperty({ retries: 0 }, "attachments", {
+        enumerable: true,
+        get: () => {
+          reads++
+          return [ref]
+        },
+      })
+      yield* (yield* ThreadSupervisor).send(target.id, "look", options)
+      expect(reads).toBe(1)
+      expect(lastHistory(provider)).toEqual([{ role: "user", content: [text(caption("look", ref)), image()] }])
+    }).pipe(Effect.provide(live(setup(provider))))
+  })
+
   it.effect("rule 26: a past tool result that rendering hides spends none of the request budget", () => {
     const provider = new ScriptedProvider([{ toolCalls: [call("A", "returning")] }, { text: "a1" }, done])
     const refs: AttachmentRef[] = []
