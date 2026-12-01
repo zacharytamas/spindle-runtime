@@ -327,6 +327,102 @@ it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entr
     expect(yield* supervisor.awaitQuiet(id)).toBe(1)
   }).pipe(Effect.provide(layer))
 })
+it.effect("decision 5 after the first Ctrl-C a direct run's restart leaves an upward wake pending", () => {
+  const entered = gate(),
+    release = gate()
+  const hold = defineTool({
+    description: "Hold a direct call until the wake commits",
+    execute: async () => {
+      entered.release()
+      await release.opened
+      return { status: "success", result: "done" }
+    },
+  })
+  const { layer } = treeSetup({}, { tools: { hold } })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const childState = yield* stateAtRest(ref)
+    const supervisor = yield* ThreadSupervisor
+    const sql = yield* SqlClient
+    const direct = yield* Effect.forkChild(invoke(id, "hold"))
+    yield* Effect.promise(() => entered.opened)
+    try {
+      expect(yield* supervisor.stopAll).toBe(true)
+      const parent = yield* Effect.promise(() => childState.getParentThread())
+      expect.assert(parent, "expected a handle on the parent")
+      yield* Effect.promise(() => parent.queueMessage({ role: "user", content: "after stop" }))
+      expect(yield* sql`SELECT wake,disposition FROM queue WHERE thread_id=${id}`).toEqual([
+        { wake: 1, disposition: "pending" },
+      ])
+    } finally {
+      release.release()
+    }
+    yield* Fiber.join(direct)
+    yield* settled(id)
+    for (let n = 0; n < 4; n++) yield* TestClock.adjust("250 millis")
+    expect(yield* contents(id)).not.toContain("after stop")
+    expect(yield* sql`SELECT disposition FROM queue WHERE thread_id=${id}`).toEqual([{ disposition: "pending" }])
+    expect(yield* supervisor.awaitQuiet(id)).toBe(1)
+  }).pipe(Effect.provide(layer))
+})
+it.effect(
+  "decision 5 a start claim waiting for the connection when the first Ctrl-C arrives leaves its entry pending",
+  () => {
+    const entered = gate(),
+      finish = gate()
+    const { layer } = treeSetup({
+      byModel: {
+        lead: {
+          responses: [
+            async () => {
+              entered.release()
+              await finish.opened
+              return { text: "done" }
+            },
+          ],
+        },
+      },
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const supervisor = yield* ThreadSupervisor
+      const sql = yield* SqlClient
+      const lead = yield* Effect.forkChild(supervisor.send(id, "go"))
+      yield* Effect.promise(() => entered.opened)
+      const child = yield* seedChild(id)
+      yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${child.id},'message','{"role":"user","content":"wake"}',0,1)`
+      const locked = gate(),
+        unlock = gate()
+      const lock = yield* Effect.forkChild(
+        sql.withTransaction(
+          Effect.promise(async () => {
+            locked.release()
+            await unlock.opened
+          }),
+        ),
+      )
+      yield* Effect.promise(() => locked.opened)
+      const wake = yield* Effect.forkChild(supervisor.control(child.id).wake, { startImmediately: true })
+      try {
+        expect(wake.pollUnsafe(), "the claim waits for the connection").toBeUndefined()
+        expect(yield* supervisor.stopAll).toBe(true)
+      } finally {
+        unlock.release()
+        finish.release()
+      }
+      yield* Fiber.join(lock)
+      yield* Fiber.join(wake)
+      yield* Fiber.join(lead)
+      yield* settled(child.id)
+      expect(yield* contents(child.id)).not.toContain("wake")
+      expect(yield* sql`SELECT disposition FROM queue WHERE thread_id=${child.id}`).toEqual([
+        { disposition: "pending" },
+      ])
+    }).pipe(Effect.provide(layer))
+  },
+)
 it.effect("decision 5 a terminated thread inside the subtree still connects its descendants to the quiet test", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadStore
