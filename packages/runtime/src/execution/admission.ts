@@ -131,14 +131,20 @@ export const admissionPolicy = (admission: Admission, secrets: ReadonlySet<strin
 
 // Design note rule C17: a value written to another thread's key-value store is encoded once, and the key and every
 // string and key of the encoding are checked against the source's live set. A value with a secret is refused, not
-// redacted, because code reads it back as data. Null and undefined delete the key.
+// redacted, because code reads it back as data. Null and undefined delete the key. Review finding 8: the key is
+// checked first, because an encoding error names it, and the error's path and finding are redacted, because a nested
+// key or a thrown message can hold a secret.
 export const relayedValue = (key: string, value: unknown, secrets: ReadonlySet<string>) =>
   Effect.gen(function* () {
+    if (holdsSecret(secrets, undefined, key)) return yield* new SecretInValue()
     if (value == null) return null
     const encoded = toJson(value)
-    if (typeof encoded !== "string")
-      return yield* new ValueNotJson({ field: `the value of key ${JSON.stringify(key)}`, ...encoded })
+    if (typeof encoded !== "string") {
+      const redact = redactor(secrets)
+      const field = `the value of key ${JSON.stringify(key)}`
+      return yield* new ValueNotJson({ field, path: redact(encoded.path), found: redact(encoded.found) })
+    }
     const plain: unknown = JSON.parse(encoded)
-    if (holdsSecret(secrets, plain, key)) return yield* new SecretInValue()
+    if (holdsSecret(secrets, plain)) return yield* new SecretInValue()
     return plain
   })
