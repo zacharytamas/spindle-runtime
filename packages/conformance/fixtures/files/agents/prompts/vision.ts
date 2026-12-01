@@ -5,5 +5,5 @@ export default definePrompt({
   toolDescription: "Returns an image",
   model: "vision",
   prompt: "Use the image tool when asked.",
-  tools: ["png_attachment"],
+  tools: ["png_attachment", "replace_attachments", "noop", "error_image"],
 })
