@@ -876,16 +876,13 @@ export const atRest = (
 
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
 // target's hooks and control. Its writes are fenced on the chain of handles it was reached through, and source names
-// the thread it was reached from. It redacts with every secret its source knows too, so a value only the source knows
-// never reaches the target in plain text (rule 43).
+// the thread it was reached from. It redacts with its source's live secret set, so a value only the source knows, even
+// one it learns after taking the handle, never reaches the target in plain text (rule 43). The target's secrets join
+// that set, which only widens the source's redaction.
 export const relayedState = (
   target: Thread,
   chain: Chain,
   control: ThreadControl,
   source: string,
-  sourceSecrets: ReadonlySet<string>,
-) =>
-  Effect.map(
-    atRest(target, control, { learn: true, chain, source, secrets: new Set(sourceSecrets) }),
-    (rest) => rest.state,
-  )
+  sourceSecrets: Set<string>,
+) => Effect.map(atRest(target, control, { learn: true, chain, source, secrets: sourceSecrets }), (rest) => rest.state)
