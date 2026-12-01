@@ -615,3 +615,26 @@ it.effect("rule 9 a required tool choice reads the lifecycle tools its request o
     expect(providers.lead.requests).toEqual([])
   }).pipe(Effect.provide(layer))
 })
+it.effect(
+  "decision 7 a child whose prompt requires a tool and whose side declares nothing fails setup and keeps its entry",
+  () => {
+    const base = treeSetup()
+    const layer = makeLayer({
+      ...base.setup,
+      prompts: base.setup.prompts?.map((p) =>
+        p.name === "asker" ? definePrompt({ ...p, toolChoice: "required" }) : p,
+      ),
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* parent()
+      const ref = yield* createChild(id, "asker")
+      yield* settled(ref)
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT run_state, run_reason, start_failed_at FROM threads WHERE id=${ref}`).toEqual([
+        { run_state: "failed", run_reason: "fatal_error", start_failed_at: expect.any(Number) },
+      ])
+      expect(yield* sql`SELECT disposition FROM queue WHERE thread_id=${ref}`).toEqual([{ disposition: "pending" }])
+      expect(yield* sql`SELECT content FROM messages WHERE thread_id=${ref} AND role='user'`).toEqual([])
+    }).pipe(Effect.provide(layer))
+  },
+)
