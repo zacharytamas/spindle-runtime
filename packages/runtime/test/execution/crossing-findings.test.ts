@@ -5,6 +5,8 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, callsOf, gate, ok } from "#conformance/scenarios/harness.ts"
+import { cross } from "#runtime/execution/authority.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { startRun } from "#runtime/scripts/store-fixtures.ts"
@@ -544,3 +546,25 @@ it.effect(
     }).pipe(Effect.provide(treeSetup().layer))
   },
 )
+
+it.effect("finding 9 rule C4 a relayed control is bound to its authority's target, origin, and secret set", () => {
+  const secret = "bound-secret-9905"
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const first = yield* createChild(id, "asker")
+    const second = yield* createChild(id, "work_notes", "notes")
+    yield* settled(first)
+    yield* settled(second)
+    const supervisor = yield* ThreadSupervisor
+    const target = yield* ThreadStore.use((store) => store.getThread(first))
+    const source = { threadId: id, origin: external, secrets: new Set([secret]) }
+    const authority = yield* cross(source, target)
+    // The control of another thread gives a control bound to the authority, which takes no origin and no secret set.
+    const relayed = supervisor.control(second).relayed(authority)
+    // @ts-expect-error A bound control cannot be handed another origin, such as external.
+    relayed.queueMessage({ role: "user", content: "unbound" }, newSecrets(), external)
+    yield* relayed.queueMessage({ role: "user", content: `bound ${secret}` })
+    expect(yield* delivered(first)).toContain("bound [redacted]")
+    expect((yield* delivered(second)).filter((content) => content?.startsWith("bound"))).toEqual([])
+  }).pipe(Effect.provide(treeSetup().layer))
+})
