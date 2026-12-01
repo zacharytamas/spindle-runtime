@@ -2,9 +2,10 @@ import { expect, it } from "@effect/vitest"
 import { defineAgent, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { attempt, ok } from "#conformance/scenarios/harness.ts"
-import { createThread } from "#runtime/execution/trigger.ts"
+import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
+import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import {
   childHandle,
   createChild,
@@ -83,3 +84,68 @@ it.effect(
     }).pipe(Effect.provide(layer))
   },
 )
+
+// A researcher whose side A schema is the given topic schema.
+const researcherWith = (topic: z.ZodType<string>) => {
+  const base = treeSetup()
+  return makeLayer({
+    ...base.setup,
+    prompts: (base.setup.prompts ?? []).map((prompt) =>
+      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt,
+    ),
+  })
+}
+
+const children = (parentId: string) => SqlClient.use((sql) => sql`SELECT id FROM threads WHERE parent_id=${parentId}`)
+
+it.effect("finding 2 rule 13 a local create validates the redacted snapshot of the parent's arguments", () => {
+  const secret = "parent-secret-7731"
+  const seen: Array<string> = []
+  // Lowercase words only, so the raw value passes and its redaction does not.
+  const topic = z.string().refine((value) => {
+    seen.push(value)
+    return /^[a-z0-9 -]+$/.test(value)
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const root = yield* stateAtRest(id)
+    yield* Effect.promise(() => root.setEnv("PARENT_TOKEN", secret, { type: "secret" }))
+    const result = yield* Effect.promise(() =>
+      root.invokeTool("subagent_create", { agent: "researcher", name: "r", arguments: { topic: `about ${secret}` } }),
+    )
+    expect(seen.filter((value) => value.includes(secret))).toEqual([])
+    expect(result).toMatchObject({ status: "error", error_code: "subagent_arguments_required" })
+    expect(result.error_data).toEqual({ missing: [], invalid: ["topic"] })
+    expect(yield* children(id)).toEqual([])
+  }).pipe(Effect.provide(researcherWith(topic)))
+})
+
+it.effect("finding 2 rule 13 a create whose arguments gain a secret during validation creates nothing", () => {
+  const late = "late-parent-secret-2208"
+  const entered = gate()
+  const release = gate()
+  const topic = z.string().refine(async () => {
+    entered.release()
+    await release.opened
+    return true
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const root = yield* stateAtRest(id)
+    const pending = root.invokeTool("subagent_create", {
+      agent: "researcher",
+      name: "r",
+      arguments: { topic: `about ${late}` },
+    })
+    yield* Effect.promise(() => entered.opened)
+    try {
+      yield* Effect.promise(() => root.setEnv("LATE_TOKEN", late, { type: "secret" }))
+    } finally {
+      release.release()
+    }
+    const result = yield* Effect.promise(() => pending)
+    expect(result.status).toBe("error")
+    expect(JSON.stringify(result)).not.toContain(late)
+    expect(yield* children(id)).toEqual([])
+  }).pipe(Effect.provide(researcherWith(topic)))
+})
