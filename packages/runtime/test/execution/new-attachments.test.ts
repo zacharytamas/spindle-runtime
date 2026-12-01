@@ -158,6 +158,32 @@ describe("New file attachments", () => {
     }).pipe(Effect.provide(live(setup(async () => result({ ...sample, name: secret })))))
   })
 
+  it.effect("rule 19: a MIME type that holds a secret is stored as application/octet-stream", () => {
+    const secret = "sensitive-mime-token"
+    const existing: AttachmentRef = {
+      type: "file",
+      id: "kept",
+      path: "/kept.txt",
+      name: "kept.txt",
+      mimeType: `text/${secret}`,
+      size: 4,
+    }
+    const fresh = { ...sample, mimeType: `text/${secret}` }
+    return Effect.gen(function* () {
+      const { id, state, sql } = yield* thread
+      yield* Effect.promise(() => state.setEnv("FILE_TYPE", secret))
+      yield* sendMessage(id, "go")
+      const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
+      const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
+      expect(holding([messages, files], secret)).toEqual([])
+      const refs = (yield* toolRow(id)).attachments ?? []
+      expect(refs.map((ref) => ref.mimeType)).toEqual(["application/octet-stream", "application/octet-stream"])
+      expect(files).toContainEqual(
+        expect.objectContaining({ path: refs[1]?.path, mime_type: "application/octet-stream" }),
+      )
+    }).pipe(Effect.provide(live(setup(async () => ({ ...ok("tool's own text"), attachments: [existing, fresh] })))))
+  })
+
   it.effect("rule 19: a hook can archive by redacted name but cannot store a secret path", () => {
     const secret = "private-archive-token"
     const names: string[] = []
@@ -600,6 +626,24 @@ describe("New file attachments", () => {
       const [ref] = JSON.parse(row.payload).attachments as AttachmentRef[]
       expect(ref).toMatchObject({ path: expect.stringMatching(attachmentPath), name: "empty.txt", size: 0 })
       expect(yield* Effect.promise(() => state.readFile(ref?.path ?? ""))).toEqual(new ArrayBuffer(0))
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
+  )
+
+  it.effect("rule 23: queueMessage stores a new file whose MIME type holds a secret as application/octet-stream", () =>
+    Effect.gen(function* () {
+      const secret = "sensitive-queued-mime"
+      const { id, sql, control, flowId } = yield* heldThread
+      yield* control.queueMessage(
+        { role: "user", content: "typed", attachments: [{ ...sample, mimeType: `text/${secret}` }] },
+        newSecrets(new Set([secret])),
+        { kind: "handle", flowId, terminated: null, expired: () => false },
+      )
+      const queue = yield* sql`SELECT * FROM queue WHERE thread_id = ${id}`
+      const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
+      expect(holding([queue, files], secret)).toEqual([])
+      const [ref] = JSON.parse(String(queue[0]?.payload)).attachments as AttachmentRef[]
+      expect(ref?.mimeType).toBe("application/octet-stream")
+      expect(files).toContainEqual(expect.objectContaining({ path: ref?.path, mime_type: "application/octet-stream" }))
     }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
