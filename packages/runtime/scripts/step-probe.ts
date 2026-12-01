@@ -216,7 +216,7 @@ const quietRounds = (lead: string, child: string, rounds: number) =>
       if (busy.running > 0 || busy.waiting > 0) early += 1
     }
     const tree = (yield* seedChildren(lead, 10, "assistant")).map((id) => seedChildren(id, 9, "assistant"))
-    yield* Effect.all(tree, { discard: true })
+    yield* Effect.all(tree, { concurrency: 1, discard: true })
     const reads: Array<number> = []
     for (let index = 0; index < 50; index++) {
       const started = performance.now()
