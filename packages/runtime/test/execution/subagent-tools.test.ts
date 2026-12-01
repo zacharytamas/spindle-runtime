@@ -570,3 +570,48 @@ it.effect("rule 9 a required tool choice whose request offers no tool fails the 
     expect(providers.lead.requests).toEqual([])
   }).pipe(Effect.provide(layer))
 })
+// A request hook that disables the only optional relationship before the request leaves.
+const disableHelper = defineHook({
+  id: "disable_helper",
+  hook: "after_system_message",
+  execute: async (s, system) => {
+    await s.setEnv("HELPER_ON", "no", { type: "text" })
+    return system
+  },
+})
+const helperOnly = (prompt: { toolChoice?: "required" } = {}) =>
+  treeSetup(
+    {},
+    {
+      prompt,
+      side: { subagents: [{ agent: "helper", optional: "HELPER_ON" }] },
+      hooks: [disableHelper],
+      agent: { hooks: ["disable_helper"] },
+    },
+  )
+const helperOn = (id: string) =>
+  Effect.flatMap(stateAtRest(id), (s) => Effect.promise(() => s.setEnv("HELPER_ON", "yes", { type: "text" })))
+it.effect("rule 9 a request offers the lifecycle tools its relationships allow after its own hooks ran", () => {
+  const { layer, providers } = helperOnly()
+  return Effect.gen(function* () {
+    const { id } = yield* parent()
+    yield* helperOn(id)
+    yield* sendMessage(id, "go")
+    const [request] = providers.lead.requests
+    expect.assert(request, "expected one request")
+    expect(request.tools?.map((t) => t.function.name) ?? []).toEqual([])
+  }).pipe(Effect.provide(layer))
+})
+it.effect("rule 9 a required tool choice reads the lifecycle tools its request offers after its own hooks ran", () => {
+  const { layer, providers } = helperOnly({ toolChoice: "required" })
+  return Effect.gen(function* () {
+    const { id } = yield* parent()
+    yield* helperOn(id)
+    const delivery = yield* sendMessage(id, "go")
+    expect(delivery.outcome).toMatchObject({
+      status: "failed",
+      error: { message: expect.stringContaining("toolChoice") },
+    })
+    expect(providers.lead.requests).toEqual([])
+  }).pipe(Effect.provide(layer))
+})
