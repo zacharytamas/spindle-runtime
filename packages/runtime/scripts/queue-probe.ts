@@ -9,7 +9,7 @@ import { Cause, Effect, Exit, Layer } from "effect"
 import { PlatformLive, SqliteLive } from "#platform"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
-import { scriptedProvider } from "#runtime/providers/script.ts"
+import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -24,6 +24,7 @@ const USAGE = `Usage: queue-probe <command> --dir <project> --db <file>
   run-agent --thread <id> --agent <name>
   terminate --thread <id>
   status --thread <id>
+  subagents --thread <id>                        print the children of a handle at rest as JSON
   bench [--threads <n>] [--messages <n>] [--sequential]
                                                  queue messages to new threads of the step-loop assistant on a new file
                                                  database, wait until every thread rests, and print the time as JSON.
@@ -31,7 +32,9 @@ const USAGE = `Usage: queue-probe <command> --dir <project> --db <file>
                                                  it queues the next, so every message is its own run.
 
 Each command goes through the ThreadState that an endpoint sees at rest and prints one line: ok and the run status,
-or refused and the error. A queue command that starts an execution here waits until it settles.
+or refused and the error. A queue command that starts an execution here waits until it and the thread's subtree
+settle. Every command but
+bench takes --script <file>, a scripted provider that answers each model request of the runs it starts.
 Run with --conditions=spindle-source, or run pnpm build first, because #platform resolves to dist otherwise.`
 
 const [command = "help", ...args] = process.argv.slice(2)
@@ -134,6 +137,10 @@ const main = Effect.gen(function* () {
   }
   const threadId = required("thread")
   const state = yield* stateAtRest(threadId)
+  if (command === "subagents") {
+    console.log(JSON.stringify(state.children))
+    return
+  }
   const done = yield* Effect.exit(
     Effect.tryPromise({
       try: () => act(state),
@@ -148,6 +155,8 @@ const main = Effect.gen(function* () {
   }
   const supervisor = yield* ThreadSupervisor
   yield* supervisor.settled(threadId)
+  // Children the command started here run to rest before the process exits (ownership decision 5).
+  yield* supervisor.awaitQuiet(threadId)
   console.log(`ok ${JSON.stringify(yield* supervisor.status(threadId))}`)
 })
 
@@ -172,17 +181,24 @@ if (command === "bench") {
   }
 } else if (
   command === "help" ||
-  !["create", "queue-message", "queue-tool", "invoke-tool", "run-agent", "terminate", "status"].includes(command)
+  !["create", "queue-message", "queue-tool", "invoke-tool", "run-agent", "terminate", "status", "subagents"].includes(
+    command,
+  )
 )
   console.log(USAGE)
 else {
+  const script = option("script")
+  const provider =
+    script === undefined
+      ? undefined
+      : scriptedProvider(await Effect.runPromise(decodeScript(fs.readFileSync(path.resolve(script), "utf8"))))
   await Effect.runPromise(
     main.pipe(
       Effect.provide(
         Layer.mergeAll(
           Registry.layer(path.resolve(required("dir"))),
           Layer.provideMerge(
-            supervisorLayer(),
+            supervisorLayer(provider === undefined ? {} : { provider }),
             Layer.provide(layer, SqliteLive({ filename: path.resolve(required("db")) })),
           ),
         ).pipe(Layer.provide(PlatformLive)),
