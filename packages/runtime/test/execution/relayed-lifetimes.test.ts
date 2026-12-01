@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, definePrompt } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
@@ -134,3 +134,39 @@ it.effect("rule 43 a retained parent handle redacts a secret the child learns af
     expect(contents.filter((c) => c.includes(secret))).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+it.effect("sides-and-turns rule 6 a child's initialization shares state.context with the run that started it", () => {
+  let attempts = 0
+  let seen: unknown = "unread"
+  const initialize = defineHook({
+    id: "seed_context",
+    hook: "after_thread_created",
+    execute: async (state) => {
+      attempts += 1
+      if (attempts === 1) throw new Error("first start failed")
+      state.context.seeded = "by init"
+    },
+  })
+  const peek = defineTool({
+    description: "Read the execution context",
+    execute: async (state) => {
+      seen = state.context.seeded
+      return { status: "success", result: "read" }
+    },
+  })
+  const base = treeSetup({}, { tools: { peek }, hooks: [initialize] })
+  const layer = makeLayer({
+    ...base.setup,
+    agents: (base.setup.agents ?? []).map((agent) =>
+      agent.name === "asker" ? defineAgent({ ...agent, hooks: ["seed_context"] }) : agent,
+    ),
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const child = yield* stateAtRest(ref)
+    yield* Effect.promise(() => child.invokeTool("peek", {}))
+    expect({ attempts, seen }).toEqual({ attempts: 2, seen: "by init" })
+  }).pipe(Effect.provide(layer))
+})
