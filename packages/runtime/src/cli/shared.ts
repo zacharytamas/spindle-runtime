@@ -52,13 +52,14 @@ const payloadSize = (payload: string, base64: boolean) =>
   base64
     ? base64Size(payload.replace(ESCAPE, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))))
     : new TextEncoder().encode(payload.replace(ESCAPE, "%")).length
-// A URL parser drops leading and trailing C0 controls and spaces, and a data URL's fragment carries no data.
+// A URL parser drops leading and trailing C0 controls and spaces and every tab, CR, and LF, and a data URL's fragment
+// carries no data.
 const parsedUrl = (text: string) => {
   let start = 0
   let end = text.length
   while (start < end && text.charCodeAt(start) <= 0x20) start++
   while (end > start && text.charCodeAt(end - 1) <= 0x20) end--
-  const url = text.slice(start, end)
+  const url = text.slice(start, end).replace(/[\t\n\r]/g, "")
   const hash = url.indexOf("#")
   return dataUrl(hash < 0 ? url : url.slice(0, hash))
 }
