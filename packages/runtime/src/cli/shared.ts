@@ -1,4 +1,4 @@
-import type { Message, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
+import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
 import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
@@ -17,6 +17,7 @@ import {
   roleOf,
   senderSide,
 } from "#runtime/execution/turn.ts"
+import { dataUrl } from "#runtime/providers/openai-compatible.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
@@ -39,7 +40,31 @@ export const note = (text: string) => Console.error(`spindle: ${text}`)
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) => string) =>
   `[tool call] ${redact(call.name)} ${JSON.stringify(call.arguments)}`
-export const requestText = ({ signal: _, ...request }: ProviderRequest) => JSON.stringify(request, null, 2)
+
+// Rule 32: a dump prints how many bytes base64 text encodes, never the text. A data URL keeps its header.
+const encodedSize = (base64: string) => {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
+  return `<${Math.floor((base64.length * 3) / 4) - padding} bytes>`
+}
+const printedUrl = (url: string) => {
+  const parts = dataUrl(url)
+  return parts?.payload === undefined || !/;base64$/i.test(parts.header)
+    ? url
+    : `${parts.header},${encodedSize(parts.payload)}`
+}
+const printedPart = (part: ContentPart): ContentPart => {
+  if (part.type === "image")
+    return { ...part, data: dataUrl(part.data) === undefined ? encodedSize(part.data) : printedUrl(part.data) }
+  if (part.type === "image_url")
+    return { ...part, image_url: { ...part.image_url, url: printedUrl(part.image_url.url) } }
+  return part
+}
+const printedMessage = (message: ProviderMessage): ProviderMessage =>
+  (message.role === "user" || message.role === "tool") && Array.isArray(message.content)
+    ? { ...message, content: message.content.map(printedPart) }
+    : message
+export const requestText = ({ signal: _, ...request }: ProviderRequest) =>
+  JSON.stringify({ ...request, messages: request.messages.map(printedMessage) }, null, 2)
 
 export class CommandFailed extends Data.TaggedError("CommandFailed") {
   override readonly [Runtime.errorReported] = false
