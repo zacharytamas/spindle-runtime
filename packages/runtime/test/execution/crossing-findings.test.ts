@@ -6,6 +6,8 @@ import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
+import { external } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
   childHandle,
   createChild,
@@ -201,3 +203,52 @@ it.live(
     }).pipe(Effect.provide(layer))
   },
 )
+
+const queuedText = (threadId: string) =>
+  SqlClient.use((sql) =>
+    Effect.map(
+      sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id=${threadId} AND kind='message' ORDER BY seq`,
+      (rows) => rows.map((row) => String(JSON.parse(row.payload).content)),
+    ),
+  )
+
+it.effect("finding 4 rule C18 a retained handle classifies env reads by its target's current agent", () => {
+  const value = "plain-until-handoff-4471"
+  const base = treeSetup()
+  const layer = makeLayer({
+    ...base.setup,
+    agents: [
+      ...(base.setup.agents ?? []),
+      defineAgent({ name: "keeper", sideA: { prompt: "keeper", stopOnResponse: true }, sideB: { human: true } }),
+    ],
+    prompts: [
+      ...(base.setup.prompts ?? []),
+      definePrompt({
+        name: "keeper",
+        toolDescription: "keeper",
+        model: "asker",
+        prompt: "Keep it.",
+        variables: [{ name: "X_VALUE", type: "secret", description: "A value keeper treats as secret" }],
+      }),
+    ],
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const own = yield* stateAtRest(ref)
+    yield* Effect.promise(() => own.setEnv("X_VALUE", value, { type: "text" }))
+    const root = yield* stateAtRest(id)
+    const child = yield* Effect.promise(() => childHandle(root, ref))
+    yield* Effect.promise(async () => {
+      expect(await child.env("X_VALUE")).toBe(value)
+      await root.queueMessage({ role: "user", content: `before ${value}` })
+    })
+    yield* ThreadStore.use((store) => store.setAgent(ref, "keeper", {}, external, null))
+    yield* Effect.promise(async () => {
+      expect(await child.env("X_VALUE")).toBe(value)
+      await root.queueMessage({ role: "user", content: `after ${value}` })
+    })
+    expect(yield* queuedText(id)).toEqual([`before ${value}`, "after [redacted]"])
+  }).pipe(Effect.provide(layer))
+})
