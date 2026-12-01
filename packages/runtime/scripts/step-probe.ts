@@ -58,7 +58,6 @@ const png = {
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
 }
 
-// --image: the PNG is stored and referenced before the timer starts, so the timed step only reads and sends it.
 const probeImage = (threadId: string) =>
   Effect.gen(function* () {
     if (!image) return undefined
@@ -68,8 +67,7 @@ const probeImage = (threadId: string) =>
     return [yield* files.attachmentRef(threadId, path, external)]
   })
 
-// Only the first request is kept, so a long run holds no growing list. With --image it must carry every seeded message
-// and the new one, and the new one must hold the PNG's bytes.
+// Only the first request is kept, so a long run holds no growing list.
 const firstRequest = () => {
   let first: ProviderRequest | undefined
   const observe = (event: ExecutionEvent) =>

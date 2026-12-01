@@ -404,8 +404,7 @@ const sentAsUser = (row: RequestRow, view: HistoryView) =>
 const hidesPastResult = (row: RequestRow, view: HistoryView) =>
   row.seq !== undefined && !row.filtered && !view.includePastTools && (row.callerSeq ?? row.seq) < view.turnStartSeq
 
-// Rule 26 step 3, with rendering's own tests. Whether a result shows can also depend on the row that holds its call,
-// which selection does not read. Such a hidden result's images are read and count toward the budget, but never sent.
+// Rule 26 step 3.
 const mayCarryImages = (row: RequestRow, view: HistoryView) =>
   sentAsUser(row, view) || (row.message.role === "tool" && !hidesPastResult(row, view))
 
@@ -419,8 +418,7 @@ const imageSlot = (ref: unknown): ImageSlot | undefined => {
   return parsed !== undefined && Result.isSuccess(parsed) ? { path: parsed.success, id } : undefined
 }
 
-// Rule 26 in order. A model without supportsImages costs nothing per row. Only the newest rows are read, each once, and
-// only rows that rendering sends as a user message or a tool result count. The map holds the rows newest first.
+// Rule 26 in order. The map holds the rows newest first.
 export const selectImages = (
   rows: ReadonlyArray<RequestRow>,
   view: HistoryView,
@@ -561,8 +559,7 @@ const isImage = (part: ContentPart): part is ImagePart | ImageUrlPart =>
   part.type === "image" || part.type === "image_url"
 
 // What a result keeps when its images leave. Its text parts become one text, joined before the final check so that
-// redaction sees a secret split across parts. A file part stays after that text. A result of only images keeps a
-// placeholder, so no tool message is empty.
+// redaction sees a secret split across parts. A result of only images keeps a placeholder, so no tool message is empty.
 const keptContent = (parts: ReadonlyArray<ContentPart>): string | Array<ContentPart> => {
   const text = parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
   const files = parts.filter((part) => part.type === "file")
