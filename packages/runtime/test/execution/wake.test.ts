@@ -327,6 +327,24 @@ it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entr
     expect(yield* supervisor.awaitQuiet(id)).toBe(1)
   }).pipe(Effect.provide(layer))
 })
+it.effect("decision 5 a terminated thread inside the subtree still connects its descendants to the quiet test", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadStore
+    const { id } = yield* threads.createThread({ agentId: "assistant" })
+    const middle = yield* seedChild(id)
+    const leaf = yield* seedChild(middle.id)
+    const sql = yield* SqlClient
+    yield* sql`UPDATE threads SET initialized_at=1 WHERE id IN (${middle.id},${leaf.id})`
+    yield* sql`UPDATE threads SET terminated_at=1 WHERE id=${middle.id}`
+    yield* pendingWake(leaf.id)
+    const runs = yield* RunStore
+    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 0, waiting: 1 })
+    expect(yield* runs.treeObligations(id)).toEqual([leaf.id])
+    yield* sql`DELETE FROM queue`
+    yield* sql`UPDATE threads SET run_state='running' WHERE id IN (${middle.id},${leaf.id})`
+    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 1, waiting: 0 })
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
 it.effect(
   "decision 5 awaitQuiet holds across a pending wake and a remotely held run and releases after both clear",
   () =>
