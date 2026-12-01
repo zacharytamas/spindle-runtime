@@ -122,6 +122,14 @@ const openThread = (
     return { id, cursor: opened.cursor }
   })
 
+// A child's model output reaches the chat as an event of another thread, labelled with the child's name.
+const childLines = (chat: Conversation, message: Message, write: (text: string) => Effect.Effect<void>) =>
+  Effect.gen(function* () {
+    const own = yield* MessageStore.use((store) => store.getMessage(chat.id, message.id))
+    if (own !== null || !isModelMessage(message, chat.role)) return
+    for (const line of messageLines(message, chat, false)) yield* write(`${line}\n`)
+  })
+
 type SendError = Effect.Error<ReturnType<ThreadSupervisor["Service"]["send"]>>
 type Turn = Fiber.Fiber<Delivery, SendError>
 type Event =
@@ -174,13 +182,6 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       }
     })
     const open = Effect.flatMap(threadStore.getThread(chat.id), requireOpen)
-    // A child's model output reaches this chat as an event of another thread, labelled with the child's name.
-    const childLines = (message: Message) =>
-      Effect.gen(function* () {
-        if ((yield* messageStore.getMessage(chat.id, message.id)) !== null || !isModelMessage(message, chat.role))
-          return
-        for (const line of messageLines(message, chat, false)) yield* terminal.write(`${line}\n`)
-      })
     const prompt = Effect.gen(function* () {
       yield* write("> ")
       yield* Effect.forkScoped(Effect.flatMap(terminal.readLine, (line) => offer({ kind: "line", line })))
@@ -277,7 +278,8 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             if (phase.kind === "waiting") phase.kind = "running"
             yield* finishPrevious
             const record = event.event
-            if (record.type === "message") yield* Effect.andThen(flush, childLines(record.message))
+            if (record.type === "message")
+              yield* Effect.andThen(flush, childLines(chat, record.message, terminal.write))
             if (record.type === "trace" && chat.trace) yield* write(`${formatTraceEntry(record.entry)}\n`)
             if (record.type === "request" && chat.dumpRequests) yield* write(`${requestText(record.request)}\n`)
             if ((yield* terminal.isOutputClosed) && (yield* supervisor.stop(chat.id))) phase.kind = "closing"
