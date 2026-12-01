@@ -21,6 +21,7 @@ import {
   treeSetup,
 } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // GPT-6.2 Astra's design review of 56df693, findings 1 to 9. Each test fails at the commit before its fix.
 
@@ -474,4 +475,66 @@ it.effect("finding 7 rule C16 a terminate whose chain holds the target's own flo
     const time = yield* runs.terminate(id, origin)
     expect(yield* row(id)).toMatchObject({ terminated_at: time, run_state: "idle" })
   }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect(
+  "finding 8 rule C9 admission keeps a human's text and redacts the same text from another thread's code",
+  () => {
+    const secret = "authorship-secret-8120"
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const ref = yield* createChild(id, "asker")
+      yield* settled(ref)
+      const root = yield* stateAtRest(id)
+      yield* Effect.promise(() => root.setEnv("PARENT_TOKEN", secret, { type: "secret" }))
+      const text = `same words ${secret}`
+      yield* ThreadSupervisor.use((supervisor) => supervisor.send(ref, text))
+      yield* Effect.promise(async () => (await childHandle(root, ref)).queueMessage({ role: "user", content: text }))
+      yield* settled(ref)
+      const contents = (yield* storedMessages(ref)).messages.map((m) => m.content)
+      expect(contents).toEqual(expect.arrayContaining([text, "same words [redacted]"]))
+    }).pipe(Effect.provide(treeSetup().layer))
+  },
+)
+
+it.effect(
+  "finding 8 rule C17 a relayed setValue checks its key first and prints no secret in an encoding error",
+  () => {
+    const secret = "kv-secret-8121"
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const ref = yield* createChild(id, "asker")
+      yield* settled(ref)
+      const root = yield* stateAtRest(id)
+      yield* Effect.promise(() => root.setEnv("PARENT_TOKEN", secret, { type: "secret" }))
+      const own = yield* stateAtRest(ref)
+      const failures = yield* Effect.promise(async () => {
+        const child = await childHandle(root, ref)
+        await own.setValue("kept", "value")
+        await child.setValue("kept", null)
+        await own.setValue("dropped", "value")
+        await child.setValue("dropped", undefined)
+        const refusal = async (write: () => Promise<void>) =>
+          write().then(
+            () => "written",
+            (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`,
+          )
+        return [
+          await refusal(() => child.setValue(`key ${secret}`, "plain")),
+          await refusal(() => child.setValue(`key ${secret}`, { fn: () => 1 })),
+          await refusal(() => child.setValue("nested", { [secret]: { fn: () => 1 } })),
+          await refusal(() => child.setValue("value", { deep: [`holds ${secret}`] })),
+        ]
+      })
+      expect(failures.map((failure) => failure.split(":")[0])).toEqual([
+        "SecretInValue",
+        "SecretInValue",
+        "ValueNotJson",
+        "SecretInValue",
+      ])
+      expect(failures.filter((failure) => failure.includes(secret))).toEqual([])
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT key FROM kv WHERE thread_id=${ref}`).toEqual([])
+    }).pipe(Effect.provide(treeSetup().layer))
+  },
 )
