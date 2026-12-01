@@ -114,10 +114,14 @@ export const deliver = (args: DeliveryArgs, target: { readonly agent: string } |
             interruptedWhileQueued: note(stillQueued),
           })
 
-          const delivery = yield* Effect.raceFirst(answerInterrupts(supervisor, threadId, identify), send)
-          const reported = yield* Effect.exit(reportDelivery(delivery, threadId, identify, clean))
-          yield* Effect.raceFirst(answerInterrupts(supervisor, threadId, identify), quietTree(supervisor, threadId))
-          return yield* reported
+          // One listener and one press count span the delivery and the quiet wait, so a press after the addressed
+          // thread settles counts after the presses before it.
+          const delivered = Effect.gen(function* () {
+            const reported = yield* Effect.exit(reportDelivery(yield* send, threadId, identify, clean))
+            yield* quietTree(supervisor, threadId)
+            return reported
+          })
+          return yield* yield* Effect.raceFirst(answerInterrupts(supervisor, threadId, identify), delivered)
         }),
       (role) => printer(role, args, printMessage, clean),
     )
