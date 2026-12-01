@@ -8,7 +8,7 @@ import { admitEntry, appendMessages, drainEntries, settleRun } from "#runtime/sc
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
-  call,
+  toolCall as call,
   createChild,
   invoke,
   registry,

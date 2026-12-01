@@ -1,4 +1,4 @@
-import type { Message, QueueMessageInput } from "@standardagents/spec"
+import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
@@ -79,6 +79,23 @@ export const statusOf = (row: LifecycleFacts & Pick<SubagentRow, "status_text">)
   const lifecycle = lifecycleOf(row)
   return lifecycle === "idle" || lifecycle === "running" ? (row.status_text ?? lifecycle) : lifecycle
 }
+
+// Rule 25: one registry entry of ThreadState.children.
+export const registryEntry = (row: SubagentRow): SubagentRegistryEntry & { readonly statusText: string | null } => ({
+  reference: row.reference,
+  relationship: row.relationship,
+  name: row.agent,
+  ...(row.title === null ? {} : { title: row.title }),
+  description: row.description,
+  blocking: row.blocking === 1,
+  threadName: row.thread_name,
+  ...(row.creation_arguments === null ? {} : { initialArguments: JSON.parse(row.creation_arguments) }),
+  ...(row.spawn_group_id === null ? {} : { spawnGroupId: row.spawn_group_id }),
+  createdAt: row.created_at,
+  status: statusOf(row),
+  parentCommunication: row.parent_communication,
+  statusText: row.status_text,
+})
 
 const registryColumns = [
   "s.reference",

@@ -1,226 +1,41 @@
-import type {
-  AgentDefinition,
-  ProviderTool,
-  SubagentRegistryEntry,
-  SubagentRelationship,
-  ToolArgs,
-} from "@standardagents/spec"
-import { parseQualifiedName } from "@standardagents/spec"
-import { Context, Effect, Predicate, Result } from "effect"
+import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
+import { Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
-import type { Execution, ExecutionWork } from "#runtime/execution/Execution.ts"
-import { type EnvScope, flagEnabled, loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
-import { makeHistory } from "#runtime/execution/history.ts"
-import { agentHooks, countHooks, observeHooks, strictHooks } from "#runtime/execution/hooks.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
+import { countHooks, observeHooks } from "#runtime/execution/hooks.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
-import type { ExecutionOptions } from "#runtime/execution/step.ts"
-import type { Bridge, StateContext, ThreadControl } from "#runtime/execution/thread-state.ts"
-import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import {
-  describe,
-  scopeFor,
-  type ToolContext,
-  type ToolEnvironment,
-  type ToolOutcome,
-  toolFailure,
-} from "#runtime/execution/tools.ts"
-import { relayedState } from "#runtime/execution/trigger.ts"
-import {
-  assignedAgent,
-  type LifecycleTool,
-  type Loaded,
-  loadAgent,
-  lookup,
-  type PromptSideValue,
-  SetupError,
-  type Side,
-} from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+  callerView,
+  declaresRelationships,
+  deferredOption,
+  descriptionOf,
+  hasImmediate,
+  immediateRefusal,
+  modelView,
+  notAvailable,
+  sideASchema,
+} from "#runtime/execution/relationships.ts"
+import { relayedState } from "#runtime/execution/thread-state.ts"
+import { describe, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
+import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/execution/turn.ts"
 import { toJson } from "#runtime/store/json.ts"
 import {
   type Chain,
   type FlowEnded,
-  invalid,
   originFlow,
-  type Thread,
   type ThreadNotFound,
   type ThreadTerminated,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { RunStore } from "#runtime/store/RunStore.ts"
-import { SubagentMaxInstances, type SubagentRow, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
-import type { Stores } from "#runtime/store/sqlite.ts"
+import { SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
-type SideConfig = AgentDefinition["sideA"]
-
-export interface Relationship {
-  readonly name: string
-  readonly declared: SubagentRelationship
-}
-
-// Design note rule 6: a relationship is named by its as, or by the unqualified part of its agent. A definition is user
-// data, so a hole or a malformed entry declares nothing.
-export const relationshipsOf = (config: SideConfig | undefined): ReadonlyArray<Relationship> => {
-  const declared: ReadonlyArray<unknown> =
-    config === undefined || config.human ? [] : Array.from(config.subagents ?? [])
-  return declared.flatMap((entry) =>
-    Predicate.isObject(entry) && typeof entry.agent === "string"
-      ? [
-          {
-            name: typeof entry.as === "string" ? entry.as : parseQualifiedName(entry.agent)[1],
-            declared: entry as unknown as SubagentRelationship,
-          },
-        ]
-      : [],
-  )
-}
-
-interface Caller {
-  readonly side: Side
-  readonly config: SideConfig
-  readonly scope: EnvScope
-}
-
-// Rule 11: a call belongs to the calling turn's side, or, for a hook or a direct call, to the run's current side.
-const callerOf = (turn: ToolEnvironment, run: Execution | undefined): Caller => {
-  if (turn.kind !== "agent") return { side: turn.side, config: turn.config, scope: scopeFor(turn, undefined) }
-  const agent = turn.agent.value
-  const side = run?.directSide ?? run?.currentSide ?? (agent.sideA.human ? "b" : "a")
-  return { side, config: side === "a" ? agent.sideA : agent.sideB, scope: scopeFor(turn, undefined) }
-}
-
-// Whether a lifecycle name reaches the lifecycle tools for code on this turn: the side declares any relationship.
-export const declaresRelationships = (turn: ToolEnvironment, run: Execution | undefined) =>
-  relationshipsOf(callerOf(turn, run).config).length > 0
-
-// At rest no side is active, so a queued lifecycle call is accepted when either side declares a relationship, and the
-// owning side's view decides it when the call runs.
-export const agentDeclares = (agentId: string) =>
-  Effect.map(
-    assignedAgent(agentId),
-    (agent) =>
-      agent !== undefined && relationshipsOf(agent.value.sideA).length + relationshipsOf(agent.value.sideB).length > 0,
-  )
-
-// Rules 7, 8, and 9: the relationships a caller may see, read from the flags at the moment of use.
-const viewOf = Effect.fnUntraced(function* (caller: Caller, secrets: Secrets, model: boolean) {
-  const view: Array<Relationship> = []
-  for (const relationship of relationshipsOf(caller.config)) {
-    if (model && relationship.declared.hidden === true) continue
-    const flag = relationship.declared.optional
-    if (typeof flag === "string" && !(yield* flagEnabled(caller.scope, flag, secrets))) continue
-    view.push(relationship)
-  }
-  return view
-})
-
-export const modelView = (turn: ToolEnvironment, run: Execution | undefined, secrets: Secrets) =>
-  viewOf(callerOf(turn, run), secrets, true)
-
-const sideASchema = Effect.fnUntraced(function* (child: Loaded<AgentDefinition>) {
-  const side = child.value.sideA
-  if (side === undefined || typeof side.prompt !== "string") return undefined
-  return (yield* lookup("prompt", side.prompt, child))?.value.requiredSchema
-})
-
-const schemaText = (schema: ToolArgs) => {
-  try {
-    const { $schema: _, ...rest } = schema.toJSONSchema({ io: "input" })
-    return JSON.stringify(rest)
-  } catch {
-    return undefined
-  }
-}
-
-// Agents section 6: the parent model reads a relationship's description, else the child's tool description.
-const descriptionOf = (declared: SubagentRelationship, child: Loaded<AgentDefinition> | undefined) =>
-  declared.description ?? child?.value.toolDescription ?? child?.value.description ?? ""
-
-const describeRelationship = Effect.fnUntraced(function* (relationship: Relationship, from: Loaded<AgentDefinition>) {
-  const child = yield* lookup("agent", relationship.declared.agent, from)
-  const schema = child === undefined ? undefined : yield* sideASchema(child)
-  const args = schema === undefined ? undefined : schemaText(schema)
-  return `- ${relationship.name}: ${descriptionOf(relationship.declared, child)}.${args ? ` Arguments: ${args}` : ""}`
-})
-
-const providerTool = (name: string, description: string, parameters: Record<string, unknown>): ProviderTool => ({
-  type: "function",
-  function: { name, description, parameters },
-})
-
-// Rule 9: computed for each request from the side's current flags. No view, no lifecycle tools.
-export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSideValue, secrets: Secrets) {
-  const view = yield* modelView(turn, undefined, secrets)
-  if (view.length === 0) return []
-  const lines: Array<string> = []
-  for (const relationship of view) lines.push(yield* describeRelationship(relationship, turn.agent))
-  const agent = { type: "string", enum: view.map((relationship) => relationship.name) }
-  return [
-    providerTool(
-      "subagents",
-      "List this thread's child agents with their references and status. Call it before subagent_create, so an existing child is reused rather than duplicated.",
-      { type: "object", properties: {}, additionalProperties: false },
-    ),
-    providerTool(
-      "subagent_create",
-      [
-        "Create a child agent. Call subagents first. The agent argument names one of these relationships.",
-        ...lines,
-      ].join("\n"),
-      {
-        type: "object",
-        properties: { agent, name: { type: "string", minLength: 1 }, arguments: { type: "object" } },
-        required: ["agent", "name"],
-        additionalProperties: false,
-      },
-    ),
-    providerTool("subagent_message", "Send a message to an existing child agent by its reference.", {
-      type: "object",
-      properties: {
-        agent,
-        reference: { type: "string" },
-        content: { type: "string" },
-        attachments: { type: "array", items: { type: "string" } },
-      },
-      required: ["agent", "reference", "content"],
-      additionalProperties: false,
-    }),
-  ]
-})
-
-export const notAvailable = (what: string, arrival: string) =>
-  `${what} is not available in this version of Spindle. It arrives with ${arrival}.`
-
-// Rule 20: options a later pull request builds are refused before anything is written.
-const deferredOption = (declared: SubagentRelationship) =>
-  declared.blocking === true
-    ? notAvailable("A subagent relationship with blocking: true", "M3b-3")
-    : (declared.scopedEnv?.length ?? 0) > 0
-      ? notAvailable("A subagent relationship with scopedEnv", "M3b-4")
-      : declared.initAttachmentsProperty !== undefined
-        ? notAvailable("A subagent relationship with initAttachmentsProperty", "M3b-4")
-        : undefined
-
-// An agent's immediate relationship, with its optional flag resolved on the agent's env and the instance env.
-export const hasImmediate = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, secrets: Secrets) {
-  const scope: EnvScope = { agent: agent.value.env, toolEntry: undefined, prompt: undefined }
-  for (const config of [agent.value.sideA, agent.value.sideB])
-    for (const { declared } of relationshipsOf(config)) {
-      if (!declared.immediate) continue
-      if (typeof declared.optional !== "string" || (yield* flagEnabled(scope, declared.optional, secrets))) return true
-    }
-  return false
-})
-
-export const immediateRefusal = notAvailable("An agent with an immediate subagent relationship", "M3b-4")
-
+// Design note section 4: the three lifecycle tools, run for a model call or for code.
 interface LifecycleCall {
   readonly context: ToolContext
-  readonly caller: Caller
-  readonly view: ReadonlyArray<Relationship>
+  readonly side: Side
+  readonly view: ReadonlyArray<{ readonly name: string; readonly declared: SubagentRelationship }>
   readonly origin: WriteOrigin
 }
 
@@ -354,7 +169,7 @@ const afterCreated = Effect.fnUntraced(
 // Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run.
 const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
-  relationship: Relationship,
+  relationship: LifecycleCall["view"][number],
   child: Loaded<AgentDefinition>,
   name: string,
   args: Record<string, unknown>,
@@ -368,7 +183,7 @@ const commitChild = Effect.fnUntraced(function* (
     (yield* SubagentStore).create(
       context.thread.id,
       {
-        side: call.caller.side,
+        side: call.side,
         relationship: relationship.name,
         agentId: child.qualifiedName,
         title: typeof child.value.title === "string" ? child.value.title : null,
@@ -466,140 +281,18 @@ const listChildren = Effect.fnUntraced(function* (call: LifecycleCall) {
   )
 })
 
-export const runLifecycle = Effect.fnUntraced(function* (
+const runLifecycle = Effect.fnUntraced(function* (
   context: ToolContext,
   tool: LifecycleTool,
   input: unknown,
   origin: WriteOrigin,
 ) {
-  const caller = callerOf(context.turn, context.execution)
-  const view = yield* viewOf(caller, context.secrets, tool.caller === "model")
-  const call = { context, caller, view, origin }
+  const { side, view } = yield* callerView(context.turn, context.execution, context.secrets, tool.caller === "model")
+  const call = { context, side, view, origin }
   if (tool.name === "subagents") return yield* listChildren(call)
   if (tool.name === "subagent_create") return yield* createChild(call, input)
   return yield* messageChild(call, input)
 })
-
-// Rule 25: one registry entry of ThreadState.children.
-export const registryEntry = (row: SubagentRow): SubagentRegistryEntry & { readonly statusText: string | null } => ({
-  reference: row.reference,
-  relationship: row.relationship,
-  name: row.agent,
-  ...(row.title === null ? {} : { title: row.title }),
-  description: row.description,
-  blocking: row.blocking === 1,
-  threadName: row.thread_name,
-  ...(row.creation_arguments === null ? {} : { initialArguments: JSON.parse(row.creation_arguments) }),
-  ...(row.spawn_group_id === null ? {} : { spawnGroupId: row.spawn_group_id }),
-  createdAt: row.created_at,
-  status: statusOf(row),
-  parentCommunication: row.parent_communication,
-  statusText: row.status_text,
-})
-
-// Ownership decision 7: a child's first run runs after_thread_created under its own flow, then records it.
-const initialize = Effect.fnUntraced(function* (
-  threadId: string,
-  run: Execution,
-  control: ThreadControl,
-  options: ExecutionOptions,
-) {
-  const thread = yield* (yield* ThreadStore).getThread(threadId)
-  if (thread.parentId === null || thread.initializedAt !== null) return
-  const agent = yield* loadAgent(thread.agentId, true)
-  const known = newSecrets(options.secrets)
-  yield* learnRegistrySecrets(known)
-  const secrets = yield* loadThreadSecrets(threadId, known, { kind: "flow", flowId: run.flowId })
-  const services = yield* Effect.context<Registry | Stores>()
-  const base = { thread, control, run, services, history: makeHistory(threadId), context: {}, secrets }
-  const { hooks } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
-  yield* strictHooks(hooks, "after_thread_created", []).pipe(
-    Effect.mapError((error) => new SetupError({ message: error.message })),
-  )
-  yield* (yield* RunStore).markInitialized(threadId, run.flowId)
-})
-
-type Prepare = (
-  threadId: string,
-  run: Execution,
-  control: ThreadControl,
-  options: ExecutionOptions,
-) => Effect.Effect<ExecutionWork>
-
-export const withInitialization =
-  (prepare: Prepare): Prepare =>
-  (threadId, run, control, options) =>
-    Effect.map(prepare(threadId, run, control, options), (work) => ({
-      ...work,
-      advance: Effect.andThen(initialize(threadId, run, control, options), work.advance),
-    }))
-
-const laterMember = (bridge: Bridge, member: string) => async () => {
-  bridge.check()
-  throw new Error(notAvailable(`ThreadState.${member}`, "M3b-2"))
-}
-
-const ownSession = (bridge: Bridge, member: string) => async () => {
-  bridge.check()
-  return invalid(`${member} acts on the caller's own session, so a handle on another thread cannot call it`)
-}
-
-// Rules 25 to 28 and brief answer 9: the registry snapshot, the relayed handles, and the members a child or a relayed
-// handle does not offer yet.
-export const treeMembers = (state: StateContext, bridge: Bridge) => {
-  const threadId = state.thread.id
-  const registry = Context.get(state.services, SubagentStore)
-  const threads = Context.get(state.services, ThreadStore)
-  const chain: Chain = [...(state.chain ?? []), { threadId, origin: bridge.origin }]
-  const relay = (target: Thread) => relayedState(target, chain, state.control.of(target.id), threadId)
-  const parentId = state.thread.parentId
-  return {
-    children: Effect.runSyncWith(state.services)(registry.list(threadId)).map(registryEntry),
-    getChildThread: (id: string) =>
-      typeof id !== "string"
-        ? invalid("getChildThread takes a string reference id")
-        : bridge.run(
-            Effect.gen(function* () {
-              if (!(yield* registry.isChild(threadId, id))) return null
-              return yield* relay(yield* threads.getThread(id))
-            }),
-          ),
-    getParentThread: () =>
-      bridge.run(parentId === null ? Effect.succeed(null) : Effect.flatMap(threads.getThread(parentId), relay)),
-    ...(parentId !== null && {
-      setStatus: laterMember(bridge, "setStatus"),
-      notifyParent: laterMember(bridge, "notifyParent"),
-    }),
-    ...(state.source !== undefined && {
-      stopSession: ownSession(bridge, "stopSession"),
-      notifyParent: ownSession(bridge, "notifyParent"),
-    }),
-  }
-}
-
-const bases = new WeakMap<NonNullable<ExecutionOptions["observe"]>, NonNullable<ExecutionOptions["observe"]>>()
-
-// Brief answer 7: a command prints a child's messages after its thread name. The label replaces any label of the
-// settings it came from, so a grandchild is named as itself.
-export const childOutput = <O extends ExecutionOptions>(threadId: string, settings: O) => {
-  const given = settings.observe
-  if (given === undefined) return Effect.succeed(settings)
-  const observe = bases.get(given) ?? given
-  return Effect.gen(function* () {
-    const thread = yield* (yield* ThreadStore).getThread(threadId)
-    const row = thread.parentId === null ? undefined : yield* (yield* SubagentStore).get(thread.parentId, threadId)
-    if (row === undefined) return settings
-    const label = `[${row.thread_name}] `
-    const labelled: NonNullable<ExecutionOptions["observe"]> = (event) =>
-      observe(
-        event.type === "message" && event.message.role !== "tool" && event.message.content
-          ? { ...event, message: { ...event.message, content: label + event.message.content } }
-          : event,
-      )
-    bases.set(labelled, observe)
-    return { ...settings, observe: labelled }
-  }).pipe(Effect.orElseSucceed(() => settings))
-}
 
 // The lifecycle tools reach tools.ts through ToolContext, as a handoff does, so tools.ts imports no module that imports
 // it back.

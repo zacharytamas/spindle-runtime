@@ -11,12 +11,29 @@ import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import type { Callback } from "#runtime/execution/callback.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
-import { type EnvScope, instanceEnv, learnRow, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
+import {
+  type EnvScope,
+  instanceEnv,
+  learnRow,
+  loadThreadSecrets,
+  lookupEnv,
+  newSecrets,
+  type Secrets,
+} from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
-import { type HookCall, HookExpired, type HookFailed, type HookScope } from "#runtime/execution/hooks.ts"
+import {
+  agentHooks,
+  type HookCall,
+  HookExpired,
+  type HookFailed,
+  type HookScope,
+  type HookSet,
+} from "#runtime/execution/hooks.ts"
 import { injectMessage, redactMetadata, updateMessage, type WriteContext } from "#runtime/execution/messages.ts"
+import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { isPlain, mapStrings, redactor, secretPatterns } from "#runtime/execution/redact.ts"
-import { agentDeclares, declaresRelationships, notAvailable, treeMembers } from "#runtime/execution/subagents.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
+import { agentDeclares, declaresRelationships, notAvailable } from "#runtime/execution/relationships.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import {
@@ -31,7 +48,14 @@ import {
   safeMimeType,
   type ToolContext,
 } from "#runtime/execution/tools.ts"
-import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "#runtime/execution/turn.ts"
+import {
+  assignedAgent,
+  type FunctionTool,
+  type Loaded,
+  lookup,
+  otherSide,
+  SetupError,
+} from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
@@ -51,6 +75,7 @@ import {
   ValueNotJson,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
+import { registryEntry, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -308,7 +333,7 @@ const stateBridge = (state: StateContext) => {
   return { check, origin, run, runSync, runPromise, signal }
 }
 
-export type Bridge = ReturnType<typeof stateBridge>
+type Bridge = ReturnType<typeof stateBridge>
 
 function messageQuery(
   messageStore: Context.Service.Shape<typeof MessageStore>,
@@ -646,6 +671,49 @@ function freezeArguments<T>(value: T): T {
   return value
 }
 
+const laterMember = (bridge: Bridge, member: string) => async () => {
+  bridge.check()
+  throw new Error(notAvailable(`ThreadState.${member}`, "M3b-2"))
+}
+
+const ownSession = (bridge: Bridge, member: string) => async () => {
+  bridge.check()
+  return invalid(`${member} acts on the caller's own session, so a handle on another thread cannot call it`)
+}
+
+// Rules 25 to 28 and brief answer 9: the registry snapshot, the relayed handles, and the members a child or a relayed
+// handle does not offer yet.
+const treeMembers = (state: StateContext, bridge: Bridge) => {
+  const threadId = state.thread.id
+  const registry = Context.get(state.services, SubagentStore)
+  const threads = Context.get(state.services, ThreadStore)
+  const chain: Chain = [...(state.chain ?? []), { threadId, origin: bridge.origin }]
+  const relay = (target: Thread) => relayedState(target, chain, state.control.of(target.id), threadId)
+  const parentId = state.thread.parentId
+  return {
+    children: Effect.runSyncWith(state.services)(registry.list(threadId)).map(registryEntry),
+    getChildThread: (id: string) =>
+      typeof id !== "string"
+        ? invalid("getChildThread takes a string reference id")
+        : bridge.run(
+            Effect.gen(function* () {
+              if (!(yield* registry.isChild(threadId, id))) return null
+              return yield* relay(yield* threads.getThread(id))
+            }),
+          ),
+    getParentThread: () =>
+      bridge.run(parentId === null ? Effect.succeed(null) : Effect.flatMap(threads.getThread(parentId), relay)),
+    ...(parentId !== null && {
+      setStatus: laterMember(bridge, "setStatus"),
+      notifyParent: laterMember(bridge, "notifyParent"),
+    }),
+    ...(state.source !== undefined && {
+      stopSession: ownSession(bridge, "stopSession"),
+      notifyParent: ownSession(bridge, "notifyParent"),
+    }),
+  }
+}
+
 export const makeThreadState = (state: StateContext): ThreadState => {
   const bridge = stateBridge(state)
   const { run, runPromise, origin, check } = bridge
@@ -736,3 +804,57 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...treeMembers(state, bridge),
   }
 }
+
+// Hooks section 1.3 and Execution State section 1: an operation at rest has no active prompt, so the agent's hooks
+// apply, and state.execution is null. A state that writes text for user code learns the turn's secrets first.
+export const atRest = (
+  thread: Thread,
+  control: ThreadControl,
+  options: {
+    readonly learn: boolean
+    readonly secrets?: Set<string>
+    readonly chain?: Chain
+    readonly source?: string
+  },
+) =>
+  Effect.gen(function* () {
+    const services = yield* Effect.context<Registry | Stores>()
+    const agent = yield* assignedAgent(thread.agentId)
+    const set: HookSet =
+      agent === undefined
+        ? { source: { kind: "agent", agentName: thread.agentId }, byPosition: new Map() }
+        : yield* agentHooks(agent)
+    const known = newSecrets(options.secrets)
+    const learn = options.learn || set.byPosition.size > 0
+    if (learn) yield* learnRegistrySecrets(known)
+    const secrets = yield* loadThreadSecrets(thread.id, known)
+    if (agent && learn)
+      yield* Effect.ignore(
+        Effect.flatMap(
+          Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
+          (env) => prepareSides(agent, secrets, env),
+        ),
+      )
+    const base = {
+      thread,
+      services,
+      execution: undefined,
+      scope: { agent: agent?.value.env, toolEntry: undefined, prompt: undefined },
+      context: {},
+      secrets,
+      control,
+      chain: options.chain,
+      source: options.source,
+    }
+    const hooks: HookScope = {
+      set,
+      stateFor: (hook, call) => makeThreadState({ ...base, from: hook.definition, hooks, call }),
+    }
+    return { hooks, secrets, state: makeThreadState({ ...base, from: agent, hooks }) }
+  })
+
+// Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
+// target's hooks, secrets, and control. Its writes are fenced on the chain of handles it was reached through, and
+// source names the thread it was reached from.
+export const relayedState = (target: Thread, chain: Chain, control: ThreadControl, source: string) =>
+  Effect.map(atRest(target, control, { learn: true, chain, source }), (rest) => rest.state)

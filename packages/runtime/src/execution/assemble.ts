@@ -31,8 +31,8 @@ import {
   toLLMMessage,
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
+import { lifecycleDefinitions } from "#runtime/execution/relationships.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
-import { lifecycleDefinitions } from "#runtime/execution/subagents.ts"
 import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { FileStore, type ImageSlot, requestImageBytes, type StoredImage, slotKey } from "#runtime/store/FileStore.ts"
@@ -69,7 +69,7 @@ export const validatedArguments = Effect.fnUntraced(function* (
 
 // Design note rule 30: a child renders its creation arguments on every side, over the validated invocation arguments, or
 // over the stored ones where the prompt declares no schema. A root renders as it always has.
-export const renderArguments = Effect.fnUntraced(function* (
+const renderArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
   thread: Pick<Thread, "arguments" | "creationArguments">,
 ) {

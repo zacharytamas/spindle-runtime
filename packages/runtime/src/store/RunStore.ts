@@ -66,7 +66,7 @@ const failures = new Set<string>(["step_error", "fatal_error", "execution_lost"]
 // Design note rule 1, the one place a settlement's effect on the session is decided. A session-terminal action closes
 // whether or not the run took part. A run that took part closes on a failure and pauses otherwise. A run that took no
 // part leaves the session as it was.
-export const disposition = (facts: {
+const disposition = (facts: {
   readonly tookPart: boolean
   readonly reason: string
   readonly sessionAction?: SessionAction | undefined

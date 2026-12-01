@@ -7,7 +7,7 @@ import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigg
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import {
-  call,
+  toolCall as call,
   childHandle,
   createCall,
   createChild,

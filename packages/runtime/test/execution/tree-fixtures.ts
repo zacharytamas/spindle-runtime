@@ -74,9 +74,9 @@ export function treeSetup(
   return { setup, providers, layer: makeLayer(setup) }
 }
 
-export const call = (name: string, args: Record<string, unknown> = {}) => ({ name, arguments: args })
+export const toolCall = (name: string, args: Record<string, unknown> = {}) => ({ name, arguments: args })
 export const createCall = (agent = "researcher", name = "r1", args: Record<string, unknown> = { topic: "tides" }) =>
-  call("subagent_create", { agent, name, arguments: args })
+  toolCall("subagent_create", { agent, name, arguments: args })
 export const results = (id: string) =>
   Effect.map(storedMessages(id), (r) => r.messages.filter((m) => m.role === "tool"))
 export const invoke = (id: string, tool: string, args: Record<string, unknown> = {}) =>

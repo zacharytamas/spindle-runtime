@@ -41,7 +41,7 @@ export interface FunctionTool {
 
 // Design note section 4: the runtime's three lifecycle tools. A request offers them from the side's current flags, so
 // they are never entries of a prompt's prepared tool map. caller says whose view the call uses (rule 11).
-export const LIFECYCLE_NAMES = ["subagents", "subagent_create", "subagent_message"] as const
+const LIFECYCLE_NAMES = ["subagents", "subagent_create", "subagent_message"] as const
 export type LifecycleName = (typeof LIFECYCLE_NAMES)[number]
 export const isLifecycleName = (name: string): name is LifecycleName =>
   (LIFECYCLE_NAMES as ReadonlyArray<string>).includes(name)
