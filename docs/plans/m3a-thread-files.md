@@ -187,7 +187,7 @@ Each live lane runs in its own `/tmp` worktree at the PR head and drives the CLI
 - [x] Root's clean verdict at the exact head SHA. Evidence: `docs/plans/trail/reviews/pr-55.md` sections 2 and 5.
 - [x] Bot triage done. Evidence: both Codex threads answered and resolved on 2026-12-01.
 - [x] Rebased onto current `main` after the verdict, patch id unchanged. Evidence: the branch sits on `2a17b68`, still the tip of `main` on 2026-12-01.
-- [ ] The owner reports stack-ready. The operator squash-merges with the head SHA pinned.
+- [x] The owner reports stack-ready. The operator squash-merges with the head SHA pinned. Evidence: squash-merged as `e1f2ed6` at head `c7c73d2`, after GPT-6.2 Astra's PASS at that head.
 
 ## Send images in requests (M3a-3)
 
