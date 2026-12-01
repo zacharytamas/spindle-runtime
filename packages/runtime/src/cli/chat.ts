@@ -9,6 +9,7 @@ import {
   holdNote,
   isModelMessage,
   note,
+  quietTree,
   requestText,
   toolCallLine,
   withOutput,
@@ -173,6 +174,13 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       }
     })
     const open = Effect.flatMap(threadStore.getThread(chat.id), requireOpen)
+    // A child's model output reaches this chat as an event of another thread, labelled with the child's name.
+    const childLines = (message: Message) =>
+      Effect.gen(function* () {
+        if ((yield* messageStore.getMessage(chat.id, message.id)) !== null || !isModelMessage(message, chat.role))
+          return
+        for (const line of messageLines(message, chat, false)) yield* terminal.write(`${line}\n`)
+      })
     const prompt = Effect.gen(function* () {
       yield* write("> ")
       yield* Effect.forkScoped(Effect.flatMap(terminal.readLine, (line) => offer({ kind: "line", line })))
@@ -210,16 +218,19 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           }
           if (previous?.ready) yield* finishPrevious
           yield* flush
+          // The turn ends once the thread's subtree is quiet, so this loop keeps printing the children's output.
           const turn = yield* Effect.forkScoped(
-            supervisor.send(chat.id, event.line, {
-              observe,
-              onHold: (operation) =>
-                chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit")),
-              onAdmitted: (seq) => {
-                Queue.offerUnsafe(events, { kind: "admitted", seq })
-              },
-              onWaiting: (holder) => Effect.asVoid(offer({ kind: "waiting", holder })),
-            }),
+            supervisor
+              .send(chat.id, event.line, {
+                observe,
+                onHold: (operation) =>
+                  chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit")),
+                onAdmitted: (seq) => {
+                  Queue.offerUnsafe(events, { kind: "admitted", seq })
+                },
+                onWaiting: (holder) => Effect.asVoid(offer({ kind: "waiting", holder })),
+              })
+              .pipe(Effect.tap(() => quietTree(supervisor, chat.id))),
           )
           turn.addObserver((exit) => Queue.offerUnsafe(events, { kind: "done", turn, exit }))
           phase = { kind: "running", turn, admitted: false }
@@ -266,7 +277,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             if (phase.kind === "waiting") phase.kind = "running"
             yield* finishPrevious
             const record = event.event
-            if (record.type === "message") yield* flush
+            if (record.type === "message") yield* Effect.andThen(flush, childLines(record.message))
             if (record.type === "trace" && chat.trace) yield* write(`${formatTraceEntry(record.entry)}\n`)
             if (record.type === "request" && chat.dumpRequests) yield* write(`${requestText(record.request)}\n`)
             if ((yield* terminal.isOutputClosed) && (yield* supervisor.stop(chat.id))) phase.kind = "closing"
@@ -294,12 +305,13 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         case "interrupt": {
           if (phase.kind === "closing") break
           const ending = event.kind === "closed" ? "closed" : "input"
-          if (phase.kind === "prompt" || phase.kind === "waiting" || !(yield* supervisor.stop(chat.id)))
+          if (phase.kind === "prompt" || phase.kind === "waiting" || !(yield* supervisor.stopAll))
             return yield* finish(ending)
           if (event.kind === "closed") phase.kind = "closing"
           else if (phase.kind === "stopping") {
             yield* note("aborting the run")
             const settlement = yield* supervisor.abort(chat.id)
+            yield* supervisor.abortAll(false)
             if (settlement) {
               previous = { settlement, ready: false }
               yield* Effect.forkScoped(
