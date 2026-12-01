@@ -1,36 +1,21 @@
 import type { AgentDefinition, ProviderTool, SubagentRelationship, ToolArgs } from "@standardagents/spec"
-import { parseQualifiedName } from "@standardagents/spec"
-import { Effect, Predicate } from "effect"
+import { Effect } from "effect"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import { type EnvScope, flagEnabled, type Secrets } from "#runtime/execution/env.ts"
 import { scopeFor, type ToolEnvironment } from "#runtime/execution/tools.ts"
-import { assignedAgent, type Loaded, lookup, type PromptSideValue, type Side } from "#runtime/execution/turn.ts"
+import {
+  assignedAgent,
+  type Loaded,
+  lookup,
+  type PromptSideValue,
+  type Relationship,
+  relationshipsOf,
+  type Side,
+} from "#runtime/execution/turn.ts"
 
 // Design note sections 3 and 4: what a side declares, what a caller may see of it, and what a request offers. Nothing
 // here writes, so the request assembly, ThreadState, and thread creation can all read it.
 type SideConfig = AgentDefinition["sideA"]
-
-interface Relationship {
-  readonly name: string
-  readonly declared: SubagentRelationship
-}
-
-// Design note rule 6: a relationship is named by its as, or by the unqualified part of its agent. A definition is user
-// data, so a hole or a malformed entry declares nothing.
-const relationshipsOf = (config: SideConfig | undefined): ReadonlyArray<Relationship> => {
-  const declared: ReadonlyArray<unknown> =
-    config === undefined || config.human ? [] : Array.from(config.subagents ?? [])
-  return declared.flatMap((entry) =>
-    Predicate.isObject(entry) && typeof entry.agent === "string"
-      ? [
-          {
-            name: typeof entry.as === "string" ? entry.as : parseQualifiedName(entry.agent)[1],
-            declared: entry as unknown as SubagentRelationship,
-          },
-        ]
-      : [],
-  )
-}
 
 interface Caller {
   readonly side: Side

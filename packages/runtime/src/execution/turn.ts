@@ -8,6 +8,7 @@ import type {
   PromptSide,
   PromptToolConfig,
   ProviderTool,
+  SubagentRelationship,
   SubpromptConfig,
   ThreadState,
   ToolArgs,
@@ -49,6 +50,28 @@ export interface LifecycleTool {
   readonly kind: "lifecycle"
   readonly name: LifecycleName
   readonly caller: "model" | "code"
+}
+
+export interface Relationship {
+  readonly name: string
+  readonly declared: SubagentRelationship
+}
+
+// Design note rule 6: a relationship is named by its as, or by the unqualified part of its agent. A definition is user
+// data, so a hole or a malformed entry declares nothing.
+export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): ReadonlyArray<Relationship> => {
+  const declared: ReadonlyArray<unknown> =
+    config === undefined || config.human ? [] : Array.from(config.subagents ?? [])
+  return declared.flatMap((entry) =>
+    Predicate.isObject(entry) && typeof entry.agent === "string"
+      ? [
+          {
+            name: typeof entry.as === "string" ? entry.as : parseQualifiedName(entry.agent)[1],
+            declared: entry as unknown as SubagentRelationship,
+          },
+        ]
+      : [],
+  )
 }
 
 type Defined = Loaded<FunctionTool> | Loaded<PromptDefinition> | Loaded<AgentDefinition>
@@ -312,6 +335,12 @@ export const preparePrompt = Effect.fnUntraced(function* (
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
   const tools = yield* exposedTools(prompt, model, agent)
+  // The definitions alone decide this. A side that declares a relationship offers lifecycle tools by its flags at
+  // run time, so its request checks them (assembleRequest).
+  if (prompt.value.toolChoice === "required" && tools.size === 0 && relationshipsOf(config).length === 0)
+    return yield* new SetupError({
+      message: `Prompt ${prompt.qualifiedName} sets toolChoice to required but lists no tools`,
+    })
   return {
     agent,
     side,
