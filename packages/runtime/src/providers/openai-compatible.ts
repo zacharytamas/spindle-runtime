@@ -36,6 +36,21 @@ export const dataUrl = (text: string): { readonly header: string; readonly paylo
   return comma < 0 ? { header: text } : { header: text.slice(0, comma), payload: text.slice(comma + 1) }
 }
 
+// A URL parser drops leading and trailing C0 controls and spaces and every tab, CR, and LF. A data URL's fragment
+// follows the first "#" and carries no data, so a comma inside it starts no payload.
+export const parsedDataUrl = (
+  text: string,
+): { readonly header: string; readonly payload?: string; readonly fragment?: string } | undefined => {
+  let start = 0
+  let end = text.length
+  while (start < end && text.charCodeAt(start) <= 0x20) start++
+  while (end > start && text.charCodeAt(end - 1) <= 0x20) end--
+  const url = text.slice(start, end).replace(/[\t\n\r]/g, "")
+  const hash = url.indexOf("#")
+  const parsed = dataUrl(hash < 0 ? url : url.slice(0, hash))
+  return parsed === undefined || hash < 0 ? parsed : { ...parsed, fragment: url.slice(hash + 1) }
+}
+
 const dataUri = (mediaType: string, data: string) =>
   dataUrl(data) === undefined ? `data:${mediaType};base64,${data}` : data
 

@@ -10,7 +10,7 @@ import type {
   TextPart,
 } from "@standardagents/spec"
 import { Predicate, Schema } from "effect"
-import { dataUrl } from "#runtime/providers/openai-compatible.ts"
+import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 
 const string = Schema.String
@@ -34,11 +34,15 @@ export const isDetail = Schema.is(
 )
 const unchanged = (text: string) => text
 
-// Rule 31: a secret is never searched for in encoded bytes, so only the header of a data URL is redacted.
+// Rule 31: a secret is never searched for in encoded bytes, so a data URL keeps its payload and has the rest redacted.
+// The URL is read as a URL parser reads it, and is sent in that form.
 const redactDataUrl = (text: string, redact: (text: string) => string) => {
-  const url = dataUrl(text)
+  const url = parsedDataUrl(text)
   if (url === undefined) return undefined
-  return url.payload === undefined ? redact(text) : `${redact(url.header)},${url.payload}`
+  if (url.payload === undefined)
+    return redact(url.fragment === undefined ? url.header : `${url.header}#${url.fragment}`)
+  const fragment = url.fragment === undefined ? "" : `#${redact(url.fragment)}`
+  return `${redact(url.header)},${url.payload}${fragment}`
 }
 
 export function projectPart<P extends ContentPart>(part: P, redact?: (text: string) => string): P
