@@ -1,6 +1,7 @@
 import type {
   AttachmentRef,
   ContentPart,
+  FilePart,
   ImagePart,
   ImageUrlPart,
   Message,
@@ -10,6 +11,7 @@ import type {
   ProviderRequest,
   ProviderToolCallPart,
   ProviderToolResultContent,
+  TextPart,
 } from "@standardagents/spec"
 import { Context, Effect, Equal, Predicate, Result, Scheduler } from "effect"
 import { Base64 } from "effect/encoding"
@@ -585,12 +587,21 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
 const isImage = (part: ContentPart): part is ImagePart | ImageUrlPart =>
   part.type === "image" || part.type === "image_url"
 
-// What a result keeps when its images leave. Its text parts become one text, joined before the final check so that
-// redaction sees a secret split across parts. A result of only images keeps a placeholder, so no tool message is empty.
-const keptContent = (parts: ReadonlyArray<ContentPart>): string | Array<ContentPart> => {
-  const text = parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
-  const files = parts.filter((part) => part.type === "file")
-  if (files.length > 0) return text === "" ? files : [{ type: "text", text }, ...files]
+// What a result keeps when its images leave: its other parts in order. Text parts that end up adjacent join into one,
+// before the final check, so that redaction sees a secret split across them. A result without a file part becomes one
+// string, and a result of only images keeps a placeholder, so no tool message is empty.
+const keptContent = (parts: ReadonlyArray<ContentPart>): string | Array<TextPart | FilePart> => {
+  const kept: Array<TextPart | FilePart> = []
+  for (const part of parts) {
+    if (isImage(part)) continue
+    const last = kept.at(-1)
+    if (part.type === "text" && last?.type === "text")
+      kept[kept.length - 1] = { type: "text", text: `${last.text}\n${part.text}` }
+    else kept.push(part)
+  }
+  const [first] = kept
+  if (kept.length > 1 || first?.type === "file") return kept
+  const text = first?.text ?? ""
   return text === "" && someIndex(parts, isImage) ? "[image content]" : text
 }
 
