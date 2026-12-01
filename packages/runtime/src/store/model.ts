@@ -6,6 +6,9 @@ export interface Thread {
   readonly agentId: string
   readonly parentId: string | null
   readonly arguments: Readonly<Record<string, unknown>>
+  // A child's subagent_create arguments, written once. Null on a root.
+  readonly creationArguments: Readonly<Record<string, unknown>> | null
+  readonly initializedAt: number | null
   readonly createdAt: number
   readonly terminated: number | null
   readonly status: ThreadStatus
@@ -42,6 +45,7 @@ export type NewMessage = Pick<Message, "role"> &
       | "depth"
       | "silent"
       | "metadata"
+      | "subagent_id"
     >
   >
 
@@ -52,7 +56,7 @@ export type QueueEntry =
       readonly kind: "tool"
       readonly side?: "a" | "b" | null
       readonly toolName: string
-      readonly toolKind?: "tool" | "prompt" | "agent"
+      readonly toolKind?: "tool" | "prompt" | "agent" | "lifecycle"
       readonly args: Readonly<Record<string, unknown>>
     }
 
@@ -169,6 +173,9 @@ export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path
   }
 }
 
+// A relayed handle's chain names each origin it was reached through, with the thread that origin wrote to.
+export type Chain = ReadonlyArray<{ readonly threadId: string; readonly origin: WriteOrigin }>
+
 export type WriteOrigin =
   | { readonly kind: "external" }
   | { readonly kind: "flow"; readonly flowId: string }
@@ -177,6 +184,7 @@ export type WriteOrigin =
       readonly flowId: string | null
       readonly terminated: number | null
       readonly expired: () => boolean
+      readonly chain?: Chain
     }
 
 export const external = { kind: "external" } satisfies WriteOrigin

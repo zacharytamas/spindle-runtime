@@ -23,9 +23,17 @@ export type RunRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> &
   readonly flow_id: string | null
   readonly revision: number
   readonly terminated_at: number | null
+  readonly session_flow: string | null
 }
 
-export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision`
+export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision, session_flow`
+
+// Ownership decision 6: a thread must be started while it holds a pending wake entry, or while it is a child whose
+// after_thread_created has not run. A start failure suspends both until the next admission.
+export const startObligation = (alias: string) =>
+  `(${alias}.terminated_at IS NULL AND ${alias}.start_failed_at IS NULL AND (EXISTS (SELECT 1 FROM queue q
+    WHERE q.thread_id = ${alias}.id AND q.disposition = 'pending' AND q.wake = 1)
+    OR (${alias}.parent_id IS NOT NULL AND ${alias}.initialized_at IS NULL)))`
 
 // A synchronous queueTool call must find the shared connection free between fiber turns.
 export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -84,6 +92,39 @@ export const database = (sql: SqlClient) => {
       return callsIn(caller.tool_calls ?? "[]").filter((call) => !ids.has(call.id))
     })
   const deliveryCursor = (side: "a" | "b") => sql(side === "a" ? "side_a_delivered_seq" : "side_b_delivered_seq")
-  return { deliveryCursor, sql, threadRows, runRows, selectRun, openCalls }
+  // Design note rule 27: a relayed write commits only while every origin of its chain still holds. A link's thread may
+  // be terminated, because the write targets another thread.
+  const fence = (
+    threadId: string,
+    row: { flow_id: string | null; terminated_at: number | null },
+    origin: WriteOrigin,
+    operation?: "insert",
+  ) =>
+    Effect.gen(function* () {
+      const refusal = authorize(threadId, row, origin, operation)
+      if (refusal || origin.kind !== "handle") return refusal
+      for (const link of origin.chain ?? []) {
+        const flowId = originFlow(link.origin)
+        if (flowId !== null) {
+          const [held] = yield* sql<{ flow_id: string | null }>`SELECT flow_id FROM threads WHERE id = ${link.threadId}`
+          if (held?.flow_id !== flowId) return new FlowEnded({ threadId: link.threadId, flowId, why: "superseded" })
+        }
+        if (link.origin.kind === "handle" && link.origin.expired()) return new HandleExpired()
+      }
+      return undefined
+    })
+  // Design note rule 2: the transaction that takes an entry for a run opens a session when none is open, and records
+  // that this run took part. Called before the take's insert, so the next sequence is still above every message.
+  const takePart = (threadId: string, flowId: string) =>
+    Effect.gen(function* () {
+      yield* sql`UPDATE subagents SET status_text = NULL
+        WHERE reference = ${threadId} AND EXISTS (SELECT 1 FROM threads WHERE id = ${threadId} AND session_id IS NULL)`
+      yield* sql`UPDATE threads SET session_id = coalesce(session_id, ${crypto.randomUUID()}),
+        session_seq = CASE WHEN session_id IS NULL
+          THEN (SELECT coalesce(max(seq), 0) + 1 FROM messages WHERE thread_id = ${threadId}) ELSE session_seq END,
+        session_flow = ${flowId}, session_due = NULL
+        WHERE id = ${threadId}`
+    })
+  return { deliveryCursor, sql, threadRows, runRows, selectRun, openCalls, fence, takePart }
 }
 export type Database = ReturnType<typeof database>

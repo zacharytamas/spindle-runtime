@@ -222,6 +222,7 @@ describe("ThreadStore", () => {
                 | import("#runtime/registry/Registry.ts").Registry
                 | import("#runtime/store/MessageStore.ts").MessageStore
                 | import("#runtime/store/FileStore.ts").FileStore
+                | import("#runtime/store/SubagentStore.ts").SubagentStore
               >,
             ) =>
               body.pipe(
@@ -388,6 +389,7 @@ describe("ThreadStore", () => {
                 | import("#runtime/registry/Registry.ts").Registry
                 | import("#runtime/store/MessageStore.ts").MessageStore
                 | import("#runtime/store/FileStore.ts").FileStore
+                | import("#runtime/store/SubagentStore.ts").SubagentStore
               >,
             ) =>
               body.pipe(

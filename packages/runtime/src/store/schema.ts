@@ -24,8 +24,8 @@ export function stored(value: string | null) {
 }
 
 // node:sqlite cuts a TEXT value at its first NUL when it reads it, so such a value is read as its bytes.
-const textColumn = (name: string) =>
-  `CASE WHEN instr(CAST(${name} AS BLOB), x'00') > 0 THEN CAST(${name} AS BLOB) ELSE ${name} END AS ${name}`
+export const textColumn = (name: string, alias = name) =>
+  `CASE WHEN instr(CAST(${name} AS BLOB), x'00') > 0 THEN CAST(${name} AS BLOB) ELSE ${name} END AS ${alias}`
 
 export interface ThreadEnvRow {
   readonly name: Text
@@ -51,6 +51,8 @@ export interface ThreadRow {
   readonly run_reason: Text | null
   readonly run_since: number
   readonly handoff_entry: string | null
+  readonly creation_arguments: string | null
+  readonly initialized_at: number | null
 }
 
 export const threadColumns = [
@@ -64,6 +66,8 @@ export const threadColumns = [
   textColumn("run_reason"),
   "run_since",
   "handoff_entry",
+  "creation_arguments",
+  "initialized_at",
 ].join(", ")
 
 export const runReasonColumn = textColumn("run_reason")
@@ -79,6 +83,8 @@ export const toThread = (row: ThreadRow): Thread => ({
   agentId: text(row.agent_id),
   parentId: row.parent_id,
   arguments: JSON.parse(row.arguments),
+  creationArguments: row.creation_arguments === null ? null : JSON.parse(row.creation_arguments),
+  initializedAt: row.initialized_at,
   createdAt: row.created_at,
   terminated: row.terminated_at,
   status: toStatus(row),
@@ -145,6 +151,7 @@ export type MessageRow = {
   readonly depth: number
   readonly silent: 0 | 1
   readonly metadata: string
+  readonly subagent_id: string | null
 }
 
 export const messageColumns = [
@@ -167,11 +174,12 @@ export const messageColumns = [
   "depth",
   "silent",
   "metadata",
+  "subagent_id",
 ].join(", ")
 
-// M3 adds the child registry that these fields project from. Until then no message has a subagent.
+// The registry fills these on every read that projects (store/database.ts projected). A message without a subagent_id
+// has none of them.
 const noSubagent = {
-  subagent_id: null,
   subagent_relationship: null,
   subagent_name: null,
   subagent_title: null,
@@ -200,6 +208,7 @@ export const toMessage = (row: MessageRow): Message => ({
   depth: row.depth,
   silent: row.silent === 1,
   metadata: JSON.parse(row.metadata),
+  subagent_id: row.subagent_id,
   ...noSubagent,
 })
 
@@ -228,6 +237,7 @@ export const messageRow = (
   depth: message.depth ?? 0,
   silent: message.silent === true ? 1 : 0,
   metadata: json.metadata,
+  subagent_id: message.subagent_id ?? null,
 })
 
 export const callsIn = (toolCalls: Text): Array<{ readonly id: string; readonly name: string }> => {
@@ -301,7 +311,7 @@ const isQueueMessage = (value: unknown): value is QueueMessageInput => matchesMe
 const isQueueTool = Schema.is(
   Schema.Struct({
     toolName: Schema.String,
-    toolKind: Schema.optionalKey(Schema.Literals(["tool", "prompt", "agent"])),
+    toolKind: Schema.optionalKey(Schema.Literals(["tool", "prompt", "agent", "lifecycle"])),
     args: record,
     side: Schema.optionalKey(Schema.NullOr(Schema.Literals(["a", "b"]))),
   }),

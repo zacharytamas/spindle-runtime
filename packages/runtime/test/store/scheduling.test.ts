@@ -5,6 +5,7 @@ import * as Statement from "effect/sql/Statement"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { claim, inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -13,6 +14,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const threads = yield* ThreadStore
     const messages = yield* MessageStore
     const runs = yield* RunStore
+    const subagents = yield* SubagentStore
     const sql = yield* SqlClient
     const { id } = yield* threads.createThread({ agentId: "assistant" })
     const direct = yield* threads.createThread({ agentId: "assistant" })
@@ -67,7 +69,33 @@ it.effect("every store operation prevents scheduler yields while using the conne
         recoverLost: runs.recoverLost(id),
         recoverThread: runs.recoverThread(id, true),
         terminate: runs.terminate(id, external),
+        claimStart: runs.claimStart(id, claim),
+        treeObligations: runs.treeObligations(id),
+        subtreeBusy: runs.subtreeBusy(id),
+        markInitialized: runs.markInitialized(agentRun.id, claim.flowId),
       } satisfies Calls<typeof runs>,
+      {
+        create: subagents.create(
+          direct.id,
+          {
+            side: "a",
+            relationship: "notes",
+            agentId: "notes",
+            title: null,
+            description: "Notes",
+            blocking: 0,
+            threadName: "notes",
+            parentCommunication: "implicit",
+            maxInstances: 1,
+            creationArguments: {},
+            firstMessage: { role: "user", content: "{}" },
+          },
+          external,
+        ),
+        list: subagents.list(id),
+        get: subagents.get(id, "missing"),
+        isChild: subagents.isChild(id, "missing"),
+      } satisfies Calls<typeof subagents>,
     ]
 
     for (const [name, operation] of operations.flatMap((service) => Object.entries(service))) {

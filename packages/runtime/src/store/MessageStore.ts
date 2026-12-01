@@ -1,7 +1,7 @@
 import type { GetMessagesOptions, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
-import { authorize, type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
+import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
@@ -14,13 +14,19 @@ import {
   type ThreadHistory,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
+import { projected } from "#runtime/store/SubagentStore.ts"
 import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "#runtime/store/schema.ts"
 
 const isCount = Schema.is(Schema.Natural)
 
 export const makeMessageStore = (db: Database) => {
-  const { sql, selectRun, runRows, openCalls, deliveryCursor } = db
+  const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const writeFiles = pendingFiles(db)
+  const project = projected(sql)
+  const one = (rows: ReadonlyArray<MessageRow>) =>
+    rows[0] === undefined
+      ? Effect.succeed(null)
+      : Effect.map(project([toMessage(rows[0])]), ([message]) => message ?? null)
   const messageIdTaken = (id: string) =>
     Effect.map(sql`SELECT 1 FROM messages WHERE id = ${id}`, (rows) => rows.length > 0)
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
@@ -29,7 +35,7 @@ export const makeMessageStore = (db: Database) => {
     Effect.gen(function* () {
       const [row] = yield* runRows(threadId)
       if (row) {
-        const refusal = authorize(threadId, row, origin)
+        const refusal = yield* fence(threadId, row, origin)
         if (refusal) return yield* refusal
       }
       return row
@@ -58,12 +64,13 @@ export const makeMessageStore = (db: Database) => {
           const thread = yield* selectRun(threadId)
           const flowId = originFlow(origin)
           const { callerSeq, dequeue, resultPrompt, deliveredTo } = flowId === null ? {} : link
-          const refusal = authorize(threadId, thread, origin, "insert")
+          const refusal = yield* fence(threadId, thread, origin, "insert")
           if (refusal) return yield* refusal
-          if (dequeue !== undefined) {
+          if (dequeue !== undefined && flowId !== null) {
             const removed =
               yield* sql`DELETE FROM queue WHERE ${pending(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
             if (removed.length === 0) return yield* new QueueEntryGone({ seq: dequeue })
+            yield* takePart(threadId, flowId)
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
@@ -105,9 +112,14 @@ export const makeMessageStore = (db: Database) => {
           const rows = yield* sql<
             MessageRow & { seq: number; caller_seq: number | null }
           >`${selectMessages(sql.and([sql`thread_id = ${threadId}`]))} ORDER BY seq`
+          const messages = yield* project(rows.map(toMessage))
           return {
             revision: current,
-            rows: rows.map((row) => ({ message: toMessage(row), seq: row.seq, callerSeq: row.caller_seq })),
+            rows: rows.map((row, index) => ({
+              message: messages[index] ?? toMessage(row),
+              seq: row.seq,
+              callerSeq: row.caller_seq,
+            })),
           }
         }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), (read) =>
           Effect.zipWith(
@@ -128,16 +140,17 @@ export const makeMessageStore = (db: Database) => {
       unyielding,
     ),
 
-    messagesAfter: Effect.fn("MessageStore.messagesAfter")(
-      (threadId: string, seq: number) =>
-        Effect.map(
-          sql<MessageRow & { seq: number; admission_seq: number | null }>`
+    messagesAfter: Effect.fn("MessageStore.messagesAfter")(function* (threadId: string, seq: number) {
+      const rows = yield* sql<MessageRow & { seq: number; admission_seq: number | null }>`
           SELECT ${sql.literal(messageColumns)}, admission_seq FROM messages
-          WHERE thread_id = ${threadId} AND seq > ${seq} ORDER BY seq`,
-          (rows) => rows.map((row) => ({ seq: row.seq, admission: row.admission_seq, message: toMessage(row) })),
-        ),
-      unyielding,
-    ),
+          WHERE thread_id = ${threadId} AND seq > ${seq} ORDER BY seq`
+      const messages = yield* project(rows.map(toMessage))
+      return rows.map((row, index) => ({
+        seq: row.seq,
+        admission: row.admission_seq,
+        message: messages[index] ?? toMessage(row),
+      }))
+    }, unyielding),
 
     getMessages: Effect.fn("MessageStore.getMessages")(
       (threadId: string, options: GetMessagesOptions = {}) =>
@@ -157,7 +170,7 @@ export const makeMessageStore = (db: Database) => {
           const total = count?.total ?? 0
           const rows = yield* sql<MessageRow>`${selectMessages(where)}
             ORDER BY seq ${sql.literal(order === "asc" ? "ASC" : "DESC")} LIMIT ${limit ?? -1} OFFSET ${offset}`
-          return { messages: rows.map(toMessage), total, hasMore: offset + rows.length < total }
+          return { messages: [...(yield* project(rows.map(toMessage)))], total, hasMore: offset + rows.length < total }
         }).pipe(
           sql.withTransaction,
           // The client's BEGIN IMMEDIATE would block writers. A deferred BEGIN gives both reads one snapshot without it.
@@ -168,17 +181,13 @@ export const makeMessageStore = (db: Database) => {
 
     getMessage: Effect.fn("MessageStore.getMessage")(
       (threadId: string, messageId: string) =>
-        Effect.map(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])), (rows) =>
-          rows[0] === undefined ? null : toMessage(rows[0]),
-        ),
+        Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])), one),
       unyielding,
     ),
 
     messageAt: Effect.fn("MessageStore.messageAt")(
       (threadId: string, seq: number) =>
-        Effect.map(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`seq = ${seq}`])), (rows) =>
-          rows[0] === undefined ? null : toMessage(rows[0]),
-        ),
+        Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`seq = ${seq}`])), one),
       unyielding,
     ),
 

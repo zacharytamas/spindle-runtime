@@ -1,0 +1,212 @@
+import type { Message, QueueMessageInput } from "@standardagents/spec"
+import { Context, Data, Effect } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
+import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
+import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
+
+export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances")<{
+  readonly relationship: string
+  readonly maxInstances: number
+  readonly references: ReadonlyArray<string>
+}> {}
+
+export interface NewChild {
+  readonly side: "a" | "b"
+  readonly relationship: string
+  readonly agentId: string
+  readonly title: string | null
+  readonly description: string
+  readonly blocking: 0 | 1
+  readonly threadName: string
+  readonly parentCommunication: "implicit" | "explicit"
+  readonly maxInstances: number
+  readonly creationArguments: Readonly<Record<string, unknown>>
+  readonly firstMessage: QueueMessageInput
+}
+
+type Text = string | Uint8Array
+
+interface RawRow {
+  readonly reference: string
+  readonly side: "a" | "b"
+  readonly relationship: Text
+  readonly agent: Text
+  readonly title: Text | null
+  readonly description: Text
+  readonly blocking: 0 | 1
+  readonly thread_name: Text
+  readonly spawn_group_id: string | null
+  readonly parent_communication: "implicit" | "explicit"
+  readonly status_text: Text | null
+  readonly created_at: number
+  readonly creation_arguments: string | null
+  readonly run_state: ThreadRow["run_state"]
+  readonly terminated_at: number | null
+  readonly session_id: string | null
+  readonly session_due: "a" | "b" | null
+}
+
+export type SubagentRow = Omit<
+  RawRow,
+  "relationship" | "agent" | "title" | "description" | "thread_name" | "status_text"
+> & {
+  readonly relationship: string
+  readonly agent: string
+  readonly title: string | null
+  readonly description: string
+  readonly thread_name: string
+  readonly status_text: string | null
+}
+
+type Lifecycle = "terminated" | "awaiting_human" | "failed" | "running" | "idle"
+type LifecycleFacts = Pick<SubagentRow, "terminated_at" | "session_id" | "session_due" | "run_state">
+
+// Design note section 1. session_due holds only a human-backed side (brief answer 2), so a set value is one.
+export const lifecycleOf = (row: LifecycleFacts): Lifecycle =>
+  row.terminated_at !== null
+    ? "terminated"
+    : row.session_id !== null && row.session_due !== null && row.run_state !== "running"
+      ? "awaiting_human"
+      : row.run_state === "failed"
+        ? "failed"
+        : row.run_state === "running"
+          ? "running"
+          : "idle"
+
+// A label shows over idle and running, never over a state that needs attention.
+export const statusOf = (row: LifecycleFacts & Pick<SubagentRow, "status_text">): string => {
+  const lifecycle = lifecycleOf(row)
+  return lifecycle === "idle" || lifecycle === "running" ? (row.status_text ?? lifecycle) : lifecycle
+}
+
+const registryColumns = [
+  "s.reference",
+  "s.side",
+  textColumn("s.relationship", "relationship"),
+  textColumn("s.agent", "agent"),
+  textColumn("s.title", "title"),
+  textColumn("s.description", "description"),
+  "s.blocking",
+  textColumn("s.thread_name", "thread_name"),
+  "s.spawn_group_id",
+  "s.parent_communication",
+  textColumn("s.status_text", "status_text"),
+  "t.created_at",
+  "t.creation_arguments",
+  "t.run_state",
+  "t.terminated_at",
+  "t.session_id",
+  "t.session_due",
+].join(", ")
+
+const toRow = (row: RawRow): SubagentRow => ({
+  ...row,
+  relationship: text(row.relationship),
+  agent: text(row.agent),
+  title: text(row.title),
+  description: text(row.description),
+  thread_name: text(row.thread_name),
+  status_text: text(row.status_text),
+})
+
+const registryRows = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
+  Effect.map(
+    sql<RawRow>`SELECT ${sql.literal(registryColumns)} FROM subagents s JOIN threads t ON t.id = s.reference
+      WHERE ${where} ORDER BY s.rowid`,
+    (rows) => rows.map(toRow),
+  )
+
+// Design note rule 24: a message stores only subagent_id, and every read fills the other eight fields from the
+// registry, so a hook's values for them never reach a reader.
+export const projected = (sql: SqlClient) =>
+  Effect.fnUntraced(function* <M extends Message>(messages: ReadonlyArray<M>) {
+    const ids = [...new Set(messages.flatMap((message) => (message.subagent_id ? [message.subagent_id] : [])))]
+    if (ids.length === 0) return messages
+    const rows = yield* registryRows(sql, sql.and([sql.in("s.reference", ids)]))
+    const byReference = new Map(rows.map((row) => [row.reference, row]))
+    return messages.map((message) => {
+      const row = message.subagent_id ? byReference.get(message.subagent_id) : undefined
+      if (!row) return message
+      return {
+        ...message,
+        subagent_relationship: row.relationship,
+        subagent_name: row.agent,
+        subagent_title: row.title,
+        subagent_description: row.description,
+        subagent_status: statusOf(row),
+        subagent_blocking: row.blocking === 1,
+        subagent_thread_name: row.thread_name,
+        subagent_spawn_group_id: row.spawn_group_id,
+      }
+    })
+  })
+
+export const makeSubagentStore = ({ sql, selectRun, fence }: Database) => {
+  const list = (parentId: string) => registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`]))
+  const get = (parentId: string, reference: string) =>
+    Effect.map(
+      registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`, sql`s.reference = ${reference}`])),
+      (rows) => rows[0],
+    )
+  return {
+    // Design note rules 15 and 17: the cap count and every row of the child commit in one transaction fenced on the
+    // parent's origin, checked first and again last.
+    create: Effect.fn("SubagentStore.create")(
+      function* (parentId: string, child: NewChild, origin: WriteOrigin) {
+        const parent = yield* selectRun(parentId)
+        const refusal = yield* fence(parentId, parent, origin)
+        if (refusal) return yield* refusal
+        const live = yield* sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
+          JOIN subagents s ON s.reference = t.id
+          WHERE t.parent_id = ${parentId} AND s.relationship = ${child.relationship} AND t.terminated_at IS NULL
+          ORDER BY s.rowid`
+        if (live.length >= child.maxInstances)
+          return yield* new SubagentMaxInstances({
+            relationship: child.relationship,
+            maxInstances: child.maxInstances,
+            references: live.map((row) => row.reference),
+          })
+        const reference = crypto.randomUUID()
+        const args = yield* json("the subagent arguments", child.creationArguments)
+        const now = yield* nowMicros
+        yield* sql`INSERT INTO threads ${sql.insert({
+          id: reference,
+          agent_id: stored(child.agentId),
+          parent_id: parentId,
+          arguments: args,
+          creation_arguments: args,
+          created_at: now,
+        })}`
+        yield* sql`INSERT INTO subagents ${sql.insert({
+          reference,
+          side: child.side,
+          relationship: stored(child.relationship),
+          agent: stored(child.agentId),
+          title: stored(child.title),
+          description: stored(child.description),
+          blocking: child.blocking,
+          thread_name: stored(child.threadName),
+          parent_communication: child.parentCommunication,
+        })}`
+        const payload = yield* json("the queue entry", child.firstMessage)
+        yield* sql`INSERT INTO queue ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })}`
+        const late = yield* fence(parentId, yield* selectRun(parentId), origin)
+        if (late) return yield* late
+        return { reference }
+      },
+      sql.withTransaction,
+      unyielding,
+    ),
+    list: Effect.fn("SubagentStore.list")(list, unyielding),
+    get: Effect.fn("SubagentStore.get")(get, unyielding),
+    isChild: Effect.fn("SubagentStore.isChild")(
+      (parentId: string, reference: string) => Effect.map(get(parentId, reference), (row) => row !== undefined),
+      unyielding,
+    ),
+  }
+}
+
+export class SubagentStore extends Context.Service<SubagentStore, ReturnType<typeof makeSubagentStore>>()(
+  "spindle/SubagentStore",
+) {}
