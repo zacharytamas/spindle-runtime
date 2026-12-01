@@ -522,3 +522,25 @@ it.live(
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   35000,
 )
+it.effect("decision 6 a human send refreshes the settings a takeover in its opened tree starts runs with", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadStore
+    const { id } = yield* threads.createThread({ agentId: "assistant" })
+    const child = yield* seedChild(id)
+    const sql = yield* SqlClient
+    yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child.id}`
+    const supervisor = yield* ThreadSupervisor
+    supervisor.control(id)
+    yield* supervisor.stopAll
+    yield* pendingWake(child.id)
+    const seen: Array<string | null> = []
+    yield* supervisor.send(id, "again", {
+      observe: (event) => {
+        if (event.type === "message") seen.push(event.message.content)
+      },
+    })
+    yield* TestClock.adjust("250 millis")
+    yield* supervisor.settled(child.id)
+    expect(seen.filter((content) => content?.endsWith("] pending"))).toHaveLength(1)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
