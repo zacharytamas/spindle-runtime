@@ -56,6 +56,18 @@ M2b was planned as four pull requests and took six: the revised secrets note and
 - Rule 3 broke again: four pull requests were open from 2026-11-28 at 20:11 (US Eastern), when #45 opened above #42 and #43.
 - The milestone review found two older defects that this close-out fixes, each with a failing test first: agents that `runAgent` queues in one flow shared their secret names, and handler delivery reloaded a message by its id instead of its sequence.
 
+## What M3a cost
+
+M3a was planned as three code pull requests and took five pull requests: the design note and plan (#52), three of code (#53, #55, #56), and the closing entry with the milestone cleanup. #52 opened on 2026-11-29 at 11:36, and #56 was ready to land on 2026-11-30 at 23:55 (US Eastern), about a day and a half. The closing pull request is stacked on #56, which had not merged when this entry was written.
+
+- Tests went from 997 to 1166. Covered statements went from 443 to 483, and partial from 37 to 36. All 8 statements that design note section 11 settles are out of `planned`. The 15 attachment-copying statements are `planned` for M3b, each with a reason that names the child thread. `specification:threads/messages:fabe486e` went from `covered` back to `partial` for M3b, after review found that a plain reference is stored without a check that its file exists.
+- #53 took three verifier rounds, whose findings shrank each time. The operator then adopted the rest of rule 4. Its live-lane transcripts and verdict were not kept in the repo.
+- #55 took two fix rounds and went to the operator under rule 4. Its first review and its recheck were not kept. A later audit on Claude Opus 5.5 confirmed each fix by reverting it, and was not cross-family, because Claude Code could not reach GPT-6.2 Astra then.
+- #56 had an interrogate pass before its tests. It moved the tool-image lift out of the provider and into assembly, before the final check. GPT-6.2 Astra's audit then found six blocking defects. Two fix rounds and a root fix followed, and the last two commits, both to `--dump-requests` output, went to the operator without an independent recheck.
+- Cause 2 came back in a small form. The `--dump-requests` redaction of a data URL was fixed case by case four times: a leading space, a fragment, a fragment holding the comma, and a tab inside the scheme. The last fix applies the URL parser's whole preprocessing step, which is the definition the first fix should have used.
+- Rule 3 held. At most two pull requests were open at once.
+- The milestone cleanup took one review note and two long functions. The refusal note now names the files the store tried, by their final names (M3a-2 audit note 7). `toProviderMessages` and `completeCall` are under 60 lines. `makeRunStore`, `makeMessageStore` and `ThreadSupervisor.layer` grew by 29, 7 and 2 lines in M3a. Each is a container of methods, not one function, and none was split. `render` (71 lines) and `requestOrder` (62) in `assemble.ts` were over 60 before M3a and did not grow.
+
 ## Rules for the next milestones
 
 1. **The structure bar is part of the build brief.** A brief names the modules a feature may touch, the state it may share, and the size a function may reach. Fallow and the Effect checker now enforce part of this in CI.
@@ -134,6 +146,8 @@ M2b is closed. Its cost is recorded in "What M2b cost" above.
 - **What it changes.** An attachment's path is stored as given today, and a new file is refused with a message that names this milestone.
 - **Open.** Where the files live, and whether a file write joins the SQLite transaction that stores its message.
 - **Before it starts.** `docs/design/thread-files.md` answers both open questions. Files live in the thread's SQLite database, so a file write joins its message's transaction. `docs/plans/m3a-thread-files.md` is the build plan. The operator moved the 15 attachment-copying statements to M3b on 2026-11-29, because no child thread exists before it.
+
+M3a is closed once #56 and its closing pull request land. Its cost is recorded in "What M3a cost" above.
 
 ### M3b, subagents
 
