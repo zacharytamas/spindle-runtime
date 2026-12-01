@@ -67,6 +67,17 @@ function refOf(rows: readonly Message[], callId: string) {
   expect.assert(ref, `expected a stored reference for ${callId}`)
   return ref
 }
+const identity = defineHook({ id: "identity", hook: "filter_messages", execute: async (_, rows) => rows })
+// A tool that returns whatever references the test puts in the array.
+const returning = (refs: AttachmentRef[]) =>
+  defineTool({ description: "Return references", execute: async () => ({ ...ok("returned"), attachments: refs }) })
+// Turn 1 calls the tool, so in turn 2 its result is past and hidden by includePastTools: false.
+const pastResult = (provider: ScriptedProvider, refs: AttachmentRef[]) =>
+  setup(provider, {
+    tools: { returning: returning(refs) },
+    hooks: [identity],
+    prompt: { hooks: ["identity"], includePastTools: false },
+  })
 
 describe("Images in requests", () => {
   it.effect("rules 26–28: a user gets both file descriptions and the PNG's exact bytes", () => {
@@ -546,6 +557,80 @@ describe("Images in requests", () => {
       },
     )
   }
+
+  it.effect("rule 26: a past tool result that rendering hides spends none of the request budget", () => {
+    const provider = new ScriptedProvider([{ toolCalls: [call("A", "returning")] }, { text: "a1" }, done])
+    const refs: AttachmentRef[] = []
+    return Effect.gen(function* () {
+      const target = yield* thread
+      const small = yield* write(target, "/small.png")
+      const big = yield* write(target, "/big.png", new Uint8Array(5 * MiB).fill(1).buffer)
+      refs.push(big, big, big, big)
+      yield* seed(target.id, "look", [small])
+      yield* send(target.id, "first")
+      yield* send(target.id)
+      expect(lastHistory(provider)).toEqual([
+        { role: "user", content: [text(caption("look", small)), image()] },
+        { role: "user", content: "first" },
+        { role: "assistant", content: "a1" },
+        { role: "user", content: "go" },
+      ])
+    }).pipe(Effect.provide(live(pastResult(provider, refs))))
+  })
+
+  it.effect("rule 26: the result of the other side's call spends none of side B's request budget", () => {
+    const a = new ScriptedProvider([{ toolCalls: [call("A", "returning")] }, { text: "A done" }])
+    const b = new ScriptedProvider([{ text: "B done" }])
+    const refs: AttachmentRef[] = []
+    const fixture = setup(a, {
+      tools: { returning: returning(refs) },
+      hooks: [identity],
+      models: [defineModel({ name: "model_b", provider: b.factory, model: "b", ...vision })],
+      prompts: [
+        definePrompt({
+          name: "reviewer",
+          prompt: "Review",
+          toolDescription: "Review",
+          model: "model_b",
+          includeChat: true,
+          includePastTools: false,
+          hooks: ["identity"],
+        }),
+      ],
+      agent: { sideB: { prompt: "reviewer" }, maxSessionTurns: 2 },
+    })
+    return Effect.gen(function* () {
+      const target = yield* thread
+      const small = yield* write(target, "/small.png")
+      const big = yield* write(target, "/big.png", new Uint8Array(5 * MiB).fill(1).buffer)
+      refs.push(big, big, big, big)
+      yield* seed(target.id, "look", [small], "assistant")
+      yield* send(target.id)
+      expect(lastHistory(b)).toEqual([
+        { role: "user", content: [text(caption("look", small)), image()] },
+        { role: "assistant", content: "go" },
+        { role: "user", content: "A done" },
+      ])
+    }).pipe(Effect.provide(live(fixture)))
+  })
+
+  it.effect("rule 30: an image only on a hidden past tool result reads no file", () => {
+    const provider = new ScriptedProvider([{ toolCalls: [call("A", "returning")] }, { text: "a1" }, done])
+    const refs: AttachmentRef[] = []
+    return Effect.gen(function* () {
+      const target = yield* thread
+      refs.push(yield* write(target, "/hidden.png"))
+      yield* send(target.id, "first")
+      const sql = yield* SqlClient
+      yield* sql`ALTER TABLE files RENAME TO files_hidden`
+      yield* send(target.id)
+      expect(lastHistory(provider)).toEqual([
+        { role: "user", content: "first" },
+        { role: "assistant", content: "a1" },
+        { role: "user", content: "go" },
+      ])
+    }).pipe(Effect.provide(live(pastResult(provider, refs))))
+  })
 
   it("rule 30: selection reads only the newest eligible window of 5,001 rows", () => {
     const ref: AttachmentRef = {
