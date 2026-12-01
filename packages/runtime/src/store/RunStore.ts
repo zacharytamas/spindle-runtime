@@ -363,8 +363,8 @@ export const makeRunStore = (db: Database) => {
 
     // Ownership decision 7: after_thread_created ran for the child under this flow.
     markInitialized: Effect.fn("RunStore.markInitialized")(
-      function* (threadId: string, flowId: string) {
-        const refusal = authorize(threadId, yield* selectRun(threadId), { kind: "flow", flowId })
+      function* (threadId: string, origin: WriteOrigin) {
+        const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
         if (refusal) return yield* refusal
         yield* sql`UPDATE threads SET initialized_at = ${yield* nowMicros} WHERE id = ${threadId}`
       },

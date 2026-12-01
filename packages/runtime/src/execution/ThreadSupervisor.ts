@@ -13,6 +13,7 @@ import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/executi
 import { Registry } from "#runtime/registry/Registry.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
 import {
+  type Chain,
   type Claim,
   external,
   originFlow,
@@ -269,6 +270,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         ) => Effect.Effect<ExecutionWork>,
         watermark?: number,
         start = false,
+        chain?: Chain,
       ): Effect.Effect<Execution, never, Registry | Stores> =>
         Effect.gen(function* () {
           const run = new Execution(
@@ -298,7 +300,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           yield* run.start(
             threadId,
             scope,
-            withInitialization(prepare)(threadId, run, threadControl(threadId, settings), settings),
+            withInitialization(prepare, chain)(threadId, run, threadControl(threadId, settings), settings),
             resume,
             () => {
               flows.delete(flowId)
@@ -385,7 +387,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
                 const { flowId, value: watermark } = yield* reserve((id) =>
                   runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin),
                 )
-                return yield* attach(threadId, flowId, {}, direct.prepare, watermark)
+                return yield* attach(threadId, flowId, {}, direct.prepare, watermark, false, call.chain)
               }),
             )
             return yield* direct.finish(run, yield* run.settlement.await)
