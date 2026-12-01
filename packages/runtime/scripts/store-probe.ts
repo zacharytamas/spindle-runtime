@@ -18,6 +18,7 @@ import { sendMessage, createThread as startThread } from "#runtime/execution/tri
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "#runtime/scripts/store-fixtures.ts"
+import { startObligation } from "#runtime/store/database.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
@@ -55,7 +56,13 @@ Helpers that the lanes spawn:
   read --thread <id>, write, kv-write, append --thread <id> [--hold], step --thread <id> [--hold | --loop],
   enqueue --count <n>, dequeue --thread <id>, files-write, files-read --thread <id>,
   files-hold --thread <id> --after <chunks> [--corrupt-seed], files-count --thread <id>,
-  result-hold --cut chunks --after <chunks> | --cut insert`
+  result-hold --cut chunks --after <chunks> | --cut insert,
+  create-hold --cut <before-commit | after-commit | after-claim> [--thread <lead>]
+
+Subagents (M3b-1, lane 9):
+  subagent-kill-mid-create --rounds <n> [--cut <before-commit | after-commit | after-claim>] SIGKILL a lead that is
+                       creating a child at the cut, which cycles when --cut is absent, then open the tree with
+                       spindle send in a new process and check that the child took its first entry exactly once`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -85,14 +92,15 @@ interface Child {
   readonly kill: (signal: NodeJS.Signals) => void
 }
 
-const spawnProbe = (subcommand: string, flags: Array<string>, runtime = platformName): Child => {
-  const child = spawn(
-    runtimeCommand(runtime),
-    ["--conditions=spindle-source", import.meta.filename, subcommand, ...flags],
-    {
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  )
+const spawnProbe = (
+  subcommand: string,
+  flags: Array<string>,
+  runtime = platformName,
+  script = import.meta.filename,
+): Child => {
+  const child = spawn(runtimeCommand(runtime), ["--conditions=spindle-source", script, subcommand, ...flags], {
+    stdio: ["ignore", "pipe", "pipe"],
+  })
   const lines: Array<string> = []
   const waiters: Array<() => void> = []
   let buffer = ""
@@ -428,6 +436,87 @@ const databaseSnapshot = (db: string, thread = "") => {
 }
 
 const filesProject = path.join(import.meta.dirname, "../../conformance/fixtures/files")
+const subagentsProject = path.join(import.meta.dirname, "../../conformance/fixtures/subagents")
+const cliMain = path.join(import.meta.dirname, "../src/cli/main.ts")
+const subagentScript = (name: string) => path.join(subagentsProject, "scripts", name)
+const createCuts = ["before-commit", "after-commit", "after-claim"] as const
+
+// Holds a lead's subagent_create at one cut: inside the create's transaction, after it commits and before this process
+// claims the child, or after the claim and before the child's initialization is recorded.
+const holdCreate = (cut: string): Statement.Transformer => {
+  let created = false
+  const held = () => {
+    stayAlive()
+    console.log(`held ${cut}`)
+    return Effect.never
+  }
+  return (statement) => {
+    const text = statement.compile()[0]
+    if (/^\s*insert\s+into\s+subagents\b/i.test(text)) {
+      created = true
+      if (cut === "before-commit") return held()
+    }
+    if (cut === "after-commit" && created && /^\s*update\s+threads\s+set\s+run_state\b/i.test(text)) return held()
+    if (cut === "after-claim" && /^\s*update\s+threads\s+set\s+initialized_at\b/i.test(text)) return held()
+    return Effect.succeed(statement)
+  }
+}
+
+// Lane 9's predicate over one round, read through node:sqlite read-only.
+const createRound = (db: string, lead: string, cut: string) => {
+  const sqlite = new DatabaseSync(db, { readOnly: true })
+  try {
+    const children = sqlite
+      .prepare(`SELECT t.id, t.initialized_at, (SELECT count(*) FROM subagents WHERE reference = t.id) AS registry,
+        (SELECT count(*) FROM messages WHERE thread_id = t.id AND admission_seq IS NOT NULL AND role = 'user') AS taken,
+        (SELECT min(created_at) FROM messages WHERE thread_id = t.id) AS first_message,
+        (SELECT count(*) FROM queue WHERE thread_id = t.id) AS queued
+        FROM threads t WHERE t.parent_id = ?`)
+      .all(lead) as Array<{
+      id: string
+      initialized_at: number | null
+      registry: number
+      taken: number
+      first_message: number | null
+      queued: number
+    }>
+    const { obligations, integrity } = sqlite
+      .prepare(`SELECT (SELECT count(*) FROM threads t WHERE (t.id = ? OR t.parent_id = ?) AND ${startObligation("t")})
+        AS obligations, (SELECT integrity_check FROM pragma_integrity_check) AS integrity`)
+      .get(lead, lead) as { obligations: number; integrity: string }
+    const [child] = children
+    const created =
+      child !== undefined &&
+      child.registry === 1 &&
+      child.taken === 1 &&
+      child.queued === 0 &&
+      child.initialized_at !== null &&
+      child.first_message !== null &&
+      child.initialized_at <= child.first_message
+    const passed =
+      (cut === "before-commit" ? children.length === 0 : children.length === 1 && created) &&
+      obligations === 0 &&
+      integrity === "ok"
+    return { children: children.length, child, obligations, integrity, passed }
+  } finally {
+    sqlite.close()
+  }
+}
+
+// One lane 9 round: the holder creates the lead when needed, dies at the cut, and a new process opens the tree.
+const killMidCreate = async (db: string, round: number, cut: string) => {
+  const holder = spawnProbe("create-hold", ["--db", db, "--cut", cut])
+  const lead = JSON.parse(await holder.waitForLine((line) => line.includes('"thread"'))).thread as string
+  await holder.waitForLine((line) => line === `held ${cut}`)
+  holder.kill("SIGKILL")
+  killedBySignal(await holder.exited)
+  const flags = ["--db", db, "--dir", subagentsProject, "--script", subagentScript("09-takeover.json")]
+  const opener = spawnProbe("send", [lead, "-m", "tick", ...flags], platformName, cliMain)
+  const exit = await opener.exited
+  const checked = createRound(db, lead, cut)
+  print({ round, cut, holder: holder.pid, lead, opener: exit, ...checked })
+  return exit.code === 0 && checked.passed
+}
 
 const commands: Record<string, () => Promise<void>> = {
   read: async () => {
@@ -1042,6 +1131,43 @@ const commands: Record<string, () => Promise<void>> = {
         ),
       ),
     )
+  },
+
+  // Sends to a lead whose script creates a researcher, and holds the create at the cut until the parent kills it.
+  "create-hold": async () => {
+    const cut = required("cut")
+    const script = fs.readFileSync(subagentScript("01-spawn.json"), "utf8")
+    const stores = Layer.provide(layer, SqliteLive({ filename: required("db") }))
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const lead = option("thread") ?? (yield* startThread("lead")).id
+        print({ runtime: platformName, pid: process.pid, thread: lead })
+        yield* sendMessage(lead, "create", { provider: scriptedProvider(yield* decodeScript(script)) }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, holdCreate(cut)),
+        )
+        fail(`the create finished without reaching the ${cut} cut`)
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
+            Layer.provide(PlatformLive),
+          ),
+        ),
+      ),
+    )
+  },
+
+  "subagent-kill-mid-create": async () => {
+    const db = required("db")
+    const rounds = Number(option("rounds") ?? 1)
+    const fixed = option("cut")
+    if (fixed !== undefined && !createCuts.some((cut) => cut === fixed)) fail(`--cut takes ${createCuts.join(", ")}`)
+    const results = []
+    for (let round = 1; round <= rounds; round++)
+      results.push(
+        await killMidCreate(db, round, fixed ?? createCuts[(round - 1) % createCuts.length] ?? "after-claim"),
+      )
+    print({ rounds, everyRoundPassed: results.every(Boolean) })
+    if (!results.every(Boolean)) process.exitCode = 1
   },
 
   "files-kill-mid-result": async () => {
