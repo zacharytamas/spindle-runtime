@@ -2,6 +2,7 @@ import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec
 import { Duration, Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
+import { codeMessage } from "#runtime/execution/admission.ts"
 import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
@@ -200,6 +201,9 @@ const commitChild = Effect.fnUntraced(function* (
   const args = mapStrings(given, redact, redact)
   const label = declared.initAgentNameProperty === undefined ? undefined : args[declared.initAgentNameProperty]
   const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
+  const content = typeof first === "string" ? first : JSON.stringify(args)
+  const message = { role: "user", content, metadata: { forwarded_from: context.thread.id } }
+  const admitted = yield* Effect.orDie(codeMessage(message, context.secrets.values, undefined))
   const created = yield* Effect.result(
     (yield* SubagentStore).create(
       context.thread.id,
@@ -214,11 +218,7 @@ const commitChild = Effect.fnUntraced(function* (
         parentCommunication: declared.parentCommunication ?? "implicit",
         maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
         creationArguments: args,
-        firstMessage: {
-          role: "user",
-          content: redact(typeof first === "string" ? first : JSON.stringify(args)),
-          metadata: { forwarded_from: context.thread.id },
-        },
+        firstMessage: admitted.entry.message,
       },
       origin,
     ),
@@ -240,9 +240,16 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   const child = yield* lookup("agent", relationship.success.declared.agent, call.context.turn.agent)
   if (child === undefined) return toolFailure(`No agent named ${relationship.success.declared.agent} is defined`)
   if (yield* hasImmediate(child, newSecrets())) return toolFailure(immediateRefusal)
-  const args = parsed.success.arguments ?? {}
+  // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set.
+  const redact = redactor(call.context.secrets.values)
+  const args = mapStrings(parsed.success.arguments ?? {}, redact, redact)
   const problem = yield* checkArguments(call.context, child, relationship.success.name, args)
   if (problem !== undefined) return problem
+  // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
+  if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args))
+    return toolFailure(
+      `The arguments for relationship ${relationship.success.name} gained a secret while they were validated, so Spindle created nothing. Call subagent_create again.`,
+    )
   return yield* commitChild(call, relationship.success, child, parsed.success.name, args)
 })
 

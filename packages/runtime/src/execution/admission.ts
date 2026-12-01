@@ -71,8 +71,9 @@ const attachmentsOf = (attachments: ReadonlyArray<unknown>, redact: (text: strin
 }
 
 // Messages section 4: a message from code is user code's text, so it is redacted with the source's live set before the
-// queue stores it. Each field is read once, and only the snapshot is checked and stored.
-const codeMessage = (input: unknown, secrets: ReadonlySet<string>, subagentId: string | undefined) =>
+// queue stores it. Each field is read once, and only the snapshot is checked and stored. A create's first entry, which
+// commits in the create's own transaction, applies it too (design note rule 17, review finding 2).
+export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, subagentId: string | undefined) =>
   Effect.gen(function* () {
     const refuse = (problem: string) => new QueueRefused({ message: `queueMessage ${problem}` })
     if (!Predicate.isObject(input)) return yield* refuse("takes an object with a role and content")
