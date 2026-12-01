@@ -1052,6 +1052,7 @@ const commands: Record<string, () => Promise<void>> = {
     for (let round = 1; round <= rounds; round++)
       for (const cut of ["chunks", "insert"] as const) results.push(await killMidResult(db, round, cut, mutations))
     print({ rounds, kills: results.length, everyRoundLeftNoResultAndNoFile: results.every(Boolean) })
+    if (!results.every(Boolean)) process.exitCode = 1
   },
 
   "files-fence": async () => {
