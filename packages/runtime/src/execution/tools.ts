@@ -180,7 +180,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
   writeCall?: WriteContext["call"],
 ) {
   if (context.generation !== context.execution.turns.generation) return undefined
-  if (tool.kind === "lifecycle") return yield* context.subagents.run(context, tool, input, lifecycleOrigin(context))
+  if (tool.kind === "lifecycle") return yield* context.subagents.run(context, tool, input, contextOrigin(context))
   if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, onExecute)
   if (!isFunctionTool(tool)) {
     if (!context.callerMessage || !context.runPrompt)
@@ -281,16 +281,17 @@ export const readResult = (value: unknown): ToolResult | undefined => {
   return isToolResult(result) ? result : undefined
 }
 
-// The origin of a lifecycle write. A context reached through a handle, or through a relayed chain, gives a handle origin,
-// so the fence checks the handle's expiry and every origin of the chain at commit (rule 27).
-const lifecycleOrigin = (context: ToolContext): WriteOrigin =>
-  context.expired === undefined && (context.chain?.length ?? 0) === 0
+// The origin of every store write a tool context makes itself, a lifecycle call's or a handoff's. A context reached
+// through a handle, or through a relayed chain, gives a handle origin, so the fence checks the handle's expiry and every
+// origin of the chain at commit (rule 27). A write with a shorter lifetime than its context passes its own expiry.
+export const contextOrigin = (context: ToolContext, expired = context.expired): WriteOrigin =>
+  expired === undefined && (context.chain?.length ?? 0) === 0
     ? { kind: "flow", flowId: context.execution.flowId }
     : {
         kind: "handle",
         flowId: context.execution.flowId,
         terminated: null,
-        expired: context.expired ?? (() => false),
+        expired: expired ?? (() => false),
         ...(context.chain && { chain: context.chain }),
       }
 

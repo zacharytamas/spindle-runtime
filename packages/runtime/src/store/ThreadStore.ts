@@ -59,14 +59,10 @@ export const makeThreadStore = ({ sql, threadRows, selectRun, fence }: Database)
         threadId: string,
         agentId: string,
         args: Record<string, unknown>,
-        owner: { flowId: string; expired: () => boolean },
+        origin: WriteOrigin,
         handoffEntry: Thread["handoffEntry"],
       ) {
-        const refusal = yield* fence(threadId, yield* selectRun(threadId), {
-          kind: "handle",
-          terminated: null,
-          ...owner,
-        })
+        const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
         if (refusal) return yield* refusal
         const encoded = yield* json("handoff arguments", args)
         const entry = handoffEntry && JSON.stringify(handoffEntry)

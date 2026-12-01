@@ -6,7 +6,7 @@ import { newSecrets } from "#runtime/execution/env.ts"
 import { agentHooks, turnHooks } from "#runtime/execution/hooks.ts"
 import { prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
+import { contextOrigin, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { handoffFromThread, type Loaded, SetupError, type ToolEntry } from "#runtime/execution/turn.ts"
 import { providerConfig } from "#runtime/providers/config.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
@@ -96,8 +96,8 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       entry?.env && context.turn.kind === "prompt"
         ? { prompt: context.turn.prompt.qualifiedName, tool: entry.name }
         : null
-    const owner = { flowId: run.flowId, expired }
-    yield* store.setAgent(context.thread.id, target.qualifiedName, args, owner, reference).pipe(
+    const origin = contextOrigin(context, expired)
+    yield* store.setAgent(context.thread.id, target.qualifiedName, args, origin, reference).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
           for (const value of secrets.values) context.secrets.values.add(value)

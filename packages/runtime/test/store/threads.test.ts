@@ -20,7 +20,7 @@ describe("ThreadStore", () => {
         const runs = yield* RunStore
         const { id } = yield* store.createThread({ agentId: "source" })
         yield* runs.claimDirect(id, claim)
-        const owner = { flowId: claim.flowId, expired: () => false }
+        const owner = { kind: "handle" as const, flowId: claim.flowId, terminated: null, expired: () => false }
         const entry = { prompt: "router", tool: "target" }
         yield* store.setAgent(id, "target", { ticket: 42 }, owner, entry)
         yield* store.setAgent(id, "target", { ticket: 42 }, owner, entry)
