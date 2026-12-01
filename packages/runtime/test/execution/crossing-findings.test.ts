@@ -93,7 +93,7 @@ it.effect(
 )
 
 // A researcher whose side A schema is the given topic schema.
-const researcherWith = (topic: z.ZodType<string>) => {
+const researcherWith = (topic: z.ZodString) => {
   const base = treeSetup()
   return makeLayer({
     ...base.setup,
@@ -233,7 +233,9 @@ it.effect("finding 4 rule C18 a retained handle classifies env reads by its targ
         toolDescription: "keeper",
         model: "asker",
         prompt: "Keep it.",
-        variables: [{ name: "X_VALUE", type: "secret", description: "A value keeper treats as secret" }],
+        variables: [
+          { name: "X_VALUE", type: "secret", required: false, description: "A value keeper treats as secret" },
+        ],
       }),
     ],
   })
@@ -393,7 +395,7 @@ it.effect("finding 7 rule C14 a read through a handle checks every link's flow a
         outcomes.terminated = await attempt(() => live.terminated)
         outcomes.arguments = await attempt(() => live.arguments)
         outcomes.terminatedRead = await attempt(() => ended.readFile("/note.txt"))
-        outcomes.chunk = await attempt(() => stream?.next())
+        outcomes.chunk = await attempt(() => stream?.[Symbol.asyncIterator]().next())
       } finally {
         finished.release()
       }
