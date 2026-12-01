@@ -82,11 +82,15 @@ const checkOptions = (options: ExecutionOptions) => {
 }
 
 // Admission and startup spread the options, so attachments leaves them first. Object rest syntax would not do, because
-// V8 reads an excluded getter too.
+// V8 reads an excluded getter too. A callback keeps the caller's options as its this.
 const withoutAttachments = (options: SendOptions) => {
   const attachments: unknown = options.attachments
   const rest: Record<string, unknown> = {}
-  for (const key of Object.keys(options)) if (key !== "attachments") rest[key] = Reflect.get(options, key)
+  for (const key of Object.keys(options)) {
+    if (key === "attachments") continue
+    const value: unknown = Reflect.get(options, key)
+    rest[key] = typeof value === "function" ? value.bind(options) : value
+  }
   return { attachments, options: rest as Omit<SendOptions, "attachments"> }
 }
 
