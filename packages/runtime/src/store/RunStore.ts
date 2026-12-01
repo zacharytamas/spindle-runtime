@@ -343,7 +343,8 @@ export const makeRunStore = (db: Database) => {
     ),
 
     // Ownership decision 5: the addressed thread and its live descendants are busy while one runs in any process or
-    // holds a start obligation. One snapshot counts both.
+    // holds a start obligation. One snapshot counts both. The walk follows every parent_id link, so a terminated thread
+    // still connects its descendants, and only the counts leave terminated threads out.
     subtreeBusy: Effect.fn("RunStore.subtreeBusy")(
       (threadId: string) =>
         Effect.map(
@@ -351,8 +352,8 @@ export const makeRunStore = (db: Database) => {
             running: number
             waiting: number
           }>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
-              UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id WHERE t.terminated_at IS NULL)
-            SELECT coalesce(sum(t.run_state = 'running'), 0) AS running,
+              UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+            SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,
               coalesce(sum(t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}), 0) AS waiting
             FROM tree JOIN threads t ON t.id = tree.id`,
           (rows) => ({ running: rows[0]?.running ?? 0, waiting: rows[0]?.waiting ?? 0 }),
