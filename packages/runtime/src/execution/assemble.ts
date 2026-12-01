@@ -295,12 +295,6 @@ const textOf = <A extends "" | null>(message: Message, empty: A): string | A => 
 type RowImages = ReadonlyMap<number, ReadonlyArray<ImagePart>>
 const NO_IMAGES: RowImages = new Map()
 
-// Rule 28: a user-perspective message or a tool result gets its text and descriptions, then its image parts.
-const contentOf = (message: Message, images: ReadonlyArray<ImagePart> | undefined): string | Array<ContentPart> => {
-  const text = textOf(message, "")
-  return images === undefined ? text : [{ type: "text", text }, ...images]
-}
-
 const visibleToPeer = (message: Message) =>
   message.tool_calls == null || !!message.content || !!message.attachments?.length
 
@@ -393,21 +387,6 @@ const requestOrder = (
   return order
 }
 
-// Runtime section 4: the other side's message reaches the request as a user message while the view shows its turn.
-const sentAsUser = (row: RequestRow, view: HistoryView) =>
-  row.message.role === roleOf(view.side === "a" ? "b" : "a") &&
-  (row.seq === undefined || row.seq >= view.turnStartSeq || view.includeChat) &&
-  visibleToPeer(row.message)
-
-// A stored result of a call from before the turn stays hidden while the view hides past tools. After filter_messages
-// its call may be gone, and then a result shows, so the test covers only rows that no hook returned.
-const hidesPastResult = (row: RequestRow, view: HistoryView) =>
-  row.seq !== undefined && !row.filtered && !view.includePastTools && (row.callerSeq ?? row.seq) < view.turnStartSeq
-
-// Rule 26 step 3.
-const mayCarryImages = (row: RequestRow, view: HistoryView) =>
-  sentAsUser(row, view) || (row.message.role === "tool" && !hidesPastResult(row, view))
-
 // Rule 26's tests on a reference alone. Each field is read once, and the slot holds the parsed path.
 const imageSlot = (ref: unknown): ImageSlot | undefined => {
   if (!Predicate.isObject(ref)) return undefined
@@ -418,18 +397,20 @@ const imageSlot = (ref: unknown): ImageSlot | undefined => {
   return parsed !== undefined && Result.isSuccess(parsed) ? { path: parsed.success, id } : undefined
 }
 
-// Rule 26 in order. The map holds the rows newest first.
+// Rule 26 in order. Only a row that rendering emitted as a user or tool message can carry images. The map holds the
+// rows newest first.
 export const selectImages = (
   rows: ReadonlyArray<RequestRow>,
-  view: HistoryView,
+  emitted: Pick<ReadonlySet<number>, "has">,
   options: { readonly supportsImages: boolean; readonly recentImageThreshold: number },
 ): ReadonlyMap<number, ReadonlyArray<ImageSlot>> => {
   const selected = new Map<number, ReadonlyArray<ImageSlot>>()
   if (!options.supportsImages) return selected
   const oldest = Math.max(0, rows.length - options.recentImageThreshold)
   for (let index = rows.length - 1; index >= oldest; index--) {
+    if (!emitted.has(index)) continue
     const row = rows[index]
-    if (row === undefined || !mayCarryImages(row, view)) continue
+    if (row === undefined) continue
     const attachments: unknown = row.message.attachments
     const slots = Array.isArray(attachments) ? attachments.flatMap((ref) => imageSlot(ref) ?? []) : []
     if (slots.length > 0) selected.set(index, slots)
@@ -465,10 +446,11 @@ const sentImages = (
 // Section 9 rule 1: a step with no eligible reference reads no file.
 const requestImages = Effect.fnUntraced(function* (
   rows: ReadonlyArray<RequestRow>,
-  { turn, view, write }: SideScope,
+  emitted: Pick<ReadonlySet<number>, "has">,
+  { turn, write }: SideScope,
   { services, thread }: ThreadScope,
 ) {
-  const selected = selectImages(rows, view, {
+  const selected = selectImages(rows, emitted, {
     supportsImages: turn.model.value.capabilities?.supportsImages === true,
     recentImageThreshold: turn.prompt.value.recentImageThreshold ?? 10,
   })
@@ -477,15 +459,62 @@ const requestImages = Effect.fnUntraced(function* (
   return sentImages(selected, yield* Context.get(services, FileStore).imageBytes(thread.id, slots, write.origin))
 })
 
+interface Rendered {
+  readonly messages: ReadonlyArray<ProviderMessage>
+  // The history index of each emitted user or tool message, mapped to its position in messages.
+  readonly emitted: ReadonlyMap<number, number>
+}
+
+// Rule 26: selection reads the rows that rendering emitted, so the two cannot disagree on what a request sends. A visit
+// emits at most one message.
+const renderRows = (
+  history: ReadonlyArray<RequestRow>,
+  order: ReadonlyArray<number> | undefined,
+  visit: (row: RequestRow, index: number) => void,
+  messages: ReadonlyArray<ProviderMessage>,
+): Rendered => {
+  const emitted = new Map<number, number>()
+  const step = (row: RequestRow, index: number) => {
+    const at = messages.length
+    visit(row, index)
+    const role = messages[at]?.role
+    if (role === "user" || role === "tool") emitted.set(index, at)
+  }
+  if (order === undefined) history.forEach(step)
+  else for (const index of order) step(history[index] as RequestRow, index)
+  return { messages, emitted }
+}
+
+// Rule 28: an emitted user message or tool result gets its text and descriptions, then its images. An error result
+// holds them as parts until the lift.
+const withImages = (message: ProviderMessage, images: ReadonlyArray<ImagePart>): AssembledMessage => {
+  if (message.role !== "user" && message.role !== "tool") return message
+  const content = message.content
+  if (typeof content === "string") return { ...message, content: [{ type: "text", text: content }, ...images] }
+  if (message.role === "tool" && !Array.isArray(content) && content.type === "error")
+    return { ...message, content: errorContent([{ type: "text", text: content.error }, ...images]) }
+  return message
+}
+
+const attachImages = ({ messages, emitted }: Rendered, images: RowImages): Array<AssembledMessage> => {
+  const attached: Array<AssembledMessage> = [...messages]
+  for (const [index, parts] of images) {
+    const at = emitted.get(index)
+    const message = at === undefined ? undefined : messages[at]
+    if (at !== undefined && message !== undefined) attached[at] = withImages(message, parts)
+  }
+  return attached
+}
+
 // Runtime section 4: a side's own turns are assistant turns, the other side's are user turns, and the other
 // side's tool calls stay hidden. History before the message that started the turn is past history, which
 // includeChat and includePastTools admit. A call and its result are shown or hidden together.
-const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryView, images: RowImages) => {
+const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryView): Rendered => {
   const own = roleOf(view.side)
   const other = roleOf(view.side === "a" ? "b" : "a")
   const shownCalls = new Map<string, boolean>()
   const shownBySeq = new Map<number, ReadonlyArray<ProviderToolCallPart>>()
-  const messages: Array<AssembledMessage> = []
+  const messages: Array<ProviderMessage> = []
   // Only a legacy or synthetic result needs to resolve its holder by id. A hidden holder can shadow a visible id.
   const needsIds = someIndex(history, ({ message, callerSeq }) => message.role === "tool" && callerSeq == null)
   const hiddenIds = new Map<number, Array<{ id: string }>>()
@@ -498,7 +527,7 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
     return NO_CALLS
   })
   const callsAt = (index: number) => hiddenIds.get(index) ?? parsed[index] ?? NO_CALLS
-  const visitResult = ({ message, seq, callerSeq, filtered }: RequestRow, index: number) => {
+  const visitResult = ({ message, seq, callerSeq, filtered }: RequestRow) => {
     if (seq !== undefined) {
       const id = message.tool_call_id ?? ""
       const calls = callerSeq == null ? undefined : shownBySeq.get(callerSeq)
@@ -506,12 +535,12 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
       const hidden = callerSeq == null ? visible === false : calls?.length === 0
       if (!visible && (!filtered || hidden)) return
     }
-    const content = contentOf(message, images.get(index))
+    const text = textOf(message, "")
     messages.push({
       role: "tool",
       toolCallId: message.tool_call_id ?? "",
       toolName: message.name ?? "",
-      content: message.tool_status === "error" ? errorContent(content) : content,
+      content: message.tool_status === "error" ? { type: "error", error: text } : text,
     })
   }
   const visitOwn = ({ message, seq }: RequestRow, index: number, past: boolean) => {
@@ -534,7 +563,7 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
     const showChat = !past || view.includeChat
     switch (message.role) {
       case "tool":
-        return hidesPastResult(row, view) ? undefined : visitResult(row, index)
+        return visitResult(row)
       case "system":
         if (showChat) messages.push({ role: "system", content: message.content ?? "" })
         return
@@ -545,14 +574,12 @@ const toProviderMessages = (history: ReadonlyArray<RequestRow>, view: HistoryVie
           shownBySeq.set(seq, NO_CALLS)
           for (const call of callsAt(index)) shownCalls.set(call.id, false)
         }
-        if (sentAsUser(row, view)) messages.push({ role: "user", content: contentOf(message, images.get(index)) })
+        const content = textOf(message, "")
+        if (showChat && visibleToPeer(message)) messages.push({ role: "user", content })
       }
     }
   }
-  const order = requestOrder(history, callsAt)
-  if (order === undefined) history.forEach(visit)
-  else for (const index of order) visit(history[index] as RequestRow, index)
-  return messages
+  return renderRows(history, requestOrder(history, callsAt), visit, messages)
 }
 
 const isImage = (part: ContentPart): part is ImagePart | ImageUrlPart =>
@@ -716,7 +743,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const { rows: historyRows, total } = yield* requestHistory(history, view, hooks, !!parent)
   yield* record("assemble", `snapshot, ${total} messages`)
   yield* record("assemble", `filter_messages, ${countHooks(hooks, "filter_messages")} hooks`)
-  const transformed = toProviderMessages(historyRows, view, yield* requestImages(historyRows, side, scope))
+  const sent = toProviderMessages(historyRows, view)
+  const transformed = attachImages(sent, yield* requestImages(historyRows, sent.emitted, side, scope))
   yield* record("assemble", `transform, ${transformed.length} provider messages`)
   const prefiltered =
     countHooks(hooks, "prefilter_llm_history") > 0

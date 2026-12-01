@@ -14,7 +14,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { png } from "#conformance/fixtures/files/png.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ok, project, type Setup, stubTool, using } from "#conformance/scenarios/harness.ts"
-import { type HistoryView, selectImages } from "#runtime/execution/assemble.ts"
+import { selectImages } from "#runtime/execution/assemble.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
@@ -652,16 +652,10 @@ describe("Images in requests", () => {
         return Reflect.get(target, key, receiver)
       },
     })
-    const view: HistoryView = {
-      side: "a",
-      includeChat: true,
-      includePastTools: false,
-      includeReasoning: false,
-      acceptsDetails: () => false,
-      turnStartSeq: 5000,
-    }
+    // Rendering emits every row, so only the window limits what selection reads.
+    const emitted = new Set(rows.keys())
     const threshold = 3
-    const slots = selectImages(counted, view, { supportsImages: true, recentImageThreshold: threshold })
+    const slots = selectImages(counted, emitted, { supportsImages: true, recentImageThreshold: threshold })
     expect([...slots.keys()].sort((a, b) => a - b)).toEqual([4998, 4999, 5000])
     for (const selected of slots.values()) expect(selected).toEqual([{ path: ref.path, id: ref.id }])
     expect(reads.sort((a, b) => a - b)).toEqual([4998, 4999, 5000])
