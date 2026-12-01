@@ -1,0 +1,63 @@
+# regression-trunk-head at trunk 2a17b68 and head 4195a1d, Node v22.22.3
+# env: SPINDLE_TEST_BASE_URL=http://127.0.0.1:1 NODE_OPTIONS=--no-warnings (silences the node:sqlite experimental warning)
+# deviation: trunk has no new_attachment fixture, so the trunk build runs the head checkout's fixture project and script by absolute path
+
+======== lane 1 trunk on node ========
+$ git -C /tmp/swarm-pr55/lanes/trunk rev-parse --short HEAD; git -C /tmp/swarm-pr55/lanes/head rev-parse --short HEAD
+2a17b68
+4195a1d
+$ node packages/runtime/dist/cli/main.js run assistant -m go --dir /tmp/swarm-pr55/lanes/head/packages/conformance/fixtures/files --script /tmp/swarm-pr55/lanes/head/packages/conformance/fixtures/files/scripts/new_attachment.json --db /tmp/swarm-pr55/lanes/db/regression-trunk-1796087758.db; echo "run exit code: $?"
+spindle: thread 46b9e11e-ed09-41c2-8f04-1f99b71a4189
+[tool call] new_attachment {}
+[tool result] new_attachment error: {"sha256":"fabc506effaed6efaf610e0a85993e6c99d0fa04cbd9204c6139a5c12a911862","size":2097152}
+
+Spindle dropped the new file chart.png, because this version cannot store a new file. The thread file system arrives in M3.
+done
+spindle: idle (stop_on_response) after 2 steps, thread 46b9e11e-ed09-41c2-8f04-1f99b71a4189
+run exit code: 0
+$ node /tmp/swarm-pr55/lanes/scripts/inspect.mjs /tmp/swarm-pr55/lanes/db/regression-trunk-1796087758.db
+pid 60017 reading /tmp/swarm-pr55/lanes/db/regression-trunk-1796087758.db read-only
+thread 46b9e11e-ed09-41c2-8f04-1f99b71a4189 agent_id=assistant run_state=idle
+message 1 user  content="go" attachments=
+message 2 assistant  content="" attachments=
+message 3 tool error content="{\"sha256\":\"fabc506effaed6efaf610e0a85993e6c99d0fa04cbd9204c6139a5c12a911862\",\"size\":2097152}\n\nSpindle dropped the new file chart.png, because this version cannot store a ...(217 chars)" attachments=
+message 4 assistant  content="done" attachments=
+counts messages=4 files=0 queue=0
+$ node /tmp/swarm-pr55/lanes/scripts/check.mjs 1-trunk /tmp/swarm-pr55/lanes/db/regression-trunk-1796087758.db
+PASS trunk tool result is an error
+PASS trunk result holds "Spindle dropped the new file chart.png"
+PASS trunk stored no attachment and no file row: files rows=0
+RESULT lane 1-trunk: PASS
+check exit code: 0
+
+======== lane 1 head on node ========
+
+======== lane 1-head on node (01:15:59Z) ========
+$ node packages/runtime/dist/cli/main.js run assistant -m go --dir packages/conformance/fixtures/files --script packages/conformance/fixtures/files/scripts/new_attachment.json --db /tmp/swarm-pr55/lanes/db/regression-head-1796087758.db; echo "run exit code: $?"
+spindle: thread ac8c046d-5c07-411d-86ab-2ae1382cf4b5
+[tool call] new_attachment {}
+[tool result] new_attachment success: {"sha256":"fabc506effaed6efaf610e0a85993e6c99d0fa04cbd9204c6139a5c12a911862","size":2097152}
+done
+spindle: idle (stop_on_response) after 2 steps, thread ac8c046d-5c07-411d-86ab-2ae1382cf4b5
+run exit code: 0
+$ node /tmp/swarm-pr55/lanes/scripts/inspect.mjs /tmp/swarm-pr55/lanes/db/regression-head-1796087758.db 
+pid 60030 reading /tmp/swarm-pr55/lanes/db/regression-head-1796087758.db read-only
+thread ac8c046d-5c07-411d-86ab-2ae1382cf4b5 agent_id=assistant run_state=idle
+message 1 user  content="go" attachments=
+message 2 assistant  content="" attachments=
+message 3 tool success content="{\"sha256\":\"fabc506effaed6efaf610e0a85993e6c99d0fa04cbd9204c6139a5c12a911862\",\"size\":2097152}" attachments=[{"type":"file","id":"daaf06d7-1145-4a69-b87a-3dd6aa6f2fd9","path":"/attachments/ad50b110-d397-454f-91c1-622f72502c2c","name":"chart.png","mimeType":"image/png","size":2097152}]
+message 4 assistant  content="done" attachments=
+file /attachments dir=1 mime=inode/directory size=0 thread=ac8c046d metadata={}
+file /attachments/ad50b110-d397-454f-91c1-622f72502c2c dir=0 mime=image/png size=2097152 thread=ac8c046d metadata={} chunks=2 bytes=2097152 sha256=fabc506effaed6efaf610e0a85993e6c99d0fa04cbd9204c6139a5c12a911862
+counts messages=4 files=2 queue=0
+$ node /tmp/swarm-pr55/lanes/scripts/check.mjs 1-head /tmp/swarm-pr55/lanes/db/regression-head-1796087758.db  
+PASS head tool result is a success: success
+PASS exactly one attachment reference: count=1
+PASS path is /attachments/<uuid>: /attachments/ad50b110-d397-454f-91c1-622f72502c2c
+PASS type file, name chart.png, mimeType image/png, size 2097152: {"type":"file","path":"/attachments/ad50b110-d397-454f-91c1-622f72502c2c","name":"chart.png","mimeType":"image/png","size":2097152}
+note reference keys: type,id,path,name,mimeType,size
+PASS file row exists at the reference path
+PASS stored bytes length equals reference size: bytes=2097152
+PASS sha256 of stored bytes equals the sha256 in the result text: stored=fabc506effaed6efaf610e0a85993e6c99d0fa04cbd9204c6139a5c12a911862 result=fabc506effaed6efaf610e0a85993e6c99d0fa04cbd9204c6139a5c12a911862
+RESULT lane 1-head: PASS
+check exit code: 0

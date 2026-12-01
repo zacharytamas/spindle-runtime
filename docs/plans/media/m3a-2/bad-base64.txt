@@ -1,0 +1,54 @@
+# bad-base64 at head 4195a1d, Node v22.22.3 and Bun 1.4.5
+# env: SPINDLE_TEST_BASE_URL=http://127.0.0.1:1 NODE_OPTIONS=--no-warnings (silences the node:sqlite experimental warning)
+
+======== lane 5 on node (01:15:38Z) ========
+$ node packages/runtime/dist/cli/main.js run assistant -m go --dir packages/conformance/fixtures/files --script packages/conformance/fixtures/files/scripts/bad_base64.json --db /tmp/swarm-pr55/lanes/db/bad-base64-node-1796087738.db; echo "run exit code: $?"
+spindle: thread 6403bd10-d6f1-4d27-b340-f46cfd885075
+[tool call] bad_base64 {}
+[tool result] bad_base64 error: made bad.png
+
+Spindle did not store the new file bad.png, because the data of the new file bad.png is not valid base64 (Length must be a multiple of 4, but is 11)
+done
+spindle: idle (stop_on_response) after 2 steps, thread 6403bd10-d6f1-4d27-b340-f46cfd885075
+run exit code: 0
+$ node /tmp/swarm-pr55/lanes/scripts/inspect.mjs /tmp/swarm-pr55/lanes/db/bad-base64-node-1796087738.db 
+pid 58995 reading /tmp/swarm-pr55/lanes/db/bad-base64-node-1796087738.db read-only
+thread 6403bd10-d6f1-4d27-b340-f46cfd885075 agent_id=assistant run_state=idle
+message 1 user  content="go" attachments=
+message 2 assistant  content="" attachments=
+message 3 tool error content="made bad.png\n\nSpindle did not store the new file bad.png, because the data of the new file bad.png is not valid base64 (Length must be a multiple of 4, but is 11)" attachments=
+message 4 assistant  content="done" attachments=
+counts messages=4 files=0 queue=0
+$ node /tmp/swarm-pr55/lanes/scripts/check.mjs 5 /tmp/swarm-pr55/lanes/db/bad-base64-node-1796087738.db  
+PASS stored result is an error
+PASS error text names bad.png
+PASS no file row exists: files rows=0
+PASS no chunk rows
+RESULT lane 5: PASS
+check exit code: 0
+
+======== lane 5 on bun (01:15:39Z) ========
+$ bun packages/runtime/dist/cli/main.js run assistant -m go --dir packages/conformance/fixtures/files --script packages/conformance/fixtures/files/scripts/bad_base64.json --db /tmp/swarm-pr55/lanes/db/bad-base64-bun-1796087738.db; echo "run exit code: $?"
+spindle: thread eb484689-1593-4cd0-9638-a3e7f54d00c6
+[tool call] bad_base64 {}
+[tool result] bad_base64 error: made bad.png
+
+Spindle did not store the new file bad.png, because the data of the new file bad.png is not valid base64 (Length must be a multiple of 4, but is 11)
+done
+spindle: idle (stop_on_response) after 2 steps, thread eb484689-1593-4cd0-9638-a3e7f54d00c6
+run exit code: 0
+$ node /tmp/swarm-pr55/lanes/scripts/inspect.mjs /tmp/swarm-pr55/lanes/db/bad-base64-bun-1796087738.db 
+pid 59003 reading /tmp/swarm-pr55/lanes/db/bad-base64-bun-1796087738.db read-only
+thread eb484689-1593-4cd0-9638-a3e7f54d00c6 agent_id=assistant run_state=idle
+message 1 user  content="go" attachments=
+message 2 assistant  content="" attachments=
+message 3 tool error content="made bad.png\n\nSpindle did not store the new file bad.png, because the data of the new file bad.png is not valid base64 (Length must be a multiple of 4, but is 11)" attachments=
+message 4 assistant  content="done" attachments=
+counts messages=4 files=0 queue=0
+$ node /tmp/swarm-pr55/lanes/scripts/check.mjs 5 /tmp/swarm-pr55/lanes/db/bad-base64-bun-1796087738.db  
+PASS stored result is an error
+PASS error text names bad.png
+PASS no file row exists: files rows=0
+PASS no chunk rows
+RESULT lane 5: PASS
+check exit code: 0

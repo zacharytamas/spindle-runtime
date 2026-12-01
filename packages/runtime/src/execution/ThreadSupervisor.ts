@@ -9,6 +9,7 @@ import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/e
 import { type AdmissionError, queuedMessage, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
+import type { PendingFile } from "#runtime/store/FileStore.ts"
 import {
   external,
   originFlow,
@@ -198,6 +199,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         options: SendOptions,
         origin: WriteOrigin,
         waitForDelivery = false,
+        files: ReadonlyArray<PendingFile> = [],
       ) =>
         Effect.gen(function* () {
           const invalid = checkOptions({ ...defaults, ...options })
@@ -208,7 +210,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             threadId,
             (flowId) =>
               Effect.map(
-                runStore.admit(threadId, entry, { holder: holder.id, flowId }, origin, waitForDelivery),
+                runStore.admit(threadId, entry, { holder: holder.id, flowId }, origin, waitForDelivery, files),
                 (admitted) => {
                   seq = admitted.queued.seq
                   options.onAdmitted?.(seq)
@@ -248,8 +250,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           }),
         runAgent: (agentName, origin) => Effect.asVoid(admit(threadId, { kind: "agent", agentName }, {}, origin)),
         queueMessage: (input, secrets, origin) =>
-          Effect.flatMap(queuedMessage(input, secrets), (message) =>
-            Effect.asVoid(admit(threadId, { kind: "message", message }, {}, origin)),
+          Effect.flatMap(queuedMessage(input, secrets), ({ message, pending }) =>
+            Effect.asVoid(admit(threadId, { kind: "message", message }, {}, origin, false, pending)),
           ),
         queueTool: (target, args, origin, side = null) =>
           Effect.asVoid(

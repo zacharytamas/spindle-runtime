@@ -27,6 +27,7 @@ import {
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
+import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
 import { toJson } from "#runtime/store/json.ts"
 import type { KeyNotWellFormed, NewMessage } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
@@ -128,9 +129,6 @@ const fieldsOf = (value: unknown) => {
   }
   return fields
 }
-
-const isNewAttachment = (value: unknown): value is { name: string; data: string } =>
-  Predicate.isObject(value) && typeof value.name === "string" && typeof value.data === "string"
 
 const skipped = Symbol("skipped")
 
@@ -342,7 +340,11 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   return (yield* executeTool(context, target, entry, input, onExecute, writeCall))?.result ?? notRun
 })
 
-const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
+export const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
+
+// A MIME type that holds a secret is replaced whole, because readers parse it as a media type and "[redacted]" is not one.
+export const safeMimeType = (mimeType: string, redact: (text: string) => string) =>
+  redact(mimeType) === mimeType ? mimeType : "application/octet-stream"
 
 export function projectAttachment(value: unknown, redact: (text: string) => string): AttachmentRef | undefined {
   if (!Predicate.isObject(value)) return undefined
@@ -355,6 +357,7 @@ export function projectAttachment(value: unknown, redact: (text: string) => stri
   return {
     ...ref,
     name: redact(ref.name),
+    mimeType: safeMimeType(ref.mimeType, redact),
     ...(ref.description === undefined ? {} : { description: redact(ref.description) }),
   }
 }
@@ -423,45 +426,80 @@ const materializeResult = (result: ToolResult): ToolResult => {
   }
 }
 
-// Runtime section 5.2: an attachment that cannot be stored is dropped, and the result becomes a tool error that
-// keeps the tool's own text and says what was dropped. A new file needs the thread file system, which arrives in M3.
+export interface StoredResult {
+  readonly message: NewMessage
+  readonly pending: ReadonlyArray<PendingFile>
+}
+
+// Rule 21: the result is stored without its new files, as a tool error that keeps its text and names each file.
+export const withoutFiles = <M extends NewMessage>(
+  { message, pending }: { readonly message: M; readonly pending: ReadonlyArray<PendingFile> },
+  reason: string,
+  names: ReadonlyArray<string> = pending.map((file) => file.name),
+): { readonly message: M; readonly pending: ReadonlyArray<PendingFile> } => {
+  const paths = new Set<string>(pending.map((file) => file.path))
+  const refs = (message.attachments ?? []).filter((ref) => !paths.has(ref.path))
+  const note = `Spindle did not store the new ${plural(names.length, "file", "files")} ${names.join(", ")}, because ${reason}`
+  return {
+    message: {
+      ...message,
+      tool_status: "error",
+      content: [message.content ?? "", note].filter((part) => part !== "").join("\n\n"),
+      attachments: refs.length === 0 ? null : refs,
+    },
+    pending: [],
+  }
+}
+
+// Rule 19: a new file becomes a pending file and a reference to its pending path, in the result's order. Rule 21: one
+// new file that cannot be read keeps every new file of the result out of the store. Runtime section 5.2: any other
+// attachment that is not a reference is dropped, and the result becomes a tool error that says so.
 // createMessage redacts the message after Spindle adds its notes, so a secret that is a word of a note is removed too.
-export const storedResult = (turn: AutomatedSide, call: ToolCall, result: ToolResult): NewMessage => {
+export const storedResult = (turn: AutomatedSide, call: ToolCall, result: ToolResult): StoredResult => {
   const attachments: ReadonlyArray<unknown> = result.attachments ?? []
   const refs: AttachmentRef[] = []
-  const fresh: string[] = []
+  const pending: PendingFile[] = []
+  const names: string[] = []
+  let problem: string | undefined
+  let odd = 0
   for (const item of attachments) {
     const ref = projectAttachment(item, (text) => text)
+    const file = ref ? undefined : newFile(item)
     if (ref) refs.push(ref)
-    else if (isNewAttachment(item)) fresh.push(item.name)
+    else if (file === undefined) odd++
+    else if (Result.isSuccess(file)) {
+      pending.push(file.success)
+      names.push(file.success.name)
+      refs.push(pendingRef(file.success))
+    } else {
+      names.push(file.failure.name)
+      problem ??= file.failure.problem
+    }
   }
-  const odd = attachments.length - refs.length - fresh.length
-  const dropped = [
-    ...(fresh.length === 0
-      ? []
-      : [
-          `Spindle dropped the new file ${fresh.join(", ")}, because this version cannot store a new file. The thread file system arrives in M3.`,
-        ]),
-    ...(odd === 0
+  const dropped =
+    odd === 0
       ? []
       : [
           `Spindle dropped ${odd} ${plural(odd, "attachment that is", "attachments that are")} neither a file reference nor a new file.`,
-        ]),
-  ]
-  return {
-    role: "tool",
-    name: call.name,
-    tool_call_id: call.id,
-    prompt: turn.kind === "prompt" ? turn.prompt.qualifiedName : null,
-    status: "completed",
-    tool_status: dropped.length === 0 ? result.status : "error",
-    content: [contentOf(result), ...dropped].filter((part) => part !== "").join("\n\n"),
-    attachments: refs.length === 0 ? null : refs,
-    metadata: {
-      ...(result.error_code === undefined ? {} : { error_code: result.error_code }),
-      ...(result.error_data === undefined ? {} : { error_data: copyErrorData(result.error_data) }),
+        ]
+  const stored: StoredResult = {
+    message: {
+      role: "tool",
+      name: call.name,
+      tool_call_id: call.id,
+      prompt: turn.kind === "prompt" ? turn.prompt.qualifiedName : null,
+      status: "completed",
+      tool_status: dropped.length === 0 ? result.status : "error",
+      content: [contentOf(result), ...dropped].filter((part) => part !== "").join("\n\n"),
+      attachments: refs.length === 0 ? null : refs,
+      metadata: {
+        ...(result.error_code === undefined ? {} : { error_code: result.error_code }),
+        ...(result.error_data === undefined ? {} : { error_data: copyErrorData(result.error_data) }),
+      },
     },
+    pending,
   }
+  return problem === undefined ? stored : withoutFiles(stored, problem, names)
 }
 
 // The result that a stored tool message holds, in the shape a tool returns it.

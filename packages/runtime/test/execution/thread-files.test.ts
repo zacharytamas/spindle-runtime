@@ -219,6 +219,20 @@ for (const context of ["at rest", "tool"] as const) {
         expect(reads).toEqual({ width: 1, height: 1, metadata: 1 })
       }))
 
+    it("rules 1 and 7: an empty file is stored, read and streamed as zero bytes", () =>
+      check(async (state) => {
+        expect(await state.writeFile("empty", "", text)).toMatchObject({ size: 0 })
+        expect(await state.writeFile("empty-bytes", new ArrayBuffer(0), text)).toMatchObject({ size: 0 })
+        expect(await state.readFile("empty")).toEqual(new ArrayBuffer(0))
+        const stream = await state.readFileStream("empty-bytes")
+        expect.assert(stream, "expected a stream for a stored file")
+        const chunks = []
+        for await (const chunk of stream) chunks.push(chunk)
+        expect(
+          chunks.map(({ data, index, totalChunks, isLast }) => ({ size: data.byteLength, index, totalChunks, isLast })),
+        ).toEqual([{ size: 0, index: 0, totalChunks: 1, isLast: true }])
+      }))
+
     it("rule 5: invalid metadata, MIME type and dimensions do not replace a valid file", () =>
       check(async (state) => {
         const original = await state.writeFile("kept", "kept", text)

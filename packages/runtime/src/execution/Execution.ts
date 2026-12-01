@@ -1,3 +1,4 @@
+import type { AttachmentRef } from "@standardagents/spec"
 import { Cause, Deferred, Effect, Exit, type Fiber, Latch, Scheduler, type Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { ProviderFailure } from "#runtime/execution/call.ts"
@@ -89,6 +90,7 @@ class TurnController {
         secrets: ThreadScope["secrets"]
         args: Record<string, unknown>
         entry: import("#runtime/execution/turn.ts").ToolEntry | undefined
+        attachments: ReadonlyArray<AttachmentRef>
         previous: AgentGeneration
       }
     | undefined

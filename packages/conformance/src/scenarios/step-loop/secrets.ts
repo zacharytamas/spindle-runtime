@@ -417,12 +417,12 @@ export const S26h: Scenario = {
   run: async (driver) => {
     const tools = {
       fresh: defineTool({
-        description: "Returns a new file",
+        description: "Returns a new file whose data is not base64",
         variables: [{ name: "MARK", type: "secret", required: true, description: "A secret phrase in Spindle's note" }],
         execute: async () => ({
           status: "success" as const,
           result: "ok",
-          attachments: [{ name: "a.txt", mimeType: "text/plain", data: "Ynl0ZXM=" }],
+          attachments: [{ name: "a.txt", mimeType: "text/plain", data: "Ynl0ZXM" }],
         }),
       }),
     }
@@ -435,12 +435,12 @@ export const S26h: Scenario = {
         const result = firstToolResult(await session.messages(thread))
         expect([result?.tool_status, result?.content]).toEqual([
           "error",
-          "ok\n\n[redacted] the new file a.txt, because this version cannot store a new file. The thread file system arrives in M3.",
+          "ok\n\n[redacted] the new file a.txt, because the data of the new file a.txt is not valid base64 (Length must be a multiple of 4, but is 7)",
         ])
       },
-      { instanceEnv: { MARK: "Spindle dropped" } },
+      { instanceEnv: { MARK: "Spindle did not store" } },
     )
-    expect(holding(provider.requests, "Spindle dropped")).toEqual([])
+    expect(holding(provider.requests, "Spindle did not store")).toEqual([])
   },
 }
 

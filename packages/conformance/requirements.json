@@ -9151,5 +9151,15 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "| `getFileThumbnail(path)` | `Promise<ArrayBuffer \\| null>` | Get image thumbnail |"
+	},
+	{
+		"id": "specification:threads/messages:fabe486e",
+		"page": "specification:threads/messages",
+		"line": 53,
+		"section": "1.2 Attachment References",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "An attachment is a file in the thread's [file system](/0.2.0/specification/threads/filesystem) that a message references."
 	}
 ]

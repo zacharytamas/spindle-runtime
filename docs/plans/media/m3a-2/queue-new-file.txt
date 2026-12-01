@@ -1,0 +1,80 @@
+# queue-new-file at head 4195a1d, Node v22.22.3 and Bun 1.4.5
+# env: SPINDLE_TEST_BASE_URL=http://127.0.0.1:1 NODE_OPTIONS=--no-warnings (silences the node:sqlite experimental warning)
+
+======== lane 7 on node (01:15:42Z) ========
+$ node /tmp/swarm-pr55/lanes/scripts/queue-poller.mjs /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db  > /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db.poller.txt 2>&1 &
+$ node packages/runtime/dist/cli/main.js run assistant -m go --dir packages/conformance/fixtures/files --script packages/conformance/fixtures/files/scripts/queue_file.json --db /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db; echo "run exit code: $?"
+spindle: thread d70501a4-2ba2-42c9-aa7e-dc3e330da23a
+[tool call] queue_file {}
+[tool result] queue_file success: queued
+done
+spindle: idle (stop_on_response) after 2 steps, thread d70501a4-2ba2-42c9-aa7e-dc3e330da23a
+run exit code: 0
+$ cat /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db.poller.txt
+poller pid 59381: 26500 polls, 2 distinct queue row(s) observed
+queue 1 message pending payload bytes=30
+  payload={"role":"user","content":"go"}
+  attachments=null
+  holds base64 of "hello" (aGVsbG8=): false; holds a "data" key: false
+queue 2 message pending payload bytes=234
+  payload={"role":"user","content":"queued with a file","attachments":[{"type":"file","id":"6f4e8a6a-ce82-4840-8ec9-511d4724004e","path":"/attachments/39fc7224-a1a3-4d96-ae8f-94df90d767cf","name":"queued.txt","mimeType":"text/plain","size":5}]}
+  attachments=[{"type":"file","id":"6f4e8a6a-ce82-4840-8ec9-511d4724004e","path":"/attachments/39fc7224-a1a3-4d96-ae8f-94df90d767cf","name":"queued.txt","mimeType":"text/plain","size":5}]
+  holds base64 of "hello" (aGVsbG8=): false; holds a "data" key: false
+$ node /tmp/swarm-pr55/lanes/scripts/inspect.mjs /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db 
+pid 59538 reading /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db read-only
+thread d70501a4-2ba2-42c9-aa7e-dc3e330da23a agent_id=assistant run_state=idle
+message 1 user  content="go" attachments=
+message 2 assistant  content="" attachments=
+message 3 tool success content="queued" attachments=
+message 4 user  content="queued with a file" attachments=[{"type":"file","id":"6f4e8a6a-ce82-4840-8ec9-511d4724004e","path":"/attachments/39fc7224-a1a3-4d96-ae8f-94df90d767cf","name":"queued.txt","mimeType":"text/plain","size":5}]
+message 5 assistant  content="done" attachments=
+file /attachments dir=1 mime=inode/directory size=0 thread=d70501a4 metadata={}
+file /attachments/39fc7224-a1a3-4d96-ae8f-94df90d767cf dir=0 mime=text/plain size=5 thread=d70501a4 metadata={} chunks=1 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+counts messages=5 files=2 queue=0
+$ node /tmp/swarm-pr55/lanes/scripts/check.mjs 7 /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db  --poller /tmp/swarm-pr55/lanes/db/queue-new-file-node-1796087742.db.poller.txt
+PASS delivered message carries a reference: {"type":"file","path":"/attachments/39fc7224-a1a3-4d96-ae8f-94df90d767cf","name":"queued.txt","mimeType":"text/plain","size":5}
+PASS delivered file reads back hello: "hello"
+PASS poller observed the queue row with the new file
+PASS observed queue payload holds a reference with an /attachments/<uuid> path
+PASS observed queue payload holds no base64 and no data key
+RESULT lane 7: PASS
+check exit code: 0
+
+======== lane 7 on bun (01:15:43Z) ========
+$ node /tmp/swarm-pr55/lanes/scripts/queue-poller.mjs /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db  > /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db.poller.txt 2>&1 &
+$ bun packages/runtime/dist/cli/main.js run assistant -m go --dir packages/conformance/fixtures/files --script packages/conformance/fixtures/files/scripts/queue_file.json --db /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db; echo "run exit code: $?"
+spindle: thread 687f9876-8099-406b-ac33-ae82b5895fc9
+[tool call] queue_file {}
+[tool result] queue_file success: queued
+done
+spindle: idle (stop_on_response) after 2 steps, thread 687f9876-8099-406b-ac33-ae82b5895fc9
+run exit code: 0
+$ cat /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db.poller.txt
+poller pid 59545: 23872 polls, 2 distinct queue row(s) observed
+queue 1 message pending payload bytes=30
+  payload={"role":"user","content":"go"}
+  attachments=null
+  holds base64 of "hello" (aGVsbG8=): false; holds a "data" key: false
+queue 2 message pending payload bytes=234
+  payload={"role":"user","content":"queued with a file","attachments":[{"type":"file","id":"3e3ea6ce-a793-4177-8b6c-16c9d506cb2a","path":"/attachments/780c8000-36c1-4381-beb2-ecccaf20cfc8","name":"queued.txt","mimeType":"text/plain","size":5}]}
+  attachments=[{"type":"file","id":"3e3ea6ce-a793-4177-8b6c-16c9d506cb2a","path":"/attachments/780c8000-36c1-4381-beb2-ecccaf20cfc8","name":"queued.txt","mimeType":"text/plain","size":5}]
+  holds base64 of "hello" (aGVsbG8=): false; holds a "data" key: false
+$ node /tmp/swarm-pr55/lanes/scripts/inspect.mjs /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db 
+pid 59592 reading /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db read-only
+thread 687f9876-8099-406b-ac33-ae82b5895fc9 agent_id=assistant run_state=idle
+message 1 user  content="go" attachments=
+message 2 assistant  content="" attachments=
+message 3 tool success content="queued" attachments=
+message 4 user  content="queued with a file" attachments=[{"type":"file","id":"3e3ea6ce-a793-4177-8b6c-16c9d506cb2a","path":"/attachments/780c8000-36c1-4381-beb2-ecccaf20cfc8","name":"queued.txt","mimeType":"text/plain","size":5}]
+message 5 assistant  content="done" attachments=
+file /attachments dir=1 mime=inode/directory size=0 thread=687f9876 metadata={}
+file /attachments/780c8000-36c1-4381-beb2-ecccaf20cfc8 dir=0 mime=text/plain size=5 thread=687f9876 metadata={} chunks=1 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+counts messages=5 files=2 queue=0
+$ node /tmp/swarm-pr55/lanes/scripts/check.mjs 7 /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db  --poller /tmp/swarm-pr55/lanes/db/queue-new-file-bun-1796087742.db.poller.txt
+PASS delivered message carries a reference: {"type":"file","path":"/attachments/780c8000-36c1-4381-beb2-ecccaf20cfc8","name":"queued.txt","mimeType":"text/plain","size":5}
+PASS delivered file reads back hello: "hello"
+PASS poller observed the queue row with the new file
+PASS observed queue payload holds a reference with an /attachments/<uuid> path
+PASS observed queue payload holds no base64 and no data key
+RESULT lane 7: PASS
+check exit code: 0

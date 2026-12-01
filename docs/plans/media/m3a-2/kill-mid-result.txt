@@ -1,0 +1,162 @@
+# kill-mid-result at head 4195a1d, Node v22.22.3 and Bun 1.4.5
+# the probe's result-hold child runs the supervisor on the files fixture with SPINDLE_ATTACHMENT_MIB=100, holds the result's transaction at the cut point, and the probe SIGKILLs it
+
+======== lane 10 on node (01:16:38Z) ========
+$ node --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-write --db /tmp/swarm-pr55/lanes/db/kill-node-1796087798.db
+{"runtime":"node","pid":61317,"thread":"1927fae6-a88b-4c0e-b6c0-cd5c339f4231","files":[{"record":{"path":"/notes/a.txt","name":"a.txt","mimeType":"text/plain","storage":"sqlite","size":5,"isDirectory":false,"metadata":{},"createdAt":1796087798613775,"updatedAt":1796087798613775},"sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"},{"record":{"path":"/data/blob.bin","name":"blob.bin","mimeType":"application/octet-stream","storage":"sqlite","size":3145745,"isDirectory":false,"metadata":{},"createdAt":1796087798615345,"updatedAt":1796087798615345},"sha256":"77b4a3168cd8f5d8f8e1e7bb528d34b31c0117d91bcceab92547675838c058c3"},{"record":{"path":"/images/pixel.png","name":"pixel.png","mimeType":"image/png","storage":"sqlite","size":333,"isDirectory":false,"metadata":{"probe":"/images/pixel.png"},"width":1,"height":1,"createdAt":1796087798625012,"updatedAt":1796087798625012},"sha256":"7a67bbcc6aed71bf8cd74d5b54670e1b5a8afdf73876a5d6e82ec67c37525ce8"}]}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/kill-node-1796087798.db --save /tmp/swarm-pr55/lanes/db/kill-node-1796087798.db.seed.json
+pid 61320 read-only: threads=1 messagesByRole={} fileRows=6 chunkRows=6 orphanChunks=0 integrity=ok
+  file 1927fae6 /data directory-or-empty
+  file 1927fae6 /data/blob.bin size=3145745 bytes=3145745 sha256=77b4a3168cd8f5d8f8e1e7bb528d34b31c0117d91bcceab92547675838c058c3
+  file 1927fae6 /images directory-or-empty
+  file 1927fae6 /images/pixel.png size=333 bytes=333 sha256=7a67bbcc6aed71bf8cd74d5b54670e1b5a8afdf73876a5d6e82ec67c37525ce8
+  file 1927fae6 /notes directory-or-empty
+  file 1927fae6 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+$ node --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-kill-mid-result --db /tmp/swarm-pr55/lanes/db/kill-node-1796087798.db --rounds 10 > /tmp/swarm-pr55/lanes/db/kill-node-1796087798.raw.txt 2>&1; echo "probe exit code: $?"
+probe exit code: 0
+$ node /tmp/swarm-pr55/lanes/scripts/summarize-probe.mjs /tmp/swarm-pr55/lanes/db/kill-node-1796087798.raw.txt
+round 1 cut=chunks killedAfterChunks=50 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 2->2 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 1 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 4->4 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 2 cut=chunks killedAfterChunks=56 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 6->6 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 2 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 8->8 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 3 cut=chunks killedAfterChunks=94 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 10->10 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 3 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 12->12 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 4 cut=chunks killedAfterChunks=95 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 14->14 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 4 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 16->16 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 5 cut=chunks killedAfterChunks=19 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 18->18 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 5 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 20->20 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 6 cut=chunks killedAfterChunks=96 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 22->22 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 6 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 24->24 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 7 cut=chunks killedAfterChunks=25 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 26->26 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 7 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 28->28 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 8 cut=chunks killedAfterChunks=54 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 30->30 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 8 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 32->32 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 9 cut=chunks killedAfterChunks=60 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 34->34 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 9 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 36->36 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 10 cut=chunks killedAfterChunks=93 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 38->38 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 10 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 40->40 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+{"rounds":10,"kills":20,"everyRoundLeftNoResultAndNoFile":true}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/kill-node-1796087798.db --compare /tmp/swarm-pr55/lanes/db/kill-node-1796087798.db.seed.json
+pid 62752 read-only: threads=21 messagesByRole={"assistant":20,"user":20} fileRows=6 chunkRows=6 orphanChunks=0 integrity=ok
+  file 1927fae6 /data directory-or-empty
+  file 1927fae6 /data/blob.bin size=3145745 bytes=3145745 sha256=77b4a3168cd8f5d8f8e1e7bb528d34b31c0117d91bcceab92547675838c058c3
+  file 1927fae6 /images directory-or-empty
+  file 1927fae6 /images/pixel.png size=333 bytes=333 sha256=7a67bbcc6aed71bf8cd74d5b54670e1b5a8afdf73876a5d6e82ec67c37525ce8
+  file 1927fae6 /notes directory-or-empty
+  file 1927fae6 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+compare with seed: file rows and sha256 identical=true; tool result messages=0 (0 expected)=true; chunk rows 6 -> 6 identical, no orphans=true; integrity ok=true
+independent state check: PASS
+independent check exit code: 0
+
+======== lane 10 on bun (01:17:04Z) ========
+$ bun --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-write --db /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.db
+{"runtime":"bun","pid":62756,"thread":"b7c33f20-c8be-4598-9039-c8804f440dc8","files":[{"record":{"path":"/notes/a.txt","name":"a.txt","mimeType":"text/plain","storage":"sqlite","size":5,"isDirectory":false,"metadata":{},"createdAt":1796087824317892,"updatedAt":1796087824317892},"sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"},{"record":{"path":"/data/blob.bin","name":"blob.bin","mimeType":"application/octet-stream","storage":"sqlite","size":3145745,"isDirectory":false,"metadata":{},"createdAt":1796087824319617,"updatedAt":1796087824319617},"sha256":"82d068b17dbd5a938e0752eb21a958afb108c4a970bb302a5a416e73e476c9a8"},{"record":{"path":"/images/pixel.png","name":"pixel.png","mimeType":"image/png","storage":"sqlite","size":333,"isDirectory":false,"metadata":{"probe":"/images/pixel.png"},"width":1,"height":1,"createdAt":1796087824327600,"updatedAt":1796087824327600},"sha256":"4cef9f52d1782552627d0fb4cf2af90e5d5bb28213fa979fc9ecb5ab4e665c13"}]}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.db --save /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.db.seed.json
+pid 62760 read-only: threads=1 messagesByRole={} fileRows=6 chunkRows=6 orphanChunks=0 integrity=ok
+  file b7c33f20 /data directory-or-empty
+  file b7c33f20 /data/blob.bin size=3145745 bytes=3145745 sha256=82d068b17dbd5a938e0752eb21a958afb108c4a970bb302a5a416e73e476c9a8
+  file b7c33f20 /images directory-or-empty
+  file b7c33f20 /images/pixel.png size=333 bytes=333 sha256=4cef9f52d1782552627d0fb4cf2af90e5d5bb28213fa979fc9ecb5ab4e665c13
+  file b7c33f20 /notes directory-or-empty
+  file b7c33f20 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+$ bun --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-kill-mid-result --db /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.db --rounds 10 > /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.raw.txt 2>&1; echo "probe exit code: $?"
+probe exit code: 0
+$ node /tmp/swarm-pr55/lanes/scripts/summarize-probe.mjs /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.raw.txt
+round 1 cut=chunks killedAfterChunks=50 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 2->2 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 1 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 4->4 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 2 cut=chunks killedAfterChunks=59 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 6->6 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 2 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 8->8 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 3 cut=chunks killedAfterChunks=91 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 10->10 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 3 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 12->12 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 4 cut=chunks killedAfterChunks=1 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 14->14 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 4 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 16->16 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 5 cut=chunks killedAfterChunks=50 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 18->18 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 5 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 20->20 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 6 cut=chunks killedAfterChunks=30 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 22->22 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 6 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 24->24 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 7 cut=chunks killedAfterChunks=47 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 26->26 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 7 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 28->28 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 8 cut=chunks killedAfterChunks=11 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 30->30 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 8 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 32->32 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 9 cut=chunks killedAfterChunks=82 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 34->34 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 9 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 36->36 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 10 cut=chunks killedAfterChunks=57 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 38->38 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+round 10 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 40->40 files 6->6 chunks 6->6 orphanChunks=0 integrity=ok changedFiles=[] unchanged=true
+{"rounds":10,"kills":20,"everyRoundLeftNoResultAndNoFile":true}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.db --compare /tmp/swarm-pr55/lanes/db/kill-bun-1796087798.db.seed.json
+pid 62878 read-only: threads=21 messagesByRole={"assistant":20,"user":20} fileRows=6 chunkRows=6 orphanChunks=0 integrity=ok
+  file b7c33f20 /data directory-or-empty
+  file b7c33f20 /data/blob.bin size=3145745 bytes=3145745 sha256=82d068b17dbd5a938e0752eb21a958afb108c4a970bb302a5a416e73e476c9a8
+  file b7c33f20 /images directory-or-empty
+  file b7c33f20 /images/pixel.png size=333 bytes=333 sha256=4cef9f52d1782552627d0fb4cf2af90e5d5bb28213fa979fc9ecb5ab4e665c13
+  file b7c33f20 /notes directory-or-empty
+  file b7c33f20 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+compare with seed: file rows and sha256 identical=true; tool result messages=0 (0 expected)=true; chunk rows 6 -> 6 identical, no orphans=true; integrity ok=true
+independent state check: PASS
+independent check exit code: 0
+
+======== lane 10 detection control on node: --precommit-file (01:17:12Z) ========
+$ node --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-write --db /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.db
+{"runtime":"node","pid":62880,"thread":"b2c6e815-a20c-4fb7-9bf8-9f0673323220","files":[{"record":{"path":"/notes/a.txt","name":"a.txt","mimeType":"text/plain","storage":"sqlite","size":5,"isDirectory":false,"metadata":{},"createdAt":1796087833326913,"updatedAt":1796087833326913},"sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"},{"record":{"path":"/data/blob.bin","name":"blob.bin","mimeType":"application/octet-stream","storage":"sqlite","size":3145745,"isDirectory":false,"metadata":{},"createdAt":1796087833328555,"updatedAt":1796087833328555},"sha256":"3b7ef91d17885b934eded63b39ff071e2ae943715a5c0835680a6a8d15fc42af"},{"record":{"path":"/images/pixel.png","name":"pixel.png","mimeType":"image/png","storage":"sqlite","size":333,"isDirectory":false,"metadata":{"probe":"/images/pixel.png"},"width":1,"height":1,"createdAt":1796087833338275,"updatedAt":1796087833338275},"sha256":"f97207eeedf42420906dfeceb6f995302a3656a96a0ff192500ba58b73a68ae3"}]}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.db --save /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.db.seed.json
+pid 62881 read-only: threads=1 messagesByRole={} fileRows=6 chunkRows=6 orphanChunks=0 integrity=ok
+  file b2c6e815 /data directory-or-empty
+  file b2c6e815 /data/blob.bin size=3145745 bytes=3145745 sha256=3b7ef91d17885b934eded63b39ff071e2ae943715a5c0835680a6a8d15fc42af
+  file b2c6e815 /images directory-or-empty
+  file b2c6e815 /images/pixel.png size=333 bytes=333 sha256=f97207eeedf42420906dfeceb6f995302a3656a96a0ff192500ba58b73a68ae3
+  file b2c6e815 /notes directory-or-empty
+  file b2c6e815 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+$ node --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-kill-mid-result --db /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.db --rounds 1 --precommit-file > /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.raw.txt 2>&1; echo "probe exit code: $?"
+probe exit code: 1
+$ node /tmp/swarm-pr55/lanes/scripts/summarize-probe.mjs /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.raw.txt
+round 1 cut=chunks killedAfterChunks=50 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 2->2 files 6->8 chunks 6->106 orphanChunks=0 integrity=ok changedFiles=[] unchanged=false
+round 1 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 5->5 files 8->10 chunks 106->206 orphanChunks=0 integrity=ok changedFiles=[] unchanged=false
+{"rounds":1,"kills":2,"everyRoundLeftNoResultAndNoFile":false}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.db --compare /tmp/swarm-pr55/lanes/db/killmut-node-1796087798.db.seed.json
+pid 62913 read-only: threads=3 messagesByRole={"assistant":2,"tool":1,"user":2} fileRows=10 chunkRows=206 orphanChunks=0 integrity=ok
+  file 7788d636 /attachments directory-or-empty
+  file 7788d636 /attachments/395efb52-bcfc-481e-b577-00d35e905730 size=104857600 bytes=104857600 sha256=b974d35ad560f5596a26d677a4b7b57f3e39a81ec311e9e05c7dd61f38794dd3
+  file b2c6e815 /data directory-or-empty
+  file b2c6e815 /data/blob.bin size=3145745 bytes=3145745 sha256=3b7ef91d17885b934eded63b39ff071e2ae943715a5c0835680a6a8d15fc42af
+  file b2c6e815 /images directory-or-empty
+  file b2c6e815 /images/pixel.png size=333 bytes=333 sha256=f97207eeedf42420906dfeceb6f995302a3656a96a0ff192500ba58b73a68ae3
+  file b2c6e815 /notes directory-or-empty
+  file b2c6e815 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+  file f78d0577 /attachments directory-or-empty
+  file f78d0577 /attachments/4e560dca-97e6-4d52-9603-3a5630800929 size=104857600 bytes=104857600 sha256=db387a5d0356d24ea50e86622470ae8f54c8f36c843db26fa0acaad7afaedbe7
+compare with seed: file rows and sha256 identical=false; tool result messages=1 (0 expected)=false; chunk rows 6 -> 206 identical, no orphans=false; integrity ok=true
+independent state check: FAIL
+independent check exit code (nonzero expected): 1
+
+======== lane 10 detection control on bun: --precommit-file (01:17:17Z) ========
+$ bun --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-write --db /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.db
+{"runtime":"bun","pid":62916,"thread":"07567a13-7c4a-4231-8d40-c5d913c91de3","files":[{"record":{"path":"/notes/a.txt","name":"a.txt","mimeType":"text/plain","storage":"sqlite","size":5,"isDirectory":false,"metadata":{},"createdAt":1796087837848219,"updatedAt":1796087837848219},"sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"},{"record":{"path":"/data/blob.bin","name":"blob.bin","mimeType":"application/octet-stream","storage":"sqlite","size":3145745,"isDirectory":false,"metadata":{},"createdAt":1796087837849743,"updatedAt":1796087837849743},"sha256":"fbfee14c631f89c34fab31c415409f16b44f8510f7f6147b693928a659463e40"},{"record":{"path":"/images/pixel.png","name":"pixel.png","mimeType":"image/png","storage":"sqlite","size":333,"isDirectory":false,"metadata":{"probe":"/images/pixel.png"},"width":1,"height":1,"createdAt":1796087837857597,"updatedAt":1796087837857597},"sha256":"7dd729bf2e33e8807bb71bb23b2cdd13ba2c6229483ed8402e70091804616c47"}]}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.db --save /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.db.seed.json
+pid 62919 read-only: threads=1 messagesByRole={} fileRows=6 chunkRows=6 orphanChunks=0 integrity=ok
+  file 07567a13 /data directory-or-empty
+  file 07567a13 /data/blob.bin size=3145745 bytes=3145745 sha256=fbfee14c631f89c34fab31c415409f16b44f8510f7f6147b693928a659463e40
+  file 07567a13 /images directory-or-empty
+  file 07567a13 /images/pixel.png size=333 bytes=333 sha256=7dd729bf2e33e8807bb71bb23b2cdd13ba2c6229483ed8402e70091804616c47
+  file 07567a13 /notes directory-or-empty
+  file 07567a13 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+$ bun --conditions=spindle-source packages/runtime/scripts/store-probe.ts files-kill-mid-result --db /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.db --rounds 1 --precommit-file > /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.raw.txt 2>&1; echo "probe exit code: $?"
+probe exit code: 1
+$ node /tmp/swarm-pr55/lanes/scripts/summarize-probe.mjs /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.raw.txt
+round 1 cut=chunks killedAfterChunks=50 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 2->2 files 6->8 chunks 6->106 orphanChunks=0 integrity=ok changedFiles=[] unchanged=false
+round 1 cut=insert killedAfterChunks=100 exit={"code":null,"signal":"SIGKILL"} resultRows=0 messages 4->4 files 8->10 chunks 106->206 orphanChunks=0 integrity=ok changedFiles=[] unchanged=false
+{"rounds":1,"kills":2,"everyRoundLeftNoResultAndNoFile":false}
+$ node /tmp/swarm-pr55/lanes/scripts/db-state.mjs /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.db --compare /tmp/swarm-pr55/lanes/db/killmut-bun-1796087798.db.seed.json
+pid 62947 read-only: threads=3 messagesByRole={"assistant":2,"user":2} fileRows=10 chunkRows=206 orphanChunks=0 integrity=ok
+  file 07567a13 /data directory-or-empty
+  file 07567a13 /data/blob.bin size=3145745 bytes=3145745 sha256=fbfee14c631f89c34fab31c415409f16b44f8510f7f6147b693928a659463e40
+  file 07567a13 /images directory-or-empty
+  file 07567a13 /images/pixel.png size=333 bytes=333 sha256=7dd729bf2e33e8807bb71bb23b2cdd13ba2c6229483ed8402e70091804616c47
+  file 07567a13 /notes directory-or-empty
+  file 07567a13 /notes/a.txt size=5 bytes=5 sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+  file 51398e68 /attachments directory-or-empty
+  file 51398e68 /attachments/e7ef09ad-27d7-465a-a9a8-f20d8af3b3f7 size=104857600 bytes=104857600 sha256=b40c2b6edc7c51d6cb3b0b7725405bb93e14f9fef9f261be1e4bd99f92ee334a
+  file fe365b4f /attachments directory-or-empty
+  file fe365b4f /attachments/011999ac-5140-4020-b0fc-3fca21ddbf52 size=104857600 bytes=104857600 sha256=10dbf2a570924ae399afbef43413c346cbd89bdf8df4aab3f4b132457402f623
+compare with seed: file rows and sha256 identical=false; tool result messages=0 (0 expected)=true; chunk rows 6 -> 206 identical, no orphans=false; integrity ok=true
+independent state check: FAIL
+independent check exit code (nonzero expected): 1

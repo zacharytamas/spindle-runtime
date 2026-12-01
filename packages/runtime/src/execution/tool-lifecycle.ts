@@ -11,6 +11,7 @@ import {
   type PromptError,
   ResultUnreadable,
   resultOf,
+  type StoredResult,
   storedResult,
   type ToolCall,
   type ToolOutcome,
@@ -92,31 +93,34 @@ export const completeCall = (
           returned,
         )
     const final = skipped ? returned : yield* transformHooks(hooks, "before_store_tool_result", [toolCall], branched)
-    const save = (result: ToolResult) =>
+    const read = (result: ToolResult) =>
       Effect.try({
         try: () => storedResult(turn, call, result),
         catch: (cause) => new ResultUnreadable({ message: `reading it threw: ${describe(cause)}` }),
-      }).pipe(
-        Effect.flatMap((message) =>
-          commitMessage({ ...write, callerSeq }, message, {
-            fields: ["content", "metadata", "attachments"],
-            keepErrorCode: !skipped,
-            ...(skipped && {
-              finish: (redacted: Message) => ({
-                ...redacted,
-                role: message.role,
-                name: message.name ?? null,
-                tool_call_id: message.tool_call_id ?? null,
-                tool_status: "error" as const,
-                content: message.content ?? null,
-              }),
-            }),
+      })
+    const commit = ({ message, pending }: StoredResult) =>
+      commitMessage({ ...write, callerSeq }, message, {
+        fields: ["content", "metadata", "attachments"],
+        files: pending,
+        keepErrorCode: !skipped,
+        ...(skipped && {
+          finish: (redacted: Message) => ({
+            ...redacted,
+            role: message.role,
+            name: message.name ?? null,
+            tool_call_id: message.tool_call_id ?? null,
+            tool_status: "error" as const,
+            content: message.content ?? null,
           }),
-        ),
-      )
-    // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call.
-    const { message: stored } = yield* save(final).pipe(
-      Effect.catchTag(["ValueNotJson", "ResultUnreadable"], (error) => save(unstorableResult(final, error.message))),
+        }),
+      })
+    // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call. Rule 21:
+    // commitMessage stores the result again without its new files when the store refuses one.
+    const { message: stored } = yield* read(final).pipe(
+      Effect.flatMap(commit),
+      Effect.catchTag(["ValueNotJson", "ResultUnreadable"], (error) =>
+        Effect.flatMap(read(unstorableResult(final, error.message)), commit),
+      ),
     )
     yield* record("persist-results", `${call.id} ${stored.tool_status}`)
     yield* observe({ type: "message", message: stored })

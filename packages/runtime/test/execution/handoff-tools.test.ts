@@ -42,6 +42,37 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
+  it.effect("rule 24: a missing initAttachmentsProperty refuses the handoff before changing threads.agent_id", () => {
+    const missing = "/attachments/missing.pdf"
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: "transfer", name: "target", arguments: { file: missing } }] },
+      { text: "done" },
+    ])
+    const targetModel = new ScriptedProvider([{ text: "unexpected handoff" }])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* sendMessage(id, "transfer")
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT agent_id FROM threads WHERE id = ${id}`).toEqual([{ agent_id: "assistant" }])
+      const { messages } = yield* storedMessages(id)
+      expect(messages.find((m) => m.tool_call_id === "transfer")).toMatchObject({
+        tool_status: "error",
+        content: expect.stringContaining(missing),
+      })
+      expect(targetModel.requests).toHaveLength(0)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          agents: [target],
+          models: [defineModel({ name: "other", model: "other", provider: targetModel.factory })],
+          prompt: { tools: [{ name: "target", initAttachmentsProperty: "file" }] },
+          prompts: [{ ...worker, model: "other", requiredSchema: z.object({ file: z.string() }) }],
+        }),
+      ),
+    )
+  })
+
   for (const scenario of ["authorized agent", "legacy name", "legacy agent only", "missing kind"] as const) {
     it.effect(`delivers a queued packed callable by its ${scenario}`, () => {
       const provider = new ScriptedProvider([{ text: "Source replied." }])
@@ -2381,7 +2412,7 @@ describe("Agent handoff tools (M2b-4)", () => {
   )
 
   it.effect(
-    "validates handoff arguments against requiredSchema, deep-freezes ThreadState.arguments, sanitizes/redacts interpolation, and maps initUserMessageProperty and initAttachmentsProperty (single and array)",
+    "rule 24: validates handoff arguments against requiredSchema, deep-freezes ThreadState.arguments, sanitizes/redacts interpolation, and maps initUserMessageProperty and initAttachmentsProperty (single and array)",
     () => {
       const secret = "ARG_SECRET_VALUE_42"
       const triageProvider = new ScriptedProvider([
@@ -2397,7 +2428,7 @@ describe("Agent handoff tools (M2b-4)", () => {
                 customer: "  Ada\u202ELovelace\u0007 ",
                 note: `Contains ${secret}`,
                 summary: "Please inspect these receipts",
-                files: ["/attachments/known.png", "/attachments/unknown-doc.pdf"],
+                files: ["/attachments/known.png", "/attachments/report.pdf"],
               },
             },
           ],
@@ -2426,16 +2457,31 @@ describe("Agent handoff tools (M2b-4)", () => {
       const singleProvider = new ScriptedProvider([{ text: "Single attachment received." }])
 
       const frozenCheck = { isFrozen: false, nestedFrozen: false, args: {} as Record<string, unknown> }
-      const knownAttachment: AttachmentRef = {
-        type: "file",
-        id: "att-known-1",
-        path: "/attachments/known.png",
-        name: "known.png",
-        mimeType: "image/png",
-        size: 2048,
-        width: 320,
-        height: 240,
-      }
+      const seedFile = (
+        id: string,
+        name: string,
+        mimeType: string,
+        dimensions: { width?: number; height?: number } = {},
+      ) =>
+        Effect.gen(function* () {
+          const path = `/attachments/${name}`
+          const state = yield* stateAtRest(id)
+          yield* Effect.promise(() => state.writeFile(path, name, mimeType, dimensions))
+          const sql = yield* SqlClient
+          const [row] = yield* sql<{
+            content_id: string
+          }>`SELECT content_id FROM files WHERE thread_id = ${id} AND path = ${path}`
+          expect.assert(row)
+          return {
+            type: "file",
+            id: row.content_id,
+            path,
+            name,
+            mimeType,
+            size: name.length,
+            ...dimensions,
+          } satisfies AttachmentRef
+        })
 
       const live = makeLayer(
         {
@@ -2549,6 +2595,8 @@ describe("Agent handoff tools (M2b-4)", () => {
 
       return Effect.gen(function* () {
         const thread = yield* createThread("triage")
+        const knownAttachment = yield* seedFile(thread.id, "known.png", "image/png", { width: 320, height: 240 })
+        const pdf = yield* seedFile(thread.id, "report.pdf", "application/pdf")
         yield* appendMessages(thread.id, [
           {
             role: "user",
@@ -2588,38 +2636,20 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(initMsg).toBeDefined()
         expect(initMsg?.depth).toBe(0)
         expect(initMsg?.parent_id).toBeNull()
-        expect(initMsg?.attachments).toEqual([
-          knownAttachment,
-          {
-            type: "file",
-            id: "/attachments/unknown-doc.pdf",
-            path: "/attachments/unknown-doc.pdf",
-            name: "unknown-doc.pdf",
-            mimeType: "application/octet-stream",
-            size: 0,
-          },
-        ])
+        expect(initMsg?.attachments).toEqual([knownAttachment, pdf])
         const billingUserMessages = history(billingProvider.requests[0]).filter((m) => m.role === "user")
         expect(billingUserMessages).toHaveLength(1)
 
         // Single-string initAttachmentsProperty
         const singleThread = yield* createThread("single_triage")
+        const singleRef = yield* seedFile(singleThread.id, "single.txt", "text/plain")
         const singleDelivery = yield* sendMessage(singleThread.id, "Send one file")
         expect(singleDelivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
         const singleMsgs = (yield* storedMessages(singleThread.id)).messages
         const singleInit = singleMsgs.find((m) => m.role === "user" && m.content === "Single attachment handoff")
         expect(singleInit?.depth).toBe(0)
         expect(singleInit?.parent_id).toBeNull()
-        expect(singleInit?.attachments).toEqual([
-          {
-            type: "file",
-            id: "/attachments/single.txt",
-            path: "/attachments/single.txt",
-            name: "single.txt",
-            mimeType: "application/octet-stream",
-            size: 0,
-          },
-        ])
+        expect(singleInit?.attachments).toEqual([singleRef])
       }).pipe(Effect.provide(live))
     },
   )
@@ -2791,6 +2821,8 @@ describe("Agent handoff tools (M2b-4)", () => {
       return Effect.gen(function* () {
         // 1. Prompt -> handler target WITH initUserMessageProperty & initAttachmentsProperty
         const t1 = yield* createThread("triage")
+        const state = yield* stateAtRest(t1.id)
+        yield* Effect.promise(() => state.writeFile("/attachments/invoice.pdf", "invoice", "application/pdf"))
         const d1 = yield* sendMessage(t1.id, "Need refund")
         expect(d1.outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 1 })
         expect((yield* ThreadStore.use((s) => s.getThread(t1.id))).agentId).toBe("relay_specialist")

@@ -2,6 +2,7 @@ import type { GetMessagesOptions, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { authorize, type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
+import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
   type IdentifiedMessage,
@@ -17,7 +18,9 @@ import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "
 
 const isCount = Schema.is(Schema.Natural)
 
-export const makeMessageStore = ({ sql, selectRun, runRows, openCalls, deliveryCursor }: Database) => {
+export const makeMessageStore = (db: Database) => {
+  const { sql, selectRun, runRows, openCalls, deliveryCursor } = db
+  const writeFiles = pendingFiles(db)
   const messageIdTaken = (id: string) =>
     Effect.map(sql`SELECT 1 FROM messages WHERE id = ${id}`, (rows) => rows.length > 0)
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
@@ -45,6 +48,8 @@ export const makeMessageStore = ({ sql, selectRun, runRows, openCalls, deliveryC
         readonly dequeue?: number | undefined
         readonly deliveredTo?: "a" | "b" | undefined
         readonly resultPrompt?: string | undefined
+        // Rule 20: the new files of a tool result, written only where a final reference names their path.
+        readonly files?: ReadonlyArray<PendingFile> | undefined
       } = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
@@ -62,9 +67,12 @@ export const makeMessageStore = ({ sql, selectRun, runRows, openCalls, deliveryC
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
+          const attachments =
+            link.files?.length && message.attachments
+              ? yield* writeFiles(threadId, message.attachments, link.files)
+              : message.attachments
           const row = messageRow(threadId, message.id, message.created_at, message, {
-            attachments:
-              message.attachments == null ? null : yield* json("the message attachments", message.attachments),
+            attachments: attachments == null ? null : yield* json("the message attachments", attachments),
             metadata: yield* json("the message metadata", message.metadata ?? {}),
           })
           const facts = {

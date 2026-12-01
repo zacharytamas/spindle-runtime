@@ -1,0 +1,1 @@
+{ "responses": [{ "toolCalls": [{ "name": "bad_base64", "arguments": {} }] }, { "text": "done" }] }

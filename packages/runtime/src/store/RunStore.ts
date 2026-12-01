@@ -15,6 +15,7 @@ import {
   runColumns,
   unyielding,
 } from "#runtime/store/database.ts"
+import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   type Claim,
   external,
@@ -29,6 +30,7 @@ import {
 } from "#runtime/store/model.ts"
 import {
   decodeQueued,
+  isAttachmentRef,
   type MessageRow,
   messageColumns,
   messageRow,
@@ -64,7 +66,9 @@ const sessionEnds = new Set([
   "execution_lost",
 ])
 
-export const makeRunStore = ({ sql, selectRun, runRows, openCalls, deliveryCursor }: Database) => {
+export const makeRunStore = (db: Database) => {
+  const { sql, selectRun, runRows, openCalls, deliveryCursor } = db
+  const writeFiles = pendingFiles(db)
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
       sql`SELECT 1 FROM queue WHERE ${pending(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
@@ -194,11 +198,33 @@ export const makeRunStore = ({ sql, selectRun, runRows, openCalls, deliveryCurso
     ),
 
     admit: Effect.fn("RunStore.admit")(
-      function* (threadId: string, entry: QueueEntry, claim: Claim, origin: WriteOrigin, waitForDelivery = false) {
+      function* (
+        threadId: string,
+        entry: QueueEntry,
+        claim: Claim,
+        origin: WriteOrigin,
+        waitForDelivery = false,
+        files: ReadonlyArray<PendingFile> = [],
+      ) {
         const row = yield* selectRun(threadId)
         const refusal = authorize(threadId, row, origin)
         if (refusal) return yield* refusal
-        const payload = yield* json("the queue entry", queuePayload(entry))
+        // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
+        const admitted =
+          entry.kind === "message" && files.length > 0
+            ? {
+                ...entry,
+                message: {
+                  ...entry.message,
+                  attachments: yield* writeFiles(
+                    threadId,
+                    (entry.message.attachments ?? []).filter(isAttachmentRef),
+                    files,
+                  ),
+                },
+              }
+            : entry
+        const payload = yield* json("the queue entry", queuePayload(admitted))
         const now = yield* nowMicros
         const rows = yield* sql<QueueRow>`
               INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now })}
@@ -207,7 +233,12 @@ export const makeRunStore = ({ sql, selectRun, runRows, openCalls, deliveryCurso
         if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
         if (waitForDelivery)
           yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
-        return { queued, claimed: yield* claimRun(threadId, row, claim, now) }
+        // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
+        // claimed. Checked last, as FileStore's fence does, an expired handle commits neither the files nor the queue row.
+        const claimed = yield* claimRun(threadId, row, claim, now)
+        const late = authorize(threadId, row, origin)
+        if (late) return yield* late
+        return { queued, claimed }
       },
       sql.withTransaction,
       unyielding,

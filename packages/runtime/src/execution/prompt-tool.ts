@@ -3,6 +3,7 @@ import { Context, Duration, Effect, Predicate, Scope } from "effect"
 import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
 import { callModel, type ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
+import { attachmentRefs } from "#runtime/execution/handoff.ts"
 import type { History } from "#runtime/execution/history.ts"
 import { observeHooks, turnHooks } from "#runtime/execution/hooks.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
@@ -74,44 +75,21 @@ function invocationHistory(
   return history
 }
 
-function attachmentRefs(value: unknown, rows: readonly HistoryRow[]): AttachmentRef[] {
-  const paths = Array.isArray(value) ? value : [value]
-  const known = rows.flatMap((row) => row.message.attachments ?? [])
-  return paths
-    .filter((p): p is string => typeof p === "string" && p.length > 0)
-    .map(
-      (path) =>
-        known.find((ref) => ref.path === path) ?? {
-          type: "file",
-          id: path,
-          path,
-          name: path.split("/").at(-1) || path,
-          mimeType: "application/octet-stream",
-          size: 0,
-        },
-    )
-}
-
 export const initMessage = Effect.fnUntraced(function* (
   side: Pick<import("#runtime/execution/step.ts").ToolScope, "write" | "turn">,
   thread: ThreadScope,
   entry: SubpromptConfig | undefined,
   input: Readonly<Record<string, unknown>>,
-  rows: readonly HistoryRow[],
-  scoped: boolean,
+  attachments: ReadonlyArray<AttachmentRef>,
 ) {
   const content = entry?.initUserMessageProperty === undefined ? undefined : input[entry.initUserMessageProperty]
-  const attachments =
-    entry?.initAttachmentsProperty === undefined
-      ? []
-      : attachmentRefs(input[entry.initAttachmentsProperty], scoped ? rows : rows.filter((row) => !row.message.depth))
   if (typeof content !== "string" && !attachments.length) return
   const { message } = yield* commitMessage(
     side.write,
     {
       role: roleOf(otherSide(side.turn.side)),
       content: typeof content === "string" ? content : "",
-      attachments: attachments.length ? attachments : null,
+      attachments: attachments.length ? [...attachments] : null,
       status: "completed",
     },
     { fields: ["content", "attachments"] },
@@ -198,6 +176,7 @@ export function promptRunner(
       const work = Effect.gen(function* () {
         const { turn, secrets } = yield* preparePromptTool(owner, prompt, outer.secrets, entry?.env)
         const parsed = yield* validatedArguments(prompt, args)
+        const attachments = yield* attachmentRefs(outer.thread.id, outer.delivery.origin, entry, parsed ?? args)
         const { rows } = yield* outer.history.read
         const parentRow = rows.find((row) => row.message.id === caller.id)
         if (!parentRow) return toolFailure("The prompt tool caller is no longer stored")
@@ -216,14 +195,14 @@ export function promptRunner(
           delivery: { ...outer.delivery, history, secrets, parent },
         }
         const side = yield* prepareSide(thread, turn, options)
-        const initialize = initMessage(side, thread, entry, parsed ?? args, rows, !!outer.durableHistory)
+        const initialize = initMessage(side, thread, entry, parsed ?? args, attachments)
         return yield* runNestedSteps(side, thread, options, entry, initialize)
       }).pipe(Scope.provide(scope))
       const release = generation.trackPrompt()
       return yield* callback
         .within(
           work.pipe(
-            Effect.catchTag(["SetupError", "ProviderFailure", "ResponseRejected"], (error) =>
+            Effect.catchTag(["SetupError", "ProviderFailure", "ResponseRejected", "FileRefused"], (error) =>
               Effect.succeed(toolFailure(outer.redact(error.message))),
             ),
             Effect.tapError((error) => Effect.sync(() => outer.run.failPrompt(error))),
@@ -320,7 +299,10 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
       const result = failed(
         thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`),
       )
-      const inserted = yield* commitMessage({ ...side.write, callerSeq: seq }, storedResult(side.turn, call, result))
+      const inserted = yield* commitMessage(
+        { ...side.write, callerSeq: seq },
+        storedResult(side.turn, call, result).message,
+      )
       message = inserted.message
       yield* thread.observe({ type: "message", message })
     }

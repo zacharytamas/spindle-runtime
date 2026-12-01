@@ -1865,12 +1865,15 @@
 		"reason": ""
 	},
 	"specification:hooks:8e371f2b": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M3a",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > hooks > H14 lets the result hooks keep, replace, or add attachment references and stores the references they return"
+			"packages/runtime/test/conformance.test.ts > hooks > H14 lets the result hooks keep, replace, or add attachment references and stores the references they return",
+			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 19: a two-MiB attachment becomes a reference to the exact decoded bytes",
+			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 20; failure 9: only final paths select pending files; bytes own the facts, the hook owns the label",
+			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 20: an attachment added by after_tool_call_success is stored"
 		],
-		"reason": "H14 shows the result hooks keeping, replacing, and adding attachment references, and the stored message keeps the references the hooks return. A new ToolAttachment reaches the hooks, and M3a owes storing it in the thread file system. This version drops it with a note."
+		"reason": ""
 	},
 	"specification:models:28c62dc0": {
 		"status": "covered",
@@ -2202,7 +2205,7 @@
 		"status": "covered",
 		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig initUserMessageProperty and initAttachmentsProperty support single path and array of paths, reusing existing AttachmentRef metadata or synthesizing a path reference"
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > rule 24: SubpromptConfig initUserMessageProperty and initAttachmentsProperty resolve single and array paths from file records"
 		],
 		"reason": ""
 	},
@@ -6911,12 +6914,13 @@
 		"reason": "Thread run status is independent of termination. M3b must propagate setStatus labels to the parent registry."
 	},
 	"specification:threads:b7c8285e": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M3a",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > queue > Q06 starts a turn from a message queued to an idle thread, with its perspective and payload, and parks for the human"
+			"packages/runtime/test/conformance.test.ts > queue > Q06 starts a turn from a message queued to an idle thread, with its perspective and payload, and parks for the human",
+			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 23: queueMessage commits files with the queue row, delivers references, and rejects invalid data atomically"
 		],
-		"reason": "Queued messages accept stored attachment references. M3a must persist new file data in the thread filesystem."
+		"reason": ""
 	},
 	"specification:threads:304b015d": {
 		"status": "covered",
@@ -7124,8 +7128,8 @@
 		"status": "covered",
 		"milestone": "M2b",
 		"tests": [
-			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > SubpromptConfig initUserMessageProperty and initAttachmentsProperty support single path and array of paths, reusing existing AttachmentRef metadata or synthesizing a path reference",
-			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > validates handoff arguments against requiredSchema, deep-freezes ThreadState.arguments, sanitizes/redacts interpolation, and maps initUserMessageProperty and initAttachmentsProperty (single and array)"
+			"packages/runtime/test/execution/prompt-tools.test.ts > Prompt tools and requiredSchema (M2b-3) > rule 24: SubpromptConfig initUserMessageProperty and initAttachmentsProperty resolve single and array paths from file records",
+			"packages/runtime/test/execution/handoff-tools.test.ts > Agent handoff tools (M2b-4) > rule 24: validates handoff arguments against requiredSchema, deep-freezes ThreadState.arguments, sanitizes/redacts interpolation, and maps initUserMessageProperty and initAttachmentsProperty (single and array)"
 		],
 		"reason": ""
 	},
@@ -7401,5 +7405,14 @@
 			"packages/runtime/test/execution/thread-files.test.ts > Thread file searches tool > rules 17, 18: stats total actual bytes and exclude the root; stored images have no thumbnail"
 		],
 		"reason": ""
+	},
+	"specification:threads/messages:fabe486e": {
+		"status": "partial",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 19: a two-MiB attachment becomes a reference to the exact decoded bytes",
+			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 25: moving, deleting or replacing the file leaves the stored reference unchanged"
+		],
+		"reason": "A new file from a tool, a hook, or queueMessage is stored as a file before its reference, and initAttachmentsProperty resolves its paths through the file store. A plain reference that a tool, a hook, or queueMessage supplies is stored without a check that its path names a file. M3b owes that check with specification:tools:1bd04cf2, which requires returned references to be valid for the receiving thread's file system. A reference stays after its file is moved or deleted, as Runtime section 4 keeps stored attachments."
 	}
 }

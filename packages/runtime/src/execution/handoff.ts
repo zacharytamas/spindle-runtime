@@ -1,4 +1,4 @@
-import type { AgentDefinition } from "@standardagents/spec"
+import type { AgentDefinition, AttachmentRef, SubpromptConfig } from "@standardagents/spec"
 import { Duration, Effect, Result } from "effect"
 import { renderSystemPrompt, validatedArguments } from "#runtime/execution/assemble.ts"
 import { Callback } from "#runtime/execution/callback.ts"
@@ -9,8 +9,32 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { handoffFromThread, type Loaded, SetupError, type ToolEntry } from "#runtime/execution/turn.ts"
 import { providerConfig } from "#runtime/providers/config.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { toFilePath } from "#runtime/store/file-path.ts"
 import { toJson } from "#runtime/store/json.ts"
+import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+
+// Rule 24: each path that initAttachmentsProperty names resolves through the store, and its reference comes from the
+// file's record. A missing path or a directory refuses the call by its path.
+export const attachmentRefs = Effect.fnUntraced(function* (
+  threadId: string,
+  origin: WriteOrigin,
+  entry: SubpromptConfig | undefined,
+  input: Readonly<Record<string, unknown>>,
+) {
+  const refs: AttachmentRef[] = []
+  if (entry?.initAttachmentsProperty === undefined) return refs
+  const value = input[entry.initAttachmentsProperty]
+  const files = yield* FileStore
+  for (const path of Array.isArray(value) ? value : [value]) {
+    if (typeof path !== "string" || path === "") continue
+    const parsed = toFilePath(path)
+    if (Result.isFailure(parsed)) return yield* new FileRefused({ path, reason: "is not a well-formed file path" })
+    refs.push(yield* files.attachmentRef(threadId, parsed.success, origin))
+  }
+  return refs
+})
 
 export const executeHandoff = Effect.fn("executeHandoff")(function* (
   context: ToolContext,
@@ -55,6 +79,12 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       yield* turnHooks(active)
       yield* renderSystemPrompt(active, promptSecrets(active, secrets), validated)
     }
+    const attachments = yield* attachmentRefs(
+      context.thread.id,
+      { kind: "flow", flowId: run.flowId },
+      entry,
+      validated ?? args,
+    )
     if (expired()) return undefined
     const store = yield* ThreadStore
     const reference =
@@ -71,6 +101,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
             secrets: { ...secrets, values: context.secrets.values },
             args: validated ?? args,
             entry,
+            attachments,
             previous: run.turns.retire(),
           }
           onExecute?.()
