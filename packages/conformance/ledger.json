@@ -624,13 +624,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:fc8cb7d6": {
-		"status": "covered",
+		"status": "partial",
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
 			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field"
 		],
-		"reason": ""
+		"reason": "Lookup works, and the handle it returns refuses invokeTool, the message writes, setEnv, the file writes, and runAgent with relayed_handle_unsupported, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1)."
 	},
 	"infrastructure:runtime:b987b6e8": {
 		"status": "covered",
@@ -5079,12 +5079,12 @@
 		"reason": ""
 	},
 	"specification:hooks:118d0ec4": {
-		"status": "covered",
+		"status": "partial",
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/subagent-tools.test.ts > rule 19 a throwing after_subagent_created sees the committed child with an at-rest handle and leaves the creation intact"
 		],
-		"reason": ""
+		"reason": "The hook can track a child, set its values, and queue its messages and tools, but its handle cannot seed the child's history or files, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1)."
 	},
 	"specification:hooks:6fc64bc7": {
 		"status": "partial",
