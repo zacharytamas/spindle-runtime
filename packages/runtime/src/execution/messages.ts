@@ -14,7 +14,7 @@ import {
   vetoHooks,
 } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
-import { projectAttachment, withoutFiles } from "#runtime/execution/tools.ts"
+import { projectAttachment, safeMimeType, withoutFiles } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
@@ -180,7 +180,8 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const redacted = { ...hooked, ...replacements }
   const message = withoutSecretPaths(policy.finish ? policy.finish(redacted) : redacted, redact)
   const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
-  const insert = (id: string, stored: Message = message, files = policy.files) =>
+  const typed = policy.files?.map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
+  const insert = (id: string, stored: Message = message, files = typed) =>
     store.insertMessage(write.threadId, { ...stored, id }, write.origin, {
       callerSeq: write.callerSeq,
       dequeue: policy.dequeue,

@@ -27,6 +27,7 @@ import {
   QueueRefused,
   queueTarget,
   REF_FIELDS,
+  safeMimeType,
   type ToolContext,
 } from "#runtime/execution/tools.ts"
 import { type FunctionTool, type Loaded, lookup, otherSide, SetupError } from "#runtime/execution/turn.ts"
@@ -136,8 +137,9 @@ export const queuedMessage = (input: QueueMessageInput, secrets: Secrets) =>
       else if (file === undefined) return yield* refuse("takes attachments that are file references or new files")
       else if (Result.isFailure(file)) return yield* refuse(redact(`cannot store ${file.failure.problem}`))
       else {
-        pending.push(file.success)
-        refs.push({ ...pendingRef(file.success), name: redact(file.success.name) })
+        const typed = { ...file.success, mimeType: safeMimeType(file.success.mimeType, redact) }
+        pending.push(typed)
+        refs.push({ ...pendingRef(typed), name: redact(typed.name) })
       }
     }
     const message = {
