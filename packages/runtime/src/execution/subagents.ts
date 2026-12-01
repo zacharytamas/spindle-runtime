@@ -4,7 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, observeHooks } from "#runtime/execution/hooks.ts"
-import { redactor } from "#runtime/execution/redact.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import {
   callerView,
   declaresRelationships,
@@ -166,17 +166,19 @@ const afterCreated = Effect.fnUntraced(
   Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),
 )
 
-// Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run.
+// Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. Every value
+// written to the child is derived from the arguments redacted with the parent's secrets, so none reaches the child.
 const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: LifecycleCall["view"][number],
   child: Loaded<AgentDefinition>,
   name: string,
-  args: Record<string, unknown>,
+  given: Record<string, unknown>,
 ) {
   const { context, origin } = call
   const { declared } = relationship
   const redact = redactor(context.secrets.values)
+  const args = mapStrings(given, redact, redact)
   const label = declared.initAgentNameProperty === undefined ? undefined : args[declared.initAgentNameProperty]
   const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
   const created = yield* Effect.result(
