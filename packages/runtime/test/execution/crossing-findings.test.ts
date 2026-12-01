@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
-import { Effect } from "effect"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { Duration, Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -149,3 +149,55 @@ it.effect("finding 2 rule 13 a create whose arguments gain a secret during valid
     expect(yield* children(id)).toEqual([])
   }).pipe(Effect.provide(researcherWith(topic)))
 })
+
+it.live(
+  "finding 3 rule 19 after_subagent_created inherits the creating call's deadline on both of its handle paths",
+  () => {
+    const done = gate()
+    const outcomes: Record<string, string> = {}
+    const logs: Array<string> = []
+    const spawn = defineTool({
+      description: "Create a child under the tool time limit",
+      execute: async (s: ThreadState) => s.invokeTool("subagent_create", { agent: "asker", name: "a1", arguments: {} }),
+    })
+    const observe = defineHook({
+      id: "observe_child",
+      hook: "after_subagent_created",
+      execute: async (s, child) => {
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 300))
+          outcomes.lookup = await attempt(async () => {
+            const looked = await s.getChildThread(child.threadId)
+            await looked?.setValue("via_lookup", true)
+          })
+          outcomes.argument = await attempt(() => child.setValue("via_argument", true))
+        } finally {
+          done.release()
+        }
+      },
+    })
+    const base = treeSetup({}, { tools: { spawn }, hooks: [observe], agent: { hooks: ["observe_child"] } })
+    const layer = makeLayer(base.setup, {
+      logs,
+      toolTimeout: (name) => (name === "spawn" ? Duration.millis(100) : undefined),
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const result = yield* invoke(id, "spawn")
+      expect(result.error).toContain("timed out")
+      yield* Effect.promise(() => done.opened).pipe(Effect.timeout("5 seconds"))
+      const [child] = (yield* children(id)) as Array<{ id: string }>
+      expect.assert(child, "expected the create to commit before its hook")
+      const state = yield* stateAtRest(child.id)
+      const stored = yield* Effect.promise(async () => [
+        await state.getValue("via_lookup"),
+        await state.getValue("via_argument"),
+      ])
+      expect({ outcomes, stored }).toEqual({
+        outcomes: { lookup: expect.not.stringMatching(/^done$/), argument: expect.not.stringMatching(/^done$/) },
+        stored: [null, null],
+      })
+      expect(logs.join("\n")).toMatch(/observe_child \(after_subagent_created.*inherited deadline/s)
+    }).pipe(Effect.provide(layer))
+  },
+)
