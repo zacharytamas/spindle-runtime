@@ -581,7 +581,7 @@ const bases = new WeakMap<NonNullable<ExecutionOptions["observe"]>, NonNullable<
 
 // Brief answer 7: a command prints a child's messages after its thread name. The label replaces any label of the
 // settings it came from, so a grandchild is named as itself.
-export const childOutput = (threadId: string, settings: ExecutionOptions) => {
+export const childOutput = <O extends ExecutionOptions>(threadId: string, settings: O) => {
   const given = settings.observe
   if (given === undefined) return Effect.succeed(settings)
   const observe = bases.get(given) ?? given

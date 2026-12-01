@@ -353,7 +353,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
                   return admitted.claimed
                 },
               ),
-            options,
+            // A human's send prints the addressed thread as itself, and every other admission names a child's output.
+            waitForDelivery ? options : yield* childOutput(threadId, options),
           )
           return { seq, started }
         })
