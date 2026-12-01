@@ -281,17 +281,18 @@ export const readResult = (value: unknown): ToolResult | undefined => {
   return isToolResult(result) ? result : undefined
 }
 
-// The origin of a lifecycle write: the handle's when a handle runs the call, so its expiry and chain fence the write.
+// The origin of a lifecycle write. A context reached through a handle, or through a relayed chain, gives a handle origin,
+// so the fence checks the handle's expiry and every origin of the chain at commit (rule 27).
 const lifecycleOrigin = (context: ToolContext): WriteOrigin =>
-  context.expired
-    ? {
+  context.expired === undefined && (context.chain?.length ?? 0) === 0
+    ? { kind: "flow", flowId: context.execution.flowId }
+    : {
         kind: "handle",
         flowId: context.execution.flowId,
         terminated: null,
-        expired: context.expired,
+        expired: context.expired ?? (() => false),
         ...(context.chain && { chain: context.chain }),
       }
-    : { kind: "flow", flowId: context.execution.flowId }
 
 const lifecycle = (name: string, caller: LifecycleTool["caller"]): LifecycleTool | undefined =>
   isLifecycleName(name) ? { kind: "lifecycle", name, caller } : undefined
