@@ -9,10 +9,10 @@ import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Chain, WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
-import type { Chain, WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // What the supervisor adds to a child's run: its initialization before the first take, and its output's label.
