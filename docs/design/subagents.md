@@ -110,7 +110,7 @@ C1. **A relayed handle starts no run on its target and runs none of its hooks.**
 - It refuses `stopSession` and `notifyParent` as rule 28 says.
 - `emit` does nothing, as on every handle until M6.
 
-**The value.** One value, `Authority`, carries what the allowed crossings read. It has three fields.
+**The value.** One value, `Authority`, carries what the allowed crossings read. It has three fields, and it also keeps the target thread that `cross` made it for, so a control bound to it cannot act on another thread (finding 9 of the design review of `56df693`).
 
 - `chain`, the write origins the handle was reached through, outermost first, each with its thread id. Its last link is the origin of the state that took the handle, so it also names the source thread. The fence of every allowed write reads it (rule C7). Every method checks it before it runs (rule C14). `queueMessage` takes its provenance from the last link (rule C12). `getChildThread` and `getParentThread` on the handle extend it.
 - `secrets`, the live secret set of the outermost source. It is that same object and never a copy, so a secret the source learns after it took the handle is still covered. Admission redacts or refuses with it (rule C9), `setValue` refuses with it (rule C17), and an `env` read adds to it (rule C18).
@@ -130,7 +130,7 @@ C3. **Only an admitted human send replaces a tree's settings, and it does so at 
 
 ### Who builds it
 
-C4. **`execution/authority.ts` is the only module that makes an `Authority`, and it has one builder.** `cross(source, target)` takes the code that asks for a handle and the target thread. The source is a local state, a relayed handle, or a lifecycle call's tool context, and each of them has a thread, its own write origin, a chain when it has one, its live secret set, and its invoking tool. The new chain is the source's chain followed by the source's own link. The secret set and the caller are the source's. `cross` learns the target's classification into that set, meaning the target's registry and thread secrets and the values its sides declare, so redaction through the handle only widens. `originOf(authority)` makes the `WriteOrigin` the store reads. Its kind is `handle`, its flow and its termination snapshot are null, it has expired when any link of the chain has, and it carries the chain.
+C4. **`execution/authority.ts` is the only module that makes an `Authority`, and it has one builder.** `cross(source, target)` takes the code that asks for a handle and the target thread. The source is a local state, a relayed handle, or a lifecycle call's tool context, and each of them has a thread, its own write origin, a chain when it has one, its live secret set, and its invoking tool. The new chain is the source's chain followed by the source's own link. The secret set and the caller are the source's. `cross` learns the target's classification into that set, meaning the target's thread secrets and the values and secret names its sides declare, so redaction through the handle only widens. It reads them with no schema converted and no hook resolved, so it runs none of the target's authored code. The registry's secrets are already in the set, because every source's own setup learned them (finding 5 of the design review of `56df693`). `originOf(authority)` makes the `WriteOrigin` the store reads. Its kind is `handle`, its flow and its termination snapshot are null, it has expired when any link of the chain has, and it carries the chain.
 
 `Authority` is a class whose fields are ECMAScript private fields. TypeScript types such a class nominally, and an object spread copies none of those fields. So a value that `cross` did not make, or a spread of one with a field replaced, does not type-check as an `Authority` (finding 12). The builders `root`, `external`, and `enter` of `08f04af` are not built. Each served a crossing that rule C1 refuses, or a local boundary whose lifetime stays as it is. No lint rule is added. The crossings probe lists every site that builds a chain, and review reads it.
 
@@ -241,6 +241,20 @@ Each of the 16 blocking findings and the note is dissolved by the narrowing, fix
 16. **Admission policy sits at the call site.** Fixed by rule C9.
 
 **Note 17. The probe missed a relayed `runAgent`.** Dissolved, because rule C1 refuses `runAgent` on a relayed handle, so no relayed trigger waits without `wake`. A local `runAgent` keeps today's behavior. The probe now treats a site inside a member that a relayed handle shares as a crossing, and labels it refused when rule C1 refuses that member.
+
+### The design review of `56df693`
+
+GPT-6.2 Astra reviewed this section at `56df693` and found 11 blocking defects and a note. The build fixes the first nine, each with a test that failed before its fix, and leaves findings 10 and 11 to M3b-2 and M3b-4 (section 18).
+
+1. **`uses` compared spelling.** A `uses` entry resolves in the caller's namespace and must name the very callable, or the lifecycle tool, that the target resolved to. A relayed `queueTool` resolves its name in the target's current agent (rule C15).
+2. **A local create showed raw arguments to the child's validator.** The validator sees the arguments redacted with the caller's live set, which is what the create stores. A secret learned while it runs refuses the create, and the first entry goes through the code-message policy of rule C9 (rules 13 and 17).
+3. **`after_subagent_created` had two handle paths.** The hooks run with the creating call's inherited deadline, each hook's state writes under the lifecycle call's origin, and the child argument is `cross` of that hook's own state, the same crossing as a lookup through it (rule 19).
+4. **A retained handle kept its first classification.** An `env` read classifies by the target's current agent (rule C18).
+5. **A lookup ran authored code.** `cross` converts no schema and resolves no hook, a relayed state is built without the target's hooks, and a definition read through any handle is the caller's copy of its plain data (rules C1 and C4).
+6. **A retained local state's direct run learned into one set and printed with another.** The run's one set is linked over its call's set and its tree's printing set, so a value it learns joins both at once (rules C2 and C6).
+7. **Termination and key-value writes fenced too early, and reads trusted memory.** Expiry is checked last before the commit, after the flows were fenced under the same lock. Every call and property through a relayed handle checks its chain in the store first, and a terminated target no longer lets the fence skip its chain (rules C7, C14, C16, and C17).
+8. **Admission could not tell authorship apart.** The caller passes who wrote a message as a trusted fact. A relayed `setValue` checks its key before it encodes the value, and redacts the path and finding of an encoding error (rules C9 and C17).
+9. **A mismatched authority type-checked.** `ThreadControl.relayed(authority)` returns a control bound to the authority's target, origin, and secret set, which takes neither an origin nor a set from its caller (rule C4).
 
 ### The divergence and the ledger
 
