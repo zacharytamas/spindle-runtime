@@ -13,7 +13,7 @@ import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
-import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { sendMessage, createThread as startThread } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
@@ -1142,9 +1142,11 @@ const commands: Record<string, () => Promise<void>> = {
       Effect.gen(function* () {
         const lead = option("thread") ?? (yield* startThread("lead")).id
         print({ runtime: platformName, pid: process.pid, thread: lead })
-        yield* sendMessage(lead, "create", { provider: scriptedProvider(yield* decodeScript(script)) }).pipe(
-          Effect.provideService(Statement.CurrentTransformer, holdCreate(cut)),
-        )
+        // The child runs beside the lead, so the probe waits for the lead's subtree, not only for the lead.
+        yield* Effect.andThen(
+          sendMessage(lead, "create", { provider: scriptedProvider(yield* decodeScript(script)) }),
+          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
+        ).pipe(Effect.provideService(Statement.CurrentTransformer, holdCreate(cut)))
         fail(`the create finished without reaching the ${cut} cut`)
       }).pipe(
         Effect.provide(
