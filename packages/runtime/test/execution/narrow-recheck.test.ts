@@ -334,21 +334,26 @@ it.effect(
   },
 )
 
+// A synchronous member's throw, read outside the Effect generator.
+const thrownBy = (call: () => unknown): unknown => {
+  try {
+    call()
+    return undefined
+  } catch (error) {
+    return error
+  }
+}
+
 it.effect("rule C9 a queueTool that throws while another transaction holds the connection queues nothing", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient
     const { id } = yield* createThread("assistant")
     const state = yield* stateAtRest(id)
     const { release } = yield* holdConnection
-    let thrown: unknown
-    try {
-      state.queueTool("subagents", {})
-    } catch (error) {
-      thrown = error
-    }
+    const thrown = thrownBy(() => state.queueTool("subagents", {}))
     yield* release
     yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
-    expect((thrown as Error).message).toBe(asyncRunSync)
+    expect(thrown).toMatchObject({ message: asyncRunSync })
     expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
