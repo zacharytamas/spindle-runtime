@@ -638,3 +638,20 @@ it.effect(
     }).pipe(Effect.provide(layer))
   },
 )
+it("rule 19 a create whose after_subagent_created stops the parent's session still returns the committed child", async () => {
+  const hook = defineHook({
+    id: "stop_parent",
+    hook: "after_subagent_created",
+    execute: async (s) => {
+      await s.stopSession()
+    },
+  })
+  const { setup } = treeSetup({}, { hooks: [hook], agent: { hooks: ["stop_parent"] } })
+  await using(spindleDriver, setup, async (session, id) => {
+    const result = await (await session.state(id)).invokeTool("subagent_create", createCall().arguments)
+    const children = (await session.state(id)).children.map((c) => c.reference)
+    expect(children).toHaveLength(1)
+    expect(result).toMatchObject({ status: "success" })
+    expect(JSON.parse(result.result ?? "null")).toMatchObject({ reference: children[0] })
+  })
+})
