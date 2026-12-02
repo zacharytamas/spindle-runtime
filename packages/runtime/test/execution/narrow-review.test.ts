@@ -208,3 +208,41 @@ it.effect("finding 7 rule C3 sibling sends install their tree's settings in comm
     expect(seen).toEqual(["B"])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are at its claim", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const supervisor = yield* ThreadSupervisor
+    const root = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
+    const child = yield* seedChild(root.id)
+    yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${child.id}`
+    const seen: Array<string> = []
+    yield* supervisor.send(root.id, "old", observing(seen, "old", "wake marker"))
+    yield* sql`INSERT INTO queue (thread_id, kind, payload, queued_at, wake)
+      VALUES (${child.id}, 'message', '{"role":"user","content":"wake marker"}', 0, 1)`
+    // The wake pauses after it reads the child's label and before its claim, and a newer send installs meanwhile.
+    let labelled = false
+    const pause = pausing(() => labelled)
+    const noticeLabel = (statement: Statement.Statement<unknown>) =>
+      Effect.sync(() => {
+        if (statement.compile()[0].includes("FROM subagents s JOIN threads t")) labelled = true
+        return statement
+      })
+    const wake = yield* Effect.forkChild(
+      supervisor
+        .control(child.id)
+        .wake.pipe(
+          Effect.provideService(Statement.CurrentTransformer, noticeLabel),
+          Effect.provideService(Scheduler.Scheduler, pause.scheduler),
+        ),
+    )
+    yield* Effect.promise(() => pause.cut.opened)
+    expect((yield* ThreadStore.use((store) => store.getThread(child.id))).status.state).not.toBe("running")
+    yield* supervisor
+      .send(root.id, "new", observing(seen, "new", "wake marker"))
+      .pipe(Effect.ensuring(Effect.sync(pause.release)))
+    yield* Fiber.join(wake)
+    yield* settled(child.id)
+    expect(seen).toEqual(["new"])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
