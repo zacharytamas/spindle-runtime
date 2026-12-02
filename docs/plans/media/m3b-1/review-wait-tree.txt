@@ -1,0 +1,218 @@
+======== Lane 4 the command waits for its subtree, node, head c2d6a0e (trunk 2f2e6ac) ========
+##### trunk node memory: spindle run lead -m go --script 04-wait.json
+[+0.54s] Fixture reply.
+[+0.54s] spindle: idle (stop_on_response) after 1 step, thread 7902109b-a919-4726-8bf7-19508e7b6512
+returned at +0.55s
+##### head node memory: spindle run lead -m go --script 04-wait.json
+[+0.48s] [tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}
+[+0.49s] [tool result] subagent_create success: {"reference":"be5462c8-9132-4104-85f1-b6c03273b0e5","relationship":"researcher","status":"running"}
+[+0.49s] Lead settled.
+[+0.50s] spindle: idle (stop_on_response) after 2 steps, thread ecffb423-ba17-4584-b8a0-cb7c33693f46
+[+0.50s] [tool call] pause_step {"millis":1200}
+[+1.71s] [tool result] pause_step success: resumed
+[+1.72s] [r1] Slow child reply.
+[+1.72s] [r1] Slow child reply.
+returned at +1.73s
+##### trunk node db: spindle run lead -m go --script 04-wait.json
+[+0.49s] spindle: thread a5c77a8a-4bb7-4663-afe8-11f216c37a9b
+[+0.50s] Fixture reply.
+[+0.51s] spindle: idle (stop_on_response) after 1 step, thread a5c77a8a-4bb7-4663-afe8-11f216c37a9b
+returned at +0.51s
+Error: in prepare, no such column: initialized_at
+  substr(parent_id,1,8) parent,run_state,run_reason,initialized_at is not null i
+                                      error here ---^
+##### head node db: spindle run lead -m go --script 04-wait.json
+[+0.47s] spindle: thread 55c1987e-8225-488a-a073-6449557b5b9f
+[+0.49s] [tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}
+[+0.49s] [tool result] subagent_create success: {"reference":"af39c781-663e-4f12-8c08-4f4ed02e9dac","relationship":"researcher","status":"running"}
+[+0.50s] Lead settled.
+[+0.50s] spindle: idle (stop_on_response) after 2 steps, thread 55c1987e-8225-488a-a073-6449557b5b9f
+[+0.51s] [tool call] pause_step {"millis":1200}
+[+1.72s] [tool result] pause_step success: resumed
+[+1.73s] [r1] Slow child reply.
+[+1.74s] [r1] Slow child reply.
+returned at +1.74s
+id|agent_id|parent|run_state|run_reason|init|sf|sess|due|sflow|ca|args
+55c1987e|lead||idle|stop_on_response|0||1|b|3a7104ad||{}
+af39c781|researcher|55c1987e|idle|max_session_turns|1||0||add0cd86|{"topic":"tides"}|{"topic":"tides"}
+##### CHAT trunk node (pty): spindle chat lead, send go
+spawn node /tmp/swarm-m3b-1-r2/worker-1/trunk/packages/runtime/dist/cli/main.js chat lead --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-trunk-node.db^M
+spindle: thread 7cad6fcf-72b7-496a-bfa0-7b3da0cb0c37^M
+> 
+<<+0.49s first prompt; sending 'go'>>
+go^M
+Fixture reply.^M
+> 
+<<+0.51s NEXT PROMPT with no child run (trunk behavior)>>
+^D^H^H^M
+spindle: resume with spindle chat lead --thread 7cad6fcf-72b7-496a-bfa0-7b3da0cb0c37 --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-trunk-node.db --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents^M
+
+<<+0.52s eof; exit status 0>>
+##### CHAT head node (pty): spindle chat lead, send go
+spawn node /tmp/swarm-m3b-1-r2/worker-1/head/packages/runtime/dist/cli/main.js chat lead --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-head-node.db^M
+spindle: thread 59b5b59b-68a9-4789-9498-ca86210ecd81^M
+> 
+<<+0.51s first prompt; sending 'go'>>
+go^M
+[tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}^M
+[tool result] subagent_create ok: {"reference":"c59fed4d-f441-46d6-9f7c-a4245d5c404e","relationship":"researcher","status":"running"}^M
+Lead settled.^M
+[tool call] pause_step {"millis":1200}^M
+[tool result] pause_step ok: resumed^M
+[r1] Slow child reply.^M
+[r1] Slow child reply.^M
+> 
+<<+1.78s CHILD RUN PRINTED, THEN NEXT PROMPT>>
+^D^H^H^M
+spindle: resume with spindle chat lead --thread 59b5b59b-68a9-4789-9498-ca86210ecd81 --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-head-node.db --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents^M
+
+<<+1.79s eof; exit status 0>>
+id|agent_id|parent|run_state|run_reason|init|sf|sess|due|sflow|ca|args
+59b5b59b|lead||idle|stop_on_response|0||1|b|c7748001||{}
+c59fed4d|researcher|59b5b59b|idle|max_session_turns|1||0||d886ba53|{"topic":"tides"}|{"topic":"tides"}
+##### SIGINT trunk node (pty): spindle run --db, one Ctrl-C while the child runs
+spawn node /tmp/swarm-m3b-1-r2/worker-1/trunk/packages/runtime/dist/cli/main.js run lead -m go --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4s-trunk-node.db^M
+spindle: thread 46e99f45-e626-4933-8ce1-e0e04568118e^M
+Fixture reply.^M
+spindle: idle (stop_on_response) after 1 step, thread 46e99f45-e626-4933-8ce1-e0e04568118e^M
+
+<<+0.52s process ended before the child's tool ran>>
+expect: spawn id exp5 not open
+    while executing
+"expect eof"
+    (file "/tmp/swarm-m3b-1-r2/worker-1/sigint.exp" line 15)^M
+--- state after SIGINT
+Error: in prepare, no such column: initialized_at
+  substr(parent_id,1,8) parent,run_state,run_reason,initialized_at is not null i
+                                      error here ---^
+running_threads
+0
+##### SIGINT head node (pty): spindle run --db, one Ctrl-C while the child runs
+spawn node /tmp/swarm-m3b-1-r2/worker-1/head/packages/runtime/dist/cli/main.js run lead -m go --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4s-head-node.db^M
+spindle: thread aca7d817-d4ad-4793-a9d7-ef60763cb23f^M
+[tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}^M
+[tool result] subagent_create success: {"reference":"bd95362f-00b6-4644-baf7-b3d9da51e9d5","relationship":"researcher","status":"running"}^M
+Lead settled.^M
+spindle: idle (stop_on_response) after 2 steps, thread aca7d817-d4ad-4793-a9d7-ef60763cb23f^M
+[tool call] pause_step {"millis":1200}^M
+
+<<+0.52s child is in pause_step (pid 45579); sending ONE Ctrl-C (SIGINT)>>
+^Cspindle: stopping thread aca7d817-d4ad-4793-a9d7-ef60763cb23f after its current operation. Press Ctrl-C again to abort it.^M
+[tool result] pause_step success: resumed^M
+
+<<+1.74s eof; exit status 0>>
+--- state after SIGINT
+id|agent_id|parent|run_state|run_reason|init|sf|sess|due|sflow|ca|args
+aca7d817|lead||idle|stop_on_response|0||1|b|203f13e6||{}
+bd95362f|researcher|aca7d817|idle|aborted_by_user|1||1||b4e04ea1|{"topic":"tides"}|{"topic":"tides"}
+running_threads
+0
+======== Lane 4 the command waits for its subtree, bun, head c2d6a0e (trunk 2f2e6ac) ========
+##### trunk bun memory: spindle run lead -m go --script 04-wait.json
+[+0.24s] Fixture reply.
+[+0.24s] spindle: idle (stop_on_response) after 1 step, thread ac751fa3-450f-4cf6-a189-e1753ef27d8d
+returned at +0.25s
+##### head bun memory: spindle run lead -m go --script 04-wait.json
+[+0.23s] [tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}
+[+0.24s] [tool result] subagent_create success: {"reference":"cd56a547-d794-494a-8bfc-ec76b4f8c2d4","relationship":"researcher","status":"running"}
+[+0.24s] Lead settled.
+[+0.25s] spindle: idle (stop_on_response) after 2 steps, thread 8838f02a-be3e-4737-a9ec-0830961f8ab3
+[+0.26s] [tool call] pause_step {"millis":1200}
+[+1.46s] [tool result] pause_step success: resumed
+[+1.47s] [r1] Slow child reply.
+[+1.47s] [r1] Slow child reply.
+returned at +1.48s
+##### trunk bun db: spindle run lead -m go --script 04-wait.json
+[+0.22s] spindle: thread 0a266f98-85b4-474d-8286-a0379b9838fc
+[+0.24s] Fixture reply.
+[+0.25s] spindle: idle (stop_on_response) after 1 step, thread 0a266f98-85b4-474d-8286-a0379b9838fc
+returned at +0.25s
+Error: in prepare, no such column: initialized_at
+  substr(parent_id,1,8) parent,run_state,run_reason,initialized_at is not null i
+                                      error here ---^
+##### head bun db: spindle run lead -m go --script 04-wait.json
+[+0.21s] spindle: thread b798985c-ed29-410b-a41e-77c7b6ea14d0
+[+0.23s] [tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}
+[+0.24s] [tool result] subagent_create success: {"reference":"6db98cdc-b152-4baa-b654-0457e744fc4e","relationship":"researcher","status":"running"}
+[+0.24s] Lead settled.
+[+0.25s] spindle: idle (stop_on_response) after 2 steps, thread b798985c-ed29-410b-a41e-77c7b6ea14d0
+[+0.26s] [tool call] pause_step {"millis":1200}
+[+1.47s] [tool result] pause_step success: resumed
+[+1.47s] [r1] Slow child reply.
+[+1.48s] [r1] Slow child reply.
+returned at +1.49s
+id|agent_id|parent|run_state|run_reason|init|sf|sess|due|sflow|ca|args
+b798985c|lead||idle|stop_on_response|0||1|b|3dd6663a||{}
+6db98cdc|researcher|b798985c|idle|max_session_turns|1||0||6e5f0a17|{"topic":"tides"}|{"topic":"tides"}
+##### CHAT trunk bun (pty): spindle chat lead, send go
+spawn bun /tmp/swarm-m3b-1-r2/worker-1/trunk/packages/runtime/dist/cli/main.js chat lead --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-trunk-bun.db^M
+^[[0m^[[31mspindle: thread 564c4bf9-f76d-4376-bc43-65e45b19f70e^[[0m^M
+> 
+<<+0.23s first prompt; sending 'go'>>
+go^M
+Fixture reply.^M
+> 
+<<+0.25s NEXT PROMPT with no child run (trunk behavior)>>
+^D^H^H^M
+^[[0m^[[31mspindle: resume with spindle chat lead --thread 564c4bf9-f76d-4376-bc43-65e45b19f70e --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-trunk-bun.db --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents^[[0m^M
+
+<<+0.26s eof; exit status 0>>
+##### CHAT head bun (pty): spindle chat lead, send go
+spawn bun /tmp/swarm-m3b-1-r2/worker-1/head/packages/runtime/dist/cli/main.js chat lead --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-head-bun.db^M
+^[[0m^[[31mspindle: thread 52cdd4e0-fa3c-438e-b9a6-ec6e96ffa5d5^[[0m^M
+> 
+<<+0.23s first prompt; sending 'go'>>
+go^M
+[tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}^M
+[tool result] subagent_create ok: {"reference":"24f8c774-01e8-4f62-95a6-5c3030bc3680","relationship":"researcher","status":"running"}^M
+Lead settled.^M
+[tool call] pause_step {"millis":1200}^M
+[tool result] pause_step ok: resumed^M
+[r1] Slow child reply.^M
+[r1] Slow child reply.^M
+> 
+<<+1.50s CHILD RUN PRINTED, THEN NEXT PROMPT>>
+^D^H^H^M
+^[[0m^[[31mspindle: resume with spindle chat lead --thread 52cdd4e0-fa3c-438e-b9a6-ec6e96ffa5d5 --db /tmp/swarm-m3b-1-r2/worker-1/db/l4c-head-bun.db --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents^[[0m^M
+
+<<+1.50s eof; exit status 0>>
+id|agent_id|parent|run_state|run_reason|init|sf|sess|due|sflow|ca|args
+52cdd4e0|lead||idle|stop_on_response|0||1|b|c47fd86a||{}
+24f8c774|researcher|52cdd4e0|idle|max_session_turns|1||0||e7c48caf|{"topic":"tides"}|{"topic":"tides"}
+##### SIGINT trunk bun (pty): spindle run --db, one Ctrl-C while the child runs
+spawn bun /tmp/swarm-m3b-1-r2/worker-1/trunk/packages/runtime/dist/cli/main.js run lead -m go --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4s-trunk-bun.db^M
+^[[0m^[[31mspindle: thread 4d71fb97-a602-41be-b0c5-3cd842a14985^[[0m^M
+Fixture reply.^M
+^[[0m^[[31mspindle: idle (stop_on_response) after 1 step, thread 4d71fb97-a602-41be-b0c5-3cd842a14985^[[0m^M
+
+<<+0.26s process ended before the child's tool ran>>
+expect: spawn id exp5 not open
+    while executing
+"expect eof"
+    (file "/tmp/swarm-m3b-1-r2/worker-1/sigint.exp" line 15)^M
+--- state after SIGINT
+Error: in prepare, no such column: initialized_at
+  substr(parent_id,1,8) parent,run_state,run_reason,initialized_at is not null i
+                                      error here ---^
+running_threads
+0
+##### SIGINT head bun (pty): spindle run --db, one Ctrl-C while the child runs
+spawn bun /tmp/swarm-m3b-1-r2/worker-1/head/packages/runtime/dist/cli/main.js run lead -m go --dir /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents --script /tmp/swarm-m3b-1-r2/worker-1/head/packages/conformance/fixtures/subagents/scripts/04-wait.json --db /tmp/swarm-m3b-1-r2/worker-1/db/l4s-head-bun.db^M
+^[[0m^[[31mspindle: thread 1033adab-e1c8-4031-b6b3-5b7f8067c0f9^[[0m^M
+[tool call] subagent_create {"agent":"researcher","name":"r1","arguments":{"topic":"tides"}}^M
+[tool result] subagent_create success: {"reference":"c99a7455-a3d7-4be7-8bd7-3224c1069bc3","relationship":"researcher","status":"running"}^M
+Lead settled.^M
+^[[0m^[[31mspindle: idle (stop_on_response) after 2 steps, thread 1033adab-e1c8-4031-b6b3-5b7f8067c0f9^[[0m^M
+[tool call] pause_step {"millis":1200}^M
+
+<<+0.27s child is in pause_step (pid 46378); sending ONE Ctrl-C (SIGINT)>>
+^C^[[0m^[[31mspindle: stopping thread 1033adab-e1c8-4031-b6b3-5b7f8067c0f9 after its current operation. Press Ctrl-C again to abort it.^[[0m^M
+[tool result] pause_step success: resumed^M
+
+<<+1.48s eof; exit status 0>>
+--- state after SIGINT
+id|agent_id|parent|run_state|run_reason|init|sf|sess|due|sflow|ca|args
+1033adab|lead||idle|stop_on_response|0||1|b|847646b8||{}
+c99a7455|researcher|1033adab|idle|aborted_by_user|1||1||2e99c476|{"topic":"tides"}|{"topic":"tides"}
+running_threads
+0

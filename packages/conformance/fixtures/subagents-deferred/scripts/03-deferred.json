@@ -1,0 +1,31 @@
+{
+  "responses": [{ "text": "Holder settled." }],
+  "repeat": true,
+  "byModel": {
+    "holder": {
+      "responses": [
+        {
+          "toolCalls": [
+            { "name": "subagent_create", "arguments": { "agent": "block", "name": "b" } },
+            { "name": "subagent_create", "arguments": { "agent": "transfer", "name": "t" } },
+            {
+              "name": "subagent_create",
+              "arguments": { "agent": "files", "name": "f", "arguments": { "paths": ["/a"] } }
+            },
+            {
+              "name": "subagent_message",
+              "arguments": {
+                "agent": "worker",
+                "reference": "00000000-0000-0000-0000-000000000000",
+                "content": "with a file",
+                "attachments": ["/a"]
+              }
+            }
+          ]
+        },
+        { "text": "Holder settled." }
+      ]
+    },
+    "worker": { "responses": [{ "text": "Worker reply." }], "repeat": true }
+  }
+}

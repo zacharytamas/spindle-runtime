@@ -1,0 +1,39 @@
+{
+  "responses": [
+    {
+      "text": "Fixture reply."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "watcher",
+                "name": "r1",
+                "arguments": {
+                  "topic": "tides"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "subagents",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ]
+    }
+  }
+}

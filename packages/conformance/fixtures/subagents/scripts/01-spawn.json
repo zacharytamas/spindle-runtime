@@ -1,0 +1,53 @@
+{
+  "responses": [
+    {
+      "toolCalls": [
+        {
+          "name": "subagent_create",
+          "arguments": {
+            "agent": "researcher",
+            "name": "r1",
+            "arguments": {
+              "topic": "tides"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "text": "Lead settled."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "researcher",
+                "name": "r1",
+                "arguments": {
+                  "topic": "tides"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ]
+    },
+    "researcher": {
+      "responses": [
+        {
+          "text": "Tidal reply."
+        }
+      ],
+      "repeat": true
+    }
+  }
+}

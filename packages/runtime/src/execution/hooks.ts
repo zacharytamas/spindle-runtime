@@ -14,6 +14,7 @@ import { isToolResult, readResult } from "#runtime/execution/tools.ts"
 import { type Loaded, lookup, type PromptSideValue, SetupError } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
+import type { Chain } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
@@ -28,6 +29,8 @@ export const NestedWriteLimit = Context.Reference<number>("spindle/NestedWriteLi
 
 interface ObserverArgs {
   after_thread_created: []
+  // The child handle comes from argsFor, made from each hook call's own state (design note rule 19).
+  after_subagent_created: []
   after_create_message: [Message]
   after_update_message: [Message]
   tool_call_started: [HookToolCall, string | undefined]
@@ -112,7 +115,8 @@ const isMessage = (value: unknown): value is Message =>
   optional(value.depth, isCount) &&
   optional(value.silent, (silent) => typeof silent === "boolean") &&
   optional(value.attachments, (list) => list === null || (Array.isArray(list) && everyIndex(list, isAttachmentRef))) &&
-  optional(value.metadata, Predicate.isObject)
+  optional(value.metadata, Predicate.isObject) &&
+  optional(value.subagent_id, (id) => id === null || isString(id))
 
 // The returned message is stored as it is, so every field it sets must be one the store can hold. A hook may not
 // change which message a record is, so the role, the tool calls, and a tool result's call id stay as the hook was
@@ -127,6 +131,7 @@ const acceptMessage = (returned: unknown, current: Message): Message | typeof IN
     metadata,
     parent_id: value.parent_id === undefined ? current.parent_id : value.parent_id,
     depth: value.depth === undefined ? current.depth : value.depth,
+    subagent_id: value.subagent_id === undefined ? current.subagent_id : value.subagent_id,
   }
   return isMessage(message) &&
     isSafeId(message.id) &&
@@ -193,6 +198,7 @@ const branch = (where: string): Transform<ToolResult> => ({
 
 const observers: Record<keyof ObserverArgs, string> = {
   after_thread_created: "after a thread is created, before any message",
+  after_subagent_created: "after a child thread is created",
   after_create_message: "after a message is stored",
   after_update_message: "after a message is updated",
   tool_call_started: "when a tool call starts in the model's stream",
@@ -270,7 +276,8 @@ export interface HookScope {
   readonly execution?: Execution
   readonly onInterrupt?: (call: Callback) => Effect.Effect<void>
   readonly set: HookSet
-  readonly stateFor: (hook: SelectedHook, call: HookCall) => ThreadState
+  // A chain extends the state's own, for a hook that a lifecycle call runs (design note rule 19).
+  readonly stateFor: (hook: SelectedHook, call: HookCall, chain?: Chain) => ThreadState
 }
 
 export const countHooks = (scope: HookScope, position: Position) => scope.set.byPosition.get(position)?.length ?? 0
@@ -354,13 +361,14 @@ const invoke = Effect.fnUntraced(function* (
   scope: HookScope,
   hook: SelectedHook,
   call: HookCall,
-  args: () => readonly unknown[],
+  args: (state: ThreadState) => readonly unknown[],
   timeout: Duration.Duration,
   onInvoke: (() => void) | undefined,
 ) {
   const execute = () => {
     onInvoke?.()
-    return hook.execute(scope.stateFor(hook, call), ...args(), { source: { ...scope.set.source } })
+    const state = scope.stateFor(hook, call)
+    return hook.execute(state, ...args(state), { source: { ...scope.set.source } })
   }
   const work = Effect.tryPromise({
     try: () => (scope.execution ? scope.execution.call(call, `hook ${hook.id}`, execute) : call.invoke(execute)),
@@ -388,6 +396,10 @@ interface HookOptions<V> {
   check?: (next: V, current: V, hook: string) => Effect.Effect<string | undefined>
   // Lets timeout cleanup resume a pipeline after the hooks it already invoked.
   skip?: number
+  // Passes the arguments as they are, for a ThreadState that a structured clone cannot copy.
+  shared?: boolean
+  // Builds the arguments for each hook from its own state, for a handle that crosses from that state.
+  argsFor?: (state: ThreadState) => readonly unknown[]
   onInvoke?: () => void
 }
 
@@ -429,8 +441,12 @@ const pipeline = <V, E = never>(
         scope,
         hook,
         call,
-        () => {
-          const args = prefix.map((arg) => structuredClone(arg))
+        (state) => {
+          const args = options.argsFor
+            ? [...options.argsFor(state)]
+            : options.shared
+              ? [...prefix]
+              : prefix.map((arg) => structuredClone(arg))
           if (transform)
             args.push(
               current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current),
@@ -469,8 +485,12 @@ export const observeHooks = <K extends keyof ObserverArgs>(
   scope: HookScope,
   position: K,
   args: ObserverArgs[K],
-  options: Pick<HookOptions<void>, "depth" | "cleanup" | "skip" | "onInvoke"> = {},
+  options: Pick<HookOptions<void>, "depth" | "cleanup" | "skip" | "onInvoke" | "shared" | "argsFor"> = {},
 ) => pipeline(scope, position, observers[position], args, undefined, options)
+
+// Ownership decision 7: a child's after_thread_created fails its start at the first hook that throws or times out.
+export const strictHooks = <K extends keyof ObserverArgs>(scope: HookScope, position: K, args: ObserverArgs[K]) =>
+  pipeline(scope, position, observers[position], args, undefined, {}, Effect.fail)
 
 export const transformHooks = <K extends Exclude<keyof Values, "before_update_message">>(
   scope: HookScope,

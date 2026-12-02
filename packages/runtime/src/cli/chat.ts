@@ -9,6 +9,8 @@ import {
   holdNote,
   isModelMessage,
   note,
+  printsEvent,
+  quietTree,
   requestText,
   toolCallLine,
   withOutput,
@@ -38,8 +40,8 @@ const escapeControls = (text: string) =>
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
     .replace(/\p{Bidi_Control}/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
 
-const messageLines = (message: Message, chat: Conversation, own: boolean) => {
-  if (message.silent || own) return []
+// A reply prints its content and its tool calls. Any other message prints as one line from elsewhere.
+const formatLines = (message: Message, chat: Conversation, reply: boolean) => {
   if (chat.known.values.size) message = observedMessage(message, redactor(chat.known.values))
   const content = message.content ?? ""
   if (message.role === "tool") {
@@ -50,13 +52,16 @@ const messageLines = (message: Message, chat: Conversation, own: boolean) => {
     const preview = chat.fullResults ? text : text.replace(/^(.{200}).+$/su, "$1...")
     return [`${label} ok: ${preview}`]
   }
-  if (isModelMessage(message, chat.role))
+  if (reply)
     return [
       ...(content ? [chat.clean(content)] : []),
       ...toolCallsOf(message).map((call) => escapeControls(toolCallLine(call, chat.clean))),
     ]
   return message.role === "user" || message.role === "assistant" ? [chat.clean(`[elsewhere] ${content}`)] : []
 }
+
+const messageLines = (message: Message, chat: Conversation, own: boolean) =>
+  message.silent || own ? [] : formatLines(message, chat, isModelMessage(message, chat.role))
 
 const report = (result: RunOutcome | ThreadStatus) =>
   Effect.gen(function* () {
@@ -119,6 +124,19 @@ const openThread = (
         : `${opened.status.state} (${opened.status.reason ?? "none"})`,
     )
     return { id, cursor: opened.cursor }
+  })
+
+// A child's output reaches the chat as an event of another thread, labelled with the child's name. The chat prints it
+// whenever spindle run would (printsEvent), and like the chat's own messages, never when it is silent.
+const childLines = (
+  chat: Conversation,
+  event: Extract<ExecutionEvent, { type: "message" }>,
+  write: (text: string) => Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    const own = yield* MessageStore.use((store) => store.getMessage(chat.id, event.message.id))
+    if (own !== null || event.message.silent || !printsEvent(event, chat.role)) return
+    for (const line of formatLines(event.message, chat, true)) yield* write(`${line}\n`)
   })
 
 type SendError = Effect.Error<ReturnType<ThreadSupervisor["Service"]["send"]>>
@@ -210,16 +228,19 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           }
           if (previous?.ready) yield* finishPrevious
           yield* flush
+          // The turn ends once the thread's subtree is quiet, so this loop keeps printing the children's output.
           const turn = yield* Effect.forkScoped(
-            supervisor.send(chat.id, event.line, {
-              observe,
-              onHold: (operation) =>
-                chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit")),
-              onAdmitted: (seq) => {
-                Queue.offerUnsafe(events, { kind: "admitted", seq })
-              },
-              onWaiting: (holder) => Effect.asVoid(offer({ kind: "waiting", holder })),
-            }),
+            supervisor
+              .send(chat.id, event.line, {
+                observe,
+                onHold: (operation) =>
+                  chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit")),
+                onAdmitted: (seq) => {
+                  Queue.offerUnsafe(events, { kind: "admitted", seq })
+                },
+                onWaiting: (holder) => Effect.asVoid(offer({ kind: "waiting", holder })),
+              })
+              .pipe(Effect.tap(() => quietTree(supervisor, chat.id))),
           )
           turn.addObserver((exit) => Queue.offerUnsafe(events, { kind: "done", turn, exit }))
           phase = { kind: "running", turn, admitted: false }
@@ -266,7 +287,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             if (phase.kind === "waiting") phase.kind = "running"
             yield* finishPrevious
             const record = event.event
-            if (record.type === "message") yield* flush
+            if (record.type === "message") yield* Effect.andThen(flush, childLines(chat, record, terminal.write))
             if (record.type === "trace" && chat.trace) yield* write(`${formatTraceEntry(record.entry)}\n`)
             if (record.type === "request" && chat.dumpRequests) yield* write(`${requestText(record.request)}\n`)
             if ((yield* terminal.isOutputClosed) && (yield* supervisor.stop(chat.id))) phase.kind = "closing"
@@ -294,12 +315,13 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         case "interrupt": {
           if (phase.kind === "closing") break
           const ending = event.kind === "closed" ? "closed" : "input"
-          if (phase.kind === "prompt" || phase.kind === "waiting" || !(yield* supervisor.stop(chat.id)))
+          if (phase.kind === "prompt" || phase.kind === "waiting" || !(yield* supervisor.stopAll))
             return yield* finish(ending)
           if (event.kind === "closed") phase.kind = "closing"
           else if (phase.kind === "stopping") {
             yield* note("aborting the run")
             const settlement = yield* supervisor.abort(chat.id)
+            yield* supervisor.abortAll(false)
             if (settlement) {
               previous = { settlement, ready: false }
               yield* Effect.forkScoped(

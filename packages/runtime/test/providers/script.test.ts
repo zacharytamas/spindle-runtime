@@ -47,3 +47,35 @@ describe("scriptedProvider", () => {
     ])
   })
 })
+
+it("section 13 routes stream and generate by model with independent repeat, shared call ids and a model-specific exhaustion error", async () => {
+  const call = (name: string) => ({ toolCalls: [{ name, arguments: {} }] })
+  const script = await Effect.runPromise(
+    decodeScript(
+      JSON.stringify({
+        responses: [call("fallback")],
+        byModel: {
+          lead: { responses: [call("parent")] },
+          researcher: { responses: [call("child")], repeat: true },
+        },
+      }),
+    ),
+  )
+  const provider = scriptedProvider(script)
+  const first = await provider.generate({ ...request, model: "lead" })
+  expect(first.toolCalls?.[0]?.name).toBe("parent")
+  const chunks = []
+  for await (const chunk of await provider.stream({ ...request, model: "researcher" })) chunks.push(chunk)
+  const start = chunks.find((c) => c.type === "tool-call-start")
+  expect(start?.name).toBe("child")
+  const again = await provider.generate({ ...request, model: "researcher" })
+  expect(again.toolCalls?.[0]?.name).toBe("child")
+  const fallback = await provider.generate({ ...request, model: "other" })
+  expect(fallback.toolCalls?.[0]?.name).toBe("fallback")
+  expect(
+    new Set([first.toolCalls?.[0]?.id, start?.id, again.toolCalls?.[0]?.id, fallback.toolCalls?.[0]?.id]).size,
+  ).toBe(4)
+  await expect(provider.generate({ ...request, model: "lead" })).rejects.toThrow(
+    "The script has no response left for request 2 of model lead",
+  )
+})

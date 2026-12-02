@@ -556,9 +556,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:c8fcd64f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8, 9, 11 and 13 append lifecycle tools in order and re-read optional flags for each request and call",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 11, 12 and 17 nested invokeTool and queueTool use the code view and persist the queued caller and result",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 11 a handler on relay side B creates a child through invokeTool"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:022219f5": {
@@ -602,27 +606,39 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:f4e7b1f2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/store/subagents.test.ts > rule 17 commits one child, registry row and forwarded user wake entry together",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:ccbb1047": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model",
+			"packages/runtime/test/store/subagents.test.ts > section 1 lists in creation order and resolves only direct children of the addressed parent"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:fc8cb7d6": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field"
+		],
+		"reason": "Lookup works, and the handle it returns refuses invokeTool, the message writes, setEnv, the file writes, and runAgent with relayed_handle_unsupported, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1)."
 	},
 	"infrastructure:runtime:b987b6e8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 15 refuses a second sibling create past maxInstances and accepts a replacement after termination",
+			"packages/runtime/test/store/subagents.test.ts > rule 15 competing connections share a cap and termination releases the slot"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:7e19608c": {
@@ -632,9 +648,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:e32d5b36": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8, 9, 11 and 13 append lifecycle tools in order and re-read optional flags for each request and call"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:d9092106": {
@@ -650,9 +668,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:c146d0dd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8 and 11 a hidden-only side offers no lifecycle tools but code can create its hidden child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 10 and 11 refuse undeclared, disabled and hidden model creates without writing a child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:d93cf063": {
@@ -680,15 +702,22 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:8e8fb06b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 missing or empty names and missing or invalid child arguments create nothing",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:a3334b21": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 missing or empty names and missing or invalid child arguments create nothing",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 29 and 30 preserve creation arguments across a compatible handoff and render creation keys ahead of handoff keys",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 30 projects creation arguments into side B and included prompts without a side B schema"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:021cec7c": {
@@ -1728,15 +1757,16 @@
 		"reason": ""
 	},
 	"specification:hooks:41d77a88": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > hooks > H9 hands every create hook the full stored record and every update hook the id and the patch, at rest and in a run",
 			"packages/runtime/test/conformance.test.ts > messages > M1 runs each create hook once for a message a tool injects, and later tools and hooks see the stored row",
 			"packages/runtime/test/conformance.test.ts > hooks > H9b stores a hook's own id, time, and JSON metadata text, and refuses an id another message holds or an update key it adds",
-			"packages/runtime/test/conformance.test.ts > hooks > H9c fails the hook that gives the human's message, the model's response, or a tool result a taken id, and keeps the later hooks' changes"
+			"packages/runtime/test/conformance.test.ts > hooks > H9c fails the hook that gives the human's message, the model's response, or a tool result a taken id, and keeps the later hooks' changes",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 24 a hook may name only a direct child and its eight projected fields always come from the registry"
 		],
-		"reason": "The message that before_create_message returns is what Spindle inserts, for every field the store keeps. The store leaves the nine subagent_* fields null until M3b adds the child registry they project from, so a subagent_id that a hook returns reads back as null. M3b owes those fields."
+		"reason": ""
 	},
 	"specification:hooks:765e84ae": {
 		"status": "covered",
@@ -2413,15 +2443,21 @@
 		"reason": "Spindle never calls getTools, because no prompt can offer a provider tool before M7, which owes this row."
 	},
 	"specification:subagents:fe1c0e17": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 15 refuses a second sibling create past maxInstances and accepts a replacement after termination"
+		],
 		"reason": ""
 	},
 	"specification:subagents:c2501258": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8 and 11 a hidden-only side offers no lifecycle tools but code can create its hidden child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 10 and 11 refuse undeclared, disabled and hidden model creates without writing a child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model"
+		],
 		"reason": ""
 	},
 	"specification:subagents:827f7a60": {
@@ -2464,51 +2500,76 @@
 		"reason": ""
 	},
 	"specification:subagents:33e1b504": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8, 9, 11 and 13 append lifecycle tools in order and re-read optional flags for each request and call"
+		],
 		"reason": ""
 	},
 	"specification:subagents:d5c2f061": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 12 and 13 the request's lifecycle descriptions carry the child's argument schema and send the model to subagents first"
+		],
 		"reason": ""
 	},
 	"specification:subagents:acaa04fa": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8, 9, 11 and 13 append lifecycle tools in order and re-read optional flags for each request and call",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 missing or empty names and missing or invalid child arguments create nothing",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child"
+		],
 		"reason": ""
 	},
 	"specification:subagents:0d1b886d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 10 and 11 refuse undeclared, disabled and hidden model creates without writing a child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 14 messages only a live child of the specified relationship, using user role and forwarded_from"
+		],
 		"reason": ""
 	},
 	"specification:subagents:d4f8fd38": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 uses the relationship description or the child's toolDescription and enumerates aliases",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 12 and 13 the request's lifecycle descriptions carry the child's argument schema and send the model to subagents first"
+		],
 		"reason": ""
 	},
 	"specification:subagents:48abb804": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 missing or empty names and missing or invalid child arguments create nothing",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 29 and 30 preserve creation arguments across a compatible handoff and render creation keys ahead of handoff keys"
+		],
 		"reason": ""
 	},
 	"specification:subagents:3890a235": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 29 and 30 preserve creation arguments across a compatible handoff and render creation keys ahead of handoff keys",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 30 projects creation arguments into side B and included prompts without a side B schema"
+		],
 		"reason": ""
 	},
 	"specification:subagents:d1a641f8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 missing or empty names and missing or invalid child arguments create nothing"
+		],
 		"reason": ""
 	},
 	"specification:subagents:c300b4f1": {
@@ -2554,9 +2615,13 @@
 		"reason": ""
 	},
 	"specification:subagents:6900ef7a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 14 messages only a live child of the specified relationship, using user role and forwarded_from",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 20, 27 and 28 relayed calls write the target with the caller role and provenance and refuse session and attachment operations"
+		],
 		"reason": ""
 	},
 	"specification:subagents:f3d43096": {
@@ -2646,15 +2711,20 @@
 		"reason": ""
 	},
 	"specification:threads:ef0531e9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 29 and 30 preserve creation arguments across a compatible handoff and render creation keys ahead of handoff keys"
+		],
 		"reason": ""
 	},
 	"specification:threads:9b4acd53": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 30 projects creation arguments into side B and included prompts without a side B schema",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 29 and 30 preserve creation arguments across a compatible handoff and render creation keys ahead of handoff keys"
+		],
 		"reason": ""
 	},
 	"specification:threads:2ea40632": {
@@ -2716,9 +2786,13 @@
 		"reason": ""
 	},
 	"specification:threads:fd9152b3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 30 projects creation arguments into side B and included prompts without a side B schema"
+		],
 		"reason": ""
 	},
 	"specification:threads:d5168724": {
@@ -2820,9 +2894,10 @@
 		"milestone": "M1c",
 		"tests": [
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > accepts omitted message options and distinguishes an absent instance variable from a required lookup",
-			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread"
+			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution"
 		],
-		"reason": "Message defaults, an absent instance value, a missing user and parent lookup are supported. A root thread still rejects notifyParent with nonempty content when no parent exists (M3b)."
+		"reason": "Message defaults, an absent instance value, a missing user, and a parent or child lookup that finds nothing are supported, and a lookup returns null rather than throwing. A root thread still rejects notifyParent with nonempty content until M3b-2 builds design note rule 40."
 	},
 	"specification:threads/client-api:0d171793": {
 		"status": "planned",
@@ -3943,9 +4018,12 @@
 		"reason": ""
 	},
 	"specification:threads/messages:4f934f65": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 20, 27 and 28 relayed calls write the target with the caller role and provenance and refuse session and attachment operations"
+		],
 		"reason": ""
 	},
 	"specification:threads/messages:5199f30e": {
@@ -4831,15 +4909,21 @@
 		"reason": "A message in the assistant perspective keeps its attachment descriptions and gets no image part, because @standardagents/spec types assistant content as a string (operator choice 5 in docs/design/thread-files.md). No milestone owes the rest, which waits on the package."
 	},
 	"infrastructure:runtime:e65dd4b8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8, 9, 11 and 13 append lifecycle tools in order and re-read optional flags for each request and call",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8 and 11 a hidden-only side offers no lifecycle tools but code can create its hidden child"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:561548ef": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 uses the relationship description or the child's toolDescription and enumerates aliases",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8, 9, 11 and 13 append lifecycle tools in order and re-read optional flags for each request and call"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:df77dcf4": {
@@ -4995,10 +5079,12 @@
 		"reason": ""
 	},
 	"specification:hooks:118d0ec4": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 19 a throwing after_subagent_created sees the committed child with an at-rest handle and leaves the creation intact"
+		],
+		"reason": "The hook can track a child, set its values, and queue its messages and tools, but its handle cannot seed the child's history or files, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1)."
 	},
 	"specification:hooks:6fc64bc7": {
 		"status": "partial",
@@ -5499,9 +5585,11 @@
 		"reason": ""
 	},
 	"specification:agents:2d27cbb9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 uses the relationship description or the child's toolDescription and enumerates aliases"
+		],
 		"reason": ""
 	},
 	"specification:agents:b7f504f1": {
@@ -6665,14 +6753,15 @@
 		"reason": ""
 	},
 	"specification:threads:e6e64d26": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M2b",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state",
 			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 1: createThread validates arguments against side A requiredSchema, persists caller original plain JSON, and rejects invalid or non-plain arguments without creating a thread",
-			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 2: ThreadState.arguments is deep-frozen across every entry path"
+			"packages/runtime/test/execution/thread-arguments.test.ts > Thread arguments and prompt interpolation (M2b-2) > rule 2: ThreadState.arguments is deep-frozen across every entry path",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rules 29 and 30 preserve creation arguments across a compatible handoff and render creation keys ahead of handoff keys"
 		],
-		"reason": "Subagent invocation arguments await M3b."
+		"reason": ""
 	},
 	"specification:threads:31e057f3": {
 		"status": "covered",
@@ -7440,6 +7529,58 @@
 		"tests": [
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference",
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: deprecated vision sends only descriptions and preserves the stored reference"
+		],
+		"reason": ""
+	},
+	"specification:subagents:ec6c8d61": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 13 uses the relationship description or the child's toolDescription and enumerates aliases",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 8, 9, 11 and 13 append lifecycle tools in order and re-read optional flags for each request and call"
+		],
+		"reason": ""
+	},
+	"specification:subagents:c0fd2d3a": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 12 subagents returns eight fields in creation order and hides hidden entries only from the model",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field"
+		],
+		"reason": ""
+	},
+	"specification:subagents:c78e83fa": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/store/subagents.test.ts > rule 3 a stop_on_response to asker's human side is visible through subagents from code",
+			"packages/runtime/test/execution/sessions.test.ts > rule 2 an answered child reads running through its parent's handle before the answering turn ends"
+		],
+		"reason": ""
+	},
+	"specification:subagents:c0d4d64d": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 14 messages only a live child of the specified relationship, using user role and forwarded_from"
+		],
+		"reason": ""
+	},
+	"specification:subagents:60d30d26": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 14 messages only a live child of the specified relationship, using user role and forwarded_from"
+		],
+		"reason": ""
+	},
+	"infrastructure:runtime:8d8eb7e2": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 11 a handler on relay side B creates a child through invokeTool"
 		],
 		"reason": ""
 	}

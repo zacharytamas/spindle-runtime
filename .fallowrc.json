@@ -2,6 +2,7 @@
   "$schema": "./node_modules/fallow/schema.json",
   "supportEntry": [
     "packages/runtime/scripts/{hook,oversized-write,queue,step}-probe.ts",
+    "packages/runtime/scripts/crossings.ts",
     "packages/runtime/scripts/recording-endpoint.ts",
     "packages/conformance/fixtures/generate-large.mjs",
     "scripts/seed-ledger.mjs"

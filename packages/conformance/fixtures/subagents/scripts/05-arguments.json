@@ -1,0 +1,100 @@
+{
+  "responses": [
+    {
+      "text": "Fixture reply."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "researcher",
+                "name": "r1",
+                "arguments": {
+                  "topic": "tides",
+                  "label": "Tidal"
+                }
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "asker",
+                "name": "handoff child",
+                "arguments": {
+                  "topic": "tides",
+                  "label": "Tidal"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ]
+    },
+    "researcher": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "read_arguments",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "Side A"
+        },
+        {
+          "text": "Side B"
+        }
+      ],
+      "repeat": true
+    },
+    "asker": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "read_arguments",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "phase_worker",
+              "arguments": {
+                "phase": "second",
+                "topic": "handoff"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "phase_worker": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "read_arguments",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "Phase complete."
+        }
+      ]
+    }
+  }
+}

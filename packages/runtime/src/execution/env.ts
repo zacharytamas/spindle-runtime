@@ -3,6 +3,7 @@ import { Config, type Context, Effect, Option, Predicate } from "effect"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 export type EnvRecord = Readonly<Record<string, string>> | undefined
 
@@ -21,6 +22,73 @@ export interface Secrets {
     name: string,
     origin?: WriteOrigin,
   ) => ReturnType<Context.Service.Shape<typeof ThreadStore>["getEnv"]>
+}
+
+// Review finding 6: one live set over two. A direct run at rest redacts with its call's set (design note rule C6) and
+// reports through its tree's printing set (rule C2), so a value it learns joins both at once, and it reads both as they
+// are, before any output, its initialization's and its hold notices included. Review finding 4: each set starts with
+// what the other held, so the printer and the caller also cover what the other learned before the run.
+export class LinkedSecrets extends Set<string> {
+  readonly #sets: ReadonlyArray<Set<string>>
+
+  constructor(...sets: ReadonlyArray<Set<string>>) {
+    super()
+    this.#sets = sets
+    for (const value of this.#union()) for (const set of sets) set.add(value)
+  }
+
+  static {
+    Object.defineProperty(LinkedSecrets.prototype, "size", {
+      get(this: LinkedSecrets) {
+        return this.#union().size
+      },
+    })
+  }
+
+  #union() {
+    const union = new Set<string>()
+    for (const set of this.#sets) for (const value of set) union.add(value)
+    return union
+  }
+
+  override add(value: string) {
+    for (const set of this.#sets) set.add(value)
+    return this
+  }
+
+  override has(value: string) {
+    return someIndex(this.#sets, (set) => set.has(value))
+  }
+
+  override delete(value: string) {
+    let deleted = false
+    for (const set of this.#sets) deleted = set.delete(value) || deleted
+    return deleted
+  }
+
+  override clear() {
+    for (const set of this.#sets) set.clear()
+  }
+
+  override values() {
+    return this.#union().values()
+  }
+
+  override keys() {
+    return this.values()
+  }
+
+  override entries() {
+    return this.#union().entries()
+  }
+
+  override forEach(callback: (value: string, key: string, set: Set<string>) => void, thisArg?: unknown) {
+    for (const value of this.#union()) callback.call(thisArg, value, value, this)
+  }
+
+  override [Symbol.iterator]() {
+    return this.values()
+  }
 }
 
 export const newSecrets = (values: Set<string> = new Set()): Secrets => ({
@@ -111,6 +179,14 @@ export const lookupEnv = Effect.fnUntraced(function* (
   const instance = yield* instanceEnv(name)
   return instance === undefined ? undefined : { value: instance, secret: true, fromInstance: true }
 })
+
+// Design note rule 7: a flag is on when its value reads true, 1, or yes in any case. A lookup that fails or finds
+// nothing leaves it off. It is read at each use, never cached (rule 9).
+export const flagEnabled = (scope: EnvScope, name: string, secrets: Secrets) =>
+  Effect.map(
+    Effect.orElseSucceed(lookupEnv(scope, name, secrets), () => undefined),
+    (found) => found !== undefined && ["true", "1", "yes"].includes(found.value.toLowerCase()),
+  )
 
 // A definition or a thread row can hide an instance credential. Keep each classified value.
 export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name: string, secrets: Secrets) {

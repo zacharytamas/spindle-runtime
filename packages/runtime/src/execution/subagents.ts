@@ -1,0 +1,342 @@
+import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
+import { Duration, Effect, Predicate, Result } from "effect"
+import type { SqlError } from "effect/sql/SqlError"
+import { z } from "zod"
+import { codeMessage } from "#runtime/execution/admission.ts"
+import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
+import { Callback } from "#runtime/execution/callback.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
+import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import {
+  callerView,
+  declaresRelationships,
+  deferredOption,
+  descriptionOf,
+  hasImmediate,
+  immediateRefusal,
+  modelView,
+  notAvailable,
+  sideASchema,
+} from "#runtime/execution/relationships.ts"
+import { relayFrom } from "#runtime/execution/thread-state.ts"
+import { describe, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
+import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/execution/turn.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
+import { toJson, toPlain } from "#runtime/store/json.ts"
+import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
+import { SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+
+// Design note section 4: the three lifecycle tools, run for a model call or for code.
+interface LifecycleCall {
+  readonly context: ToolContext
+  readonly side: Side
+  readonly view: ReadonlyArray<{ readonly name: string; readonly declared: SubagentRelationship }>
+  readonly origin: WriteOrigin
+}
+
+const success = (value: unknown): ToolOutcome => ({
+  originalStatus: "success",
+  result: { status: "success", result: JSON.stringify(value) },
+})
+
+const errorResult = (error: string, code: string, data: Record<string, unknown>): ToolOutcome => ({
+  originalStatus: "error",
+  result: { status: "error", error, error_code: code, error_data: data },
+})
+
+// The input is user data. One JSON copy reads every field once, and only the copy is checked.
+const inputOf = <A>(schema: z.ZodType<A>, tool: string, input: unknown): Result.Result<A, ToolOutcome> => {
+  const plain = toJson(input === undefined ? {} : input)
+  if (typeof plain !== "string") return Result.fail(toolFailure(`The arguments for ${tool} must be plain JSON data`))
+  const parsed = schema.safeParse(JSON.parse(plain))
+  if (parsed.success) return Result.succeed(parsed.data)
+  const issues = parsed.error.issues
+    .map((issue) => `${issue.path.length === 0 ? "(arguments)" : issue.path.map(String).join(".")}: ${issue.message}`)
+    .join("; ")
+  return Result.fail(toolFailure(`The arguments for ${tool} do not match its schema. ${issues}`))
+}
+
+const createInput = z.object({
+  agent: z.string(),
+  name: z.string().min(1),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+})
+const messageInput = z.object({
+  agent: z.string(),
+  reference: z.string(),
+  content: z.string(),
+  attachments: z.array(z.string()).optional(),
+})
+
+// Rule 10: a name outside the caller's view creates and reaches nothing.
+const inView = (call: LifecycleCall, name: string) => {
+  const found = call.view.find((relationship) => relationship.name === name)
+  if (found) return Result.succeed(found)
+  const names = call.view.map((relationship) => relationship.name).join(", ") || "none"
+  return Result.fail(toolFailure(`${name} is not a relationship this side can use. It can use ${names}.`))
+}
+
+const valueAt = (value: unknown, path: ReadonlyArray<PropertyKey>) => {
+  let current = value
+  for (const key of path)
+    current = Predicate.isObject(current) ? (current as Record<PropertyKey, unknown>)[key] : undefined
+  return current
+}
+
+// Rule 13 and review finding 12: the child keeps the schema's output (Subagents section 5.1). It comes from user code,
+// so it is read once into inert data, and an output that is not a plain JSON object fails the call.
+const validatedOf = (output: unknown, name: string) => {
+  const plain = toPlain(output)
+  return Result.isSuccess(plain) && Predicate.isObject(plain.success) && !Array.isArray(plain.success)
+    ? Result.succeed(plain.success as Record<string, unknown>)
+    : Result.fail(toolFailure(`The validated arguments for relationship ${name} are not a plain JSON object`))
+}
+
+// Rule 13: arguments are checked against the child's side A requiredSchema when the call runs. The schema is user code,
+// so it runs under the tool time limit and the inherited deadline, as an ordinary tool's validation does.
+const checkArguments = Effect.fnUntraced(function* (
+  context: ToolContext,
+  child: Loaded<AgentDefinition>,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const schema = yield* sideASchema(child)
+  if (schema === undefined) return Result.succeed(args)
+  const timeout = context.toolTimeout?.("subagent_create")
+  const validator = new Callback(context.deadlineNanos)
+  const parsing = Effect.tryPromise({
+    try: () => schema.safeParseAsync(structuredClone(args)),
+    catch: (cause) => `Validating the arguments for relationship ${name} threw: ${describe(cause)}`,
+  })
+  const parsed = yield* Effect.result(
+    timeout === undefined && context.deadlineNanos === undefined
+      ? parsing
+      : validator.within(
+          parsing,
+          timeout ?? Duration.infinity,
+          () => `Validating the arguments for relationship ${name} timed out`,
+          context.scope,
+        ),
+  )
+  if (Result.isFailure(parsed)) return Result.fail(toolFailure(parsed.failure))
+  if (parsed.success.success) return validatedOf(parsed.success.data, name)
+  const missing: Array<string> = []
+  const invalid: Array<string> = []
+  for (const issue of parsed.success.error.issues)
+    (valueAt(args, issue.path) === undefined ? missing : invalid).push(issue.path.map(String).join("."))
+  return Result.fail(
+    errorResult(
+      `The arguments for relationship ${name} do not match the requiredSchema of its side A prompt.`,
+      "subagent_arguments_required",
+      { missing, invalid },
+    ),
+  )
+})
+
+// Rule C5: a lifecycle call crosses from its own origin, after the chain its context was reached through.
+const lifecycleSource = (call: LifecycleCall): CrossingSource => {
+  const { origin } = call
+  const own: WriteOrigin = origin.kind === "handle" ? { ...origin, chain: [] } : origin
+  return {
+    threadId: call.context.thread.id,
+    origin: own,
+    chain: origin.kind === "handle" ? origin.chain : undefined,
+    secrets: call.context.secrets.values,
+  }
+}
+
+const maxInstancesResult = (error: SubagentMaxInstances) => {
+  const live = error.references.length
+  return errorResult(
+    `Relationship ${error.relationship} allows ${error.maxInstances} live ${error.maxInstances === 1 ? "instance" : "instances"}. ${error.references.join(", ")} ${live === 1 ? "is" : "are"} live. Call subagent_message with one of these references to continue it.`,
+    "subagent_max_instances",
+    { maxInstances: error.maxInstances, references: [...error.references] },
+  )
+}
+
+type Lost = FlowEnded | ThreadTerminated | ThreadNotFound | SqlError
+const lost = new Set(["FlowEnded", "ThreadTerminated", "ThreadNotFound", "SqlError"])
+const isLost = (error: { readonly _tag: string }): error is Lost => lost.has(error._tag)
+
+// A write that the parent's origin no longer allows fails the step that made it, as a handoff does. A refusal of the
+// write itself is the call's error result.
+const refused = (
+  context: ToolContext,
+  error: { readonly _tag: string; readonly message: string },
+): Effect.Effect<ToolOutcome | undefined, Lost> => {
+  if (error instanceof SubagentMaxInstances) return Effect.succeed(maxInstancesResult(error))
+  if (error._tag === "HandleExpired") return Effect.undefined
+  if (!isLost(error)) return Effect.succeed(toolFailure(error.message))
+  context.execution.failPrompt(error)
+  return Effect.fail(error)
+}
+
+// Rule 19 and review finding 3: the hooks run with the creating call's inherited deadline, and each hook's state writes
+// under the lifecycle call's origin. Each hook's child handle is cross of that hook's own state, the same crossing as a
+// lookup through the state, so both end with that hook call and with the lifecycle call before it.
+const afterCreated = Effect.fnUntraced(
+  function* (call: LifecycleCall, reference: string) {
+    const { context } = call
+    if (countHooks(context.hooks, "after_subagent_created") === 0) return
+    const target = yield* (yield* ThreadStore).getThread(reference)
+    const services = yield* Effect.context<Registry | Stores>()
+    const own = lifecycleSource(call)
+    const link = { threadId: own.threadId, origin: own.origin }
+    const hooks: HookScope = {
+      ...context.hooks,
+      deadlineNanos: context.deadlineNanos,
+      stateFor: (hook, hookCall) => context.hooks.stateFor(hook, hookCall, [link]),
+    }
+    yield* observeHooks(hooks, "after_subagent_created", [], {
+      argsFor: (state) => [Effect.runSyncWith(services)(relayFrom(state, target))],
+    })
+  },
+  Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),
+)
+
+// Rule 17: what a create writes, every value derived from the validated arguments and the definitions redacted with
+// the parent's live set, so none reaches the child or its registry entry in plain text (review finding 11).
+const childRow = Effect.fnUntraced(function* (
+  call: LifecycleCall,
+  { name: relationship, declared }: LifecycleCall["view"][number],
+  child: Loaded<AgentDefinition>,
+  name: string,
+  given: Record<string, unknown>,
+) {
+  const { context } = call
+  const redact = redactor(context.secrets.values)
+  const args = mapStrings(given, redact, redact)
+  const label = declared.initAgentNameProperty === undefined ? undefined : args[declared.initAgentNameProperty]
+  const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
+  const content = typeof first === "string" ? first : JSON.stringify(args)
+  const message = { role: "user", content, metadata: { forwarded_from: context.thread.id } }
+  const policy = yield* codeMessage(message, context.secrets.values, undefined)
+  const admitted = yield* policy()
+  return {
+    side: call.side,
+    relationship,
+    agentId: child.qualifiedName,
+    title: typeof child.value.title === "string" ? redact(child.value.title) : null,
+    description: redact(descriptionOf(declared, child)),
+    blocking: 0,
+    threadName: redact(typeof label === "string" && label !== "" ? label : name),
+    parentCommunication: declared.parentCommunication ?? "implicit",
+    maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
+    creationArguments: args,
+    firstMessage: admitted.entry.message,
+  } as const
+}, Effect.orDie)
+
+// Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
+// redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
+const commitChild = Effect.fnUntraced(function* (
+  call: LifecycleCall,
+  relationship: LifecycleCall["view"][number],
+  child: Loaded<AgentDefinition>,
+  name: string,
+  given: Record<string, unknown>,
+) {
+  const { context, origin } = call
+  const subagents = yield* SubagentStore
+  const created = yield* Effect.result(
+    subagents.create(context.thread.id, () => childRow(call, relationship, child, name, given), origin),
+  )
+  if (Result.isFailure(created)) return yield* refused(context, created.failure)
+  const { reference } = created.success
+  yield* context.control.of(reference).wake
+  yield* afterCreated(call, reference)
+  return success({ reference, relationship: relationship.name, status: "running" })
+})
+
+const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {
+  const parsed = inputOf(createInput, "subagent_create", input)
+  if (Result.isFailure(parsed)) return parsed.failure
+  const relationship = inView(call, parsed.success.agent)
+  if (Result.isFailure(relationship)) return relationship.failure
+  const deferred = deferredOption(relationship.success.declared)
+  if (deferred !== undefined) return toolFailure(deferred)
+  const child = yield* lookup("agent", relationship.success.declared.agent, call.context.turn.agent)
+  if (child === undefined) return toolFailure(`No agent named ${relationship.success.declared.agent} is defined`)
+  if (yield* hasImmediate(child, newSecrets())) return toolFailure(immediateRefusal)
+  // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set.
+  const redact = redactor(call.context.secrets.values)
+  const args = mapStrings(parsed.success.arguments ?? {}, redact, redact)
+  const validated = yield* checkArguments(call.context, child, relationship.success.name, args)
+  if (Result.isFailure(validated)) return validated.failure
+  // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
+  if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args))
+    return toolFailure(
+      `The arguments for relationship ${relationship.success.name} gained a secret while they were validated, so Spindle created nothing. Call subagent_create again.`,
+    )
+  return yield* commitChild(call, relationship.success, child, parsed.success.name, validated.success)
+})
+
+// Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
+const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {
+  const { context } = call
+  const parsed = inputOf(messageInput, "subagent_message", input)
+  if (Result.isFailure(parsed)) return parsed.failure
+  const relationship = inView(call, parsed.success.agent)
+  if (Result.isFailure(relationship)) return relationship.failure
+  if ((parsed.success.attachments ?? []).length > 0)
+    return toolFailure(notAvailable("subagent_message with attachments", "M3b-4"))
+  const { reference, content } = parsed.success
+  const registry = yield* SubagentStore
+  const row = yield* registry.get(context.thread.id, reference)
+  if (row?.relationship !== relationship.success.name)
+    return toolFailure(
+      `No child of this thread with reference ${reference} was created under relationship ${relationship.success.name}.`,
+    )
+  // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12).
+  const authority = yield* cross(lifecycleSource(call), yield* (yield* ThreadStore).getThread(reference))
+  const message = { role: "user" as const, content, metadata: { forwarded_from: context.thread.id } }
+  const admitted = yield* Effect.result(context.control.relayed(authority).queueMessage(message))
+  // A terminated child refuses the entry, which is this call's error and not the parent's.
+  if (Result.isFailure(admitted))
+    return admitted.failure._tag === "ThreadTerminated"
+      ? toolFailure(admitted.failure.message)
+      : yield* refused(context, admitted.failure)
+  const after = yield* registry.get(context.thread.id, reference)
+  return success({ reference, relationship: relationship.success.name, status: after ? statusOf(after) : "running" })
+})
+
+// Rule 12: the caller's view of the registry, in creation order.
+const listChildren = Effect.fnUntraced(function* (call: LifecycleCall) {
+  const names = new Set(call.view.map((relationship) => relationship.name))
+  const rows = yield* (yield* SubagentStore).list(call.context.thread.id)
+  return success(
+    rows
+      .filter((row) => names.has(row.relationship))
+      .map((row) => ({
+        reference: row.reference,
+        relationship: row.relationship,
+        agent: row.agent,
+        name: row.thread_name,
+        status: statusOf(row),
+        statusText: row.status_text,
+        initialArguments: row.creation_arguments === null ? null : JSON.parse(row.creation_arguments),
+        createdAt: row.created_at,
+      })),
+  )
+})
+
+const runLifecycle = Effect.fnUntraced(function* (
+  context: ToolContext,
+  tool: LifecycleTool,
+  input: unknown,
+  origin: WriteOrigin,
+) {
+  const { side, view } = yield* callerView(context.turn, context.execution, context.secrets, tool.caller === "model")
+  const call = { context, side, view, origin }
+  if (tool.name === "subagents") return yield* listChildren(call)
+  if (tool.name === "subagent_create") return yield* createChild(call, input)
+  return yield* messageChild(call, input)
+})
+
+// The lifecycle tools reach tools.ts through ToolContext, as a handoff does, so tools.ts imports no module that imports
+// it back.
+export const subagentTools = { run: runLifecycle, modelView, declares: declaresRelationships }
+export type SubagentTools = typeof subagentTools

@@ -4,13 +4,16 @@ import { executeHandoff } from "#runtime/execution/handoff.ts"
 import type { HookScope, HookSet } from "#runtime/execution/hooks.ts"
 import type { WriteContext } from "#runtime/execution/messages.ts"
 import type { ExecutionOptions, ThreadScope } from "#runtime/execution/step.ts"
+import { subagentTools } from "#runtime/execution/subagents.ts"
 import { makeThreadState } from "#runtime/execution/thread-state.ts"
 import { scopeFor, type ToolContext, type ToolEnvironment } from "#runtime/execution/tools.ts"
+import type { Chain } from "#runtime/store/model.ts"
 
+// A direct run at rest carries its caller's chain, and so does every state and hook inside it (design note rule 27).
 type Shared = Pick<
   ThreadScope,
   "thread" | "control" | "run" | "services" | "history" | "context" | "secrets" | "durableHistory" | "promptCallback"
->
+> & { readonly chain?: Chain | undefined }
 
 // A hook and the tools it invokes share their environment and flow, but each callback owns its own lifetime.
 export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironment>(
@@ -38,10 +41,11 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
         }),
     }),
     set,
-    stateFor: (hook, call) =>
+    stateFor: (hook, call, chain) =>
       makeThreadState({
         ...thread,
         ...(call.cleanup && { promptCallback: undefined }),
+        ...(chain && { chain: [...(thread.chain ?? []), ...chain] }),
         execution,
         hooks,
         scope,
@@ -53,6 +57,7 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
     execution: thread.run,
     thread: thread.thread,
     handoff: executeHandoff,
+    subagents: subagentTools,
     providerOverride: options.provider !== undefined,
     generation,
     ...nested,
@@ -60,6 +65,9 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
     scope: executionScope,
     toolTimeout: options.toolTimeout,
     turn,
+    hooks,
+    chain: thread.chain,
+    control: thread.control,
     stateFor: (tool, entry, callback, writeCall, secrets = thread.secrets, callerMessage) =>
       makeThreadState({
         ...thread,

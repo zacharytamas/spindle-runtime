@@ -7,7 +7,7 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
-import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
+import { layer as supervisorLayer, type ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import {
   assignedAgent,
   isAgentTool,
@@ -37,6 +37,15 @@ export const holdNote = (threadId: string, operation: string, clean: (text: stri
       : `${clean(operation)} has not returned. Thread ${threadId} stays held until it returns or reaches its time limit. Press Ctrl-C twice to ${exit}.`
 
 export const note = (text: string) => Console.error(`spindle: ${text}`)
+
+// Ownership decision 5 and brief answer 6: a command returns once the addressed thread's subtree is quiet, and says when
+// a Ctrl-C left queued work for the next command.
+export const quietTree = (supervisor: ThreadSupervisor["Service"], threadId: string) =>
+  Effect.flatMap(supervisor.awaitQuiet(threadId), (left) =>
+    left > 0
+      ? note(`queued work remains on ${left} thread(s). The next command that opens this tree starts it.`)
+      : Effect.void,
+  )
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) => string) =>
   `[tool call] ${redact(call.name)} ${JSON.stringify(call.arguments)}`
@@ -231,6 +240,13 @@ export const isModelMessage = (message: Message, initialModelRole: Message["role
   message.role === initialModelRole ||
   message.prompt != null ||
   (message.metadata?.queued === true && message.tool_calls != null)
+
+// Whether spindle run and spindle chat print a message event of the run: a tool result, a handler's reply, or a model's
+// message. Both commands decide from these fields alone.
+export const printsEvent = (
+  event: { readonly message: Message; readonly handlerOutput?: boolean | undefined },
+  modelRole: Message["role"],
+) => event.message.role === "tool" || event.handlerOutput === true || isModelMessage(event.message, modelRole)
 
 export const withProject = <A, E, R>(
   dir: string,

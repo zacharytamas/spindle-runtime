@@ -6,7 +6,8 @@ import os from "node:os"
 import path from "node:path"
 import process from "node:process"
 import type { ProviderRequest } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -18,19 +19,27 @@ import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const USAGE = `Usage: step-probe <command>
 
   run            time one scripted run of the bench agent, 200 steps of one model call and one tool call each,
                  on a new file database, and print the result as one JSON line
   interleaved    --rounds <n>, run the probe on Node and on Bun in alternating order and print medians
+  quiet-race     --rounds <n>, each round on a new lead and idle child on a file database, commit a wake entry
+                 that nothing claims, start a wait for the lead's subtree, and claim the child only after two
+                 control polls. Count the rounds where the wait returned before the claim or while the entry was
+                 pending, which must be 0. Also prints the median time of one subtree read on a 3-level tree of 100
+                 descendants.
 
 Both commands take --fixture <name> and --agent <name>. The defaults are step-loop and bench. The hooks fixture
 has bench_hooks, which adds a no-op hook at each of the thirteen hook positions. --seed <n> stores n earlier
 messages in the thread before the run, and --steps <n> stops the run after n steps instead of 200. --image stores a
 small PNG before the timer starts and attaches it to the timed message. The files fixture has vision_bench for it,
 and the run is ok only when the first request holds every earlier message and the new one with the PNG's bytes.
+--children <n> stores n children of the thread in the registry before the timer starts.
 
 Each child runs with --conditions=spindle-source, so the probe times the source and needs no build.`
 
@@ -44,6 +53,7 @@ const agent = option("--agent", "bench")
 const seed = Number(option("--seed", "0"))
 const cap = Number(option("--steps", "200"))
 const image = args.includes("--image")
+const children = Number(option("--children", "0"))
 const project = path.join(import.meta.dirname, "../../conformance/fixtures", fixture)
 
 const median = (values: ReadonlyArray<number>) => {
@@ -66,6 +76,24 @@ const probeImage = (threadId: string) =>
     yield* files.writeFile(threadId, path, Buffer.from(png.data, "base64"), png.mimeType, undefined, external)
     return [yield* files.attachmentRef(threadId, path, external)]
   })
+
+// Children at rest under a parent, written with SQL in one transaction, each initialized so it holds no start
+// obligation.
+const seedChildren = (parentId: string, count: number, agentId: string) =>
+  SqlClient.use((sql) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const ids: Array<string> = []
+        for (let index = 0; index < count; index++) {
+          const id = crypto.randomUUID()
+          yield* sql`INSERT INTO threads ${sql.insert({ id, agent_id: agentId, parent_id: parentId, arguments: "{}", creation_arguments: "{}", created_at: index, initialized_at: index })}`
+          yield* sql`INSERT INTO subagents ${sql.insert({ reference: id, side: "a", relationship: "child", agent: agentId, description: "Seeded child", blocking: 0, thread_name: `child ${index}`, parent_communication: "implicit" })}`
+          ids.push(id)
+        }
+        return ids
+      }),
+    ),
+  )
 
 // Only the first request is kept, so a long run holds no growing list.
 const firstRequest = () => {
@@ -100,7 +128,7 @@ const run = async () => {
           role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
           content: `Earlier message ${index}. ${"A sentence of ordinary length that pads the message. ".repeat(3)}`,
         }))
-        yield* appendMessages(thread.id, earlier)
+        yield* Effect.andThen(appendMessages(thread.id, earlier), seedChildren(thread.id, children, agent))
         const attachments = yield* probeImage(thread.id)
         const options = { provider, stepCap: cap, observe: request.observe, ...(attachments && { attachments }) }
         const started = performance.now()
@@ -113,7 +141,7 @@ const run = async () => {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(project),
-            Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename }))),
+            Layer.provideMerge(supervisorLayer(), Layer.provideMerge(layer, SqliteLive({ filename }))),
           ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
@@ -129,6 +157,7 @@ const run = async () => {
         runtime: platformName,
         agent,
         seed,
+        children,
         image,
         ok,
         reason: result.outcome.reason,
@@ -172,6 +201,71 @@ const interleaved = () => {
   if (failures > 0) process.exitCode = 1
 }
 
+const roundMs = (ms: number) => Number(ms.toFixed(4))
+
+// Ownership decision 5, with two actors each round. The admitter commits a wake entry on an idle child and claims
+// nothing, and only then does the waiter start on the lead's subtree, so the waiter always sees a committed, unclaimed
+// wake. The admitter checks that the waiter is still blocked two control polls later, and only then claims the child.
+// A round is early when the waiter returned before that claim, or while the entry was still pending.
+const quietRound = Effect.gen(function* () {
+  const supervisor = yield* ThreadSupervisor
+  const runs = yield* RunStore
+  // Created through the store, so this process has not opened the tree and no control poll claims the entry first.
+  const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
+  const [child] = yield* seedChildren(lead.id, 1, "assistant")
+  if (child === undefined) return yield* Effect.die("no child was seeded")
+  const entry = { kind: "message" as const, message: { role: "user" as const, content: "wake" } }
+  const { queued } = yield* runs.admit(child, entry, undefined, external, false, [], true)
+  const waiter = yield* Effect.forkChild(supervisor.awaitQuiet(lead.id))
+  yield* Effect.sleep("500 millis")
+  const returnedBeforeTake = waiter.pollUnsafe() !== undefined
+  yield* supervisor.control(child).wake
+  yield* Fiber.join(waiter)
+  return returnedBeforeTake || (yield* runs.isQueued(child, queued.seq))
+})
+
+const quietRounds = (rounds: number) =>
+  Effect.gen(function* () {
+    const runs = yield* RunStore
+    let early = 0
+    for (let round = 0; round < rounds; round++) if (yield* quietRound) early += 1
+    const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
+    const tree = (yield* seedChildren(lead.id, 10, "assistant")).map((id) => seedChildren(id, 9, "assistant"))
+    yield* Effect.all(tree, { concurrency: 1, discard: true })
+    const reads: Array<number> = []
+    for (let index = 0; index < 50; index++) {
+      const started = performance.now()
+      yield* runs.subtreeBusy(lead.id)
+      reads.push(performance.now() - started)
+    }
+    return { early, subtreeReadMedianMs: roundMs(median(reads)) }
+  })
+
+const quietRace = async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-quiet-race-"))
+  const rounds = Number(option("--rounds", "20"))
+  try {
+    const result = await Effect.runPromise(
+      quietRounds(rounds).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Registry.layer(project),
+            Layer.provideMerge(
+              supervisorLayer({ provider: scriptedProvider({ responses: [{ text: "ok" }], repeat: true }) }),
+              Layer.provideMerge(layer, SqliteLive({ filename: path.join(dir, "race.db") })),
+            ),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
+    )
+    console.log(JSON.stringify({ runtime: platformName, rounds, ...result, ok: result.early === 0 }))
+    if (result.early !== 0) process.exitCode = 1
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 if (command === "run") await run()
 else if (command === "interleaved") interleaved()
+else if (command === "quiet-race") await quietRace()
 else console.log(USAGE)

@@ -2,7 +2,7 @@ import type { AttachmentRef, FileRecord, FileStats, GrepResult, WriteFileOptions
 import { Context, Effect, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
-import { authorize, type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "#runtime/store/file-path.ts"
 import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
 import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
@@ -112,12 +112,11 @@ const matchingLines = (text: string, pattern: RegExp) => {
 }
 
 // The gates of design note section 4. The readEnv gate and the write fence differ only in what they refuse.
-const gates = ({ sql, selectRun }: Database) => {
+const gates = ({ sql, selectRun, fence }: Database) => {
   const guard = (threadId: string, origin: WriteOrigin) =>
-    Effect.flatMap(selectRun(threadId), (row) => {
-      const refusal = authorize(threadId, row, origin)
-      return refusal ? Effect.fail(refusal) : Effect.void
-    })
+    Effect.flatMap(selectRun(threadId), (row) =>
+      Effect.flatMap(fence(threadId, row, origin), (refusal) => (refusal ? Effect.fail(refusal) : Effect.void)),
+    )
 
   // Writes check the gate first and again as the last statement before commit, so an expired handle commits nothing.
   const fenced = <A, E, R>(threadId: string, origin: WriteOrigin, body: Effect.Effect<A, E, R>) =>
@@ -135,7 +134,7 @@ const gates = ({ sql, selectRun }: Database) => {
   // The readEnv gate in a deferred transaction: a terminated thread stays readable and a read takes no write lock.
   const readable = <A, E, R>(threadId: string, origin: WriteOrigin, body: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
-      const refusal = authorize(threadId, yield* selectRun(threadId), origin)
+      const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
       if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
       return yield* body
     }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), unyielding)

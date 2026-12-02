@@ -28,9 +28,15 @@ const Response = Schema.Struct({
   ),
 })
 
-// A script lists the model's responses in order. With repeat, the last response answers every later request.
-const Script = Schema.Struct({ responses: Schema.Array(Response), repeat: Schema.optionalKey(Schema.Boolean) })
+// A script lists the model's responses in order. With repeat, the last response answers every later request. A byModel
+// list answers the requests whose model it names, so a parent and its children each keep their own order.
+const Responses = { responses: Schema.Array(Response), repeat: Schema.optionalKey(Schema.Boolean) }
+const Script = Schema.Struct({
+  ...Responses,
+  byModel: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct(Responses))),
+})
 type Script = typeof Script.Type
+type List = Pick<Script, "responses" | "repeat">
 
 export const decodeScript = Schema.decodeUnknownEffect(Schema.fromJsonString(Script))
 
@@ -40,13 +46,20 @@ const failure = (message: string, code: string | undefined) =>
   new ProviderError(message, providerErrorCode(code), undefined, undefined, { origin: "provider:script" })
 
 export const scriptedProvider = (script: Script): LLMProviderInterface => {
-  let index = 0
+  const cursors = new Map<List, number>()
   let calls = 0
-  const next = () => {
-    const response = script.responses[index] ?? (script.repeat === true ? script.responses.at(-1) : undefined)
-    index += 1
+  const next = (model: string) => {
+    const keyed =
+      script.byModel !== undefined && Object.hasOwn(script.byModel, model) ? script.byModel[model] : undefined
+    const list = keyed ?? script
+    const index = cursors.get(list) ?? 0
+    const response = list.responses[index] ?? (list.repeat === true ? list.responses.at(-1) : undefined)
+    cursors.set(list, index + 1)
     if (response === undefined)
-      throw new ProviderError(`The script has no response left for request ${index}`, "invalid_request")
+      throw new ProviderError(
+        `The script has no response left for request ${index + 1}${keyed ? ` of model ${model}` : ""}`,
+        "invalid_request",
+      )
     if (response.error !== undefined)
       throw new ProviderError(
         response.error.message,
@@ -73,18 +86,18 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
   return {
     name: "script",
     specificationVersion: "1",
-    stream: async () => {
-      const chunks = next()
+    stream: async (request) => {
+      const chunks = next(request.model)
       return (async function* () {
         yield* chunks
       })()
     },
-    generate: async () => {
+    generate: async (request) => {
       let content: string | null = null
       let reasoning: string | undefined
       let finish: Extract<ProviderStreamChunk, { type: "finish" }> | undefined
       const toolCalls = new Map<string, ProviderToolCallPart>()
-      for (const chunk of next()) {
+      for (const chunk of next(request.model)) {
         if (chunk.type === "content-delta") content = (content ?? "") + chunk.delta
         else if (chunk.type === "reasoning-delta") reasoning = (reasoning ?? "") + chunk.delta
         else if (chunk.type === "tool-call-start")

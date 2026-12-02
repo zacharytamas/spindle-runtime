@@ -3,6 +3,7 @@ import { Chunk, Effect } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { HistoryRow, ThreadHistory, ThreadNotFound } from "#runtime/store/model.ts"
+import { noSubagent } from "#runtime/store/schema.ts"
 
 // A stored message's metadata and attachments come from JSON.parse, so they hold only plain objects, arrays, and
 // primitives. On Bun, structuredClone of a history took longer than reading it from the store, and this copy takes
@@ -38,6 +39,17 @@ export interface HistoryListeners {
   readonly onDelete?: (messageId: string) => void
 }
 
+// Design note rule 24: the copy holds messages as stored, and every read fills the projected fields from the registry as
+// of that read, so a child's later status is never served from the copy.
+const projectRows = (rows: ReadonlyArray<HistoryRow>) =>
+  Effect.gen(function* () {
+    const messages = yield* (yield* MessageStore).project(rows.map((row) => row.message))
+    return rows.map((row, index) => {
+      const message = messages[index] ?? row.message
+      return message === row.message ? row : { ...row, message }
+    })
+  })
+
 export const makeHistory = (threadId: string, listeners?: HistoryListeners): History => {
   let copy: { rows: Chunk.Chunk<HistoryRow>; revision: number } | undefined
   const snapshot = Effect.gen(function* () {
@@ -50,12 +62,18 @@ export const makeHistory = (threadId: string, listeners?: HistoryListeners): His
     return { rows, revision: read.revision }
   })
   return {
-    read: Effect.map(snapshot, ({ rows, revision }) => ({ rows: Chunk.toReadonlyArray(rows), revision })),
+    read: Effect.flatMap(snapshot, ({ rows, revision }) =>
+      Effect.map(projectRows(Chunk.toReadonlyArray(rows)), (projected) => ({ rows: projected, revision })),
+    ),
     since: (seq) =>
-      Effect.map(snapshot, ({ rows }) => {
+      Effect.flatMap(snapshot, ({ rows }) => {
         let start = rows.length
         while (start > 0 && Chunk.getUnsafe(rows, start - 1).seq >= seq) start--
-        return { rows: Chunk.toReadonlyArray(Chunk.drop(rows, start)), total: rows.length }
+        const total = rows.length
+        return Effect.map(projectRows(Chunk.toReadonlyArray(Chunk.drop(rows, start))), (slice) => ({
+          rows: slice,
+          total,
+        }))
       }),
     // A revision at or below the copy's means a read after the insert already holds it. One past the copy's means
     // nobody else wrote in between. Anything else, or an insert that a caller's transaction may still roll back,
@@ -68,7 +86,7 @@ export const makeHistory = (threadId: string, listeners?: HistoryListeners): His
       else if (revision === copy.revision + 1) {
         copy = {
           revision,
-          rows: Chunk.append(copy.rows, { message: copyMessage(message), seq, callerSeq }),
+          rows: Chunk.append(copy.rows, { message: { ...copyMessage(message), ...noSubagent }, seq, callerSeq }),
         }
       }
     },

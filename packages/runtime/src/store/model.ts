@@ -6,6 +6,9 @@ export interface Thread {
   readonly agentId: string
   readonly parentId: string | null
   readonly arguments: Readonly<Record<string, unknown>>
+  // A child's subagent_create arguments, written once. Null on a root.
+  readonly creationArguments: Readonly<Record<string, unknown>> | null
+  readonly initializedAt: number | null
   readonly createdAt: number
   readonly terminated: number | null
   readonly status: ThreadStatus
@@ -42,17 +45,21 @@ export type NewMessage = Pick<Message, "role"> &
       | "depth"
       | "silent"
       | "metadata"
+      | "subagent_id"
     >
   >
 
+// A queued message, with the child reference that only the runtime sets on traffic a child sends up (rule 23).
+export type QueuedMessage = QueueMessageInput & { readonly subagent_id?: string }
+
 export type QueueEntry =
   | { readonly kind: "agent"; readonly agentName: string }
-  | { readonly kind: "message"; readonly message: QueueMessageInput }
+  | { readonly kind: "message"; readonly message: QueuedMessage }
   | {
       readonly kind: "tool"
       readonly side?: "a" | "b" | null
       readonly toolName: string
-      readonly toolKind?: "tool" | "prompt" | "agent"
+      readonly toolKind?: "tool" | "prompt" | "agent" | "lifecycle"
       readonly args: Readonly<Record<string, unknown>>
     }
 
@@ -104,6 +111,13 @@ export class InvalidMessagesQuery extends Data.TaggedError("InvalidMessagesQuery
   }
 }
 
+// Design note rule C17: a value written through a handle on another thread holds a secret of the writer.
+export class SecretInValue extends Data.TaggedError("SecretInValue") {
+  override get message() {
+    return "setValue through a handle on another thread holds a secret of the caller, so Spindle wrote nothing"
+  }
+}
+
 export class KeyNotWellFormed extends Data.TaggedError("KeyNotWellFormed")<{ readonly key: string }> {
   override get message() {
     return `key ${JSON.stringify(this.key)} holds a lone surrogate, so it is not well-formed Unicode and cannot be stored as UTF-8`
@@ -144,6 +158,8 @@ export class QueueEntryGone extends Data.TaggedError("QueueEntryGone")<{ readonl
 export interface Claim {
   readonly holder: string
   readonly flowId: string
+  // Read under the write lock just before the claim commits. True leaves the thread unclaimed.
+  readonly withdrawn?: () => boolean
 }
 
 export interface Holder {
@@ -169,6 +185,9 @@ export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path
   }
 }
 
+// A relayed handle's chain names each origin it was reached through, with the thread that origin wrote to.
+export type Chain = ReadonlyArray<{ readonly threadId: string; readonly origin: WriteOrigin }>
+
 export type WriteOrigin =
   | { readonly kind: "external" }
   | { readonly kind: "flow"; readonly flowId: string }
@@ -177,6 +196,7 @@ export type WriteOrigin =
       readonly flowId: string | null
       readonly terminated: number | null
       readonly expired: () => boolean
+      readonly chain?: Chain
     }
 
 export const external = { kind: "external" } satisfies WriteOrigin

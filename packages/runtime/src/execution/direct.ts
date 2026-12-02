@@ -32,49 +32,41 @@ export function directExecution(call: DirectCall) {
       const agent = yield* loadAgent(thread.agentId, true)
       run.directSide = agent.value.sideA.human ? "b" : "a"
       const services = yield* Effect.context<Registry | Stores>()
-      const known = newSecrets(call.secrets?.values ?? options.secrets)
+      const known = newSecrets(run.secrets)
       yield* learnRegistrySecrets(known)
       const secrets = yield* loadThreadSecrets(threadId, known, {
         kind: "flow",
         flowId: run.flowId,
       })
-      if (call.secrets && options.secrets) for (const value of options.secrets) secrets.values.add(value)
-      const syncSecrets =
-        call.secrets && options.secrets && call.secrets.values !== options.secrets
-          ? Effect.sync(() => {
-              for (const value of secrets.values) options.secrets?.add(value)
-            })
-          : Effect.void
       const base = {
         thread,
         control,
         run,
         services,
         history: makeHistory(threadId),
-        context: {},
+        context: run.context,
         secrets,
+        chain: call.chain,
       }
-      return yield* Effect.gen(function* () {
-        yield* Effect.ignore(
-          Effect.flatMap(
-            Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
-            (env) => prepareSides(agent, base.secrets, env),
-          ),
-        )
-        const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
-        result = yield* invokeTool(
-          { ...toolContext, deadlineNanos: call.deadlineNanos },
-          call.from,
-          undefined,
-          call.name,
-          call.args,
-          () => {
-            entered = true
-          },
-          call.writeCall,
-        )
-        return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
-      }).pipe(Effect.ensuring(syncSecrets))
+      yield* Effect.ignore(
+        Effect.flatMap(
+          Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
+          (env) => prepareSides(agent, base.secrets, env),
+        ),
+      )
+      const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
+      result = yield* invokeTool(
+        { ...toolContext, deadlineNanos: call.deadlineNanos },
+        call.from,
+        undefined,
+        call.name,
+        call.args,
+        () => {
+          entered = true
+        },
+        call.writeCall,
+      )
+      return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
     })
     const report = (end: End) =>
       Effect.succeed({

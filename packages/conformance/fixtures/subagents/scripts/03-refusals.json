@@ -1,0 +1,69 @@
+{
+  "responses": [
+    {
+      "text": "Fixture reply."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "work_notes",
+                "name": "first",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "work_notes",
+                "name": "second",
+                "arguments": {}
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "unknown",
+                "name": "r1",
+                "arguments": {
+                  "topic": "tides"
+                }
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "researcher",
+                "name": "",
+                "arguments": {
+                  "topic": "tides"
+                }
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "researcher",
+                "name": "r1",
+                "arguments": {}
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ]
+    }
+  }
+}

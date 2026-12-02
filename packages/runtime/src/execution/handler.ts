@@ -95,9 +95,18 @@ const receive = Effect.fnUntraced(function* (scope: ToolScope<HandlerSideValue>,
     if (entry.kind === "tool") {
       yield* runQueuedTool(scope, thread, entry)
       if (!thread.run.turns.handoff) yield* thread.run.settledCallbacks
-    } else yield* deliverQueued(thread, entry)
+    } else {
+      yield* deliverQueued(thread, entry)
+      // Design note rule 3: an entry in the handler's own role prompts its peer.
+      thread.run.handlerDue = humanPeer(thread, turn)
+    }
   }
 })
+
+const humanPeer = (thread: ThreadScope, turn: HandlerSideValue) => {
+  const peer = thread.sides[otherSide(turn.side)]
+  return peer.kind === "human" ? peer.side : null
+}
 
 const executeHandler = Effect.fnUntraced(function* (
   scope: ToolScope<HandlerSideValue>,
@@ -142,7 +151,7 @@ function handlerEnd(thread: ThreadScope, forced: boolean): End {
   const error = thread.handlerCalls.at(-1)?.error
   return error && !forced
     ? { status: "failed", reason: "handler_error", error, continueIfQueued: true }
-    : { status: "idle", reason: "handler_idle", continueIfQueued: !forced }
+    : { status: "idle", reason: "handler_idle", continueIfQueued: !forced, due: thread.run.handlerDue }
 }
 
 function handlerHandoff(
@@ -180,6 +189,8 @@ export const handlerTurn = Effect.fnUntraced(function* (
   const error = yield* executeHandler(scope, thread, message)
   if (!run.turns.handoff) yield* run.settledCallbacks
   const writes = deliveries.finish(peer, !error)
+  // Design note rule 3: a reply that succeeded hands the turn to a human peer. A throwing turn hands nothing over.
+  run.handlerDue = !error && writes.length > 0 ? humanPeer(thread, turn) : null
   for (const { message } of writes)
     yield* thread.observe({ type: "message", message: copyMessage(message), handlerOutput: true })
   if (run.stopAtBoundary()) return run.abortEnd

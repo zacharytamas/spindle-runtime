@@ -7,13 +7,17 @@ import { scopeFor } from "#runtime/execution/tools.ts"
 import {
   type AgentSides,
   type AutomatedSide,
+  type DeclaredTurn,
+  type ExposedTool,
   isAgentTool,
   isFunctionTool,
   type Loaded,
+  lookup,
   lookupCallable,
   type PromptSideValue,
   preparePrompt,
   prepareSideValue,
+  requiredToolsProblem,
   SetupError,
   type ToolEntry,
 } from "#runtime/execution/turn.ts"
@@ -24,7 +28,7 @@ import type { Thread } from "#runtime/store/model.ts"
 // Before the first request, and before spindle run prints a line, the execution learns every secret value that the
 // turn can resolve: the provider config's, each value of a name marked secret, and the instance value of each
 // variable that the prompt or one of its tools declares.
-export const promptSecrets = (turn: PromptSideValue, shared: Secrets): Secrets => {
+export const promptSecrets = (turn: DeclaredTurn, shared: Secrets): Secrets => {
   const local = { ...shared, declaredText: new Set<string>() }
   registerVariables(local, turn.prompt.value.variables ?? [])
   for (const { tool } of turn.tools.values()) {
@@ -33,7 +37,7 @@ export const promptSecrets = (turn: PromptSideValue, shared: Secrets): Secrets =
   return local
 }
 
-const secretScopes = (turn: PromptSideValue, shared: Secrets) => {
+const secretScopes = (turn: DeclaredTurn, shared: Secrets) => {
   const local = promptSecrets(turn, shared)
   return [
     { secrets: local, scope: promptScope(turn), variables: turn.prompt.value.variables ?? [] },
@@ -56,13 +60,14 @@ const secretScopes = (turn: PromptSideValue, shared: Secrets) => {
 const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseSucceed(read, () => undefined)
 
 const learnPromptSecrets = Effect.fnUntraced(function* (
-  prompts: readonly PromptSideValue[],
+  prompts: readonly DeclaredTurn[],
   secrets: Secrets,
   agent: AgentSides["agent"],
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
-  for (const turn of prompts) yield* resolveConfig(turn.model, secrets, (name: string) => readable(instanceEnv(name)))
+  for (const { model } of prompts)
+    if (model) yield* resolveConfig(model, secrets, (name: string) => readable(instanceEnv(name)))
   if (!prompts.length) learnDefaults(secrets, { agent: agent.value.env, toolEntry: entryEnv, prompt: undefined })
   for (const { secrets: local, variables, scope } of scopes) {
     learnDefaults(local, scope)
@@ -80,7 +85,48 @@ export const preparePromptTool = Effect.fnUntraced(function* (
   const turn = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entryEnv)
   const secrets = promptSecrets(turn, shared)
   yield* learnPromptSecrets([turn], secrets, owner.agent)
+  const problem = requiredToolsProblem(turn)
+  if (problem) return yield* problem
   return { turn, secrets }
+})
+
+// Learns the secrets a side's prompts declare, for a run's preparation and for classification alike.
+export const learnSideSecrets = Effect.fnUntraced(function* (
+  prompts: readonly DeclaredTurn[],
+  secrets: Secrets,
+  agent: AgentSides["agent"],
+  entryEnv?: PromptSideValue["entryEnv"],
+) {
+  for (const turn of prompts) {
+    for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)
+  }
+  yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
+})
+
+// Design note rule C4 and review finding 3: the prompt sides an agent declares, read from its definitions as loaded
+// without preparing either side, so no schema is converted, and a tool or a model that no longer resolves leaves the
+// rest of the prompt's declarations in place. A definition's getter runs here as it does in a run, as module code.
+export const declaredSides = Effect.fnUntraced(function* (
+  agent: AgentSides["agent"],
+  entryEnv?: PromptSideValue["entryEnv"],
+) {
+  const turns: Array<DeclaredTurn> = []
+  for (const config of [agent.value.sideA, agent.value.sideB] as ReadonlyArray<unknown>) {
+    if (!Predicate.isObject(config) || typeof config.prompt !== "string") continue
+    const prompt = yield* lookup("prompt", config.prompt, agent)
+    if (prompt === undefined) continue
+    const named: unknown = prompt.value.model
+    const model = typeof named === "string" ? yield* lookup("model", named, prompt) : undefined
+    const tools = new Map<string, Pick<ExposedTool, "tool" | "entry">>()
+    for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
+      const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
+      const tool = typeof name === "string" ? yield* lookupCallable(name, prompt) : undefined
+      if (tool && !tools.has(tool.name))
+        tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })
+    }
+    turns.push({ kind: "prompt", agent, ...(entryEnv && { entryEnv }), prompt, model, tools })
+  }
+  return turns
 })
 
 export const prepareSides = Effect.fn("prepareSides")(function* (
@@ -91,10 +137,11 @@ export const prepareSides = Effect.fn("prepareSides")(function* (
   const a = yield* Effect.result(prepareSideValue(agent, "a", entryEnv))
   const b = yield* Effect.result(prepareSideValue(agent, "b", entryEnv))
   const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
+  yield* learnSideSecrets(prompts, secrets, agent, entryEnv)
   for (const turn of prompts) {
-    for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)
+    const problem = requiredToolsProblem(turn)
+    if (problem) return yield* problem
   }
-  yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
   return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
 })
 

@@ -1956,5 +1956,41 @@
     "level": "MUST",
     "lead": "When `capabilities` is not specified or a property is omitted:",
     "text": "`supportsImages`: Defaults to `false`"
+  },
+  {
+    "page": "specification:subagents",
+    "section": "2.3 Aliases",
+    "level": "MUST",
+    "text": "Everything model-facing — tool schemas, registries, lifecycle references — uses the relationship name. The `agent` argument of `subagent_create` / `subagent_message` enumerates **relationship names, not agent names**."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "4.2 Registry",
+    "level": "MUST",
+    "text": "`relationship` is the composition identity (which declared relationship spawned this instance); `name` is the implementing agent. Aliased relationships targeting the same agent are distinguished by `relationship`."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "4.3 Human-in-the-Loop Children",
+    "level": "MUST",
+    "text": "A child whose current turn belongs to a human-backed side parks with registry status `awaiting_human`."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "5. Lifecycle Tools",
+    "level": "MUST",
+    "text": "**`subagent_message`** — queues a message to an existing instance by reference."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "6.1 Parent → Child",
+    "level": "MUST",
+    "text": "Parent traffic enters the child in the **side B perspective** (`role: 'user'`): the child's side A acts on it, exactly as it would for an external caller."
+  },
+  {
+    "page": "infrastructure:runtime",
+    "section": "7.2 Lifecycle Tooling",
+    "level": "MUST",
+    "text": "Handler-backed sides need no injected tools; they reach children through `ThreadState`."
   }
 ]

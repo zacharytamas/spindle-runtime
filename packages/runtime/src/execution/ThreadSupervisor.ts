@@ -1,20 +1,26 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Duration, Effect, Layer, Predicate, Scope } from "effect"
+import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
+import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
+import { type Authority, originOf } from "#runtime/execution/authority.ts"
+import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
+import { LinkedSecrets } from "#runtime/execution/env.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
-import { type AdmissionError, queuedMessage, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
-import type { PendingFile } from "#runtime/store/FileStore.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { unyielding } from "#runtime/store/database.ts"
 import {
+  type Chain,
+  type Claim,
   external,
   originFlow,
-  type QueueEntry,
   type ThreadNotFound,
   ThreadTerminated,
   type WriteOrigin,
@@ -22,7 +28,7 @@ import {
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { everyIndex } from "#runtime/untrusted.ts"
+import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 
 const CONTROL_POLL = Duration.millis(250)
 
@@ -57,6 +63,7 @@ export class ThreadSupervisor extends Context.Service<
       content: string,
       options?: SendOptions,
     ) => Effect.Effect<Delivery, AdmissionError | InvalidOption | SetupError, Registry | Stores>
+    // Opens the thread's tree for this process. A run it starts reports with its tree's settings (design note rule C2).
     readonly control: (threadId: string) => ThreadControl
     // Asks the execution that this process runs for the thread to stop at its next boundary, for the human side.
     readonly stop: (threadId: string) => Effect.Effect<boolean>
@@ -65,8 +72,16 @@ export class ThreadSupervisor extends Context.Service<
     // The outcome of the execution that this process runs for the thread, once it settles.
     readonly settled: (threadId: string) => Effect.Effect<RunOutcome | undefined, SqlError | ThreadNotFound>
     readonly status: (threadId: string) => Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
+    // Ownership decision 5: resolves once the thread's subtree is quiet, with the number of its threads whose queued
+    // work a stop left for the next command.
+    readonly awaitQuiet: (threadId: string) => Effect.Effect<number, SqlError>
+    // Ctrl-C applied to every live execution: the first asks each to stop, and the second aborts each.
+    readonly stopAll: Effect.Effect<boolean>
+    readonly abortAll: (exiting: boolean) => Effect.Effect<boolean>
   }
 >()("spindle/ThreadSupervisor") {}
+
+const orFalse = <E, R>(claim: Effect.Effect<boolean, E, R>) => Effect.orElseSucceed(claim, () => false)
 
 const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
@@ -128,6 +143,196 @@ function senderMayResume(settlement: { tookEntry: boolean; status: ThreadStatus 
   )
 }
 
+interface TreeDeps {
+  readonly runStore: RunStore["Service"]
+  readonly live: ReadonlyMap<string, Execution>
+  readonly isClosing: () => boolean
+  readonly claimStart: (threadId: string) => Effect.Effect<unknown, never, Registry | Stores>
+  // The services the control poll starts a run with. A supervisor built without a registry cannot take over a tree.
+  readonly ambient: Option.Option<Context.Context<Registry | Stores>>
+  readonly defaults: ExecutionOptions
+}
+
+const settledQuietly = (run: Execution) => Effect.exit(run.settlement.await)
+
+// What a claim adds to its run: a direct run's watermark, a start obligation, a local chain, and, for a direct run at
+// rest, the call's secret set, which the execution redacts with (design note rule C6).
+interface Attachment {
+  readonly watermark?: number | undefined
+  readonly start?: boolean
+  readonly chain?: Chain | undefined
+  readonly secrets?: Set<string>
+}
+
+// Ownership decisions 5 to 7 across the trees this process opened: the durable wake, the takeover of an opened tree's
+// obligations, the command's quiet wait, and Ctrl-C applied to every live execution.
+// Design note rule C2: the settings a run reports with are a fact of its tree, keyed by the tree's root. A tree with no
+// entry reports with the supervisor's defaults. A thread's root never changes, so it is read once.
+const treeSettings = (runStore: RunStore["Service"], defaults: ExecutionOptions) => {
+  const trees = new Map<string, { readonly settings: ExecutionOptions; readonly seq: number }>()
+  const roots = new Map<string, string>()
+  const rootOf = (threadId: string) =>
+    Effect.suspend(() => {
+      const known = roots.get(threadId)
+      if (known !== undefined) return Effect.succeed(known)
+      return Effect.tap(runStore.rootOf(threadId), (root) => Effect.sync(() => roots.set(threadId, root)))
+    })
+  return {
+    rootOf,
+    // Rule C3 and review finding 7: an entry is keyed by the queue sequence of the send that installed it, so an older
+    // commit never replaces a newer one.
+    install: (root: string, settings: ExecutionOptions, seq: number) => {
+      if ((trees.get(root)?.seq ?? 0) < seq) trees.set(root, { settings, seq })
+    },
+    // Review finding 7: reads the root and the run's label, which need the store, and returns the selection that a
+    // claim makes as it commits, so it reads the entry as it is then, labelled for the run's own thread.
+    selector: (threadId: string) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.orElseSucceed(rootOf(threadId), () => threadId)
+        const label = yield* outputLabel(threadId)
+        return () => label({ ...defaults, ...trees.get(root)?.settings })
+      }),
+  }
+}
+
+// Rule C2 and review finding 7: a claim selects its settings as its transaction commits, with no yield between them, so
+// the entry it reads is the one an install that committed before it left.
+const selectAtCommit =
+  <A, E>(take: (flowId: string) => Effect.Effect<A, E>, select: () => ExecutionOptions) =>
+  (flowId: string) =>
+    unyielding(Effect.map(take(flowId), (value) => ({ value, settings: select() })))
+
+// Review finding 9 and its recheck: a run reports its warnings through the loggers of the settings its claim selected,
+// to the console those loggers write to.
+const withLoggers =
+  (settings: ExecutionOptions) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+    const logged = settings.loggers ? Effect.provideService(effect, Logger.CurrentLoggers, settings.loggers) : effect
+    return settings.console ? Effect.provideService(logged, Console.Console, settings.console) : logged
+  }
+
+// The loggers of the command that runs this, and the console they write to.
+const commandLogging = Effect.gen(function* () {
+  return { loggers: yield* Effect.service(Logger.CurrentLoggers), console: yield* Effect.service(Console.Console) }
+})
+
+const treeMethods = ({ runStore, live, isClosing, claimStart, ambient, defaults }: TreeDeps) => {
+  // Ownership decision 5: set by the first Ctrl-C and cleared only by a human's new send. Every claim for a start
+  // obligation reads it under the write lock (startClaim), so a stop that arrives before the claim commits keeps the
+  // obligation for the next command. The read in wake only skips a claim that would be withdrawn.
+  let startsStopped = false
+  // The threads this process opened, whose trees the control poll scans.
+  const opened = new Set<string>()
+  const settings = treeSettings(runStore, defaults)
+  const wake = (threadId: string) =>
+    Effect.suspend(() => (isClosing() || startsStopped ? Effect.void : Effect.asVoid(claimStart(threadId))))
+  const running = () => [...live.values()].find((run) => !run.ended)
+  return {
+    wake,
+    rootOf: settings.rootOf,
+    selector: settings.selector,
+    startsStopped: () => startsStopped,
+    open: (threadId: string) => opened.add(threadId),
+    // Rule C3: an admitted human send installs its settings as its tree's entry at its commit, and starts the tree's
+    // work again after a Ctrl-C stopped it.
+    install: (root: string, entry: ExecutionOptions, seq: number) => {
+      settings.install(root, entry, seq)
+      startsStopped = false
+    },
+    // Every poll, after recoverLost, claims each obligation of every opened tree that no live run holds, so work whose
+    // holder died after an earlier poll still starts.
+    takeover: Effect.gen(function* () {
+      if (Option.isNone(ambient)) return
+      for (const threadId of [...opened])
+        for (const id of yield* runStore.treeObligations(threadId))
+          yield* Effect.provideContext(wake(id), ambient.value)
+    }),
+    awaitQuiet: (threadId: string) =>
+      Effect.gen(function* () {
+        while (true) {
+          const local = running()
+          if (local) {
+            yield* settledQuietly(local)
+            continue
+          }
+          const busy = yield* runStore.subtreeBusy(threadId)
+          if (busy.running === 0 && (startsStopped || busy.waiting === 0) && running() === undefined)
+            return busy.waiting
+          yield* Effect.sleep(CONTROL_POLL)
+        }
+      }),
+    stopAll: Effect.sync(() => {
+      startsStopped = true
+      let accepted = false
+      for (const run of live.values()) if (run.requestStop()) accepted = true
+      return accepted
+    }),
+    abortAll: (exiting: boolean) =>
+      Effect.sync(() => {
+        startsStopped = true
+        const runs = [...live.values()].filter((run) => !run.ended)
+        for (const run of runs) run.cancel(exiting ? "exit" : "hold")
+        return runs.length > 0
+      }),
+  }
+}
+
+// Review finding 9: a relayed handle's control. The target, the fence, and the secret set all come from the authority,
+// bound once, and an admission wakes the target.
+const relayedControl = (
+  authority: Authority,
+  admit: (
+    threadId: string,
+    admission: Admission,
+    secrets: ReadonlySet<string>,
+    origin: WriteOrigin,
+    send: undefined,
+    wake: boolean,
+  ) => Effect.Effect<unknown, AdmissionError | InvalidOption, Registry | Stores>,
+  terminate: (threadId: string, origin: WriteOrigin) => ReturnType<ThreadControl["terminate"]>,
+  statusOf: (threadId: string) => ThreadControl["status"],
+): RelayedControl => {
+  const target = authority.target.id
+  const origin = originOf(authority)
+  const admitted = (admission: Admission) =>
+    Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
+  return {
+    queueMessage: (input, subagentId) =>
+      admitted({ kind: "message", author: "code", input, ...(subagentId && { subagentId }) }),
+    queueTool: (tool, args) => admitted({ kind: "tool", target: tool, args, side: null }),
+    terminate: terminate(target, origin),
+    status: statusOf(target),
+  }
+}
+
+// Rule C3: a send's onAdmitted runs after its run is attached. A throw is logged and changes nothing, because the entry
+// and the claim are durable and the run is attached. Review finding 9: the text is redacted with the send's printing set.
+const admitted = (send: SendOptions, seq: number, printing: ReadonlySet<string> = new Set()) =>
+  Effect.suspend(() => {
+    try {
+      send.onAdmitted?.(seq)
+      return Effect.void
+    } catch (cause) {
+      return Effect.logWarning(`A send's onAdmitted threw: ${redactor(printing)(describeCause(cause))}`)
+    }
+  })
+
+// What a send reports once its entry's run settled, or undefined when the sender should claim the thread again.
+const deliveryResult = Effect.fnUntraced(function* (
+  threadId: string,
+  snapshot: SenderState,
+  reportingRun: Execution | undefined,
+) {
+  const { disposition, settlement, status, terminated } = snapshot
+  const outcome =
+    reportingRun && reportingRun.flowId === settlement?.flowId ? yield* reportingRun.settlement.await : undefined
+  const result = { status: settlement?.status ?? status, ...(outcome && { outcome }) }
+  if (disposition === undefined) return result
+  if (disposition === "failed_delivery") return { ...result, failedDelivery: true as const, stillQueued: false }
+  if (terminated !== null) return yield* new ThreadTerminated({ threadId, terminated })
+  if (settlement && !senderMayResume(settlement)) return { ...result, stillQueued: true }
+})
+
 export const layer = (defaults: ExecutionOptions = {}) =>
   Layer.effect(
     ThreadSupervisor,
@@ -143,6 +348,20 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       const live = new Map<string, Execution>()
       const flows = new Set<string>()
       const senders = new Map<number, Execution | undefined>()
+      const stores = yield* Effect.context<Stores>()
+      const tree = treeMethods({
+        runStore,
+        live,
+        ambient: Option.map(yield* Effect.serviceOption(Registry), (registry) =>
+          Context.add(stores, Registry, registry),
+        ),
+        isClosing: () => closing,
+        defaults,
+        claimStart: (threadId) =>
+          claimWith(threadId, (flowId) => orFalse(runStore.claimStart(threadId, startClaim(flowId))), undefined, true),
+      })
+      // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, or a wake entry's admission.
+      const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.startsStopped })
 
       const statusOf = (threadId: string) =>
         Effect.andThen(
@@ -169,90 +388,98 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           control: ThreadControl,
           options: ExecutionOptions,
         ) => Effect.Effect<ExecutionWork>,
-        watermark?: number,
+        { watermark, start = false, chain, secrets }: Attachment = {},
       ): Effect.Effect<Execution, never, Registry | Stores> =>
         Effect.gen(function* () {
+          const settings = { ...defaults, ...options }
           const run = new Execution(
             flowId,
             (seq, takingRun) => {
               if (senders.has(seq)) senders.set(seq, takingRun)
             },
             watermark,
+            start,
+            secrets && settings.secrets && secrets !== settings.secrets
+              ? new LinkedSecrets(secrets, settings.secrets)
+              : (secrets ?? settings.secrets ?? new Set()),
           )
           const prior = live.get(threadId)
           if (prior && !prior.ended) prior.cancel("displace")
           live.set(threadId, run)
-          const settings = { ...defaults, ...options }
           const resume = Effect.suspend(() =>
             closing
               ? Effect.undefined
-              : claimWith(
-                  threadId,
-                  (nextId) =>
-                    runStore
-                      .claim(
-                        threadId,
-                        { holder: holder.id, flowId: nextId },
-                        watermark === undefined ? undefined : { watermark },
-                      )
-                      .pipe(Effect.orElseSucceed(() => false)),
-                  options,
+              : claimWith(threadId, (nextId) =>
+                  runStore
+                    .claim(threadId, startClaim(nextId), watermark === undefined ? undefined : { watermark })
+                    .pipe(Effect.orElseSucceed(() => false)),
                 ),
           )
-          yield* run.start(
-            threadId,
-            scope,
-            prepare(threadId, run, control(threadId), settings),
-            resume,
-            () => {
-              flows.delete(flowId)
-              if (live.get(threadId) === run) live.delete(threadId)
-            },
-            settings.onHold,
-          )
+          yield* run
+            .start(
+              threadId,
+              scope,
+              withInitialization(prepare, chain)(threadId, run, threadControl(threadId), settings),
+              resume,
+              () => {
+                flows.delete(flowId)
+                if (live.get(threadId) === run) live.delete(threadId)
+              },
+              settings.onHold,
+              tree.wake(threadId),
+            )
+            .pipe(withLoggers(settings))
           return run
         })
 
+      // A claim reports with its tree's settings as they are when it claims, unless it is a send's own (rule C3).
       const claimWith = <E>(
         threadId: string,
         take: (flowId: string) => Effect.Effect<boolean, E>,
-        options: ExecutionOptions,
+        options?: ExecutionOptions,
+        start = false,
       ): Effect.Effect<Execution | undefined, E, Registry | Stores> =>
         Effect.gen(function* () {
-          const { flowId, value: claimed } = yield* reserve(take)
-          if (claimed) return yield* attach(threadId, flowId, options, prepareSteps)
+          const select = options ? () => options : yield* tree.selector(threadId)
+          const { flowId, value } = yield* reserve(selectAtCommit(take, select))
+          if (value.value) return yield* attach(threadId, flowId, value.settings, prepareSteps, { start })
           flows.delete(flowId)
         }).pipe(Effect.uninterruptible)
 
       // Runtime sections 2 and 9: the entry is durable when admission returns. An idle thread starts an execution in
-      // this process, and an active one takes the entry before its next model call.
+      // this process, and an active one takes the entry before its next model call. Rule C9 and review finding 1: the
+      // payload is read once here, and its policy runs in the queue's transaction. A send's settings install (rule C3).
       const admit = (
         threadId: string,
-        entry: QueueEntry,
-        options: SendOptions,
+        admission: Admission,
+        secrets: ReadonlySet<string>,
         origin: WriteOrigin,
-        waitForDelivery = false,
-        files: ReadonlyArray<PendingFile> = [],
+        send?: SendOptions,
+        wake = false,
       ) =>
         Effect.gen(function* () {
-          const invalid = checkOptions({ ...defaults, ...options })
+          const policy = yield* admissionPolicy(admission, secrets)
+          const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           if (originFlow(origin) === null) yield* runStore.recoverLost(threadId)
+          const root = send && (yield* Effect.orElseSucceed(tree.rootOf(threadId), () => threadId))
           let seq = 0
-          const started = yield* claimWith(
-            threadId,
-            (flowId) =>
-              Effect.map(
-                runStore.admit(threadId, entry, { holder: holder.id, flowId }, origin, waitForDelivery, files),
-                (admitted) => {
-                  seq = admitted.queued.seq
-                  options.onAdmitted?.(seq)
-                  if (waitForDelivery) senders.set(seq, undefined)
-                  return admitted.claimed
-                },
-              ),
-            options,
-          )
+          // A wake entry is a start obligation, so its immediate claim is a start claim.
+          const claim = (flowId: string) => (wake ? startClaim(flowId) : { holder: holder.id, flowId })
+          const take = (flowId: string) =>
+            Effect.map(
+              runStore.admit(threadId, policy, claim(flowId), origin, send !== undefined, [], wake),
+              (admitted) => {
+                seq = admitted.queued.seq
+                // Rule C3: the install follows the commit with no yield between them, so installs keep commit order.
+                if (send && root !== undefined) tree.install(root, send, seq)
+                if (send) senders.set(seq, undefined)
+                return admitted.claimed
+              },
+            )
+          // A send's own claim reports with the send's settings, and prints the addressed thread as itself.
+          const started = yield* claimWith(threadId, take, send)
+          if (send?.onAdmitted) yield* admitted(send, seq, send.secrets ?? defaults.secrets)
           return { seq, started }
         })
 
@@ -266,43 +493,54 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           return time
         })
 
-      const control = (threadId: string): ThreadControl => ({
+      const control = (threadId: string): ThreadControl => {
+        tree.open(threadId)
+        return threadControl(threadId)
+      }
+      const threadControl = (threadId: string): ThreadControl => ({
+        // A thread reached from an opened control is in an opened tree, so it adds no tree for the poll to scan.
+        of: (id) => threadControl(id),
+        wake: tree.wake(threadId),
         direct: (call, origin) =>
           Effect.gen(function* () {
             const direct = directExecution(call)
             yield* runStore.recoverLost(threadId)
             const run = yield* Effect.uninterruptible(
               Effect.gen(function* () {
-                const { flowId, value: watermark } = yield* reserve((id) =>
-                  runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin),
-                )
-                return yield* attach(threadId, flowId, {}, direct.prepare, watermark)
+                const claim = (id: string) => runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin)
+                const { flowId, value } = yield* reserve(selectAtCommit(claim, yield* tree.selector(threadId)))
+                const { chain, secrets } = call
+                const attachment = { watermark: value.value, chain, ...(secrets && { secrets: secrets.values }) }
+                return yield* attach(threadId, flowId, value.settings, direct.prepare, attachment)
               }),
             )
             return yield* direct.finish(run, yield* run.settlement.await)
           }),
-        runAgent: (agentName, origin) => Effect.asVoid(admit(threadId, { kind: "agent", agentName }, {}, origin)),
-        queueMessage: (input, secrets, origin) =>
-          Effect.flatMap(queuedMessage(input, secrets), ({ message, pending }) =>
-            Effect.asVoid(admit(threadId, { kind: "message", message }, {}, origin, false, pending)),
-          ),
-        queueTool: (target, args, origin, side = null) =>
+        runAgent: (agentName, origin) =>
+          Effect.asVoid(admit(threadId, { kind: "agent", agentName }, new Set(), origin)),
+        queueMessage: (input, secrets, origin, wake = false, subagentId) =>
           Effect.asVoid(
             admit(
               threadId,
-              { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side },
-              {},
+              { kind: "message", author: "code", input, ...(subagentId && { subagentId }) },
+              secrets.values,
               origin,
+              undefined,
+              wake,
             ),
           ),
+        queueTool: (target, args, origin, side = null, wake = false, secrets = new Set()) =>
+          Effect.asVoid(admit(threadId, { kind: "tool", target, args, side }, secrets, origin, undefined, wake)),
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
+        relayed: (authority) => relayedControl(authority, admit, terminate, statusOf),
       })
 
       // Each poll also settles the runs whose holders died, settles a claim of this holder that has no execution
       // behind it, and interrupts an execution here whose run another process settled, by terminate or as lost.
       const tick = Effect.gen(function* () {
         yield* runStore.recoverLost()
+        yield* tree.takeover
         yield* runStore.pruneHolders()
         const running = [...live]
         const owned = yield* runStore.owned(holder.id)
@@ -340,21 +578,6 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         }
       })
 
-      const deliveryResult = Effect.fnUntraced(function* (
-        threadId: string,
-        snapshot: SenderState,
-        reportingRun: Execution | undefined,
-      ) {
-        const { disposition, settlement, status, terminated } = snapshot
-        const outcome =
-          reportingRun && reportingRun.flowId === settlement?.flowId ? yield* reportingRun.settlement.await : undefined
-        const result = { status: settlement?.status ?? status, ...(outcome && { outcome }) }
-        if (disposition === undefined) return result
-        if (disposition === "failed_delivery") return { ...result, failedDelivery: true as const, stillQueued: false }
-        if (terminated !== null) return yield* new ThreadTerminated({ threadId, terminated })
-        if (settlement && !senderMayResume(settlement)) return { ...result, stillQueued: true }
-      })
-
       const waitForDelivery = (
         threadId: string,
         admitted: { seq: number; started: Execution | undefined },
@@ -389,15 +612,13 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             const result = yield* deliveryResult(threadId, snapshot, senders.get(admitted.seq) ?? local ?? waited)
             if (result) return result
 
-            started = yield* claimWith(
-              threadId,
-              (flowId) =>
-                runStore.claim(
-                  threadId,
-                  { holder: holder.id, flowId },
-                  { seq: admitted.seq, flowId: snapshot.settlement?.flowId ?? null },
-                ),
-              options,
+            // Review finding 8: a reclaim is not the send's own claim, so it reports with its tree's current settings.
+            started = yield* claimWith(threadId, (flowId) =>
+              runStore.claim(
+                threadId,
+                { holder: holder.id, flowId },
+                { seq: admitted.seq, flowId: snapshot.settlement?.flowId ?? null },
+              ),
             )
           }
         }).pipe(
@@ -414,11 +635,14 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         send: (threadId, content, sendOptions = {}) =>
           Effect.gen(function* () {
             const { attachments, options } = withoutAttachments(sendOptions)
+            // Review finding 9: the send's settings carry its command's logging, so its tree's runs report there.
+            const settings = { ...(yield* commandLogging), ...options }
+            tree.open(threadId)
             const thread = yield* threadStore.getThread(threadId)
             const agent = yield* loadAgent(thread.agentId, true)
             const message = yield* humanMessage(roleOf(senderSide(agent)), content, attachments)
             return yield* Effect.acquireUseRelease(
-              admit(threadId, { kind: "message", message }, options, external, true),
+              admit(threadId, { kind: "message", author: "human", message }, new Set(), external, settings),
               (admitted) => waitForDelivery(threadId, admitted, options),
               (admitted) => {
                 senders.delete(admitted.seq)
@@ -431,6 +655,9 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         abort: (threadId, exiting) => Effect.sync(() => live.get(threadId)?.cancel(exiting ? "exit" : "hold")),
         settled: (threadId) => Effect.suspend(() => live.get(threadId)?.settlement.await ?? Effect.undefined),
         status: statusOf,
+        awaitQuiet: tree.awaitQuiet,
+        stopAll: tree.stopAll,
+        abortAll: tree.abortAll,
       })
     }),
   )

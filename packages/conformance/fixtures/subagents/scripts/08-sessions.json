@@ -1,0 +1,37 @@
+{
+  "responses": [
+    {
+      "text": "Fixture reply."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "asker",
+                "name": "approval",
+                "arguments": {}
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ]
+    },
+    "asker": {
+      "responses": [
+        {
+          "text": "Approve?"
+        }
+      ],
+      "repeat": true
+    }
+  }
+}

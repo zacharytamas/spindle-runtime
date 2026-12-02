@@ -1,0 +1,65 @@
+{
+  "responses": [
+    {
+      "text": "Fixture reply."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "researcher",
+                "name": "r1",
+                "arguments": {
+                  "topic": "tides"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "tree",
+              "arguments": {
+                "target": "child",
+                "action": "inspect"
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "tree",
+              "arguments": {
+                "target": "child",
+                "action": "queue",
+                "content": "relayed"
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "tree",
+              "arguments": {
+                "target": "child",
+                "action": "stop"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ]
+    }
+  }
+}

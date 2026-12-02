@@ -9,6 +9,7 @@ import type {
   ProviderAssistantMessage,
   ProviderMessage,
   ProviderRequest,
+  ProviderTool,
   ProviderToolCallPart,
   ProviderToolResultContent,
   TextPart,
@@ -30,15 +31,26 @@ import {
   toLLMMessage,
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
+import { lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
-import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "#runtime/execution/turn.ts"
+import {
+  assignedAgent,
+  type DeclaredTurn,
+  type Loaded,
+  lookup,
+  type PromptSideValue,
+  roleOf,
+  SetupError,
+  type Side,
+} from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { FileStore, type ImageSlot, requestImageBytes, type StoredImage, slotKey } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
-export const promptScope = (turn: PromptSideValue): EnvScope => ({
+export const promptScope = (turn: Pick<DeclaredTurn, "agent" | "entryEnv" | "prompt">): EnvScope => ({
   agent: turn.agent.value.env,
   toolEntry: turn.entryEnv,
   prompt: turn.prompt.value.env,
@@ -62,6 +74,29 @@ export const validatedArguments = Effect.fnUntraced(function* (
     },
     catch: invalid,
   })
+})
+
+const creationSchema = (agentId: string) =>
+  Effect.flatMap(assignedAgent(agentId), (agent) => (agent === undefined ? Effect.undefined : sideASchema(agent)))
+
+// Design note rule 30: a child renders its creation arguments on every side, over the validated invocation arguments, or
+// over the stored ones where the prompt declares no schema. A root renders as it always has.
+const renderArguments = Effect.fnUntraced(function* (
+  prompt: Loaded<PromptDefinition>,
+  thread: Pick<Thread, "agentId" | "arguments" | "creationArguments">,
+) {
+  if (thread.creationArguments === null) return yield* validatedArguments(prompt, thread.arguments)
+  // The create stored side A's schema output, which is not that schema's input, so side A does not parse it again.
+  // Every other schema, side B's or a later handoff's, validates the invocation arguments (rule 29).
+  const schema = prompt.value.requiredSchema
+  if (
+    schema !== undefined &&
+    JSON.stringify(thread.arguments) === JSON.stringify(thread.creationArguments) &&
+    schema === (yield* creationSchema(thread.agentId))
+  )
+    return thread.creationArguments
+  const validated = yield* validatedArguments(prompt, thread.arguments)
+  return { ...(prompt.value.requiredSchema ? validated : thread.arguments), ...thread.creationArguments }
 })
 
 function declaresArgument(schema: unknown, property: string): boolean {
@@ -669,10 +704,11 @@ const buildRequest = (
   system: string,
   messages: ReadonlyArray<ProviderMessage>,
   signal: AbortSignal,
+  lifecycle: ReadonlyArray<ProviderTool>,
 ): ProviderRequest => {
   const prompt = turn.prompt.value
   const model = turn.model.value
-  const tools = [...turn.tools.values()].map((tool) => tool.definition)
+  const tools = [...[...turn.tools.values()].map((tool) => tool.definition), ...lifecycle]
   const reasoning = prompt.reasoning
   const levels = model.capabilities?.reasoningLevels
   const providerOptions =
@@ -761,8 +797,10 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const { turn, view } = side
   const { hooks, parent } = side.write
   const { history, secrets, run, record, observe, thread } = scope
-  // Runtime section 4 orders the seven steps of an assembly.
-  const rendered = yield* renderSystemPrompt(turn, secrets, yield* validatedArguments(turn.prompt, thread.arguments))
+  // Runtime section 4 orders the seven steps of an assembly. Creation arguments render only on a child's side prompts
+  // (rule 30). A nested prompt tool, which has a parent message, renders its own call's inputs alone (rule 29).
+  const args = yield* renderArguments(turn.prompt, parent ? { ...thread, creationArguments: null } : thread)
+  const rendered = yield* renderSystemPrompt(turn, secrets, args)
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
@@ -783,7 +821,14 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   yield* record("assemble", `prefilter_llm_history, ${countHooks(hooks, "prefilter_llm_history")} hooks`)
   const beforeRequest = run.stopAtBoundary()
   if (beforeRequest || run.turns.handoff) return undefined
-  const request = buildRequest(turn, system, messages, run.signal)
+  // Rule 9: the lifecycle tools are read after the last hook that can change the parent's flags, and a required tool
+  // choice counts this same list.
+  const lifecycle = yield* lifecycleDefinitions(turn, secrets)
+  if (turn.prompt.value.toolChoice === "required" && turn.tools.size + lifecycle.length === 0)
+    return yield* new SetupError({
+      message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but its request offers no tools`,
+    })
+  const request = buildRequest(turn, system, messages, run.signal, lifecycle)
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))

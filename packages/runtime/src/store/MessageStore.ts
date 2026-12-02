@@ -1,7 +1,7 @@
-import type { GetMessagesOptions, MessageUpdates } from "@standardagents/spec"
+import type { GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
-import { authorize, type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
+import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
@@ -14,13 +14,19 @@ import {
   type ThreadHistory,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
+import { projected } from "#runtime/store/SubagentStore.ts"
 import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "#runtime/store/schema.ts"
 
 const isCount = Schema.is(Schema.Natural)
 
 export const makeMessageStore = (db: Database) => {
-  const { sql, selectRun, runRows, openCalls, deliveryCursor } = db
+  const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const writeFiles = pendingFiles(db)
+  const project = projected(sql)
+  // Design note rule 24: every message the store hands out carries the registry's projection as of that read.
+  const projectOne = (row: MessageRow) =>
+    Effect.map(project([toMessage(row)]), ([message]) => message ?? toMessage(row))
+  const one = (rows: ReadonlyArray<MessageRow>) => (rows[0] === undefined ? Effect.succeed(null) : projectOne(rows[0]))
   const messageIdTaken = (id: string) =>
     Effect.map(sql`SELECT 1 FROM messages WHERE id = ${id}`, (rows) => rows.length > 0)
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
@@ -29,7 +35,7 @@ export const makeMessageStore = (db: Database) => {
     Effect.gen(function* () {
       const [row] = yield* runRows(threadId)
       if (row) {
-        const refusal = authorize(threadId, row, origin)
+        const refusal = yield* fence(threadId, row, origin)
         if (refusal) return yield* refusal
       }
       return row
@@ -58,12 +64,13 @@ export const makeMessageStore = (db: Database) => {
           const thread = yield* selectRun(threadId)
           const flowId = originFlow(origin)
           const { callerSeq, dequeue, resultPrompt, deliveredTo } = flowId === null ? {} : link
-          const refusal = authorize(threadId, thread, origin, "insert")
+          const refusal = yield* fence(threadId, thread, origin, "insert")
           if (refusal) return yield* refusal
-          if (dequeue !== undefined) {
+          if (dequeue !== undefined && flowId !== null) {
             const removed =
               yield* sql`DELETE FROM queue WHERE ${pending(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
             if (removed.length === 0) return yield* new QueueEntryGone({ seq: dequeue })
+            yield* takePart(threadId, flowId)
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
@@ -89,7 +96,7 @@ export const makeMessageStore = (db: Database) => {
             yield* sql`UPDATE threads SET ${deliveryCursor(deliveredTo)} = ${inserted.seq} WHERE id = ${threadId}`
           // The insert trigger added one, and BEGIN IMMEDIATE kept every other writer out since the read.
           return {
-            message: toMessage(row),
+            message: yield* projectOne(row),
             seq: inserted.seq,
             callerSeq: facts.caller_seq,
             revision: nested ? null : thread.revision + 1,
@@ -98,6 +105,8 @@ export const makeMessageStore = (db: Database) => {
       )
     }, unyielding),
 
+    // The messages as stored, without the projection. An execution caches them by the thread's revision, which a
+    // child's change does not move, so its reader projects each read with project.
     history: Effect.fn("MessageStore.history")(
       (threadId: string) =>
         Effect.gen(function* () {
@@ -128,16 +137,17 @@ export const makeMessageStore = (db: Database) => {
       unyielding,
     ),
 
-    messagesAfter: Effect.fn("MessageStore.messagesAfter")(
-      (threadId: string, seq: number) =>
-        Effect.map(
-          sql<MessageRow & { seq: number; admission_seq: number | null }>`
+    messagesAfter: Effect.fn("MessageStore.messagesAfter")(function* (threadId: string, seq: number) {
+      const rows = yield* sql<MessageRow & { seq: number; admission_seq: number | null }>`
           SELECT ${sql.literal(messageColumns)}, admission_seq FROM messages
-          WHERE thread_id = ${threadId} AND seq > ${seq} ORDER BY seq`,
-          (rows) => rows.map((row) => ({ seq: row.seq, admission: row.admission_seq, message: toMessage(row) })),
-        ),
-      unyielding,
-    ),
+          WHERE thread_id = ${threadId} AND seq > ${seq} ORDER BY seq`
+      const messages = yield* project(rows.map(toMessage))
+      return rows.map((row, index) => ({
+        seq: row.seq,
+        admission: row.admission_seq,
+        message: messages[index] ?? toMessage(row),
+      }))
+    }, unyielding),
 
     getMessages: Effect.fn("MessageStore.getMessages")(
       (threadId: string, options: GetMessagesOptions = {}) =>
@@ -157,7 +167,7 @@ export const makeMessageStore = (db: Database) => {
           const total = count?.total ?? 0
           const rows = yield* sql<MessageRow>`${selectMessages(where)}
             ORDER BY seq ${sql.literal(order === "asc" ? "ASC" : "DESC")} LIMIT ${limit ?? -1} OFFSET ${offset}`
-          return { messages: rows.map(toMessage), total, hasMore: offset + rows.length < total }
+          return { messages: [...(yield* project(rows.map(toMessage)))], total, hasMore: offset + rows.length < total }
         }).pipe(
           sql.withTransaction,
           // The client's BEGIN IMMEDIATE would block writers. A deferred BEGIN gives both reads one snapshot without it.
@@ -168,17 +178,13 @@ export const makeMessageStore = (db: Database) => {
 
     getMessage: Effect.fn("MessageStore.getMessage")(
       (threadId: string, messageId: string) =>
-        Effect.map(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])), (rows) =>
-          rows[0] === undefined ? null : toMessage(rows[0]),
-        ),
+        Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])), one),
       unyielding,
     ),
 
     messageAt: Effect.fn("MessageStore.messageAt")(
       (threadId: string, seq: number) =>
-        Effect.map(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`seq = ${seq}`])), (rows) =>
-          rows[0] === undefined ? null : toMessage(rows[0]),
-        ),
+        Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`seq = ${seq}`])), one),
       unyielding,
     ),
 
@@ -196,10 +202,10 @@ export const makeMessageStore = (db: Database) => {
             ...JSON.parse(patch),
           })
         }
-        if (Object.keys(changes).length === 0) return toMessage(current)
+        if (Object.keys(changes).length === 0) return yield* projectOne(current)
         const updated =
           yield* sql<MessageRow>`UPDATE messages SET ${sql.update(changes)} WHERE ${where} RETURNING ${sql.literal(messageColumns)}`
-        return toMessage(yield* first(updated, () => new MessageNotFound({ threadId, messageId })))
+        return yield* projectOne(yield* first(updated, () => new MessageNotFound({ threadId, messageId })))
       },
       sql.withTransaction,
       unyielding,
@@ -241,6 +247,8 @@ export const makeMessageStore = (db: Database) => {
     ),
 
     revision: Effect.fn("MessageStore.revision")(revision, unyielding),
+
+    project: <M extends Message>(messages: ReadonlyArray<M>) => unyielding(project(messages)),
 
     messageIdTaken: Effect.fn("MessageStore.messageIdTaken")(messageIdTaken, unyielding),
   }

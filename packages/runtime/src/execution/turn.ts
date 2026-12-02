@@ -8,6 +8,7 @@ import type {
   PromptSide,
   PromptToolConfig,
   ProviderTool,
+  SubagentRelationship,
   SubpromptConfig,
   ThreadState,
   ToolArgs,
@@ -39,12 +40,47 @@ export interface FunctionTool {
   readonly progressArgument?: string
 }
 
-export type Callable = Loaded<FunctionTool> | Loaded<PromptDefinition> | Loaded<AgentDefinition>
+// Design note section 4: the runtime's three lifecycle tools. A request offers them from the side's current flags, so
+// they are never entries of a prompt's prepared tool map. caller says whose view the call uses (rule 11).
+const LIFECYCLE_NAMES = ["subagents", "subagent_create", "subagent_message"] as const
+export type LifecycleName = (typeof LIFECYCLE_NAMES)[number]
+export const isLifecycleName = (name: string): name is LifecycleName =>
+  (LIFECYCLE_NAMES as ReadonlyArray<string>).includes(name)
+export interface LifecycleTool {
+  readonly kind: "lifecycle"
+  readonly name: LifecycleName
+  readonly caller: "model" | "code"
+}
+
+export interface Relationship {
+  readonly name: string
+  readonly declared: SubagentRelationship
+}
+
+// Design note rule 6: a relationship is named by its as, or by the unqualified part of its agent. A definition is user
+// data, so a hole or a malformed entry declares nothing.
+export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): ReadonlyArray<Relationship> => {
+  const declared: ReadonlyArray<unknown> =
+    config === undefined || config.human ? [] : Array.from(config.subagents ?? [])
+  return declared.flatMap((entry) =>
+    Predicate.isObject(entry) && typeof entry.agent === "string"
+      ? [
+          {
+            name: typeof entry.as === "string" ? entry.as : parseQualifiedName(entry.agent)[1],
+            declared: entry as unknown as SubagentRelationship,
+          },
+        ]
+      : [],
+  )
+}
+
+type Defined = Loaded<FunctionTool> | Loaded<PromptDefinition> | Loaded<AgentDefinition>
+export type Callable = Defined | LifecycleTool
 export type ToolEntry = PromptToolConfig & SubpromptConfig
 
 export interface ExposedTool {
   readonly name: string
-  readonly tool: Callable
+  readonly tool: Defined
   readonly entry: ToolEntry | undefined
   readonly definition: ProviderTool
 }
@@ -70,6 +106,17 @@ export interface HandlerSideValue extends SideIdentity {
   readonly config: HandlerSide
   readonly entryEnv?: PromptToolConfig["env"]
   readonly handler: Loaded<HandlerDefinition>
+}
+
+// What learning a prompt side's secrets reads. A prepared side is one, and so is the declaration that classification
+// reads without preparing the side, whose model or tools may not resolve (design note rule C4, review finding 3).
+export interface DeclaredTurn {
+  readonly kind: "prompt"
+  readonly agent: Loaded<AgentDefinition>
+  readonly entryEnv?: PromptToolConfig["env"]
+  readonly prompt: Loaded<PromptDefinition>
+  readonly model: Loaded<ModelDefinition> | undefined
+  readonly tools: ReadonlyMap<string, Pick<ExposedTool, "tool" | "entry">>
 }
 
 export type AutomatedSide = PromptSideValue | HandlerSideValue
@@ -255,6 +302,14 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
   return resolved
 })
 
+// The definitions alone decide this. A side that declares a relationship offers lifecycle tools by its flags at run
+// time, so its request checks them (assembleRequest). Callers check it after learning the prompt's secrets, so a
+// prompt that fails it still masks its secret defaults.
+export const requiredToolsProblem = (turn: PromptSideValue) =>
+  turn.prompt.value.toolChoice === "required" && turn.tools.size === 0 && relationshipsOf(turn.config).length === 0
+    ? new SetupError({ message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but lists no tools` })
+    : undefined
+
 export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
   agent: Loaded<AgentDefinition>,
   side: Side,
@@ -299,10 +354,6 @@ export const preparePrompt = Effect.fnUntraced(function* (
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
   const tools = yield* exposedTools(prompt, model, agent)
-  if (prompt.value.toolChoice === "required" && tools.size === 0)
-    return yield* new SetupError({
-      message: `Prompt ${prompt.qualifiedName} sets toolChoice to required but lists no tools`,
-    })
   return {
     agent,
     side,
