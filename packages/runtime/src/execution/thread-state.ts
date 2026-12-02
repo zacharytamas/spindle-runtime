@@ -180,7 +180,7 @@ class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupporte
 
 // Rule C14 and brief answer 1: the package declares children a property, so a read that would wait for the connection
 // throws this instead of returning an empty or stale array.
-export class StoreBusy extends Data.TaggedError("StoreBusy")<{ readonly member: string }> {
+class StoreBusy extends Data.TaggedError("StoreBusy")<{ readonly member: string }> {
   readonly code = "store_busy"
   override get message() {
     return `ThreadState.${this.member} cannot be read while another transaction holds the store. Read it again after an await.`
