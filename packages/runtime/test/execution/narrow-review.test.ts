@@ -1,13 +1,14 @@
 import { expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
-import { Effect, Result } from "effect"
+import { Effect, Fiber, Result, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
-import { ok } from "#conformance/scenarios/harness.ts"
+import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { cross } from "#runtime/execution/authority.ts"
+import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
-import { createThread } from "#runtime/execution/trigger.ts"
+import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { childHandle, createChild, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -149,4 +150,61 @@ it.effect(
       expect(outcomes.filter((text) => text.includes(secret))).toEqual([])
     }).pipe(Effect.provide(treeSetup({}, { tools: { send } }).layer))
   },
+)
+
+// A scheduler that lets the fiber run until pauseWhen first holds at a yield point, then holds every task of the fiber
+// until the test releases it, so the test can act between two steps of one supervisor operation.
+const pausing = (pauseWhen: () => boolean) => {
+  const cut = gate()
+  const release = gate()
+  let paused = false
+  const scheduler: Scheduler.Scheduler = {
+    executionMode: "async",
+    shouldYield: () => {
+      if (paused || !pauseWhen()) return false
+      paused = true
+      cut.release()
+      return true
+    },
+    makeDispatcher: () => ({
+      scheduleTask: (task) => {
+        if (paused) void release.opened.then(task)
+        else queueMicrotask(task)
+      },
+      flush: () => {},
+    }),
+  }
+  return { scheduler, cut, release: release.release }
+}
+
+const observing = (seen: Array<string>, name: string, content: string) => ({
+  observe: (event: ExecutionEvent) =>
+    Effect.sync(() => {
+      if (event.type === "message" && event.message.content?.endsWith(content)) seen.push(name)
+    }),
+})
+
+it.effect("finding 7 rule C3 sibling sends install their tree's settings in commit order", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const supervisor = yield* ThreadSupervisor
+    const root = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
+    const sibling = yield* seedChild(root.id)
+    yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${sibling.id}`
+    const address = yield* stateAtRest(root.id)
+    const seen: Array<string> = []
+    // Send A pauses at its first yield point after its queue row commits, and send B commits after it.
+    const rows = sql`SELECT seq FROM queue WHERE thread_id = ${root.id}`
+    const pause = pausing(() => Effect.runSync(rows).length > 0)
+    const sendA = supervisor.send(root.id, "A", observing(seen, "A", "final marker"))
+    const a = yield* Effect.forkChild(sendA.pipe(Effect.provideService(Scheduler.Scheduler, pause.scheduler)))
+    yield* Effect.promise(() => pause.cut.opened)
+    yield* supervisor
+      .send(sibling.id, "B", observing(seen, "B", "final marker"))
+      .pipe(Effect.ensuring(Effect.sync(pause.release)))
+    yield* Fiber.join(a)
+    yield* Effect.promise(() => address.queueMessage({ role: "user", content: "final marker" }))
+    yield* settled(root.id)
+    expect(seen).toEqual(["B"])
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
