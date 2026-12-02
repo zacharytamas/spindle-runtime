@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineTool } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
 import { Effect, Fiber, Result, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
@@ -246,3 +246,37 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
     expect(seen).toEqual(["new"])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current settings", () => {
+  const firstReached = gate()
+  const waiting = gate()
+  const resume = gate()
+  const seen: Array<string> = []
+  // The first message's run stops at its boundary once the test lets it, so the second send waits and then reclaims.
+  const pause = defineHook({
+    id: "pause",
+    hook: "after_create_message",
+    execute: async (state, message) => {
+      if (message.content !== "first message") return
+      firstReached.release()
+      await resume.opened
+      state.execution?.stop()
+    },
+  })
+  const base = treeSetup({}, { hooks: [pause], agent: { hooks: ["pause"] } })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const sibling = yield* seedChild(id)
+    const supervisor = yield* ThreadSupervisor
+    const first = yield* Effect.forkChild(supervisor.send(id, "first message"))
+    yield* Effect.promise(() => firstReached.opened)
+    const older = { ...observing(seen, "older send", "waiting message"), onWaiting: () => Effect.sync(waiting.release) }
+    const second = yield* Effect.forkChild(supervisor.send(id, "waiting message", older))
+    yield* Effect.promise(() => waiting.opened)
+    yield* supervisor.send(sibling.id, "replace settings", observing(seen, "newest send", "waiting message"))
+    resume.release()
+    yield* Fiber.join(first)
+    yield* Fiber.join(second)
+    expect(seen).toEqual(["newest send"])
+  }).pipe(Effect.ensuring(Effect.sync(resume.release)), Effect.provide(base.layer))
+})
