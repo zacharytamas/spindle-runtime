@@ -432,10 +432,10 @@ it.effect("finding 13 rule C14 a retained relayed handle reads its target's curr
     yield* settled(ref)
     const root = yield* stateAtRest(id)
     const retained = yield* Effect.promise(() => childHandle(root, ref))
-    const own = yield* stateAtRest(ref)
-    yield* Effect.promise(() => own.runAgent("notes"))
-    yield* settled(ref)
+    // A handoff's commit, which is what changes a thread's agent. A queued runAgent changes only the run's agent.
+    yield* ThreadStore.use((store) => store.setAgent(ref, "notes", {}, external, null))
     const other = yield* Effect.promise(() => childHandle(root, ref))
+    expect(other.agentId).toBe("notes")
     yield* Effect.promise(() => other.terminate())
     expect({ agentId: retained.agentId, terminated: retained.terminated }).toEqual({
       agentId: "notes",
