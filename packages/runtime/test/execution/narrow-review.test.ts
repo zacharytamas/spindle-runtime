@@ -9,7 +9,8 @@ import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
-import { external } from "#runtime/store/model.ts"
+import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { childHandle, createChild, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 
@@ -334,3 +335,62 @@ it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of th
     expect(logged.filter(([, line]) => line.includes(secret))).toEqual([])
   }).pipe(Effect.provide(Layer.merge(treeSetup().layer, recording(lines, "command"))))
 })
+
+it.effect(
+  "finding 6 rule C14 every allowed method of a relayed handle passes the store gate before its arguments",
+  () => {
+    let gates = 0
+    const counted = Effect.updateService(RunStore, (store) => ({
+      ...store,
+      readGate: (threadId: string, origin: WriteOrigin) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            gates += 1
+          }),
+          store.readGate(threadId, origin),
+        ),
+    }))
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const ref = yield* createChild(id, "asker")
+      yield* settled(ref)
+      const root = yield* stateAtRest(id)
+      const child = yield* Effect.promise(() => childHandle(root, ref))
+      const gated = (call: () => unknown) => {
+        const before = gates
+        call()
+        return gates > before
+      }
+      const lists = {
+        getAgentNames: gated(() => child.getAgentNames()),
+        getModelNames: gated(() => child.getModelNames()),
+        getPromptNames: gated(() => child.getPromptNames()),
+        emit: gated(() => child.emit("progress")),
+      }
+      // The gate count each argument getter sees when the method reads it.
+      const atRead: Record<string, boolean> = {}
+      yield* Effect.promise(async () => {
+        let before = gates
+        await child.getMessages({
+          get limit() {
+            atRead.getMessages = gates > before
+            return 1
+          },
+        })
+        before = gates
+        await child.queueMessage({
+          role: "user",
+          get content() {
+            atRead.queueMessage = gates > before
+            return "ordinary text"
+          },
+        })
+      })
+      yield* settled(ref)
+      expect({ lists, atRead }).toEqual({
+        lists: { getAgentNames: true, getModelNames: true, getPromptNames: true, emit: true },
+        atRead: { getMessages: true, queueMessage: true },
+      })
+    }).pipe(counted, Effect.provide(treeSetup().layer))
+  },
+)
