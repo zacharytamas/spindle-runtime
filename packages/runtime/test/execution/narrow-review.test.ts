@@ -422,3 +422,23 @@ it.effect("finding 6 rule C16 a repeat terminate through a relayed control check
     expect(yield* (yield* relayed(false)).terminate).toBe(own.terminated)
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+it.effect("finding 13 rule C14 a retained relayed handle reads its target's current agent and termination", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const retained = yield* Effect.promise(() => childHandle(root, ref))
+    const own = yield* stateAtRest(ref)
+    yield* Effect.promise(() => own.runAgent("notes"))
+    yield* settled(ref)
+    const other = yield* Effect.promise(() => childHandle(root, ref))
+    yield* Effect.promise(() => other.terminate())
+    expect({ agentId: retained.agentId, terminated: retained.terminated }).toEqual({
+      agentId: "notes",
+      terminated: other.terminated,
+    })
+    expect(other.terminated).toEqual(expect.any(Number))
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
