@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { defineHook, defineTool } from "@standardagents/spec"
-import { Effect, Fiber, Result, Scheduler } from "effect"
+import { Effect, Fiber, Logger, Result, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
@@ -279,4 +279,35 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
     yield* Fiber.join(second)
     expect(seen).toEqual(["newest send"])
   }).pipe(Effect.ensuring(Effect.sync(resume.release)), Effect.provide(base.layer))
+})
+
+// A logger layer that records each formatted line under the name of the command it stands for.
+const recording = (lines: Array<[string, string]>, name: string) =>
+  Logger.layer([Logger.make((entry) => lines.push([name, Logger.formatSimple.log(entry)]))])
+
+it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings its claim selected", () => {
+  const target = "routing sample"
+  const report = defineHook({
+    id: "report_sample",
+    hook: "after_create_message",
+    execute: async (_state, message) => {
+      if (message.content === target) throw new Error("sample formatting issue")
+    },
+  })
+  const lines: Array<[string, string]> = []
+  const seen: Array<string> = []
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const retained = yield* stateAtRest(id).pipe(Effect.provide(recording(lines, "older command")))
+    yield* ThreadSupervisor.use((supervisor) =>
+      supervisor.send(id, "replace settings", observing(seen, "current command", target)),
+    ).pipe(Effect.provide(recording(lines, "current command")))
+    yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
+    yield* settled(id)
+    const warnings = lines.filter(([, line]) => line.includes("Hook report_sample")).map(([name]) => name)
+    expect({ warnings, seen }).toEqual({ warnings: ["current command"], seen: ["current command"] })
+  }).pipe(
+    Effect.provide(recording(lines, "supervisor default")),
+    Effect.provide(treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer),
+  )
 })
