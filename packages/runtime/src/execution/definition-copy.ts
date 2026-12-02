@@ -35,3 +35,58 @@ export const inertCallable = Effect.fnUntraced(function* (name: string, from: De
   const agent = yield* lookup("agent", name, from)
   return agent && inertLoaded(agent)
 })
+
+// Review finding 5: an object that is not plain data, such as a schema, cannot be copied safely, so a definition read
+// gets a view of it that refuses every change, and each object read through the view is a view too.
+// shortcut: a property descriptor read through the view gives the original value, upgrade if a caller needs it.
+const readOnly = (target: object, views: WeakMap<object, unknown>): unknown => {
+  const known = views.get(target)
+  if (known !== undefined) return known
+  const view = new Proxy(target, {
+    get: (object, key) => {
+      const value: unknown = Reflect.get(object, key)
+      const descriptor = Reflect.getOwnPropertyDescriptor(object, key)
+      // A proxy must return a property that can neither change nor be reconfigured as it is.
+      if (descriptor?.configurable === false && descriptor.writable === false) return value
+      return Predicate.isObject(value) && typeof value !== "function" ? readOnly(value, views) : value
+    },
+    set: () => false,
+    defineProperty: () => false,
+    deleteProperty: () => false,
+    setPrototypeOf: () => false,
+  })
+  views.set(target, view)
+  return view
+}
+
+// Review finding 5: a definition read through a handle is the caller's own copy of its plain data, so editing it changes
+// nothing that the registry or a later run reads. The copy reads property descriptors, so it runs no getter an author
+// defined. An accessor becomes one on the copy that isolates what the author's getter returns each time it is read, and
+// an assignment makes it the copy's own value. A function is shared as it is. Any other object is a read-only view.
+export const isolated = (value: unknown, copies = new WeakMap<object, unknown>(), views = new WeakMap()): unknown => {
+  if (!Predicate.isObject(value) || typeof value === "function") return value
+  if (!isPlain(value)) return readOnly(value, views)
+  const known = copies.get(value)
+  if (known !== undefined) return known
+  const copy: object = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value))
+  copies.set(value, copy)
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) continue
+    const { get, enumerable = false } = descriptor
+    const own = (next: unknown) => Reflect.defineProperty(copy, key, { value: next, writable: true, enumerable })
+    Reflect.defineProperty(
+      copy,
+      key,
+      "value" in descriptor
+        ? { ...descriptor, value: isolated(descriptor.value, copies, views), writable: true }
+        : {
+            enumerable,
+            configurable: true,
+            get: () => (get ? isolated(Reflect.apply(get, value, []), copies, views) : undefined),
+            set: own,
+          },
+    )
+  }
+  return copy
+}

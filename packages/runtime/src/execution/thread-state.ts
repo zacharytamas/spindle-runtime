@@ -20,6 +20,7 @@ import {
   sourceOf,
 } from "#runtime/execution/authority.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
+import { isolated } from "#runtime/execution/definition-copy.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import {
   type EnvScope,
@@ -518,25 +519,6 @@ const relayedAttachments = (member: string) =>
   Promise.reject(
     new InvalidArguments({ message: notAvailable(`${member} with attachments through a relayed handle`, "M3b-4") }),
   )
-
-// Review finding 5: a definition a handle reads is the caller's own copy of its plain data, so editing it changes nothing
-// the registry or a later run reads. Functions and class instances, such as a schema, are shared as they are. The copy
-// reads property descriptors, so it invokes no getter that user code defined.
-const isolated = (value: unknown, copies = new WeakMap<object, unknown>()): unknown => {
-  if (!Predicate.isObject(value) || typeof value === "function" || !isPlain(value)) return value
-  const known = copies.get(value)
-  if (known !== undefined) return known
-  const copy: object = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value))
-  copies.set(value, copy)
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Reflect.getOwnPropertyDescriptor(value, key)
-    if (descriptor === undefined) continue
-    const own =
-      "value" in descriptor ? { ...descriptor, value: isolated(descriptor.value, copies), writable: true } : descriptor
-    Reflect.defineProperty(copy, key, own)
-  }
-  return copy
-}
 
 function definitions(state: StateContext, { run, check }: Bridge) {
   const registry = Context.get(state.services, Registry)
