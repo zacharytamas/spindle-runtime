@@ -31,9 +31,10 @@ import {
   toLLMMessage,
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
-import { lifecycleDefinitions } from "#runtime/execution/relationships.ts"
+import { lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import {
+  assignedAgent,
   type DeclaredTurn,
   type Loaded,
   lookup,
@@ -75,16 +76,25 @@ export const validatedArguments = Effect.fnUntraced(function* (
   })
 })
 
+const creationSchema = (agentId: string) =>
+  Effect.flatMap(assignedAgent(agentId), (agent) => (agent === undefined ? Effect.undefined : sideASchema(agent)))
+
 // Design note rule 30: a child renders its creation arguments on every side, over the validated invocation arguments, or
 // over the stored ones where the prompt declares no schema. A root renders as it always has.
 const renderArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
-  thread: Pick<Thread, "arguments" | "creationArguments">,
+  thread: Pick<Thread, "agentId" | "arguments" | "creationArguments">,
 ) {
   if (thread.creationArguments === null) return yield* validatedArguments(prompt, thread.arguments)
-  // The create stored its schema's output, which is not that schema's input, so it is not parsed again. Only a later
-  // handoff's invocation arguments are.
-  if (JSON.stringify(thread.arguments) === JSON.stringify(thread.creationArguments)) return thread.creationArguments
+  // The create stored side A's schema output, which is not that schema's input, so side A does not parse it again.
+  // Every other schema, side B's or a later handoff's, validates the invocation arguments (rule 29).
+  const schema = prompt.value.requiredSchema
+  if (
+    schema !== undefined &&
+    JSON.stringify(thread.arguments) === JSON.stringify(thread.creationArguments) &&
+    schema === (yield* creationSchema(thread.agentId))
+  )
+    return thread.creationArguments
   const validated = yield* validatedArguments(prompt, thread.arguments)
   return { ...(prompt.value.requiredSchema ? validated : thread.arguments), ...thread.creationArguments }
 })
