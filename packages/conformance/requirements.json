@@ -9231,5 +9231,45 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Handler-backed sides need no injected tools; they reach children through `ThreadState`."
+	},
+	{
+		"id": "specification:subagents:c7afd714",
+		"page": "specification:subagents",
+		"line": 197,
+		"section": "6.2 Child → Parent: Completion and Failure",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When the child session ends via `sessionStop` and the effective `parentCommunication` is `implicit`, the parent receives a queued silent message on the owning side's perspective:"
+	},
+	{
+		"id": "specification:subagents:d04a0a0f",
+		"page": "specification:subagents",
+		"line": 205,
+		"section": "6.2 Child → Parent: Completion and Failure",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`sessionFail` similarly delivers a failure message."
+	},
+	{
+		"id": "specification:subagents:9401dd65",
+		"page": "specification:subagents",
+		"line": 209,
+		"section": "6.3 Child → Parent: Status",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`sessionStatus` (and `state.setStatus()`) updates the parent's registry status text without ending child execution."
+	},
+	{
+		"id": "specification:threads:eaf30e4c",
+		"page": "specification:threads",
+		"line": 542,
+		"section": "9.3 Parent Messaging",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "If a child has no parent thread, `notifyParent()` does not queue anything externally; `setStatus()` similarly becomes a no-op when there is no parent registry entry."
 	}
 ]

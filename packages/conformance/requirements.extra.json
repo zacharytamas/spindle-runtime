@@ -1992,5 +1992,29 @@
     "section": "7.2 Lifecycle Tooling",
     "level": "MUST",
     "text": "Handler-backed sides need no injected tools; they reach children through `ThreadState`."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "6.2 Child → Parent: Completion and Failure",
+    "level": "MUST",
+    "text": "When the child session ends via `sessionStop` and the effective `parentCommunication` is `implicit`, the parent receives a queued silent message on the owning side's perspective:"
+  },
+  {
+    "page": "specification:subagents",
+    "section": "6.2 Child → Parent: Completion and Failure",
+    "level": "MUST",
+    "text": "`sessionFail` similarly delivers a failure message."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "6.3 Child → Parent: Status",
+    "level": "MUST",
+    "text": "`sessionStatus` (and `state.setStatus()`) updates the parent's registry status text without ending child execution."
+  },
+  {
+    "page": "specification:threads",
+    "section": "9.3 Parent Messaging",
+    "level": "MUST",
+    "text": "If a child has no parent thread, `notifyParent()` does not queue anything externally; `setStatus()` similarly becomes a no-op when there is no parent registry entry."
   }
 ]
