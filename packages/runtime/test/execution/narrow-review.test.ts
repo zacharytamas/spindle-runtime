@@ -559,3 +559,23 @@ it.effect(
     }).pipe(Effect.provide(treeSetup({}, { tools: { noop } }).layer))
   },
 )
+
+it.effect(
+  "finding 11 rule 17 a create redacts the relationship's description and the child's title with the parent's set",
+  () => {
+    const secret = "display-secret-1111"
+    const base = treeSetup({}, { side: { subagents: [{ agent: "asker", description: `Ask about ${secret}` }] } })
+    const agents = (base.setup.agents ?? []).map((agent) =>
+      agent.name === "asker" ? defineAgent({ ...agent, title: `Asker for ${secret}` }) : agent,
+    )
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const root = yield* stateAtRest(id)
+      yield* Effect.promise(() => root.setEnv("PARENT_TOKEN", secret, { type: "secret" }))
+      const ref = yield* createChild(id, "asker")
+      const sql = yield* SqlClient
+      const rows = yield* sql`SELECT title, description FROM subagents WHERE reference = ${ref}`
+      expect(rows).toEqual([{ title: "Asker for [redacted]", description: "Ask about [redacted]" }])
+    }).pipe(Effect.provide(makeLayer({ ...base.setup, agents })))
+  },
+)
