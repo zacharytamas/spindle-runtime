@@ -374,17 +374,17 @@ const stateBridge = (state: StateContext) => {
     })
   }
   // queueTool returns void, so its work is done when it returns, and a refusal is thrown.
-  const runSync = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => {
+  const runUngated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => {
     const refused = expired()
     if (refused !== undefined) throw refused
-    const exit = Effect.runSyncExitWith(services)(gated(effect))
+    const exit = Effect.runSyncExitWith(services)(effect)
     if (Exit.isSuccess(exit)) return exit.value
     throw Cause.squash(exit.cause)
   }
-  // A relayed handle's properties are reads too, so each access passes the same gate.
-  const readProperty = () => {
-    if (gate) runSync(Effect.void)
-  }
+  const runSync = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => runUngated(gated(effect))
+  // A relayed handle's properties are reads too, so each access passes the same gate, which returns the target's
+  // current agent and termination (review finding 13).
+  const readProperty = () => (gate ? runUngated(gate) : undefined)
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
   return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, readProperty }
@@ -914,12 +914,14 @@ export const makeThreadState = (state: StateContext): ThreadState => {
       return children
     },
     threadId,
-    agentId: state.thread.agentId,
+    get agentId() {
+      return readProperty()?.agentId ?? state.thread.agentId
+    },
     userId: null,
     createdAt: state.thread.createdAt,
     get terminated() {
-      readProperty()
-      return terminated
+      const current = readProperty()
+      return current ? current.terminated : terminated
     },
     get arguments() {
       readProperty()

@@ -86,13 +86,17 @@ export interface SessionFacts {
 }
 
 // Reads that a crossing makes: the read gate of a relayed handle and the root that keys a tree's settings.
-const crossingReads = ({ sql, selectRun, fence }: Database) => ({
+const crossingReads = ({ sql, threadRows, fence }: Database) => ({
   // Design note rule C14 and review finding 7: a read through a handle checks its origin and every link of its chain in
   // the store, so a source flow that another process recovered ends the handle. A terminated target stays readable.
+  // Review finding 13: it returns the target's current agent and termination, which a handle reads on each access.
   readGate: Effect.fn("RunStore.readGate")(
     function* (threadId: string, origin: WriteOrigin) {
-      const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
+      const rows = yield* threadRows<RunRow & { agent_id: string }>(threadId, `${runColumns}, agent_id`)
+      const run = yield* requireThread(threadId, rows)
+      const refusal = yield* fence(threadId, run, origin)
       if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
+      return { agentId: run.agent_id, terminated: run.terminated_at }
     },
     sql.withTransaction,
     Effect.provideService(BeginTransaction, "BEGIN"),
