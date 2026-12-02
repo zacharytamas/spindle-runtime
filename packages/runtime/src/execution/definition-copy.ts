@@ -7,7 +7,7 @@ import type { Definition } from "#runtime/registry/definition.ts"
 // descriptors, so no accessor an author defined runs. An accessor is left out. A function, or an object that is not
 // plain data such as a schema, is kept as it is, because classification reads none of its members.
 // shortcut: a proxy's descriptor and prototype traps still run, upgrade when the registry rejects proxied definitions.
-export const inert = (value: unknown, copies = new WeakMap<object, unknown>()): unknown => {
+const inert = (value: unknown, copies = new WeakMap<object, unknown>()): unknown => {
   if (!Predicate.isObject(value) || typeof value === "function" || !isPlain(value)) return value
   const known = copies.get(value)
   if (known !== undefined) return known
