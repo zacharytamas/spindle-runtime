@@ -41,6 +41,10 @@ small PNG before the timer starts and attaches it to the timed message. The file
 and the run is ok only when the first request holds every earlier message and the new one with the PNG's bytes.
 --children <n> stores n children of the thread in the registry before the timer starts.
 
+run --parent-seed <n> times a child's closing step instead: the subagents fixture's finisher, seeded on side A of a new
+lead that holds n messages with implicit communication, calls finish once. The time covers the step, its settlement,
+and the delivery it commits to the lead. The run is ok when the lead then holds exactly one message from the child.
+
 Each child runs with --conditions=spindle-source, so the probe times the source and needs no build.`
 
 const [command = "help", ...args] = process.argv.slice(2)
@@ -55,6 +59,7 @@ const cap = Number(option("--steps", "200"))
 const image = args.includes("--image")
 const children = Number(option("--children", "0"))
 const project = path.join(import.meta.dirname, "../../conformance/fixtures", fixture)
+const parentSeed = args.includes("--parent-seed") ? Number(option("--parent-seed", "0")) : undefined
 
 const median = (values: ReadonlyArray<number>) => {
   const sorted = [...values].sort((a, b) => a - b)
@@ -173,6 +178,64 @@ const run = async () => {
   }
 }
 
+const earlierMessages = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+    content: `Earlier message ${index}. ${"A sentence of ordinary length that pads the message. ".repeat(3)}`,
+  }))
+
+// The finisher closes with one finish call, and the lead it wakes answers once and stops.
+const closingScript = {
+  responses: [{ text: "Lead read the result." }],
+  repeat: true,
+  byModel: { finisher: { responses: [{ toolCalls: [{ name: "finish", arguments: { result: "done" } }] }] } },
+}
+
+// M3b-2's perf box: one closing step of a child whose implicit delivery goes to a parent of parentSeed messages.
+const closingRun = async (parentMessages: number) => {
+  const subagents = path.join(import.meta.dirname, "../../conformance/fixtures/subagents")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-step-probe-"))
+  try {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const provider = scriptedProvider(yield* decodeScript(JSON.stringify(closingScript)))
+        const supervisor = yield* ThreadSupervisor
+        const lead = yield* createThread("lead")
+        yield* appendMessages(lead.id, earlierMessages(parentMessages))
+        const [child] = yield* seedChildren(lead.id, 1, "finisher")
+        if (child === undefined) return yield* Effect.die("no child was seeded")
+        yield* appendMessages(child, earlierMessages(seed))
+        const started = performance.now()
+        const { outcome } = yield* supervisor.send(child, "go", { provider, stepCap: cap })
+        const elapsed = performance.now() - started
+        yield* supervisor.awaitQuiet(lead.id)
+        const delivered = yield* SqlClient.use(
+          (sql) => sql`SELECT 1 FROM messages WHERE thread_id = ${lead.id} AND subagent_id = ${child}`,
+        )
+        return { outcome, elapsed, delivered: delivered.length }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Registry.layer(subagents),
+            Layer.provideMerge(
+              supervisorLayer(),
+              Layer.provideMerge(layer, SqliteLive({ filename: path.join(dir, "probe.db") })),
+            ),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
+    )
+    const { outcome, elapsed, delivered } = result
+    const ok = outcome?.reason === "session_stop" && outcome.steps === 1 && delivered === 1
+    const reason = outcome?.reason
+    const totalMs = Number(elapsed.toFixed(2))
+    console.log(JSON.stringify({ runtime: platformName, parentSeed: parentMessages, seed, ok, reason, totalMs }))
+    if (!ok) process.exitCode = 1
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 const interleaved = () => {
   const index = args.indexOf("--rounds")
   const rounds = Number(index === -1 ? 10 : args[index + 1])
@@ -265,7 +328,7 @@ const quietRace = async () => {
   }
 }
 
-if (command === "run") await run()
+if (command === "run") await (parentSeed === undefined ? run() : closingRun(parentSeed))
 else if (command === "interleaved") interleaved()
 else if (command === "quiet-race") await quietRace()
 else console.log(USAGE)
