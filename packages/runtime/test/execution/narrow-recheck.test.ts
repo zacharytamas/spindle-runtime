@@ -333,3 +333,22 @@ it.effect(
     }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts, agents })))
   },
 )
+
+it.effect("rule C9 a queueTool that throws while another transaction holds the connection queues nothing", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const { id } = yield* createThread("assistant")
+    const state = yield* stateAtRest(id)
+    const { release } = yield* holdConnection
+    let thrown: unknown
+    try {
+      state.queueTool("subagents", {})
+    } catch (error) {
+      thrown = error
+    }
+    yield* release
+    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect((thrown as Error).message).toBe(asyncRunSync)
+    expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
