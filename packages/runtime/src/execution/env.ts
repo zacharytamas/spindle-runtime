@@ -26,13 +26,15 @@ export interface Secrets {
 
 // Review finding 6: one live set over two. A direct run at rest redacts with its call's set (design note rule C6) and
 // reports through its tree's printing set (rule C2), so a value it learns joins both at once, and it reads both as they
-// are, before any output, its initialization's and its hold notices included.
+// are, before any output, its initialization's and its hold notices included. Review finding 4: each set starts with
+// what the other held, so the printer and the caller also cover what the other learned before the run.
 export class LinkedSecrets extends Set<string> {
   readonly #sets: ReadonlyArray<Set<string>>
 
   constructor(...sets: ReadonlyArray<Set<string>>) {
     super()
     this.#sets = sets
+    for (const value of this.#union()) for (const set of sets) set.add(value)
   }
 
   static {
