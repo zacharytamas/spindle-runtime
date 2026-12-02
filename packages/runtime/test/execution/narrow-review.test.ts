@@ -394,3 +394,31 @@ it.effect(
     }).pipe(counted, Effect.provide(treeSetup().layer))
   },
 )
+
+it.effect("finding 6 rule C16 a repeat terminate through a relayed control checks its chain before it answers", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const own = yield* stateAtRest(ref)
+    yield* Effect.promise(() => own.terminate())
+    const target = yield* ThreadStore.use((store) => store.getThread(ref))
+    const control = (yield* ThreadSupervisor).control(ref)
+    const relayed = (expired: boolean) =>
+      Effect.map(
+        cross(
+          {
+            threadId: id,
+            origin: { kind: "handle", flowId: null, terminated: null, expired: () => expired },
+            secrets: new Set(),
+          },
+          target,
+        ),
+        (authority) => control.relayed(authority),
+      )
+    const ended = yield* Effect.result((yield* relayed(true)).terminate)
+    expect(Result.isFailure(ended) && ended.failure._tag).toBe("HandleExpired")
+    // A handle whose chain holds still gets the stored timestamp, and nothing is written.
+    expect(yield* (yield* relayed(false)).terminate).toBe(own.terminated)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
