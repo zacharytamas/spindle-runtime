@@ -181,7 +181,12 @@ export const executeTool = Effect.fn("executeTool")(function* (
   writeCall?: WriteContext["call"],
 ) {
   if (context.generation !== context.execution.turns.generation) return undefined
-  if (tool.kind === "lifecycle") return yield* context.subagents.run(context, tool, input, contextOrigin(context))
+  if (tool.kind === "lifecycle") {
+    // A lifecycle call commits its effects, so it is marked entered first, and a stop it causes keeps its result.
+    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
+    onExecute?.()
+    return yield* context.subagents.run(context, tool, input, contextOrigin(context))
+  }
   if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, onExecute)
   if (!isFunctionTool(tool)) {
     if (!context.callerMessage || !context.runPrompt)
