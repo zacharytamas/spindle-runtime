@@ -14,9 +14,9 @@ import {
   prompt,
   requesters,
   requestOf,
+  runStatusIn,
   shell,
   spindleWith,
-  statusOf,
   threadOf,
 } from "#runtime/test/cli/chat-process.ts"
 import {
@@ -186,7 +186,7 @@ describe("spindle chat", () => {
           ["user", "three"],
           ["assistant", "ack: three"],
         ])
-        expect(yield* statusOf(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -289,7 +289,7 @@ describe("spindle chat", () => {
       yield* session.end
       expect(yield* session.exit).toBe(0)
       const thread = yield* threadOf(session)
-      expect(yield* statusOf(db, thread)).toEqual(["idle", "stop_on_response"])
+      expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
       expect(linesOf(session.err())).toEqual([note.thread(thread), note.resume("assistant", thread, db, dir)])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
@@ -792,7 +792,7 @@ describe("spindle chat", () => {
           ["user", "two"],
           ["assistant", "back"],
         ])
-        expect(yield* statusOf(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -834,7 +834,7 @@ describe("spindle chat", () => {
         expect(yield* up.exit).toBe(0)
         expect(linesOf(up.err()).slice(0, 2)).toEqual([note.thread(thread), note.status("failed", "step_error")])
         expect(linesOf(up.out())).toEqual(["> two", "Hello! How can I help?", "> "])
-        expect(yield* statusOf(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )

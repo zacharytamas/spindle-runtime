@@ -152,7 +152,7 @@ export const messagesOf = (db: string, thread: string) =>
     (rows) => rows.map((row) => [row.role, row.role === "tool" ? row.tool_status : row.content]),
   )
 
-export const statusOf = (db: string, thread: string) =>
+export const runStatusIn = (db: string, thread: string) =>
   Effect.map(query(db, "SELECT run_state, run_reason FROM threads WHERE id = ?", [thread]), ([row]) => [
     row?.run_state,
     row?.run_reason ?? null,

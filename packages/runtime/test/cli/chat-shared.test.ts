@@ -15,9 +15,9 @@ import {
   prompt,
   queuedIn,
   requesters,
+  runStatusIn,
   shell,
   spindleWith,
-  statusOf,
   threadOf,
 } from "#runtime/test/cli/chat-process.ts"
 import {
@@ -303,7 +303,7 @@ describe("spindle chat beside other processes", () => {
         expect(linesOf(session.out())).toEqual(["> next", "ack: next", "> "])
         expect(yield* toolRows(db, thread)).toEqual([["error", CLOSING.lost]])
         expect(yield* lines(at("tool-log"))).toEqual(["a"])
-        expect(yield* statusOf(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -371,7 +371,7 @@ describe("spindle chat beside other processes", () => {
         const notes = linesOf(session.err())
         expect(notes.slice(-2)).toEqual([note.outputClosed, note.resume("assistant", thread, db, queue)])
         expect(notes.filter((line) => /^\s+at /.test(line))).toEqual([])
-        expect((yield* statusOf(db, thread))[0]).toBe("idle")
+        expect((yield* runStatusIn(db, thread))[0]).toBe("idle")
         expect(yield* toolRows(db, thread)).toEqual([["success", "released a, aborted false"]])
         expect(yield* exists(at("tool-aborted-a"))).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
