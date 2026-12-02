@@ -23,7 +23,8 @@ import { relayFrom } from "#runtime/execution/thread-state.ts"
 import { describe, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { toJson } from "#runtime/store/json.ts"
+import { unyielding } from "#runtime/store/database.ts"
+import { toJson, toPlain } from "#runtime/store/json.ts"
 import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
 import { SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -86,6 +87,15 @@ const valueAt = (value: unknown, path: ReadonlyArray<PropertyKey>) => {
   return current
 }
 
+// Rule 13 and review finding 12: the child keeps the schema's output (Subagents section 5.1). It comes from user code,
+// so it is read once into inert data, and an output that is not a plain JSON object fails the call.
+const validatedOf = (output: unknown, name: string) => {
+  const plain = toPlain(output)
+  return Result.isSuccess(plain) && Predicate.isObject(plain.success) && !Array.isArray(plain.success)
+    ? Result.succeed(plain.success as Record<string, unknown>)
+    : Result.fail(toolFailure(`The validated arguments for relationship ${name} are not a plain JSON object`))
+}
+
 // Rule 13: arguments are checked against the child's side A requiredSchema when the call runs. The schema is user code,
 // so it runs under the tool time limit and the inherited deadline, as an ordinary tool's validation does.
 const checkArguments = Effect.fnUntraced(function* (
@@ -95,7 +105,7 @@ const checkArguments = Effect.fnUntraced(function* (
   args: Record<string, unknown>,
 ) {
   const schema = yield* sideASchema(child)
-  if (schema === undefined) return undefined
+  if (schema === undefined) return Result.succeed(args)
   const timeout = context.toolTimeout?.("subagent_create")
   const validator = new Callback(context.deadlineNanos)
   const parsing = Effect.tryPromise({
@@ -112,16 +122,18 @@ const checkArguments = Effect.fnUntraced(function* (
           context.scope,
         ),
   )
-  if (Result.isFailure(parsed)) return toolFailure(parsed.failure)
-  if (parsed.success.success) return undefined
+  if (Result.isFailure(parsed)) return Result.fail(toolFailure(parsed.failure))
+  if (parsed.success.success) return validatedOf(parsed.success.data, name)
   const missing: Array<string> = []
   const invalid: Array<string> = []
   for (const issue of parsed.success.error.issues)
     (valueAt(args, issue.path) === undefined ? missing : invalid).push(issue.path.map(String).join("."))
-  return errorResult(
-    `The arguments for relationship ${name} do not match the requiredSchema of its side A prompt.`,
-    "subagent_arguments_required",
-    { missing, invalid },
+  return Result.fail(
+    errorResult(
+      `The arguments for relationship ${name} do not match the requiredSchema of its side A prompt.`,
+      "subagent_arguments_required",
+      { missing, invalid },
+    ),
   )
 })
 
@@ -186,17 +198,16 @@ const afterCreated = Effect.fnUntraced(
   Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),
 )
 
-// Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. Every value
-// written to the child is derived from the arguments redacted with the parent's secrets, so none reaches the child.
-const commitChild = Effect.fnUntraced(function* (
+// Rule 17: what a create writes, every value derived from the validated arguments and the definitions redacted with
+// the parent's live set, so none reaches the child or its registry entry in plain text (review finding 11).
+const childRow = Effect.fnUntraced(function* (
   call: LifecycleCall,
-  relationship: LifecycleCall["view"][number],
+  { name: relationship, declared }: LifecycleCall["view"][number],
   child: Loaded<AgentDefinition>,
   name: string,
   given: Record<string, unknown>,
 ) {
-  const { context, origin } = call
-  const { declared } = relationship
+  const { context } = call
   const redact = redactor(context.secrets.values)
   const args = mapStrings(given, redact, redact)
   const label = declared.initAgentNameProperty === undefined ? undefined : args[declared.initAgentNameProperty]
@@ -205,23 +216,37 @@ const commitChild = Effect.fnUntraced(function* (
   const message = { role: "user", content, metadata: { forwarded_from: context.thread.id } }
   const policy = yield* Effect.orDie(codeMessage(message, context.secrets.values, undefined))
   const admitted = yield* Effect.orDie(policy())
-  const created = yield* Effect.result(
-    (yield* SubagentStore).create(
-      context.thread.id,
-      {
-        side: call.side,
-        relationship: relationship.name,
-        agentId: child.qualifiedName,
-        title: typeof child.value.title === "string" ? child.value.title : null,
-        description: descriptionOf(declared, child),
-        blocking: 0,
-        threadName: redact(typeof label === "string" && label !== "" ? label : name),
-        parentCommunication: declared.parentCommunication ?? "implicit",
-        maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
-        creationArguments: args,
-        firstMessage: admitted.entry.message,
-      },
-      origin,
+  return {
+    side: call.side,
+    relationship,
+    agentId: child.qualifiedName,
+    title: typeof child.value.title === "string" ? redact(child.value.title) : null,
+    description: redact(descriptionOf(declared, child)),
+    blocking: 0,
+    threadName: redact(typeof label === "string" && label !== "" ? label : name),
+    parentCommunication: declared.parentCommunication ?? "implicit",
+    maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
+    creationArguments: args,
+    firstMessage: admitted.entry.message,
+  } as const
+})
+
+// Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
+// redacted with no yield before the create commits, as an admission's policy runs at its commit (review finding 1).
+const commitChild = Effect.fnUntraced(function* (
+  call: LifecycleCall,
+  relationship: LifecycleCall["view"][number],
+  child: Loaded<AgentDefinition>,
+  name: string,
+  given: Record<string, unknown>,
+) {
+  const { context, origin } = call
+  const subagents = yield* SubagentStore
+  const created = yield* unyielding(
+    Effect.result(
+      Effect.flatMap(childRow(call, relationship, child, name, given), (row) =>
+        subagents.create(context.thread.id, row, origin),
+      ),
     ),
   )
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
@@ -244,14 +269,14 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set.
   const redact = redactor(call.context.secrets.values)
   const args = mapStrings(parsed.success.arguments ?? {}, redact, redact)
-  const problem = yield* checkArguments(call.context, child, relationship.success.name, args)
-  if (problem !== undefined) return problem
+  const validated = yield* checkArguments(call.context, child, relationship.success.name, args)
+  if (Result.isFailure(validated)) return validated.failure
   // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
   if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args))
     return toolFailure(
       `The arguments for relationship ${relationship.success.name} gained a secret while they were validated, so Spindle created nothing. Call subagent_create again.`,
     )
-  return yield* commitChild(call, relationship.success, child, parsed.success.name, args)
+  return yield* commitChild(call, relationship.success, child, parsed.success.name, validated.success)
 })
 
 // Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
