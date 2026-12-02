@@ -264,6 +264,40 @@ it.effect(
 )
 
 it.effect(
+  "finding 10 rule C9 a relayed message whose own field is a throwing getter fails only as a redacted ValueNotJson",
+  () => {
+    const secret = "field-secret-1012"
+    const throwing = (field: string) =>
+      Object.defineProperty({ role: "user", content: "sample" }, field, {
+        enumerable: true,
+        get: () => {
+          throw new Error(`${field} read failed near ${secret}`)
+        },
+      })
+    return Effect.gen(function* () {
+      const root = yield* createThread("assistant")
+      const child = yield* seedChild(root.id)
+      const thread = yield* ThreadStore.use((store) => store.getThread(root.id))
+      const control = (yield* ThreadSupervisor).control(root.id)
+      const state = (yield* atRest(thread, control, { learn: false, secrets: new Set([secret]) })).state
+      const handle = yield* Effect.promise(() => childHandle(state, child.id))
+      const errors = yield* Effect.promise(() =>
+        Promise.all(
+          ["metadata", "content", "role"].map((field) =>
+            handle.queueMessage(throwing(field) as never).then(
+              () => ({ _tag: "written" }),
+              (error: { _tag?: string }) => error,
+            ),
+          ),
+        ),
+      )
+      expect(errors.map((error) => error._tag)).toEqual(["ValueNotJson", "ValueNotJson", "ValueNotJson"])
+      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toEqual([])
+    }).pipe(Effect.provide(treeSetup().layer))
+  },
+)
+
+it.effect(
   "finding 11 rule 17 a create redacts its stored fields with a value learned while it waited for the connection",
   () => {
     const secret = "late-secret-1111"
@@ -349,11 +383,14 @@ it.effect("rule C9 a queueTool that throws while another transaction holds the c
     const sql = yield* SqlClient
     const { id } = yield* createThread("assistant")
     const state = yield* stateAtRest(id)
+    // The worker deletes an entry it takes, so count inserts that committed instead of reading the queue.
+    yield* sql`CREATE TEMP TABLE queued(seq INTEGER)`
+    yield* sql`CREATE TEMP TRIGGER count_queued AFTER INSERT ON queue BEGIN INSERT INTO queued VALUES (NEW.seq); END`
     const { release } = yield* holdConnection
     const thrown = thrownBy(() => state.queueTool("subagents", {}))
     yield* release
     yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(thrown).toMatchObject({ message: asyncRunSync })
-    expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
+    expect(yield* sql`SELECT seq FROM queued`).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
