@@ -53,6 +53,118 @@ Subcommands:
 
 Global flags on every command are `--help` (`-h`), `--version` (`-v`), `--wizard`, `--completions`, and `--log-level`.
 
+## Examples
+
+After running `pnpm install && pnpm build`, you can exercise the runtime against the conformance fixtures under `packages/conformance/fixtures/`. Every command below also works with `bun` in place of `node`.
+
+### Validate a project
+
+Inspect all definitions in a valid fixture project, or see validation errors on an invalid one:
+
+```sh
+node packages/runtime/dist/cli/main.js validate packages/conformance/fixtures/agents-basic --list
+node packages/runtime/dist/cli/main.js validate packages/conformance/fixtures/invalid/both-sides-human
+```
+
+### Run an agent with tools (no API key required)
+
+Pass `--script` to drive the model side from a JSON script instead of calling a live provider. The `step-loop` fixture's `two-tools.json` script calls `write_note` and `read_note` through `ThreadState` key-value storage and then returns a final reply:
+
+```sh
+node packages/runtime/dist/cli/main.js run assistant \
+  --dir packages/conformance/fixtures/step-loop \
+  --script packages/conformance/fixtures/step-loop/scripts/two-tools.json \
+  -m "Save color as blue and read it back"
+```
+
+Add `--trace` to print each phase of the step loop and `--dump-requests` to print the JSON requests sent to the provider (with secrets redacted and binary payloads summarized by byte count):
+
+```sh
+node packages/runtime/dist/cli/main.js run assistant \
+  --dir packages/conformance/fixtures/step-loop \
+  --script packages/conformance/fixtures/step-loop/scripts/two-tools.json \
+  --trace \
+  --dump-requests \
+  -m "Save color as blue and read it back"
+```
+
+### Persist a thread in SQLite, check status, and continue
+
+Pass `--db` to persist the thread. `run` prints `spindle: thread <thread-id>` on stderr:
+
+```sh
+node packages/runtime/dist/cli/main.js run assistant \
+  --dir packages/conformance/fixtures/step-loop \
+  --script packages/conformance/fixtures/step-loop/scripts/two-tools.json \
+  --db /tmp/spindle.sqlite \
+  -m "Save color as blue"
+```
+
+Inspect the thread's status, send a follow-up message, or resume it in an interactive chat session:
+
+```sh
+node packages/runtime/dist/cli/main.js status <thread-id> --db /tmp/spindle.sqlite
+
+node packages/runtime/dist/cli/main.js send <thread-id> \
+  --dir packages/conformance/fixtures/step-loop \
+  --script packages/conformance/fixtures/step-loop/scripts/text-reply.json \
+  --db /tmp/spindle.sqlite \
+  -m "Anything else?"
+
+node packages/runtime/dist/cli/main.js chat assistant \
+  --dir packages/conformance/fixtures/step-loop \
+  --script packages/conformance/fixtures/step-loop/scripts/text-reply.json \
+  --db /tmp/spindle.sqlite \
+  --thread <thread-id>
+```
+
+### Two-prompt agents and per-thread files
+
+Run a two-prompt agent (`pair`, where both sides are backed by prompts up to `maxSessionTurns`) or exercise per-thread file storage (`writeFile` / `readFile`):
+
+```sh
+node packages/runtime/dist/cli/main.js run pair \
+  --dir packages/conformance/fixtures/sides \
+  --script packages/conformance/fixtures/sides/scripts/pair.json \
+  --trace \
+  -m "Start review"
+
+node packages/runtime/dist/cli/main.js run assistant \
+  --dir packages/conformance/fixtures/files \
+  --script packages/conformance/fixtures/files/scripts/write_read.json \
+  -m "Write and read a file"
+```
+
+### Subagents
+
+The `subagents` fixture exercises spawning child threads, maintaining the child registry, messaging across handles, and waiting for the whole subtree to settle. Its scripts use `byModel` so the parent (`lead`) and child (`researcher`) models each read their own scripted responses, and `run` prefixes child output with the child's name (such as `[r1]`):
+
+```sh
+node packages/runtime/dist/cli/main.js run lead \
+  --dir packages/conformance/fixtures/subagents \
+  --script packages/conformance/fixtures/subagents/scripts/01-spawn.json \
+  -m "Research tides"
+
+node packages/runtime/dist/cli/main.js run lead \
+  --dir packages/conformance/fixtures/subagents \
+  --script packages/conformance/fixtures/subagents/scripts/02-message-list.json \
+  -m "Research and check in"
+```
+
+See [packages/conformance/fixtures/subagents/README.md](packages/conformance/fixtures/subagents/README.md) for the full set of subagent fixture scripts.
+
+### Chat with a live OpenAI-compatible model
+
+The `hello-world` fixture configures `openaiCompatible` from `SPINDLE_TEST_BASE_URL`, `SPINDLE_TEST_API_KEY`, and `SPINDLE_TEST_MODEL`:
+
+```sh
+SPINDLE_TEST_BASE_URL=https://api.openai.com/v1 \
+SPINDLE_TEST_API_KEY=sk-... \
+SPINDLE_TEST_MODEL=gpt-4o-mini \
+node packages/runtime/dist/cli/main.js chat assistant \
+  --dir packages/conformance/fixtures/hello-world
+```
+
 ## Roadmap
 
 The full milestone plan is in [docs/plans/milestones.md](docs/plans/milestones.md). Version 1 covers M1 through M4.
