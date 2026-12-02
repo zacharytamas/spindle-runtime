@@ -545,3 +545,38 @@ it.effect("decision 6 a human send refreshes the settings a takeover in its open
     expect(seen.filter((content) => content?.endsWith("] pending"))).toHaveLength(1)
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+it.effect("decision 7 a human send's run that fails initialization again suspends the start until a new admission", () => {
+  let attempts = 0
+  const hook = defineHook({
+    id: "always_break",
+    hook: "after_thread_created",
+    execute: async () => {
+      attempts++
+      throw new Error("broken initialization")
+    },
+  })
+  const base = treeSetup().setup
+  const layer = makeLayer({
+    ...base,
+    agents: [
+      defineAgent({ name: "asker", hooks: ["always_break"], sideA: { prompt: "asker" }, sideB: { human: true } }),
+      ...(base.agents ?? []).filter((a) => a.name !== "asker"),
+    ],
+    hooks: [hook],
+  })
+  return Effect.gen(function* () {
+    const supervisor = yield* ThreadSupervisor
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    expect(attempts).toBe(1)
+    yield* Effect.exit(supervisor.send(ref, "hello"))
+    yield* settled(ref)
+    expect(attempts).toBe(2)
+    expect(yield* row(ref)).toMatchObject({ start_failed_at: expect.any(Number), run_state: "failed" })
+    for (let n = 0; n < 10; n++) yield* TestClock.adjust("250 millis")
+    yield* settled(ref)
+    expect(attempts).toBe(2)
+  }).pipe(Effect.provide(layer))
+})
