@@ -81,8 +81,11 @@ const renderArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
   thread: Pick<Thread, "arguments" | "creationArguments">,
 ) {
+  if (thread.creationArguments === null) return yield* validatedArguments(prompt, thread.arguments)
+  // The create stored its schema's output, which is not that schema's input, so it is not parsed again. Only a later
+  // handoff's invocation arguments are.
+  if (JSON.stringify(thread.arguments) === JSON.stringify(thread.creationArguments)) return thread.creationArguments
   const validated = yield* validatedArguments(prompt, thread.arguments)
-  if (thread.creationArguments === null) return validated
   return { ...(prompt.value.requiredSchema ? validated : thread.arguments), ...thread.creationArguments }
 })
 
