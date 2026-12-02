@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import { type AgentDefinition, defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect, Fiber, Layer, Logger, Result, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
+import { z } from "zod"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { cross } from "#runtime/execution/authority.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
@@ -465,4 +466,76 @@ it.effect("finding 3 rule C18 a tool that no longer resolves leaves its prompt's
     expect(yield* Effect.promise(() => handle.envType("CITY"))).toBe("secret")
     expect(secrets.has("example city")).toBe(true)
   }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
+})
+
+// The asker agent with one of its fields replaced by an accessor that counts its reads.
+const askerWith = (field: "sideA" | "env", get: (asker: AgentDefinition) => unknown) => {
+  const base = treeSetup()
+  const agents = (base.setup.agents ?? []).map((agent) => {
+    if (agent.name !== "asker") return agent
+    const copy = defineAgent({ ...agent })
+    Object.defineProperty(copy, field, { enumerable: true, get: () => get(agent) })
+    return copy
+  })
+  return makeLayer({ ...base.setup, agents })
+}
+
+it.effect("finding 5 rule C4 a lookup of an existing child reads no accessor of its definition", () => {
+  let reads = 0
+  const layer = askerWith("sideA", (asker) => {
+    reads += 1
+    return asker.sideA
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const before = reads
+    const handle = yield* Effect.promise(() => childHandle(root, ref))
+    expect(handle.threadId).toBe(ref)
+    expect(reads - before).toBe(0)
+  }).pipe(Effect.provide(layer))
+})
+
+it.effect("finding 5 rule C1 each definition read gets its own view of an accessor-backed field", () => {
+  const env = { CITY: "Detroit" }
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const [first, second] = yield* Effect.promise(async () => {
+      const handle = await childHandle(root, ref)
+      return Promise.all([handle.loadAgent<AgentDefinition>("asker"), handle.loadAgent<AgentDefinition>("asker")])
+    })
+    expect({ shared: first.env === second.env, registry: second.env === env }).toEqual({
+      shared: false,
+      registry: false,
+    })
+    expect(second.env).toEqual(env)
+  }).pipe(Effect.provide(askerWith("env", () => env)))
+})
+
+it.effect("finding 5 rule C1 a schema read through a handle cannot change the registry's schema", () => {
+  const base = treeSetup()
+  const registered = (base.setup.prompts ?? []).find((prompt) => prompt.name === "researcher")?.requiredSchema
+  return Effect.gen(function* () {
+    expect.assert(registered instanceof z.ZodObject)
+    const topic = registered.shape.topic
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const root = yield* stateAtRest(id)
+    const loaded = yield* Effect.promise(async () =>
+      (await childHandle(root, ref)).loadPrompt<{ requiredSchema: z.ZodObject }>("researcher"),
+    )
+    const shape = loaded.requiredSchema.shape
+    Reflect.set(shape, "topic", z.number())
+    Reflect.deleteProperty(shape, "label")
+    Reflect.set(shape, "added", z.string())
+    expect(Object.keys(registered.shape)).toEqual(["topic", "label"])
+    expect(registered.shape.topic).toBe(topic)
+    expect(registered.safeParse({ topic: "tides" }).success).toBe(true)
+  }).pipe(Effect.provide(base.layer))
 })
