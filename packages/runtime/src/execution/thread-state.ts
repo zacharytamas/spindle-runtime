@@ -9,7 +9,13 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { plainFields, plainMetadata, relayedValue, type SecretInArguments } from "#runtime/execution/admission.ts"
+import {
+  type Provenance,
+  plainFields,
+  plainMetadata,
+  relayedValue,
+  type SecretInArguments,
+} from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -115,13 +121,13 @@ export interface ThreadControl {
     origin: WriteOrigin,
   ) => Effect.Effect<ToolResult, WriteError | ThreadBusy | SetupError, Registry | Stores>
   readonly runAgent: (agentName: string, origin: WriteOrigin) => Effect.Effect<void, AdmissionError, Registry | Stores>
-  // subagentId is the child reference the runtime sets on a message a child sends up. It never comes from input.
+  // The provenance is the runtime's, written after redaction (rules 23 and 44). It never comes from input.
   readonly queueMessage: (
     input: QueueMessageInput,
     secrets: Secrets,
     origin: WriteOrigin,
     wake?: boolean,
-    subagentId?: string,
+    provenance?: Provenance,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
   // The arguments are user data. The admission encodes them once and refuses a value of the live set (rule C9).
   readonly queueTool: (
@@ -145,7 +151,10 @@ export interface ThreadControl {
 // Design note rules C7, C9, and C12: what a relayed handle admits or ends on its target. Every member writes with the
 // authority's origin and redacts or refuses with its live set, and an admission wakes the target.
 export interface RelayedControl {
-  readonly queueMessage: (input: unknown, subagentId?: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  readonly queueMessage: (
+    input: unknown,
+    provenance?: Provenance,
+  ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
     args: unknown,
@@ -515,29 +524,31 @@ function messageMethods(
       if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
       const tags = provenance(metadata)
       if (Result.isFailure(tags)) return Promise.reject(tags.failure)
-      const { subagent_id, ...tagged } = { role, content, ...(silent !== undefined && { silent }), ...tags.success }
-      return run(relayed.queueMessage(tagged, subagent_id))
+      const { provenance: given, ...tagged } = tags.success
+      return run(relayed.queueMessage({ role, content, ...(silent !== undefined && { silent }), ...tagged }, given))
     },
   }
 }
 
 // Brief answer 5: a relayed write keeps the caller's role. A write toward a child names the thread it came from, and a
 // write toward a parent names the child it came from. A value that is not an object is left for the check to refuse.
-// Recheck finding 10: the metadata is read once into plain data before the provenance is added.
-type Provenance = { readonly metadata?: Record<string, unknown>; readonly subagent_id?: string }
+// Recheck finding 10: the metadata is read once into plain data. Review R6: the provenance stays apart from it, so the
+// policy writes it after redacting the caller's metadata.
+type Relayed = { readonly metadata?: Record<string, unknown>; readonly provenance: Provenance }
 const relayProvenance =
   (state: StateContext) =>
-  (metadata: unknown): Result.Result<Provenance, ValueNotJson> => {
+  (metadata: unknown): Result.Result<Relayed, ValueNotJson> => {
     const { authority } = state
     const source = authority && sourceOf(authority)
     const given = metadata === undefined ? {} : metadata
     if (authority === undefined || source === undefined || !isRecord(given))
-      return Result.succeed(metadata === undefined ? {} : { metadata: metadata as Record<string, unknown> })
-    return Result.map(plainMetadata(given as object, authority.secrets), (plain) =>
-      state.thread.parentId === source
-        ? { metadata: { ...plain, forwarded_from: source } }
-        : { metadata: { ...plain, subagent_id: source }, subagent_id: source },
-    )
+      return Result.succeed(
+        metadata === undefined ? { provenance: {} } : { metadata: metadata as Record<string, unknown>, provenance: {} },
+      )
+    return Result.map(plainMetadata(given as object, authority.secrets), (plain) => ({
+      metadata: plain,
+      provenance: state.thread.parentId === source ? { forwarded_from: source } : { subagent_id: source },
+    }))
   }
 
 const relayedAttachments = (member: string) =>

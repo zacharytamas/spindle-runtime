@@ -297,8 +297,7 @@ const relayedControl = (
   const admitted = (admission: Admission) =>
     Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
   return {
-    queueMessage: (input, subagentId) =>
-      admitted({ kind: "message", author: "code", input, ...(subagentId && { subagentId }) }),
+    queueMessage: (input, provenance) => admitted({ kind: "message", author: "code", input, provenance }),
     queueTool: (tool, args) => admitted({ kind: "tool", target: tool, args, side: null }),
     terminate: terminate(target, origin),
     status: statusOf(target),
@@ -518,11 +517,11 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           }),
         runAgent: (agentName, origin) =>
           Effect.asVoid(admit(threadId, { kind: "agent", agentName }, new Set(), origin)),
-        queueMessage: (input, secrets, origin, wake = false, subagentId) =>
+        queueMessage: (input, secrets, origin, wake = false, provenance) =>
           Effect.asVoid(
             admit(
               threadId,
-              { kind: "message", author: "code", input, ...(subagentId && { subagentId }) },
+              { kind: "message", author: "code", input, provenance },
               secrets.values,
               origin,
               undefined,

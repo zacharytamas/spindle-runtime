@@ -29,10 +29,18 @@ const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: Rea
   return found
 }
 
+// Rules 23 and 44: the runtime's own account of where a message from code came from. It never comes from input.
+export type Provenance = { readonly subagent_id?: string; readonly forwarded_from?: string }
+
 // What a caller asks the queue to hold. Who wrote a message is the caller's trusted fact, never read from the payload.
 export type Admission =
   | { readonly kind: "message"; readonly author: "human"; readonly message: QueueMessageInput }
-  | { readonly kind: "message"; readonly author: "code"; readonly input: unknown; readonly subagentId?: string }
+  | {
+      readonly kind: "message"
+      readonly author: "code"
+      readonly input: unknown
+      readonly provenance?: Provenance | undefined
+    }
   | {
       readonly kind: "tool"
       readonly target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" }
@@ -99,7 +107,7 @@ const queueRefused = (problem: string) => new QueueRefused({ message: `queueMess
 // Messages section 4: a message from code is user code's text. Each field is read once into inert data here, and the
 // returned policy redacts that data with the live set when the queue's transaction runs it (rule C9, review finding 1).
 // A create's first entry, which commits in the create's own transaction, applies it too (rule 17).
-export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, subagentId: string | undefined) =>
+export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, provenance: Provenance = {}) =>
   Effect.gen(function* () {
     if (!Predicate.isObject(input)) return yield* queueRefused("takes an object with a role and content")
     const { role, content, silent, metadata, attachments = [] } = input as Record<string, unknown>
@@ -112,7 +120,7 @@ export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, subage
     if (Result.isFailure(plain)) return yield* notJson("queued metadata", plain.failure, secrets)
     const items = Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
     const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success as CodeSnapshot["metadata"] }
-    return () => codePolicy(snapshot, items, secrets, subagentId)
+    return () => codePolicy(snapshot, items, secrets, provenance)
   })
 
 interface CodeSnapshot {
@@ -126,19 +134,27 @@ const codePolicy = (
   snapshot: CodeSnapshot,
   attachments: ReadonlyArray<unknown>,
   secrets: ReadonlySet<string>,
-  subagentId: string | undefined,
+  provenance: Provenance,
 ): Effect.Effect<Admitted & { readonly entry: Extract<QueueEntry, { kind: "message" }> }, QueueRefused> => {
   const { role, content, silent, metadata } = snapshot
   const redact = redactor(secrets)
   const files = attachmentsOf(attachments, redact)
   if (typeof files === "string") return Effect.fail(queueRefused(files))
+  // Review R6: a caller's key that the provenance names is dropped, the rest is redacted, and the provenance is written
+  // after, so a live set that holds a key or the reference cannot redact it.
+  const trusted = Object.entries(provenance).filter((field): field is [string, string] => typeof field[1] === "string")
+  const kept = metadata && Object.entries(metadata).filter(([key]) => !Object.hasOwn(provenance, key))
+  const merged =
+    kept === undefined && trusted.length === 0
+      ? undefined
+      : { ...redactMetadata(Object.fromEntries(kept ?? []), redact), ...Object.fromEntries(trusted) }
   const message: QueuedMessage = {
     role,
     content: redact(content),
     ...(silent === undefined ? {} : { silent }),
-    ...(metadata === undefined ? {} : { metadata: redactMetadata(metadata, redact) }),
+    ...(merged === undefined ? {} : { metadata: merged }),
     ...(files.refs.length === 0 ? {} : { attachments: files.refs }),
-    ...(subagentId === undefined ? {} : { subagent_id: subagentId }),
+    ...(provenance.subagent_id === undefined ? {} : { subagent_id: provenance.subagent_id }),
   }
   return Effect.succeed({ entry: { kind: "message", message }, files: files.pending })
 }
@@ -169,7 +185,7 @@ export const admissionPolicy = (
 ): Effect.Effect<Policy, QueueRefused | ValueNotJson> => {
   if (admission.kind === "tool") return toolEntry(admission, secrets)
   if (admission.kind === "message" && admission.author === "code")
-    return codeMessage(admission.input, secrets, admission.subagentId)
+    return codeMessage(admission.input, secrets, admission.provenance)
   const entry: QueueEntry =
     admission.kind === "agent"
       ? { kind: "agent", agentName: admission.agentName }

@@ -212,8 +212,8 @@ const childRow = Effect.fnUntraced(function* (
   const label = declared.initAgentNameProperty === undefined ? undefined : args[declared.initAgentNameProperty]
   const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
   const content = typeof first === "string" ? first : JSON.stringify(args)
-  const message = { role: "user", content, metadata: { forwarded_from: context.thread.id } }
-  const policy = yield* codeMessage(message, context.secrets.values, undefined)
+  const message = { role: "user", content }
+  const policy = yield* codeMessage(message, context.secrets.values, { forwarded_from: context.thread.id })
   const admitted = yield* policy()
   return {
     side: call.side,
@@ -292,8 +292,10 @@ const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: un
     )
   // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12).
   const authority = yield* cross(lifecycleSource(call), yield* (yield* ThreadStore).getThread(reference))
-  const message = { role: "user" as const, content, metadata: { forwarded_from: context.thread.id } }
-  const admitted = yield* Effect.result(context.control.relayed(authority).queueMessage(message))
+  const message = { role: "user" as const, content }
+  const admitted = yield* Effect.result(
+    context.control.relayed(authority).queueMessage(message, { forwarded_from: context.thread.id }),
+  )
   // A terminated child refuses the entry, which is this call's error and not the parent's.
   if (Result.isFailure(admitted))
     return admitted.failure._tag === "ThreadTerminated"
