@@ -20,7 +20,6 @@ import {
   sourceOf,
 } from "#runtime/execution/authority.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
-import { isolated } from "#runtime/execution/definition-copy.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import {
   type EnvScope,
@@ -528,7 +527,7 @@ function definitions(state: StateContext, { run, check }: Bridge) {
       if (typeof name !== "string") return invalid(`load ${kind} takes a string name`)
       return run(lookup(kind, name, state.from)).then((found) => {
         if (found === undefined) throw new Error(`No ${kind} named ${name} is defined`)
-        return isolated(found.value) as T
+        return found.value as T
       })
     }
   const names = (kind: "model" | "prompt" | "agent") => () => {

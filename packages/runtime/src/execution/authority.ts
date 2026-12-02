@@ -1,5 +1,4 @@
 import { Effect } from "effect"
-import { inertLoaded } from "#runtime/execution/definition-copy.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
@@ -24,16 +23,15 @@ export interface CrossingSource {
 const held: WriteOrigin = { kind: "handle", flowId: null, terminated: null, expired: () => false }
 
 // Design note rule C4: the target's thread values and the values and secret names its sides declare join the source's
-// set, so redaction through the handle only widens. Review findings 3 and 5: it reads inert copies of the definitions
-// and prepares no side, so it runs none of the target's authored code, and a tool or a model that no longer resolves
-// drops no declaration. Every source's set already holds the registry's secrets, which its own setup learned. It also
-// returns the agent's env, the scope an env read through the handle resolves in.
+// set, so redaction through the handle only widens. Review findings 3 and 5: it reads the definitions as loaded and
+// prepares no side, so it converts no schema, and a tool or a model that no longer resolves drops no declaration. Every
+// source's set already holds the registry's secrets, which its own setup learned. It also returns the agent's env, the
+// scope an env read through the handle resolves in.
 export const classify = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
   const secrets = yield* loadThreadSecrets(target.id, newSecrets(values))
-  const found = yield* assignedAgent(target.agentId)
-  if (found === undefined) return { secrets, env: undefined }
-  const agent = inertLoaded(found)
-  const entryEnv = yield* Effect.orElseSucceed(handoffEntryEnv(target, target.agentId, true), () => undefined)
+  const agent = yield* assignedAgent(target.agentId)
+  if (agent === undefined) return { secrets, env: undefined }
+  const entryEnv = yield* Effect.orElseSucceed(handoffEntryEnv(target, target.agentId), () => undefined)
   yield* Effect.ignore(learnSideSecrets(yield* declaredSides(agent, entryEnv), secrets, agent, entryEnv))
   // A row stored as text that a side declares secret is learned again with the declared names.
   return { secrets: yield* loadThreadSecrets(target.id, secrets), env: agent.value.env }
