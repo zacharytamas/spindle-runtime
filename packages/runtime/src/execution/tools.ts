@@ -47,6 +47,8 @@ export interface ToolCall {
   readonly arguments: Record<string, unknown> | undefined
   readonly argumentsText: string
   readonly problem: string | undefined
+  // Review R7: the arguments as the response stored them, serialized before any user code ran.
+  readonly stored?: string
 }
 
 export type PromptError = Effect.Error<ReturnType<typeof commitMessage>> | ResultUnreadable | KeyNotWellFormed

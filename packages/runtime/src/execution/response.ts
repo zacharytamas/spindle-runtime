@@ -15,15 +15,27 @@ const preview = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}...
 
 // Messages section 1 stores arguments as the JSON text of an object, so arguments that are not one are kept as the
 // text of invalid_json.
-export const argumentsOf = (call: ToolCall) => JSON.stringify(call.arguments ?? { invalid_json: call.argumentsText })
+const serialized = (call: Pick<ToolCall, "arguments" | "argumentsText">) =>
+  JSON.stringify(call.arguments ?? { invalid_json: call.argumentsText })
 
-// A call is run only when the provider named it and finished its arguments as one JSON object.
+// Review R7: a response's call reads the text it stored, so a later change to the provider's object reaches nothing.
+export const argumentsOf = (call: ToolCall) => call.stored ?? serialized(call)
+
+// A bound call's arguments, as the response stored them.
+const storedArguments = (call: ToolCall) => {
+  const parsed = parseJson(argumentsOf(call))
+  return Predicate.isObject(parsed) ? (parsed as Record<string, unknown>) : undefined
+}
+
+// A call is run only when the provider named it and finished its arguments as one JSON object. Its arguments are
+// serialized here, before any user code runs (review R7, N6).
 export const responseCalls = (response: ModelResponse): Array<ToolCall> =>
   [...response.calls.values()].map((call) => ({
     id: call.id,
     name: call.name,
     arguments: call.arguments,
     argumentsText: call.argumentsText,
+    stored: serialized(call),
     problem:
       call.name === ""
         ? `The provider sent call ${call.id} without the name of a tool`
@@ -144,11 +156,13 @@ export function observedMessage(message: Message, redact: (text: string) => stri
 
 export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
   if (call.problem || !turn.tools.has(call.name)) return
+  const args = storedArguments(call)
   for (const key of ["sessionStatus", "sessionStop", "sessionFail"] as const) {
     const binding = turn.config[key]
     if (binding?.name !== call.name) continue
-    const text = binding.messageProperty === undefined ? undefined : call.arguments?.[binding.messageProperty]
-    yield { key, detail: typeof text === "string" ? `${key} ${text}` : key }
+    const value = binding.messageProperty === undefined ? undefined : args?.[binding.messageProperty]
+    const text = typeof value === "string" ? value : undefined
+    yield { key, text, detail: text === undefined ? key : `${key} ${text}` }
   }
 }
 
