@@ -538,7 +538,7 @@ it.effect(
       prompt.name === "researcher"
         ? definePrompt({
             ...prompt,
-            requiredSchema: z.object({ topic: z.string(), count: z.string().transform(Number) }),
+            requiredSchema: z.object({ topic: z.string(), count: z.string().transform(Number) }) as never,
           })
         : prompt,
     )
