@@ -15,6 +15,7 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { childHandle, createChild, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // GPT-6.2 Astra's review of the narrowed build at 55e9aa9, findings 1 to 14. Each test fails at that commit.
 
@@ -579,3 +580,24 @@ it.effect(
     }).pipe(Effect.provide(makeLayer({ ...base.setup, agents })))
   },
 )
+
+it.effect("finding 12 rule 13 a create persists its child's validated arguments and starts from them", () => {
+  const base = treeSetup()
+  const prompts = (base.setup.prompts ?? []).map((prompt) =>
+    prompt.name === "researcher"
+      ? definePrompt({
+          ...prompt,
+          requiredSchema: z.object({ topic: z.string().trim(), category: z.string().default("research") }),
+        })
+      : prompt,
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const child = yield* createChild(id, "researcher", "case", { topic: "  tides  " })
+    yield* settled(child)
+    const state = yield* stateAtRest(child)
+    expect(state.arguments).toEqual({ topic: "tides", category: "research" })
+    const first = (yield* storedMessages(child)).messages.find((message) => message.role === "user")
+    expect(first?.content).toBe("tides")
+  }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
+})
