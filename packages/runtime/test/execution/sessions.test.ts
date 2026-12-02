@@ -185,6 +185,9 @@ it.effect("rule 2 an answered child reads running through its parent's handle be
     const child = yield* createChild(parent.id, "asker")
     yield* settled(child)
     expect(yield* row(child)).toMatchObject({ session_due: "b" })
+    // Review finding 14 of the narrowed build: the child parks with the registry status awaiting_human before the answer.
+    const parked = (yield* stateAtRest(parent.id)).children.find((entry) => entry.reference === child)
+    expect(parked?.status).toBe("awaiting_human")
     const answer = yield* Effect.forkScoped(sendMessage(child, "yes"))
     try {
       yield* Effect.promise(() => entered.opened)
