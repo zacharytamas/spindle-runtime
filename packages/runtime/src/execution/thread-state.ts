@@ -179,6 +179,30 @@ class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupporte
   }
 }
 
+// Rule C14 and brief answer 1: the package declares children a property, so a read that would wait for the connection
+// throws this instead of returning an empty or stale array.
+export class StoreBusy extends Data.TaggedError("StoreBusy")<{ readonly member: string }> {
+  readonly code = "store_busy"
+  override get message() {
+    return `ThreadState.${this.member} cannot be read while another transaction holds the store. Read it again after an await.`
+  }
+}
+
+// A synchronous read for a property. One that would wait for the connection is stopped before it reads, as
+// bridge.runSync stops a write, and throws StoreBusy.
+const readNow = <A, E>(
+  services: Context.Context<Registry | Stores>,
+  effect: Effect.Effect<A, E, Registry | Stores>,
+  member: string,
+) => {
+  const exit = Effect.runSyncExitWith(services)(effect)
+  if (Exit.isSuccess(exit)) return exit.value
+  const failure = Cause.squash(exit.cause)
+  if (!Cause.isAsyncFiberError(failure)) throw failure
+  failure.fiber.interruptUnsafe()
+  throw new StoreBusy({ member })
+}
+
 // Rule C1: each of these starts a run on the target in the caller's call, runs a target hook, or changes what the
 // target's later runs read with no policy for the source's secrets.
 const refusedOnRelayed = [
@@ -933,7 +957,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
   const handle: ThreadState = {
     get children() {
       gateNow()
-      children ??= Effect.runSyncWith(state.services)(Context.get(state.services, SubagentStore).list(threadId)).map(
+      children ??= readNow(state.services, Context.get(state.services, SubagentStore).list(threadId), "children").map(
         registryEntry,
       )
       return children
