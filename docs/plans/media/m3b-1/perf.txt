@@ -1,0 +1,39 @@
+M3b-1 perf box: trunk 2f2e6ac (origin/main) vs head c2d6a0ebaa3c04046c11293c5571e8ead9c2df87
+machine load before (uptime): 12:36  up 12 days,  3:01, 4 users, load averages: 4.76 6.55 5.69
+machine load after perf (uptime): 12:37  up 12 days,  3:02, 4 users, load averages: 5.23 6.37 5.68
+
+BASELINE: trunk single-step (--steps 1) medians in ms, five interleaved rounds
+  trunk node: seed0 median 21.6 (rounds [23.13, 24.65, 21.6, 20.64, 20.6]), seed5000 median 36.69 (rounds [36.51, 46.32, 36.69, 33.17, 41.61])
+  trunk bun: seed0 median 24.85 (rounds [24.69, 24.53, 27.17, 24.85, 25.11]), seed5000 median 30.5 (rounds [30.5, 33.68, 33.15, 29.43, 30.46])
+
+TRUNK vs HEAD (perStepMs of `step-probe run --steps 1 --seed N`, round order alternates trunk/head each round)
+  node trunk seed0 rounds [23.13, 24.65, 21.6, 20.64, 20.6] median 21.6 | seed5000 rounds [36.51, 46.32, 36.69, 33.17, 41.61] median 36.69
+  node head  seed0 rounds [24.23, 31.91, 23.89, 25.17, 22.41] median 24.23 | seed5000 rounds [36.16, 41.09, 42.5, 35.19, 35.39] median 36.16
+  bun  trunk seed0 rounds [24.69, 24.53, 27.17, 24.85, 25.11] median 24.85 | seed5000 rounds [30.5, 33.68, 33.15, 29.43, 30.46] median 30.5
+  bun  head  seed0 rounds [27.59, 38.04, 27.73, 27.53, 27.08] median 27.59 | seed5000 rounds [33.49, 35.96, 33.33, 33.79, 33.93] median 33.79
+
+GATE: head ratio (seed5000 median / seed0 median) may not exceed trunk ratio + spread of trunk five rounds
+  spread := max - min of trunk's five per-round ratios (seed5000 / seed0, same round)
+  node: trunk ratio 1.699 (per-round [1.578, 1.879, 1.699, 1.607, 2.02], spread 0.442); head ratio 1.492; limit 2.141; head-trunk -0.206 -> PASS
+  bun: trunk ratio 1.227 (per-round [1.235, 1.373, 1.22, 1.184, 1.213], spread 0.189); head ratio 1.225; limit 1.416; head-trunk -0.003 -> PASS
+
+HEAD ONLY, reported not gated: median perStepMs of one step by seeded children count (5 rounds each)
+  step with no lifecycle call (stock bench agent, noop tool)
+    node n=0: 23.43 ([26.17, 21.54, 23.43, 28.81, 23.03]) | n=100: 23.54 ([22.77, 21.07, 23.54, 25.75, 23.64]) | n=1000: 23.35 ([22.67, 21.36, 25.47, 23.35, 23.62])
+    bun  n=0: 28.63 ([27.83, 27.82, 30.68, 29.09, 28.63]) | n=100: 31.41 ([32.01, 28.19, 31.41, 31.54, 29.89]) | n=1000: 28.37 ([25.92, 28.69, 28.37, 30.55, 27.23])
+  step that calls `subagents` (scratch fixture m3b-perf-list, bench agent declares relationship child)
+    node n=0: 25.39 ([25.39, 23.15, 28.83, 25.06, 26.28]) | n=100: 22.91 ([21.09, 21.79, 24.2, 24.81, 22.91]) | n=1000: 30.36 ([27.28, 29.92, 30.36, 31.87, 31.55])
+    bun  n=0: 28.09 ([28.01, 30.59, 28.92, 28.09, 27.98]) | n=100: 32.56 ([33.71, 30.64, 32.68, 32.56, 30.81]) | n=1000: 29.67 ([28.03, 30.95, 31.6, 29.67, 29.48])
+  slope step-loop node: 0->100 +1.1 us/child, 100->1000 -0.2 us/child, total 0->1000 -0.08 ms
+  slope step-loop bun: 0->100 +27.8 us/child, 100->1000 -3.4 us/child, total 0->1000 -0.26 ms
+  slope m3b-perf-list node: 0->100 -24.8 us/child, 100->1000 +8.3 us/child, total 0->1000 +4.97 ms
+  slope m3b-perf-list bun: 0->100 +44.7 us/child, 100->1000 -3.2 us/child, total 0->1000 +1.58 ms
+
+RETURN LATENCY, head: last child rest (child run_since) to the command's return, `spindle run lead --db` with 04-wait.json; includes process teardown
+  node: [27.7, 29.8, 28.7, 28.9, 22.8] median 28.7 ms
+  bun: [26.8, 26.3, 26.6, 29.2, 28.3] median 26.8 ms
+
+VERDICT: PASS - gate (seed-5000/seed-0 ratio, head vs trunk + trunk spread) holds on Node and Bun; children medians and return latency are reported, not gated.
+
+NOTES: machine load average was 4-6 throughout (other sessions); trunk and head runs were interleaved and alternated first-position each round.
+raw: perf-raw.jsonl perf-children-raw.jsonl perf-return-raw.txt
