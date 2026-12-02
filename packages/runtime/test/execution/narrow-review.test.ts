@@ -64,6 +64,38 @@ it.effect("finding 1 rule C9 a relayed admission applies the source's live set a
   }).pipe(Effect.provide(treeSetup().layer))
 })
 
+it.effect("finding 1 rule C17 a relayed setValue checks the live set as it is at the write", () => {
+  const secret = "late-kv-secret-1103"
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const secrets = new Set<string>()
+    let encoded = false
+    // Another callback learns the value after the write encoded it and before the write's transaction stores it. A
+    // handle runs with the services it was made with, so the transformer is provided where the state is made.
+    const learnInWrite = (statement: Statement.Statement<unknown>) =>
+      Effect.sync(() => {
+        if (encoded && statement.compile()[0].includes("SELECT run_state")) secrets.add(secret)
+        return statement
+      })
+    const root = yield* stateWith(id, secrets).pipe(Effect.provideService(Statement.CurrentTransformer, learnInWrite))
+    const value = {
+      get note() {
+        encoded = true
+        return `holds ${secret}`
+      },
+    }
+    const written = yield* Effect.promise(async () => {
+      const child = await childHandle(root, ref)
+      return outcome(() => child.setValue("late", value))
+    })
+    expect(written.split(":")[0]).toBe("SecretInValue")
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toEqual([])
+  }).pipe(Effect.provide(treeSetup().layer))
+})
+
 it.effect("finding 2 rule C17 a relayed setValue checks its key after encoding runs the value's getters", () => {
   const stored = "kv-key-secret-2201"
   const unencodable = "kv-key-secret-2202"
