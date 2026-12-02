@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -580,6 +580,53 @@ it.effect(
       for (let n = 0; n < 10; n++) yield* TestClock.adjust("250 millis")
       yield* settled(ref)
       expect(attempts).toBe(2)
+    }).pipe(Effect.provide(layer))
+  },
+)
+
+it.effect(
+  "decision 7 a retried initialization redacts a stored text value that the child's prompt declares secret",
+  () => {
+    const secret = "declared-secret-7007"
+    let attempts = 0
+    const hook = defineHook({
+      id: "leak_on_retry",
+      hook: "after_thread_created",
+      execute: async (state) => {
+        attempts++
+        if (attempts === 1) throw new Error("broken initialization")
+        await state.injectMessage({ role: "user", content: `token ${await state.env("TOKEN")}` })
+      },
+    })
+    const base = treeSetup().setup
+    const layer = makeLayer({
+      ...base,
+      agents: [
+        defineAgent({ name: "asker", hooks: ["leak_on_retry"], sideA: { prompt: "asker" }, sideB: { human: true } }),
+        ...(base.agents ?? []).filter((a) => a.name !== "asker"),
+      ],
+      prompts: (base.prompts ?? []).map((prompt) =>
+        prompt.name === "asker"
+          ? definePrompt({
+              ...prompt,
+              variables: [{ name: "TOKEN", type: "secret", required: false, description: "A token" }],
+            })
+          : prompt,
+      ),
+      hooks: [hook],
+    })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const { id } = yield* createThread("assistant")
+      const ref = yield* createChild(id, "asker")
+      yield* settled(ref)
+      yield* sql`INSERT INTO thread_env (thread_id, name, value, type) VALUES (${ref}, 'TOKEN', ${secret}, 'text')`
+      yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "retry" })
+      yield* settled(ref)
+      expect(attempts).toBe(2)
+      const contents = (yield* storedMessages(ref)).messages.map((message) => message.content)
+      expect(contents).toContain("token [redacted]")
+      expect(contents.filter((content) => content?.includes(secret))).toEqual([])
     }).pipe(Effect.provide(layer))
   },
 )
