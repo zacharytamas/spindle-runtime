@@ -5,6 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -223,5 +224,40 @@ it.effect(
         Layer.merge(routed, treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer),
       ),
     )
+  },
+)
+
+it.effect(
+  "finding 10 rule C9 a relayed message's metadata getter fails only as a redacted ValueNotJson at either depth",
+  () => {
+    const secret = "metadata-secret-1010"
+    let reads = 0
+    const faulty = {
+      get field() {
+        reads += 1
+        throw new Error(`metadata read failed near ${secret}`)
+      },
+    }
+    return Effect.gen(function* () {
+      const root = yield* createThread("assistant")
+      const child = yield* seedChild(root.id)
+      const thread = yield* ThreadStore.use((store) => store.getThread(root.id))
+      const control = (yield* ThreadSupervisor).control(root.id)
+      const state = (yield* atRest(thread, control, { learn: false, secrets: new Set([secret]) })).state
+      const handle = yield* Effect.promise(() => childHandle(state, child.id))
+      const errors = yield* Effect.promise(() =>
+        Promise.all(
+          [{ nested: faulty }, faulty].map((metadata) =>
+            handle.queueMessage({ role: "user", content: "sample", metadata }).then(
+              () => ({ _tag: "written" }),
+              (error: { _tag?: string; message: string; path?: string; found?: string }) => error,
+            ),
+          ),
+        ),
+      )
+      expect(errors.map((error) => error._tag)).toEqual(["ValueNotJson", "ValueNotJson"])
+      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toEqual([])
+      expect(reads).toBe(2)
+    }).pipe(Effect.provide(treeSetup().layer))
   },
 )
