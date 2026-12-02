@@ -529,3 +529,26 @@ it.effect("finding 12 rule 13 a create persists its child's validated arguments 
     expect(first?.content).toBe("tides")
   }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
 })
+
+it.effect(
+  "rule 13 a child whose schema transforms its arguments renders from the stored output without parsing it again",
+  () => {
+    const base = treeSetup()
+    const prompts = (base.setup.prompts ?? []).map((prompt) =>
+      prompt.name === "researcher"
+        ? definePrompt({
+            ...prompt,
+            requiredSchema: z.object({ topic: z.string(), count: z.string().transform(Number) }),
+          })
+        : prompt,
+    )
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const child = yield* createChild(id, "researcher", "case", { topic: "tides", count: "3" })
+      yield* settled(child)
+      expect((yield* stateAtRest(child)).arguments).toEqual({ topic: "tides", count: 3 })
+      const replies = (yield* storedMessages(child)).messages.filter((message) => message.role === "assistant")
+      expect(replies.map((message) => message.content)).toEqual(["researcher reply"])
+    }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
+  },
+)
