@@ -601,3 +601,16 @@ it.effect(
     })
   },
 )
+it.effect(
+  "specification:subagents:ce7cb361 an explicit child's standalone notifyParent still reaches the parent",
+  () => {
+    const env = upwardSetup([calls("signal", { notify: "escalated" }), { text: "paused" }])
+    return Effect.gen(function* () {
+      const parent = yield* env.park,
+        child = yield* childOf(parent.id, "explicit")
+      yield* sendMessage(child, "go")
+      expect(yield* row(child)).toMatchObject({ run_reason: "stop_on_response", session_id: expect.any(String) })
+      yield* verifyDelivery(parent, [delivery(child, "escalated")])
+    }).pipe(Effect.provide(env.layer))
+  },
+)
