@@ -33,6 +33,7 @@ import { type AutomatedSide, otherSide, type PromptSideValue, roleOf, SetupError
 import { providerFor } from "#runtime/providers/config.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { HistoryRow } from "#runtime/store/model.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -313,6 +314,28 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
   }
 })
 
+// Rule 41 and review R8: a sessionStatus binding's label commits once its tool was entered, before its result is
+// stored, so the result's insert and tool_call_done see it. A call kept from entering writes none.
+const sessionCall = (
+  thread: ThreadScope,
+  updates: ReadonlyArray<{ readonly key: string; readonly text?: string | undefined }>,
+  context: ToolContext<PromptSideValue>,
+  call: ToolCall,
+) => {
+  const labels = updates.flatMap((update) => (update.key === "sessionStatus" && update.text ? [update.text] : []))
+  if (labels.length === 0 || thread.thread.parentId === null) return runToolCall(context, call)
+  let entered = false
+  const onEnter = () => {
+    entered = true
+  }
+  const origin = { kind: "flow", flowId: thread.run.flowId } as const
+  const label = (text: string) =>
+    SubagentStore.use((store) => store.setStatusText(thread.thread.id, text, origin, thread.secrets.values))
+  return Effect.tap(runToolCall({ ...context, onEnter }, call), () =>
+    entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void,
+  )
+}
+
 const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
   const calls = responseCalls(response)
   let completed = 0
@@ -348,7 +371,7 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
           thread,
           seq,
           call,
-          runToolCall({ ...toolContext, callerMessage: assistant }, call),
+          sessionCall(thread, updates, { ...toolContext, callerMessage: assistant }, call),
           () => {
             invoked++
           },

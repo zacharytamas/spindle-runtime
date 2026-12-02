@@ -1,7 +1,8 @@
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type Database, nowMicros } from "#runtime/store/database.ts"
+import { type Database, nowMicros, unyielding } from "#runtime/store/database.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
 import { writeStatusText } from "#runtime/store/SubagentStore.ts"
 import { text, textColumn } from "#runtime/store/schema.ts"
@@ -79,10 +80,10 @@ const textOf =
       return closeText(childId, cause, facts, reply)
     })
 
-// The upward writes of a child: a close's and a start failure's entries in the settlement's transaction. Every entry
-// passes the one policy for a message from code (rule C9).
+// The upward writes of a child: a close's and a start failure's entries in the settlement's transaction, and a
+// standalone notifyParent in its own. Every entry passes the one policy for a message from code (rule C9).
 export const upward = (db: Database) => {
-  const { sql } = db
+  const { sql, selectRun, fence } = db
   const link = linkOf(sql)
   const entry = entryOf(db.enqueue)
   const message = textOf(sql)
@@ -112,5 +113,23 @@ export const upward = (db: Database) => {
       if (delivered) facts?.delivered?.(parent.parent_id)
     })
 
-  return { settled }
+  // Rule 40 and finding 10: a standalone notification commits when it is called, fenced on the child's own origin
+  // first and again last. It returns the parent to claim, or nothing when it wrote nothing.
+  const notifyParent = Effect.fn("RunStore.notifyParent")(
+    function* (childId: string, content: string, origin: WriteOrigin, secrets: ReadonlySet<string>) {
+      const row = yield* selectRun(childId)
+      const refusal = yield* fence(childId, row, origin)
+      if (refusal) return yield* refusal
+      const parent = yield* link(childId)
+      const live = parent !== undefined && parent.terminated_at === null
+      if (live) yield* entry(parent, childId, content, secrets, yield* nowMicros)
+      const late = yield* fence(childId, row, origin)
+      if (late) return yield* late
+      return live ? parent.parent_id : undefined
+    },
+    sql.withTransaction,
+    unyielding,
+  )
+
+  return { settled, notifyParent }
 }

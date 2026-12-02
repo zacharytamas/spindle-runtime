@@ -744,6 +744,7 @@ export const makeRunStore = (db: Database) => {
       return holder ?? null
     }, unyielding),
 
+    notifyParent: toParent.notifyParent,
     owned: Effect.fn("RunStore.owned")(
       (holderId: string) =>
         Effect.map(

@@ -83,6 +83,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         readGate: runs.readGate(id, external),
         subtreeBusy: runs.subtreeBusy(id),
         markInitialized: runs.markInitialized(agentRun.id, { kind: "flow", flowId: claim.flowId }),
+        notifyParent: runs.notifyParent(direct.id, "note", external, new Set()),
       } satisfies Calls<typeof runs>,
       {
         create: subagents.create(
@@ -105,6 +106,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         list: subagents.list(id),
         get: subagents.get(id, "missing"),
         isChild: subagents.isChild(id, "missing"),
+        setStatusText: subagents.setStatusText(direct.id, "label", external, new Set()),
       } satisfies Calls<typeof subagents>,
     ]
 

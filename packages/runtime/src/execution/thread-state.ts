@@ -90,7 +90,6 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { registryEntry, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { someIndex } from "#runtime/untrusted.ts"
 
 interface ExecutionRecord {
   readonly durableHistory?: History | undefined
@@ -779,8 +778,6 @@ function unavailableMethods(check: () => void) {
     return notYetAsync(member, arrival)()
   }
   return {
-    notifyParent: unavailableAsync("notifyParent", "M3, because this thread has no parent"),
-
     scheduleEffect: unavailableAsync("scheduleEffect", "M4"),
     getScheduledEffects: unavailableAsync("getScheduledEffects", "M4"),
     removeScheduledEffect: unavailableAsync("removeScheduledEffect", "M4"),
@@ -809,9 +806,64 @@ function freezeArguments<T>(value: T): T {
   return value
 }
 
-const laterMember = (bridge: Bridge, member: string) => async () => {
-  bridge.check()
-  throw new Error(notAvailable(`ThreadState.${member}`, "M3b-2"))
+// Rules 40 to 42 and review R10: the one check of a value a child sends up. A root accepts any string (brief answer 2).
+const signalProblem = (state: StateContext, member: string, value: unknown) =>
+  typeof value !== "string"
+    ? `${member} takes a string`
+    : value === "" && state.thread.parentId !== null
+      ? `${member} takes a non-empty string`
+      : undefined
+
+// Rules 40 and 41 and finding 10: a child's notification and label commit when called, in their own transactions fenced
+// on the caller's origin, and a notification then claims the parent. On a root a string writes nothing.
+const parentSignals = (state: StateContext, bridge: Bridge): Pick<ThreadState, "notifyParent" | "setStatus"> => {
+  const threadId = state.thread.id
+  const runs = Context.get(state.services, RunStore)
+  const registry = Context.get(state.services, SubagentStore)
+  const send = <E>(
+    member: string,
+    value: unknown,
+    write: (text: string) => Effect.Effect<void, E, Registry | Stores>,
+  ) => {
+    const problem = signalProblem(state, member, value)
+    if (problem !== undefined) return invalid(problem)
+    return bridge.run(state.thread.parentId === null ? Effect.void : write(value as string))
+  }
+  const secrets = state.secrets.values
+  return {
+    notifyParent: async (content) =>
+      send("notifyParent", content, (text) =>
+        Effect.flatMap(runs.notifyParent(threadId, text, bridge.origin, secrets), (parent) =>
+          parent === undefined ? Effect.void : state.control.of(parent).wake,
+        ),
+      ),
+    setStatus: async (status) =>
+      send("setStatus", status, (text) => registry.setStatusText(threadId, text, bridge.origin, secrets)),
+  }
+}
+
+// Rule 42 and review R4: stopSession's options are user data, read once inside one try, the prototype check included.
+// Each escalation option passes the check its standalone method makes. Undefined refuses.
+const sessionOptions = (state: StateContext, options: unknown) => {
+  try {
+    if (!Predicate.isObject(options) || Array.isArray(options) || !isPlain(options)) return undefined
+    const read = plainFields(options, ["result", "notifyParent", "status"], state.secrets.values)
+    if (Result.isFailure(read)) return undefined
+    const { result, notifyParent, status } = read.success
+    if (result !== undefined && typeof result !== "string") return undefined
+    for (const [member, value] of [
+      ["notifyParent", notifyParent],
+      ["status", status],
+    ] as const)
+      if (value !== undefined && signalProblem(state, member, value) !== undefined) return undefined
+    return { result, notify: notifyParent, status } as {
+      readonly result?: string | undefined
+      readonly notify?: string | undefined
+      readonly status?: string | undefined
+    }
+  } catch {
+    return undefined
+  }
 }
 
 const ownSession = (bridge: Bridge, member: string) => async () => {
@@ -861,14 +913,13 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
           ),
     getParentThread: () =>
       bridge.run(parentId === null ? Effect.succeed(null) : Effect.flatMap(threads.getThread(parentId), relay)),
-    ...(parentId !== null && {
-      setStatus: laterMember(bridge, "setStatus"),
-      notifyParent: laterMember(bridge, "notifyParent"),
-    }),
-    ...(state.authority !== undefined && {
-      stopSession: ownSession(bridge, "stopSession"),
-      notifyParent: ownSession(bridge, "notifyParent"),
-    }),
+    ...(state.authority === undefined
+      ? parentSignals(state, bridge)
+      : {
+          stopSession: ownSession(bridge, "stopSession"),
+          notifyParent: ownSession(bridge, "notifyParent"),
+          setStatus: ownSession(bridge, "setStatus"),
+        }),
   }
 }
 
@@ -876,7 +927,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
 const sessionMembers = (
   state: StateContext,
   { run, check, origin, relayed }: Bridge,
-): Pick<ThreadState, "runAgent" | "stopSession" | "setStatus" | "emit" | "user" | "status"> => ({
+): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
     return run(
@@ -890,18 +941,13 @@ const sessionMembers = (
   stopSession: async (options = {}) => {
     check()
     if (!state.execution) return invalid("stopSession needs an active execution")
-    if (
-      !isRecord(options) ||
-      Array.isArray(options) ||
-      someIndex(
-        ["result", "notifyParent", "status"] as const,
-        (key) => options[key] !== undefined && typeof options[key] !== "string",
-      )
-    )
+    const recorded = sessionOptions(state, options)
+    if (recorded === undefined)
       return invalid("stopSession takes an options object with optional string result, notifyParent and status")
-    state.execution.run.stopSession()
+    // A getter can run past the caller's deadline, so expiry is checked again before anything is recorded.
+    check()
+    state.execution.run.stopSession("state_stop_session", recorded)
   },
-  setStatus: (status) => (typeof status === "string" ? run(Effect.void) : invalid("setStatus takes a string")),
   // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
   emit: (event) => {
     check()
