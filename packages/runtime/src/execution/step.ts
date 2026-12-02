@@ -1,5 +1,5 @@
 import type { LLMProviderInterface, Message, ProviderRequest } from "@standardagents/spec"
-import { type Context, Effect, Fiber } from "effect"
+import { type Context, Effect, Fiber, type Logger } from "effect"
 import type { HistoryView } from "#runtime/execution/assemble.ts"
 import type { CallContext, ModelCall } from "#runtime/execution/call.ts"
 import { drainQueue, queueRecipient } from "#runtime/execution/drain.ts"
@@ -92,6 +92,8 @@ export interface ExecutionOptions {
   // The execution adds each secret value it resolves, so that a caller can redact what it prints.
   readonly secrets?: Set<string>
   readonly observe?: (event: ExecutionEvent) => Effect.Effect<void>
+  // The loggers a run's warnings go to. A send sets them to its command's, so its tree's runs report there.
+  readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>>
 }
 
 interface RunError {

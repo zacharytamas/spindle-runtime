@@ -61,17 +61,16 @@ export const withInitialization =
 
 const bases = new WeakMap<NonNullable<ExecutionOptions["observe"]>, NonNullable<ExecutionOptions["observe"]>>()
 
+const unlabelled = <O extends ExecutionOptions>(settings: O) => settings
+
 // Brief answer 7: a command prints a child's messages after its thread name. The label replaces any label of the
 // settings it came from, so a grandchild is named as itself.
-export const childOutput = <O extends ExecutionOptions>(threadId: string, settings: O) => {
-  const given = settings.observe
-  if (given === undefined) return Effect.succeed(settings)
-  const observe = bases.get(given) ?? given
-  return Effect.gen(function* () {
-    const thread = yield* (yield* ThreadStore).getThread(threadId)
-    const row = thread.parentId === null ? undefined : yield* (yield* SubagentStore).get(thread.parentId, threadId)
-    if (row === undefined) return settings
-    const label = `[${row.thread_name}] `
+const labelWith =
+  (label: string) =>
+  <O extends ExecutionOptions>(settings: O): O => {
+    const given = settings.observe
+    if (given === undefined) return settings
+    const observe = bases.get(given) ?? given
     const labelled: NonNullable<ExecutionOptions["observe"]> = (event) =>
       observe(
         event.type === "message" && event.message.role !== "tool" && event.message.content
@@ -80,5 +79,13 @@ export const childOutput = <O extends ExecutionOptions>(threadId: string, settin
       )
     bases.set(labelled, observe)
     return { ...settings, observe: labelled }
-  }).pipe(Effect.orElseSucceed(() => settings))
-}
+  }
+
+// Reads the run's label from the store and returns the step that applies it, so a claim can label the settings it
+// selects as it commits, with no read between them (design note rule C2, review finding 7).
+export const outputLabel = (threadId: string) =>
+  Effect.gen(function* () {
+    const thread = yield* (yield* ThreadStore).getThread(threadId)
+    const row = thread.parentId === null ? undefined : yield* (yield* SubagentStore).get(thread.parentId, threadId)
+    return row === undefined ? unlabelled : labelWith(`[${row.thread_name}] `)
+  }).pipe(Effect.orElseSucceed(() => unlabelled))
