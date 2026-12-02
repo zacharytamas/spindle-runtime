@@ -127,7 +127,7 @@ const openThread = (
   })
 
 // A child's output reaches the chat as an event of another thread, labelled with the child's name. The chat prints it
-// whenever spindle run would (printsEvent).
+// whenever spindle run would (printsEvent), and like the chat's own messages, never when it is silent.
 const childLines = (
   chat: Conversation,
   event: Extract<ExecutionEvent, { type: "message" }>,
@@ -135,7 +135,7 @@ const childLines = (
 ) =>
   Effect.gen(function* () {
     const own = yield* MessageStore.use((store) => store.getMessage(chat.id, event.message.id))
-    if (own !== null || !printsEvent(event, chat.role)) return
+    if (own !== null || event.message.silent || !printsEvent(event, chat.role)) return
     for (const line of formatLines(event.message, chat, true)) yield* write(`${line}\n`)
   })
 
