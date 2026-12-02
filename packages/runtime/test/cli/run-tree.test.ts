@@ -277,3 +277,96 @@ scenario("decision 5 chat prints a child's handler reply that run prints", () =>
     expect(yield* session.exit).toBe(0)
   }),
 )
+
+scenario("decision 6 a delivery after the lead's last drain takes another model step in the addressed send flow", () =>
+  Effect.gen(function* () {
+    const { gate, db, at } = yield* setup,
+      fs = yield* FileSystem.FileSystem
+    const seed = yield* spindle(gate, [
+      "run",
+      "lead",
+      "-m",
+      "seed",
+      ...flags,
+      "--db",
+      db,
+      "--script",
+      `${dir}/scripts/09-takeover.json`,
+    ])
+    expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+    const id = yield* threadIn(seed)
+    // Preserve the fixture's keyed lead list, including its repeat policy.
+    const script = JSON.parse(yield* fs.readFileString(`${dir}/scripts/01-spawn.json`))
+    script.byModel.researcher = { responses: [hold("child"), { toolCalls: [call("end_session", {})] }] }
+    yield* fs.writeFileString(at("race.json"), JSON.stringify(script))
+    yield* touch(at("hold-final-response"))
+    const send = yield* spindle(gate, ["send", id, "-m", "race", ...flags, "--db", db, "--script", at("race.json")])
+    try {
+      for (const name of ["child", "final-response"]) yield* until(name, exists(at(`tool-entered-${name}`)))
+      yield* touch(at("release-child"))
+      yield* until(
+        "child to settle",
+        Effect.map(query(db, "SELECT run_reason FROM threads WHERE parent_id=?", [id]), (r) =>
+          r.some((c) => c.run_reason === "state_stop_session"),
+        ),
+      )
+      expect(yield* query(db, "SELECT wake FROM queue WHERE thread_id=?", [id])).toEqual([{ wake: 1 }])
+    } finally {
+      yield* touch(at("release-child"))
+      yield* touch(at("release-final-response"))
+    }
+    expect(yield* send.exit, send.err.join("\n")).toBe(0)
+    const [addressed] = yield* query(db, "SELECT flow_id FROM messages WHERE thread_id=? AND content='race'", [id])
+    expect(addressed?.flow_id).toEqual(expect.any(String))
+    const replies = yield* query(
+      db,
+      "SELECT content FROM messages WHERE thread_id=? AND flow_id=? AND role='assistant' AND content IS NOT NULL ORDER BY seq",
+      [id, addressed?.flow_id],
+    )
+    expect(replies.map((r) => r.content)).toEqual(["Lead settled.", "Lead settled."])
+  }),
+)
+scenario(
+  "decision 6 sending finish to an idle child in a new process prints and settles its parent's turn before exit",
+  () =>
+    Effect.gen(function* () {
+      const { gate, at, db } = yield* setup
+      const seed = yield* spindle(gate, [
+        "run",
+        "lead",
+        "-m",
+        "seed",
+        ...flags,
+        "--db",
+        db,
+        "--script",
+        `${dir}/scripts/m3b2-08-wake-parent.json`,
+      ])
+      expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+      const parent = yield* threadIn(seed)
+      const [child] = yield* query(db, "SELECT id FROM threads WHERE parent_id=?", [parent])
+      expect(child?.id).toEqual(expect.any(String))
+      yield* writeScript(at("finish.json"), {
+        finisher: { responses: [{ toolCalls: [call("finish", { result: "done" })] }] },
+        lead: { responses: [{ text: "Parent received done." }] },
+      })
+      const send = yield* spindle(gate, [
+        "send",
+        String(child?.id),
+        "-m",
+        "finish",
+        ...flags,
+        "--db",
+        db,
+        "--script",
+        at("finish.json"),
+      ])
+      expect(yield* send.exit, send.err.join("\n")).toBe(0)
+      expect(send.out.join("\n")).toContain("Parent received done.")
+      expect(yield* query(db, "SELECT run_state FROM threads WHERE id=?", [parent])).toEqual([{ run_state: "idle" }])
+      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [parent])).toEqual([])
+      expect(
+        yield* query(db, "SELECT subagent_id FROM messages WHERE thread_id=? AND subagent_id=?", [parent, child?.id]),
+      ).toEqual([{ subagent_id: child?.id }])
+    }),
+)
