@@ -4,7 +4,7 @@ import { Effect, Fiber, FileSystem } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { PlatformLive } from "#platform"
-import { sendMessage } from "#runtime/execution/trigger.ts"
+import { sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
 import { setupWithPrefix, spindle } from "#runtime/test/cli/processes.ts"
@@ -279,3 +279,47 @@ it.effect("rule 44 notifications and closes retain the originating reference for
     yield* verifyDelivery(parent, expected)
   }).pipe(Effect.provide(env.layer))
 })
+it.effect(
+  "review finding 1 every upward write redacts a value that another handle of the child classified as secret",
+  () => {
+    const sample = "sample-data-314159"
+    const entered = gate(),
+      leave = gate()
+    const hold = fnTool(async () => {
+      entered.release()
+      await leave.opened
+    })
+    const env = upwardSetup(
+      [calls("hold"), calls("update_status", { status: sample }), calls("finish", { result: sample })],
+      { tools: { hold } },
+    )
+    return Effect.gen(function* () {
+      const parent = yield* env.park,
+        sql = yield* SqlClient
+      yield* sql`CREATE TEMP TABLE labels_written (ref TEXT,label TEXT)`
+      yield* sql`CREATE TEMP TRIGGER label_at_write AFTER UPDATE OF status_text ON subagents WHEN NEW.status_text IS NOT NULL BEGIN INSERT INTO labels_written VALUES (NEW.reference,NEW.status_text); END`
+      // The second handle classifies the value, and the first, which never learned it, sends it up.
+      const quiet = yield* childOf(parent.id)
+      const first = yield* stateAtRest(quiet),
+        second = yield* stateAtRest(quiet)
+      yield* Effect.promise(() => second.setEnv("MARKER", sample, { type: "secret" }))
+      yield* Effect.promise(() => first.notifyParent(sample))
+      yield* Effect.promise(() => first.setStatus(sample))
+      // A run that started before the value was classified labels itself with it and closes with it.
+      const busy = yield* childOf(parent.id)
+      const run = yield* Effect.forkScoped(sendMessage(busy, "go"))
+      yield* Effect.promise(() => entered.opened)
+      const other = yield* stateAtRest(busy)
+      yield* Effect.promise(() => other.setEnv("MARKER", sample, { type: "secret" }))
+      leave.release()
+      yield* Fiber.join(run)
+      expect(yield* sql`SELECT ref, label FROM labels_written ORDER BY rowid`).toEqual([
+        { ref: quiet, label: "[redacted]" },
+        { ref: busy, label: "[redacted]" },
+      ])
+      for (const ref of [quiet, busy]) yield* clean(parent.id, ref, sample)
+      yield* verifyDelivery(parent, [delivery(quiet, "[redacted]"), delivery(busy, resultText(busy, "[redacted]"))])
+      for (const ref of [quiet, busy]) yield* clean(parent.id, ref, sample)
+    }).pipe(Effect.provide(env.layer))
+  },
+)
