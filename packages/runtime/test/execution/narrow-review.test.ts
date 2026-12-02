@@ -367,7 +367,7 @@ it.effect(
         getAgentNames: gated(() => child.getAgentNames()),
         getModelNames: gated(() => child.getModelNames()),
         getPromptNames: gated(() => child.getPromptNames()),
-        emit: gated(() => child.emit("progress")),
+        emit: gated(() => child.emit("progress", {})),
       }
       // The gate count each argument getter sees when the method reads it.
       const atRead: Record<string, boolean> = {}
