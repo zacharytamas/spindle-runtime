@@ -146,17 +146,17 @@ const admissions = (db: Database) => {
     })
   // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
   // yield before the commit, so the row stores what the policy decides with the live values it reads at that moment.
-  const admit = <E = never>(
-    threadId: string,
-    admission: QueueEntry | (() => Effect.Effect<Admitted, E>),
-    // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
-    claim: Claim | undefined,
-    origin: WriteOrigin,
-    waitForDelivery = false,
-    given: ReadonlyArray<PendingFile> = [],
-    wake = false,
-  ) =>
-    Effect.gen(function* () {
+  const admit = Effect.fn("RunStore.admit")(
+    function* <E = never>(
+      threadId: string,
+      admission: QueueEntry | (() => Effect.Effect<Admitted, E>),
+      // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
+      claim: Claim | undefined,
+      origin: WriteOrigin,
+      waitForDelivery = false,
+      given: ReadonlyArray<PendingFile> = [],
+      wake = false,
+    ) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
@@ -193,7 +193,10 @@ const admissions = (db: Database) => {
       const late = yield* fence(threadId, row, origin)
       if (late) return yield* late
       return { queued, claimed }
-    }).pipe(sql.withTransaction, unyielding, Effect.withSpan("RunStore.admit"))
+    },
+    sql.withTransaction,
+    unyielding,
+  )
   return { claimRun, admit }
 }
 

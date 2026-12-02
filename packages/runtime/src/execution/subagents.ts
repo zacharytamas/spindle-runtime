@@ -214,8 +214,8 @@ const childRow = Effect.fnUntraced(function* (
   const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
   const content = typeof first === "string" ? first : JSON.stringify(args)
   const message = { role: "user", content, metadata: { forwarded_from: context.thread.id } }
-  const policy = yield* Effect.orDie(codeMessage(message, context.secrets.values, undefined))
-  const admitted = yield* Effect.orDie(policy())
+  const policy = yield* codeMessage(message, context.secrets.values, undefined)
+  const admitted = yield* policy()
   return {
     side: call.side,
     relationship,
@@ -229,7 +229,7 @@ const childRow = Effect.fnUntraced(function* (
     creationArguments: args,
     firstMessage: admitted.entry.message,
   } as const
-})
+}, Effect.orDie)
 
 // Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
 // redacted with no yield before the create commits, as an admission's policy runs at its commit (review finding 1).
