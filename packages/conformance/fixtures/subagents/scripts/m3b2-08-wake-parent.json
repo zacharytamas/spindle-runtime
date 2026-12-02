@@ -1,0 +1,38 @@
+{
+  "responses": [
+    {
+      "text": "Lead settled."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "finisher",
+                "name": "finisher",
+                "arguments": {}
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ],
+      "repeat": true
+    },
+    "finisher": {
+      "responses": [
+        {
+          "text": "Ready."
+        }
+      ],
+      "repeat": true
+    }
+  }
+}

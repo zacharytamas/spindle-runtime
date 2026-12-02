@@ -63,7 +63,8 @@
         {
           "text": "Lead settled."
         }
-      ]
+      ],
+      "repeat": true
     }
   }
 }

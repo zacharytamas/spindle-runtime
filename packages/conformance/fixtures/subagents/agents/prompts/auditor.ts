@@ -5,5 +5,5 @@ export default definePrompt({
   model: "auditor",
   toolDescription: "Runs auditor",
   prompt: "Answer the incoming message.",
-  tools: ["tree", "read_arguments", "pause_step", "end_session"],
+  tools: ["tree", "read_arguments", "pause_step", "end_session", "signal"],
 })

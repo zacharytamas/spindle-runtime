@@ -39,6 +39,13 @@ export default defineAgent({
       {
         agent: "broken",
       },
+      { agent: "finisher" },
+      { agent: "quitter" },
+      { agent: "drafter" },
+      { agent: "crasher" },
+      { agent: "wrecker" },
+      { agent: "reporter" },
+      { agent: "keeper" },
     ],
   },
   sideB: {

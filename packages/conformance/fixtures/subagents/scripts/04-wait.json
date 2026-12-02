@@ -25,7 +25,8 @@
         {
           "text": "Lead settled."
         }
-      ]
+      ],
+      "repeat": true
     },
     "researcher": {
       "responses": [

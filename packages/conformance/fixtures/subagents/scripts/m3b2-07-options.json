@@ -1,0 +1,84 @@
+{
+  "responses": [
+    {
+      "text": "Lead settled."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "finisher",
+                "name": "finisher",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "auditor",
+                "name": "auditor",
+                "arguments": {}
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "subagents",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ],
+      "repeat": true
+    },
+    "finisher": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "signal",
+              "arguments": {
+                "stop": {
+                  "result": "r",
+                  "notifyParent": "n",
+                  "status": "waiting for clarification"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "repeat": true
+    },
+    "auditor": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "signal",
+              "arguments": {
+                "stop": {
+                  "result": "r",
+                  "notifyParent": "n",
+                  "status": "waiting for clarification"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "repeat": true
+    }
+  }
+}
