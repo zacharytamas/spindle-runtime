@@ -1,9 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { type AgentDefinition, defineAgent, defineHook, definePrompt } from "@standardagents/spec"
-import { Effect, Fiber } from "effect"
+import { Console, Effect, Fiber, Layer, Logger } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { gate } from "#conformance/scenarios/harness.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -186,4 +187,41 @@ it.effect(
       expect(answers.length).toBeGreaterThan(30)
       expect(answers.filter(([, message]) => message === asyncRunSync)).toEqual([])
     }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect(
+  "finding 9 rule C2 a run's warnings reach the console of the command whose settings its claim selected",
+  () => {
+    const target = "routing sample"
+    const report = defineHook({
+      id: "report_sample",
+      hook: "after_create_message",
+      execute: async (_state, message) => {
+        if (message.content === target) throw new Error("sample formatting issue")
+      },
+    })
+    const warnings: Array<string> = []
+    // Effect's own console logger, which writes to the console of the fiber that logs.
+    const routed = Logger.layer([Logger.withConsoleLog(Logger.formatSimple)])
+    const consoleOf = (name: string): Console.Console =>
+      Object.assign(Object.create(console), {
+        log: (...args: ReadonlyArray<unknown>) => {
+          if (args.some((arg) => String(arg).includes("Hook report_sample"))) warnings.push(name)
+        },
+      })
+    const as = (name: string) => Effect.provideService(Console.Console, consoleOf(name))
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const retained = yield* stateAtRest(id).pipe(as("older command"))
+      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "replace settings")).pipe(as("current command"))
+      yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
+      yield* settled(id)
+      expect(warnings).toEqual(["current command"])
+    }).pipe(
+      as("supervisor default"),
+      Effect.provide(
+        Layer.merge(routed, treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer),
+      ),
+    )
+  },
 )
