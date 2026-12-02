@@ -552,3 +552,22 @@ it.effect(
     }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
   },
 )
+
+it.effect("rule 29 a child's side B prompt validates the invocation arguments against its own requiredSchema", () => {
+  const base = treeSetup()
+  const prompts = (base.setup.prompts ?? []).map((prompt) =>
+    prompt.name === "notes" ? definePrompt({ ...prompt, requiredSchema: z.object({ phase: z.string() }) }) : prompt,
+  )
+  const agents = (base.setup.agents ?? []).map((agent) =>
+    agent.name === "researcher"
+      ? defineAgent({ ...agent, maxSessionTurns: 2, sideA: { prompt: "researcher" }, sideB: { prompt: "notes" } })
+      : agent,
+  )
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const child = yield* createChild(id, "researcher", "case", { topic: "tides" })
+    yield* settled(child)
+    const replies = (yield* storedMessages(child)).messages.map((message) => message.content)
+    expect(replies).not.toContain("notes reply")
+  }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts, agents })))
+})
