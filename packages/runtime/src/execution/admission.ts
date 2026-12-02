@@ -50,6 +50,13 @@ const notJson = (field: string, found: NotJson, secrets: ReadonlySet<string>) =>
   return new ValueNotJson({ field: redact(field), path: redact(found.path), found: redact(found.found) })
 }
 
+// Recheck finding 10: a relayed message's metadata, read once into plain data before its provenance is added. A getter's
+// error leaves as the admission's own redacted error.
+export const plainMetadata = (metadata: object, secrets: ReadonlySet<string>) =>
+  Result.mapError(toPlain(metadata) as Result.Result<Record<string, unknown>, NotJson>, (found) =>
+    notJson("queued metadata", found, secrets),
+  )
+
 // Rule 23: each attachment is read once into a snapshot of its reference fields and its data.
 const attachmentFields = (item: unknown) =>
   Predicate.isObject(item) ? Object.fromEntries([...REF_FIELDS, "data"].map((key) => [key, item[key]])) : item

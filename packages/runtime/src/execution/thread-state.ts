@@ -7,9 +7,9 @@ import type {
   ThreadStatus,
   ToolResult,
 } from "@standardagents/spec"
-import { Cause, Context, Data, Effect, Exit, Predicate } from "effect"
+import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { relayedValue, type SecretInArguments } from "#runtime/execution/admission.ts"
+import { plainMetadata, relayedValue, type SecretInArguments } from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -506,12 +506,9 @@ function messageMethods(
       if (!Predicate.isObject(input)) return run(relayed.queueMessage(input))
       const { role, content, silent, metadata, attachments } = input
       if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
-      const { subagent_id, ...tagged } = {
-        role,
-        content,
-        ...(silent !== undefined && { silent }),
-        ...provenance(metadata),
-      }
+      const tags = provenance(metadata)
+      if (Result.isFailure(tags)) return Promise.reject(tags.failure)
+      const { subagent_id, ...tagged } = { role, content, ...(silent !== undefined && { silent }), ...tags.success }
       return run(relayed.queueMessage(tagged, subagent_id))
     },
   }
@@ -519,15 +516,22 @@ function messageMethods(
 
 // Brief answer 5: a relayed write keeps the caller's role. A write toward a child names the thread it came from, and a
 // write toward a parent names the child it came from. A value that is not an object is left for the check to refuse.
-const relayProvenance = (state: StateContext) => (metadata: unknown) => {
-  const source = state.authority && sourceOf(state.authority)
-  const given = metadata === undefined ? {} : metadata
-  if (source === undefined || !isRecord(given))
-    return metadata === undefined ? {} : { metadata: metadata as Record<string, unknown> }
-  return state.thread.parentId === source
-    ? { metadata: { ...(given as Record<string, unknown>), forwarded_from: source } }
-    : { metadata: { ...(given as Record<string, unknown>), subagent_id: source }, subagent_id: source }
-}
+// Recheck finding 10: the metadata is read once into plain data before the provenance is added.
+type Provenance = { readonly metadata?: Record<string, unknown>; readonly subagent_id?: string }
+const relayProvenance =
+  (state: StateContext) =>
+  (metadata: unknown): Result.Result<Provenance, ValueNotJson> => {
+    const { authority } = state
+    const source = authority && sourceOf(authority)
+    const given = metadata === undefined ? {} : metadata
+    if (authority === undefined || source === undefined || !isRecord(given))
+      return Result.succeed(metadata === undefined ? {} : { metadata: metadata as Record<string, unknown> })
+    return Result.map(plainMetadata(given as object, authority.secrets), (plain) =>
+      state.thread.parentId === source
+        ? { metadata: { ...plain, forwarded_from: source } }
+        : { metadata: { ...plain, subagent_id: source }, subagent_id: source },
+    )
+  }
 
 const relayedAttachments = (member: string) =>
   Promise.reject(
