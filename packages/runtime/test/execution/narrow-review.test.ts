@@ -539,3 +539,23 @@ it.effect("finding 5 rule C1 a schema read through a handle cannot change the re
     expect(registered.safeParse({ topic: "tides" }).success).toBe(true)
   }).pipe(Effect.provide(base.layer))
 })
+
+it.effect(
+  "finding 4 rule C6 a direct run at rest links its call's set and its tree's printing set with what each held",
+  () => {
+    const caller = new Set(["earlier caller value"])
+    const printing = new Set(["earlier printing value"])
+    const noop = defineTool({ description: "Return at once", execute: async () => ok("returned") })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const retained = yield* stateWith(id, caller)
+      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install", { secrets: printing }))
+      const result = yield* Effect.promise(() => retained.invokeTool("noop", {}))
+      expect(result, result.error).toMatchObject({ status: "success" })
+      expect({ printing: printing.has("earlier caller value"), caller: caller.has("earlier printing value") }).toEqual({
+        printing: true,
+        caller: true,
+      })
+    }).pipe(Effect.provide(treeSetup({}, { tools: { noop } }).layer))
+  },
+)
