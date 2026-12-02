@@ -89,7 +89,7 @@ it.effect("regression 3 rule C1 a schema loaded through a handle keeps its descr
   }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
 })
 
-// Holds the database connection in another transaction until the returned release runs, as ordinary contention does.
+// Holds the database connection in another transaction until its release runs, as ordinary contention does.
 const holdConnection = Effect.gen(function* () {
   const sql = yield* SqlClient
   const held = gate()
@@ -103,10 +103,7 @@ const holdConnection = Effect.gen(function* () {
     ),
   )
   yield* Effect.promise(() => held.opened)
-  return Effect.andThen(
-    Effect.sync(() => release.release()),
-    Fiber.join(fiber),
-  )
+  return { release: Effect.andThen(Effect.sync(release.release), Fiber.join(fiber)) }
 })
 
 const asyncRunSync = "An asynchronous Effect was executed with Effect.runSync"
@@ -140,7 +137,7 @@ it.effect(
       yield* Effect.promise(() => root.setValue("language", "English"))
       const ref = yield* createChild(id, "asker")
       yield* Effect.promise(() => prepared.opened)
-      const release = yield* holdConnection
+      const { release } = yield* holdConnection
       tryRead.release()
       yield* Effect.promise(() => issued.opened)
       yield* release
@@ -164,7 +161,7 @@ it.effect(
       const child = yield* seedChild(root.id)
       const state = yield* stateAtRest(root.id)
       const handle = yield* Effect.promise(() => childHandle(state, child.id))
-      const release = yield* holdConnection
+      const { release } = yield* holdConnection
       // Each member called with no arguments, so each answers after its gate with its own refusal, or with a value.
       // children is left out: after its gate, its first read of the registry is itself synchronous, on every handle.
       const outcomes: Array<Promise<[string, string]>> = []
