@@ -11,6 +11,7 @@ import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { childHandle, createChild, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // GPT-6.2 Astra's recheck of the narrowed build at abbe7ec. Each test fails at that commit.
 
@@ -259,5 +260,76 @@ it.effect(
       expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toEqual([])
       expect(reads).toBe(2)
     }).pipe(Effect.provide(treeSetup().layer))
+  },
+)
+
+it.effect(
+  "finding 11 rule 17 a create redacts its stored fields with a value learned while it waited for the connection",
+  () => {
+    const secret = "late-secret-1111"
+    const validating = gate()
+    const finishValidation = gate()
+    const base = treeSetup(
+      {},
+      {
+        side: {
+          subagents: [{ agent: "researcher", initUserMessageProperty: "topic", description: `About ${secret}` }],
+        },
+      },
+    )
+    const prompts = (base.setup.prompts ?? []).map((prompt) =>
+      prompt.name === "researcher"
+        ? definePrompt({
+            ...prompt,
+            requiredSchema: z.object({ topic: z.string() }).superRefine(async () => {
+              validating.release()
+              await finishValidation.opened
+            }),
+          })
+        : prompt,
+    )
+    const agents = (base.setup.agents ?? []).map((agent) =>
+      agent.name === "researcher" ? defineAgent({ ...agent, title: `Researcher for ${secret}` }) : agent,
+    )
+    return Effect.gen(function* () {
+      const root = yield* createThread("assistant")
+      const secrets = new Set<string>()
+      const control = (yield* ThreadSupervisor).control(root.id)
+      const state = (yield* atRest(root, control, { learn: false, secrets })).state
+      const create = yield* Effect.forkChild(
+        Effect.promise(() =>
+          state.invokeTool("subagent_create", {
+            agent: "researcher",
+            name: "case",
+            arguments: { topic: `tides ${secret}` },
+          }),
+        ),
+      )
+      yield* Effect.promise(() => validating.opened)
+      const { release } = yield* holdConnection
+      finishValidation.release()
+      // The create runs up to the connection it waits for, and then the parent learns the value.
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      secrets.add(secret)
+      yield* release
+      const result = yield* Fiber.join(create)
+      expect(result, result.error).toMatchObject({ status: "success" })
+      const reference = String(JSON.parse(result.result ?? "null").reference)
+      yield* settled(reference)
+      const sql = yield* SqlClient
+      const stored = yield* sql`SELECT s.title, s.description, t.creation_arguments FROM subagents s
+      JOIN threads t ON t.id = s.reference WHERE s.reference = ${reference}`
+      const first = (yield* storedMessages(reference)).messages.find((message) => message.role === "user")
+      expect({ stored, first: first?.content }).toEqual({
+        stored: [
+          {
+            title: "Researcher for [redacted]",
+            description: "About [redacted]",
+            creation_arguments: JSON.stringify({ topic: "tides [redacted]" }),
+          },
+        ],
+        first: "tides [redacted]",
+      })
+    }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts, agents })))
   },
 )
