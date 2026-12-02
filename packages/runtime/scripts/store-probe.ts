@@ -104,9 +104,12 @@ const spawnProbe = (
   flags: Array<string>,
   runtime = platformName,
   script = import.meta.filename,
+  // A fixture's tools write into SPINDLE_GATE_DIR, so a lane gives each child a directory of its own.
+  gate?: string,
 ): Child => {
   const child = spawn(runtimeCommand(runtime), ["--conditions=spindle-source", script, subcommand, ...flags], {
     stdio: ["ignore", "pipe", "pipe"],
+    ...(gate !== undefined && { cwd: gate, env: { ...process.env, SPINDLE_GATE_DIR: gate } }),
   })
   const lines: Array<string> = []
   const waiters: Array<() => void> = []
@@ -582,8 +585,8 @@ const holdClose = (db: string, cut: string): Statement.Transformer => {
 }
 
 // One lane 10 round: the holder dies at the cut, a status read recovers the child, and a send drains the lead.
-const killMidClose = async (db: string, round: number, cut: string) => {
-  const holder = spawnProbe("close-hold", ["--db", db, "--cut", cut])
+const killMidClose = async (db: string, round: number, cut: string, gate: string) => {
+  const holder = spawnProbe("close-hold", ["--db", db, "--cut", cut], platformName, import.meta.filename, gate)
   const lead = JSON.parse(await holder.waitForLine((line) => line.includes('"thread"'))).thread as string
   await holder.waitForLine((line) => line === `held ${cut}`)
   const sqlite = new DatabaseSync(db, { readOnly: true })
@@ -596,9 +599,9 @@ const killMidClose = async (db: string, round: number, cut: string) => {
   holder.kill("SIGKILL")
   killedBySignal(await holder.exited)
   if (finisher === undefined) return fail(`round ${round} found no finisher under lead ${lead}`)
-  const status = await spawnProbe("status", [finisher, "--db", db], platformName, cliMain).exited
+  const status = await spawnProbe("status", [finisher, "--db", db], platformName, cliMain, gate).exited
   const flags = ["--db", db, "--dir", subagentsProject, "--script", subagentScript("09-takeover.json")]
-  const send = await spawnProbe("send", [lead, "-m", "tick", ...flags], platformName, cliMain).exited
+  const send = await spawnProbe("send", [lead, "-m", "tick", ...flags], platformName, cliMain, gate).exited
   const seen = closeState(db, finisher)
   const delivered = [...seen.entries, ...seen.messages]
   const expected =
@@ -1282,8 +1285,18 @@ const commands: Record<string, () => Promise<void>> = {
     const fixed = option("cut")
     if (fixed !== undefined && !closeCuts.some((cut) => cut === fixed)) fail(`--cut takes ${closeCuts.join(", ")}`)
     const results = []
-    for (let round = 1; round <= rounds; round++)
-      results.push(await killMidClose(db, round, fixed ?? closeCuts[(round - 1) % closeCuts.length] ?? "in-settlement"))
+    // Review finding 2: each round's fixture writes go to its own directory under the lane's scratch directory.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-kill-mid-close-"))
+    try {
+      for (let round = 1; round <= rounds; round++) {
+        const gate = path.join(scratch, `round-${round}`)
+        fs.mkdirSync(gate)
+        const cut = fixed ?? closeCuts[(round - 1) % closeCuts.length] ?? "in-settlement"
+        results.push(await killMidClose(db, round, cut, gate))
+      }
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true })
+    }
     print({ rounds, everyRoundPassed: results.every(Boolean) })
     if (!results.every(Boolean)) process.exitCode = 1
   },
