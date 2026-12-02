@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest"
+import { defineTool } from "@standardagents/spec"
 import { Effect, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
+import { ok } from "#conformance/scenarios/harness.ts"
 import { cross } from "#runtime/execution/authority.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
@@ -91,3 +93,28 @@ it.effect("finding 2 rule C17 a relayed setValue checks its key after encoding r
     expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
+
+it.effect(
+  "finding 10 rule C9 an admission's encoding error prints no value of the live set in its path or finding",
+  () => {
+    const secret = "diagnostic-secret-1010"
+    const send = defineTool({ description: "Send a note", execute: async () => ok("sent") })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const state = yield* stateWith(id, new Set([secret]))
+      const throwing = {
+        get field() {
+          throw new Error(`reading failed near ${secret}`)
+        },
+      }
+      const outcomes = yield* Effect.promise(async () => [
+        await outcome(() => state.queueMessage({ role: "user", content: "note", metadata: { [secret]: 1n } })),
+        await outcome(() => state.queueMessage({ role: "user", content: "note", metadata: { nested: throwing } })),
+        await outcome(async () => state.queueTool("send", { [secret]: 1n })),
+        await outcome(async () => state.queueTool("send", { nested: throwing })),
+      ])
+      expect(outcomes.map((text) => text.split(":")[0])).toEqual(Array(4).fill("ValueNotJson"))
+      expect(outcomes.filter((text) => text.includes(secret))).toEqual([])
+    }).pipe(Effect.provide(treeSetup({}, { tools: { send } }).layer))
+  },
+)
