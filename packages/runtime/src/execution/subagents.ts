@@ -203,7 +203,8 @@ const commitChild = Effect.fnUntraced(function* (
   const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
   const content = typeof first === "string" ? first : JSON.stringify(args)
   const message = { role: "user", content, metadata: { forwarded_from: context.thread.id } }
-  const admitted = yield* Effect.orDie(codeMessage(message, context.secrets.values, undefined))
+  const policy = yield* Effect.orDie(codeMessage(message, context.secrets.values, undefined))
+  const admitted = yield* Effect.orDie(policy())
   const created = yield* Effect.result(
     (yield* SubagentStore).create(
       context.thread.id,

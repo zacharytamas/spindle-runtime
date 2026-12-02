@@ -111,6 +111,13 @@ export class InvalidMessagesQuery extends Data.TaggedError("InvalidMessagesQuery
   }
 }
 
+// Design note rule C17: a value written through a handle on another thread holds a secret of the writer.
+export class SecretInValue extends Data.TaggedError("SecretInValue") {
+  override get message() {
+    return "setValue through a handle on another thread holds a secret of the caller, so Spindle wrote nothing"
+  }
+}
+
 export class KeyNotWellFormed extends Data.TaggedError("KeyNotWellFormed")<{ readonly key: string }> {
   override get message() {
     return `key ${JSON.stringify(this.key)} holds a lone surrogate, so it is not well-formed Unicode and cannot be stored as UTF-8`

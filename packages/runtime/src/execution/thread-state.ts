@@ -853,8 +853,8 @@ const valueMethods = (state: StateContext, { run, origin }: Bridge): Pick<Thread
         ? invalid("setValue takes a string key")
         : run(
             state.authority
-              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
-                  threadStore.setValue(threadId, key, plain, origin),
+              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), ({ plain, check }) =>
+                  threadStore.setValue(threadId, key, plain, origin, check),
                 )
               : threadStore.setValue(threadId, key, value, origin),
           ),

@@ -400,8 +400,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         }).pipe(Effect.uninterruptible)
 
       // Runtime sections 2 and 9: the entry is durable when admission returns. An idle thread starts an execution in
-      // this process, and an active one takes the entry before its next model call. Design note rule C9: the policy of
-      // the entry's kind applies here with the source's live set. A send's settings become its tree's entry (rule C3).
+      // this process, and an active one takes the entry before its next model call. Rule C9 and review finding 1: the
+      // payload is read once here, and its policy runs in the queue's transaction. A send's settings install (rule C3).
       const admit = (
         threadId: string,
         admission: Admission,
@@ -411,7 +411,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         wake = false,
       ) =>
         Effect.gen(function* () {
-          const { entry, files } = yield* admissionPolicy(admission, secrets)
+          const policy = yield* admissionPolicy(admission, secrets)
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           if (originFlow(origin) === null) yield* runStore.recoverLost(threadId)
@@ -421,7 +421,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           const claim = (flowId: string) => (wake ? startClaim(flowId) : { holder: holder.id, flowId })
           const take = (flowId: string) =>
             Effect.map(
-              runStore.admit(threadId, entry, claim(flowId), origin, send !== undefined, files, wake),
+              runStore.admit(threadId, policy, claim(flowId), origin, send !== undefined, [], wake),
               (admitted) => {
                 seq = admitted.queued.seq
                 // Rule C3: the install follows the commit with no yield between them, so installs keep commit order.

@@ -113,9 +113,82 @@ const crossingReads = ({ sql, selectRun, fence }: Database) => ({
   ),
 })
 
+// What a queue row stores: the entry and the new files of a message.
+export interface Admitted {
+  readonly entry: QueueEntry
+  readonly files: ReadonlyArray<PendingFile>
+}
+
+// The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
+const admissions = (db: Database) => {
+  const { sql, selectRun, fence } = db
+  const writeFiles = pendingFiles(db)
+  // Execution State section 4.3: a run starts from idle or failed.
+  const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
+    Effect.gen(function* () {
+      const next = transition(toStatus(row), { type: "start" }, now)
+      if (next === undefined || claim.withdrawn?.()) return false
+      yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
+          holder_id = ${claim.holder}, flow_id = ${claim.flowId}
+          WHERE id = ${threadId}`
+      return true
+    })
+  // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
+  // yield before the commit, so the row stores what the policy decides with the live values it reads at that moment.
+  const admit = <E = never>(
+    threadId: string,
+    admission: QueueEntry | (() => Effect.Effect<Admitted, E>),
+    // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
+    claim: Claim | undefined,
+    origin: WriteOrigin,
+    waitForDelivery = false,
+    given: ReadonlyArray<PendingFile> = [],
+    wake = false,
+  ) =>
+    Effect.gen(function* () {
+      const row = yield* selectRun(threadId)
+      const refusal = yield* fence(threadId, row, origin)
+      if (refusal) return yield* refusal
+      const { entry, files } = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
+      // Ownership decision 7: a new entry lets a thread whose start failed try again.
+      yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
+      // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
+      const admitted =
+        entry.kind === "message" && files.length > 0
+          ? {
+              ...entry,
+              message: {
+                ...entry.message,
+                attachments: yield* writeFiles(
+                  threadId,
+                  (entry.message.attachments ?? []).filter(isAttachmentRef),
+                  files,
+                ),
+              },
+            }
+          : entry
+      const payload = yield* json("the queue entry", queuePayload(admitted))
+      const now = yield* nowMicros
+      const rows = yield* sql<QueueRow>`
+            INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
+            RETURNING seq, kind, payload, queued_at`
+      const queued = decodeQueued(yield* requireThread(threadId, rows))
+      if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
+      if (waitForDelivery && claim)
+        yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
+      // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
+      // claimed. Checked last, as FileStore's fence does, an expired handle commits neither the files nor the queue row.
+      const claimed = claim !== undefined && (yield* claimRun(threadId, row, claim, now))
+      const late = yield* fence(threadId, row, origin)
+      if (late) return yield* late
+      return { queued, claimed }
+    }).pipe(sql.withTransaction, unyielding, Effect.withSpan("RunStore.admit"))
+  return { claimRun, admit }
+}
+
 export const makeRunStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
-  const writeFiles = pendingFiles(db)
+  const { claimRun, admit } = admissions(db)
   const project = projected(sql)
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
@@ -159,17 +232,6 @@ export const makeRunStore = (db: Database) => {
             ),
           })}`
       }
-    })
-
-  // Execution State section 4.3: a run starts from idle or failed.
-  const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
-    Effect.gen(function* () {
-      const next = transition(toStatus(row), { type: "start" }, now)
-      if (next === undefined || claim.withdrawn?.()) return false
-      yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
-          holder_id = ${claim.holder}, flow_id = ${claim.flowId}
-          WHERE id = ${threadId}`
-      return true
     })
 
   const release = (threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
@@ -258,56 +320,7 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
-    admit: Effect.fn("RunStore.admit")(
-      function* (
-        threadId: string,
-        entry: QueueEntry,
-        // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
-        claim: Claim | undefined,
-        origin: WriteOrigin,
-        waitForDelivery = false,
-        files: ReadonlyArray<PendingFile> = [],
-        wake = false,
-      ) {
-        const row = yield* selectRun(threadId)
-        const refusal = yield* fence(threadId, row, origin)
-        if (refusal) return yield* refusal
-        // Ownership decision 7: a new entry lets a thread whose start failed try again.
-        yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
-        // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
-        const admitted =
-          entry.kind === "message" && files.length > 0
-            ? {
-                ...entry,
-                message: {
-                  ...entry.message,
-                  attachments: yield* writeFiles(
-                    threadId,
-                    (entry.message.attachments ?? []).filter(isAttachmentRef),
-                    files,
-                  ),
-                },
-              }
-            : entry
-        const payload = yield* json("the queue entry", queuePayload(admitted))
-        const now = yield* nowMicros
-        const rows = yield* sql<QueueRow>`
-              INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
-              RETURNING seq, kind, payload, queued_at`
-        const queued = decodeQueued(yield* requireThread(threadId, rows))
-        if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
-        if (waitForDelivery && claim)
-          yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
-        // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
-        // claimed. Checked last, as FileStore's fence does, an expired handle commits neither the files nor the queue row.
-        const claimed = claim !== undefined && (yield* claimRun(threadId, row, claim, now))
-        const late = yield* fence(threadId, row, origin)
-        if (late) return yield* late
-        return { queued, claimed }
-      },
-      sql.withTransaction,
-      unyielding,
-    ),
+    admit,
 
     claim: Effect.fn("RunStore.claim")(
       function* (

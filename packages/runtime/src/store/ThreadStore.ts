@@ -4,6 +4,7 @@ import {
   HandleExpired,
   KeyNotWellFormed,
   type NewThread,
+  type SecretInValue,
   type Thread,
   type ThreadEnv,
   type WriteOrigin,
@@ -21,7 +22,32 @@ import {
 // A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
 const loneSurrogate = /[\uD800-\uDFFF]/u
 
-export const makeThreadStore = ({ sql, threadRows, selectRun, fence }: Database) => {
+// A key-value write. A caller's check runs after the fence, with no yield before the commit, so it reads the live values
+// as they are at that moment (design note rule C17, review finding 2).
+const valueWrite =
+  ({ sql, selectRun, fence }: Database) =>
+  (threadId: string, key: string, value: unknown, origin: WriteOrigin, check?: Effect.Effect<void, SecretInValue>) =>
+    Effect.gen(function* () {
+      if (loneSurrogate.test(key)) return yield* new KeyNotWellFormed({ key })
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
+          const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
+          if (refusal) return yield* refusal
+          if (check) yield* check
+          if (text === null) yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
+          else
+            yield* sql`
+              INSERT INTO kv ${sql.insert({ thread_id: threadId, key, value: text })}
+              ON CONFLICT (thread_id, key) DO UPDATE SET value = excluded.value`
+          // Review finding 7: a deadline can elapse during the write, so expiry is checked last, before the commit.
+          if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
+        }),
+      )
+    }).pipe(unyielding, Effect.withSpan("ThreadStore.setValue"))
+
+export const makeThreadStore = (db: Database) => {
+  const { sql, threadRows, selectRun, fence } = db
   const readEnv = <A, E>(threadId: string, origin: WriteOrigin | undefined, read: Effect.Effect<A, E>) =>
     origin === undefined
       ? read
@@ -127,28 +153,7 @@ export const makeThreadStore = ({ sql, threadRows, selectRun, fence }: Database)
       return row === undefined ? null : (JSON.parse(row.value) as unknown)
     }, unyielding),
 
-    setValue: Effect.fn("ThreadStore.setValue")(function* (
-      threadId: string,
-      key: string,
-      value: unknown,
-      origin: WriteOrigin,
-    ) {
-      if (loneSurrogate.test(key)) return yield* new KeyNotWellFormed({ key })
-      return yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
-          const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-          if (refusal) return yield* refusal
-          if (text === null) yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
-          else
-            yield* sql`
-              INSERT INTO kv ${sql.insert({ thread_id: threadId, key, value: text })}
-              ON CONFLICT (thread_id, key) DO UPDATE SET value = excluded.value`
-          // Review finding 7: a deadline can elapse during the write, so expiry is checked last, before the commit.
-          if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
-        }),
-      )
-    }, unyielding),
+    setValue: valueWrite(db),
   }
 }
 
