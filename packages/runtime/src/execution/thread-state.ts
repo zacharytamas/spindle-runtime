@@ -1015,7 +1015,8 @@ const relayedState = (authority: Authority, control: ThreadControl) =>
       thread: target,
       services,
       execution: undefined,
-      scope: { agent: agent?.value.env, toolEntry: undefined, prompt: undefined },
+      // An env read through the handle resolves in its classification's scope (rule C18), so no definition is read here.
+      scope: { agent: undefined, toolEntry: undefined, prompt: undefined },
       from: agent,
       context: {},
       secrets: newSecrets(authority.secrets),
@@ -1039,9 +1040,8 @@ const currentClassification = (authority: Authority) => {
   return Effect.gen(function* () {
     const current = yield* (yield* ThreadStore).getThread(authority.target.id)
     if (cached?.agentId === current.agentId) return cached.value
-    const secrets = yield* classify(current, authority.secrets)
-    const agent = yield* assignedAgent(current.agentId)
-    const value = { secrets, scope: { agent: agent?.value.env, toolEntry: undefined, prompt: undefined } }
+    const { secrets, env } = yield* classify(current, authority.secrets)
+    const value = { secrets, scope: { agent: env, toolEntry: undefined, prompt: undefined } }
     cached = { agentId: current.agentId, value }
     return value
   })

@@ -19,6 +19,7 @@ import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import {
   type AutomatedSide,
   type Callable,
+  type DeclaredTurn,
   type FunctionTool,
   handoffFromThread,
   isAgentTool,
@@ -108,7 +109,7 @@ export const notRun = Object.freeze({
 
 export const failed = (error: string): ToolResult => ({ status: "error", error })
 
-export const scopeFor = (turn: ToolEnvironment, entry: PromptToolConfig | undefined): EnvScope => ({
+export const scopeFor = (turn: ToolEnvironment | DeclaredTurn, entry: PromptToolConfig | undefined): EnvScope => ({
   agent: turn.agent.value.env,
   toolEntry: turn.kind !== "agent" && turn.entryEnv ? { ...turn.entryEnv, ...entry?.env } : entry?.env,
   prompt: turn.kind === "prompt" ? turn.prompt.value.env : undefined,

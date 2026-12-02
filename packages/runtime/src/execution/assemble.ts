@@ -33,7 +33,15 @@ import {
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import { lifecycleDefinitions } from "#runtime/execution/relationships.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
-import { type Loaded, lookup, type PromptSideValue, roleOf, SetupError, type Side } from "#runtime/execution/turn.ts"
+import {
+  type DeclaredTurn,
+  type Loaded,
+  lookup,
+  type PromptSideValue,
+  roleOf,
+  SetupError,
+  type Side,
+} from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { FileStore, type ImageSlot, requestImageBytes, type StoredImage, slotKey } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
@@ -41,7 +49,7 @@ import { parseJson, toJson } from "#runtime/store/json.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
-export const promptScope = (turn: PromptSideValue): EnvScope => ({
+export const promptScope = (turn: Pick<DeclaredTurn, "agent" | "entryEnv" | "prompt">): EnvScope => ({
   agent: turn.agent.value.env,
   toolEntry: turn.entryEnv,
   prompt: turn.prompt.value.env,

@@ -108,6 +108,17 @@ export interface HandlerSideValue extends SideIdentity {
   readonly handler: Loaded<HandlerDefinition>
 }
 
+// What learning a prompt side's secrets reads. A prepared side is one, and so is the declaration that classification
+// reads without preparing the side, whose model or tools may not resolve (design note rule C4, review finding 3).
+export interface DeclaredTurn {
+  readonly kind: "prompt"
+  readonly agent: Loaded<AgentDefinition>
+  readonly entryEnv?: PromptToolConfig["env"]
+  readonly prompt: Loaded<PromptDefinition>
+  readonly model: Loaded<ModelDefinition> | undefined
+  readonly tools: ReadonlyMap<string, Pick<ExposedTool, "tool" | "entry">>
+}
+
 export type AutomatedSide = PromptSideValue | HandlerSideValue
 
 export type SideValue = AutomatedSide | (SideIdentity & { readonly kind: "human"; readonly config: HumanSide })
@@ -217,13 +228,10 @@ const parametersOf = (args: ToolArgs | null): Record<string, unknown> => {
   return schema
 }
 
-// Without schemas, a tool's parameters stay empty and no authored toJSONSchema runs, for a reader that only classifies
-// the side's values (design note rule C4, review finding 5).
 const exposedTools = Effect.fn("exposedTools")(function* (
   prompt: Loaded<PromptDefinition>,
   model: Loaded<ModelDefinition>,
   agent: Loaded<AgentDefinition>,
-  schemas: boolean,
 ) {
   const tools = new Map<string, ExposedTool>()
   for (const entry of prompt.value.tools ?? []) {
@@ -250,7 +258,7 @@ const exposedTools = Effect.fn("exposedTools")(function* (
         ? (yield* handoffPrompt(tool))?.value.requiredSchema
         : tool.value.requiredSchema
     const parameters = yield* Effect.try({
-      try: () => (schemas ? parametersOf(schema ?? null) : {}),
+      try: () => parametersOf(schema ?? null),
       catch: (cause) =>
         new SetupError({
           message: `The arguments of tool ${tool.qualifiedName} have no JSON Schema form: ${describeCause(cause)}`,
@@ -306,7 +314,6 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
   agent: Loaded<AgentDefinition>,
   side: Side,
   entryEnv?: PromptToolConfig["env"],
-  schemas = true,
 ) {
   const config = side === "a" ? agent.value.sideA : agent.value.sideB
   if (!hasBacking(config))
@@ -330,7 +337,7 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
     return yield* new SetupError({
       message: `Agent ${agent.qualifiedName} names prompt ${config.prompt}, which is not defined`,
     })
-  return yield* preparePrompt(agent, side, config, prompt, entryEnv, schemas)
+  return yield* preparePrompt(agent, side, config, prompt, entryEnv)
 })
 
 export const preparePrompt = Effect.fnUntraced(function* (
@@ -339,7 +346,6 @@ export const preparePrompt = Effect.fnUntraced(function* (
   config: PromptSide,
   prompt: Loaded<PromptDefinition>,
   entryEnv?: PromptToolConfig["env"],
-  schemas = true,
 ) {
   const role = roleOf(side)
   const model = yield* lookup("model", prompt.value.model, prompt)
@@ -347,7 +353,7 @@ export const preparePrompt = Effect.fnUntraced(function* (
     return yield* new SetupError({
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
-  const tools = yield* exposedTools(prompt, model, agent, schemas)
+  const tools = yield* exposedTools(prompt, model, agent)
   return {
     agent,
     side,
