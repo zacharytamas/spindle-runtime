@@ -1,5 +1,5 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope } from "effect"
+import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
@@ -202,11 +202,19 @@ const selectAtCommit =
   (flowId: string) =>
     unyielding(Effect.map(take(flowId), (value) => ({ value, settings: select() })))
 
-// Review finding 9: a run reports its warnings through the loggers of the settings its claim selected.
+// Review finding 9 and its recheck: a run reports its warnings through the loggers of the settings its claim selected,
+// to the console those loggers write to.
 const withLoggers =
   (settings: ExecutionOptions) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    settings.loggers ? Effect.provideService(effect, Logger.CurrentLoggers, settings.loggers) : effect
+  <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+    const logged = settings.loggers ? Effect.provideService(effect, Logger.CurrentLoggers, settings.loggers) : effect
+    return settings.console ? Effect.provideService(logged, Console.Console, settings.console) : logged
+  }
+
+// The loggers of the command that runs this, and the console they write to.
+const commandLogging = Effect.gen(function* () {
+  return { loggers: yield* Effect.service(Logger.CurrentLoggers), console: yield* Effect.service(Console.Console) }
+})
 
 const treeMethods = ({ runStore, live, isClosing, claimStart, ambient, defaults }: TreeDeps) => {
   // Ownership decision 5: set by the first Ctrl-C and cleared only by a human's new send. Every claim for a start
@@ -627,8 +635,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         send: (threadId, content, sendOptions = {}) =>
           Effect.gen(function* () {
             const { attachments, options } = withoutAttachments(sendOptions)
-            // Review finding 9: the send's settings carry the loggers of its command, so its tree's runs report there.
-            const settings = { loggers: yield* Effect.service(Logger.CurrentLoggers), ...options }
+            // Review finding 9: the send's settings carry its command's logging, so its tree's runs report there.
+            const settings = { ...(yield* commandLogging), ...options }
             tree.open(threadId)
             const thread = yield* threadStore.getThread(threadId)
             const agent = yield* loadAgent(thread.agentId, true)
