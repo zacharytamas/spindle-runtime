@@ -977,3 +977,19 @@ it.live(
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   35000,
 )
+it.effect("review finding 6 a turn limit never quotes text that side B injected as side A's reply", () => {
+  const transcribe = fnTool(async (s) => {
+    await s.injectMessage({ role: "assistant", content: "Transcript entered by side B" })
+  })
+  const env = upwardSetup([calls("transcribe")], {
+    child: { maxSessionTurns: 1, sideA: { human: true }, sideB: { prompt: "worker", stopTool: "transcribe" } },
+    tools: { transcribe },
+  })
+  return Effect.gen(function* () {
+    const parent = yield* env.park,
+      child = yield* childOf(parent.id)
+    const { outcome } = yield* sendMessage(child, "Human request")
+    expect(outcome?.reason).toBe("max_session_turns")
+    yield* verifyDelivery(parent, [delivery(child, limitText(child))])
+  }).pipe(Effect.provide(env.layer))
+})
