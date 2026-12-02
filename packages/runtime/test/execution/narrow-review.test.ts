@@ -4,11 +4,27 @@ import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { cross } from "#runtime/execution/authority.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
+import { createThread } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { childHandle, createChild, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 
 // GPT-6.2 Astra's review of the narrowed build at 55e9aa9, findings 1 to 14. Each test fails at that commit.
+
+// A state at rest whose live secret set is the one given, so a test can stand in for code that learns a value.
+const stateWith = (threadId: string, secrets: Set<string>) =>
+  Effect.gen(function* () {
+    const thread = yield* ThreadStore.use((store) => store.getThread(threadId))
+    const control = (yield* ThreadSupervisor).control(threadId)
+    return (yield* atRest(thread, control, { learn: false, secrets })).state
+  })
+
+const outcome = (write: () => Promise<unknown>) =>
+  write().then(
+    () => "written",
+    (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`,
+  )
 
 // Runs the effect, and learns the value into the set when the store starts recovery, after the admission began and
 // before its queue transaction.
@@ -43,5 +59,35 @@ it.effect("finding 1 rule C9 a relayed admission applies the source's live set a
     const sql = yield* SqlClient
     const payloads = yield* sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id = ${child.id}`
     expect(payloads.map((row) => JSON.parse(row.payload).content)).toEqual(["holds [redacted]"])
+  }).pipe(Effect.provide(treeSetup().layer))
+})
+
+it.effect("finding 2 rule C17 a relayed setValue checks its key after encoding runs the value's getters", () => {
+  const stored = "kv-key-secret-2201"
+  const unencodable = "kv-key-secret-2202"
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const ref = yield* createChild(id, "asker")
+    yield* settled(ref)
+    const secrets = new Set<string>()
+    const root = yield* stateWith(id, secrets)
+    // A getter that teaches the caller's live set the key while the value is encoded.
+    const learning = (key: string, value: unknown) => ({
+      get note() {
+        secrets.add(key)
+        return value
+      },
+    })
+    const outcomes = yield* Effect.promise(async () => {
+      const child = await childHandle(root, ref)
+      return [
+        await outcome(() => child.setValue(stored, learning(stored, "plain"))),
+        await outcome(() => child.setValue(unencodable, learning(unencodable, 1n))),
+      ]
+    })
+    expect(outcomes.map((text) => text.split(":")[0])).toEqual(["SecretInValue", "SecretInValue"])
+    expect(outcomes.filter((text) => text.includes(stored) || text.includes(unencodable))).toEqual([])
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
