@@ -196,6 +196,29 @@ const refusedMethods = () =>
     ]),
   ) as unknown as Pick<ThreadState, (typeof refusedOnRelayed)[number]>
 
+// The members a relayed handle refuses or does not offer, which answer before any gate (rules C13 and 28), and the
+// members the package declares synchronous, which throw a refusal instead of rejecting with it.
+const ungated = new Set<string>([...refusedOnRelayed, "stopSession", "notifyParent", "setStatus"])
+const synchronous = new Set(["queueTool", "emit", "getAgentNames", "getModelNames", "getPromptNames", "runCode"])
+
+// Rule C14 and review finding 6: every allowed method of a relayed handle passes the store gate before it reads any
+// argument, so no getter of an argument runs for a handle whose chain has ended.
+const gateFirst = (handle: ThreadState, gate: () => void) => {
+  for (const key of Object.keys(handle)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
+    const method: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined
+    if (typeof method !== "function" || ungated.has(key)) continue
+    const call = (args: ReadonlyArray<unknown>) => {
+      gate()
+      return Reflect.apply(method, handle, args)
+    }
+    const value = synchronous.has(key)
+      ? (...args: ReadonlyArray<unknown>) => call(args)
+      : async (...args: ReadonlyArray<unknown>) => call(args)
+    Reflect.defineProperty(handle, key, { ...descriptor, value })
+  }
+}
+
 const isRecord = (value: unknown) => Predicate.isObject(value) && isPlain(value)
 
 export interface StateContext {
@@ -921,6 +944,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...treeMembers(state, bridge),
     ...(state.authority !== undefined && refusedMethods()),
   }
+  if (state.authority) gateFirst(handle, readProperty)
   crossings.set(handle, { source: crossingSource(state, bridge), control: state.control })
   return handle
 }

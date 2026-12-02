@@ -113,6 +113,13 @@ const crossingReads = ({ sql, selectRun, fence }: Database) => ({
   ),
 })
 
+// Review finding 6: a repeat terminate answers with the stored timestamp only when the fence refuses nothing but the
+// target's own termination, so an ended chain or an expired handle gets its refusal, as on any other call.
+const ownTermination = (threadId: string, refusal: Effect.Success<ReturnType<Database["fence"]>>) =>
+  refusal === undefined ||
+  refusal._tag === "ThreadTerminated" ||
+  (refusal._tag === "FlowEnded" && refusal.threadId === threadId && refusal.why === "terminated")
+
 // What a queue row stores: the entry and the new files of a message.
 export interface Admitted {
   readonly entry: QueueEntry
@@ -306,8 +313,8 @@ export const makeRunStore = (db: Database) => {
       function* (threadId: string, origin: WriteOrigin) {
         const now = yield* nowMicros
         const run = yield* selectRun(threadId)
-        if (run.terminated_at !== null) return run.terminated_at
         const refusal = yield* fence(threadId, run, origin)
+        if (run.terminated_at !== null && ownTermination(threadId, refusal)) return run.terminated_at
         if (refusal) return yield* refusal
         yield* sql`UPDATE threads SET terminated_at = ${now} WHERE id = ${threadId}`
         if (run.run_state === "running")
