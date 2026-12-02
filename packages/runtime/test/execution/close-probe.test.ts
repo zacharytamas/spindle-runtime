@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive } from "#platform"
 import { setupWithPrefix, spawn } from "#runtime/test/cli/processes.ts"
+import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const probe = new URL("../../scripts/store-probe.ts", import.meta.url).pathname
 
@@ -22,4 +24,35 @@ it.live(
       expect(yield* fs.exists(at("tool-log"))).toBe(false)
     }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   65000,
+)
+
+it.live(
+  "review finding 7 the kill-mid-close lane fails a round whose delivery is not the whole expected message",
+  () =>
+    Effect.gen(function* () {
+      const { db, gate: dir } = yield* setupWithPrefix("spindle-close-verify-")
+      // The file's own trigger replaces each delivery's header, so only the verifier can catch it.
+      yield* SqlClient.use(
+        (sql) => sql`CREATE TRIGGER corrupt_delivery AFTER INSERT ON queue
+          WHEN json_extract(NEW.payload, '$.content') LIKE 'Subagent (reference:%'
+          BEGIN UPDATE queue SET payload = json_set(payload, '$.content', 'UNRELATED RECORD' ||
+            substr(json_extract(payload, '$.content'), instr(json_extract(payload, '$.content'), ')') + 1))
+            WHERE seq = NEW.seq; END`,
+      ).pipe(Effect.provide(storeAt(db)))
+      const lane = yield* spawn(dir, probe, ["subagent-kill-mid-close", "--rounds", "2", "--db", db])
+      expect(yield* lane.exit, lane.err.join("\n")).toBe(1)
+      expect(lane.out.at(-1)).toBe('{"rounds":2,"everyRoundPassed":false}')
+    }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+  65000,
+)
+
+it.live("review finding 7 the kill-mid-close lane refuses a round count that is not a positive integer", () =>
+  Effect.gen(function* () {
+    const { db, gate: dir } = yield* setupWithPrefix("spindle-close-rounds-")
+    for (const rounds of ["typo", "0", "-1", "1.5"]) {
+      const lane = yield* spawn(dir, probe, ["subagent-kill-mid-close", "--rounds", rounds, "--db", db])
+      expect(yield* lane.exit, `--rounds ${rounds}`).toBe(1)
+      expect(lane.err.join("\n")).toContain("--rounds takes a positive integer")
+    }
+  }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
 )
