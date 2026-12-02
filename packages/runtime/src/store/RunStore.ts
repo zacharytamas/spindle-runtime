@@ -30,7 +30,7 @@ import {
   type ThreadNotFound,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { projected } from "#runtime/store/SubagentStore.ts"
+import { type ChildSecrets, projected } from "#runtime/store/SubagentStore.ts"
 import {
   decodeQueued,
   isAttachmentRef,
@@ -94,8 +94,8 @@ export interface Released {
 // The child's text that a settlement may send up, carried from the run (rule 5). Recovery, terminate, and the poll's
 // orphan settlement carry none, so they deliver only fixed text and notify no execution (review N1).
 export interface UpwardFacts {
-  // Execution.secrets, the run's live set (rule C6), never a copy.
-  readonly secrets: ReadonlySet<string>
+  // Execution.secrets, the run's live set (rule C6), never a copy, and the names the run's definitions declare secret.
+  readonly secrets: ChildSecrets
   // session_stop and session_fail: the bound call's messageProperty. state_stop_session: options.result.
   readonly result?: string | undefined
   // session_stop and session_fail: the bound call's attachmentsProperty paths.

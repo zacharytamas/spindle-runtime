@@ -322,7 +322,8 @@ export class Execution {
 
   // Design note rules 1 and 3: the session facts that only the run knows, read before its scopes are cleared.
   #sessionFacts(end: End) {
-    const sides = this.turns.agents.get(this.turns.agentName ?? "")?.sides
+    const agent = this.turns.agents.get(this.turns.agentName ?? "")
+    const sides = agent?.sides
     const human = sides?.a.kind === "human" ? "a" : sides?.b.kind === "human" ? "b" : null
     const sessionAction =
       this.#stopSession?.reason ?? (this.#sessionEnd?.reason === "max_session_turns" ? "max_session_turns" : undefined)
@@ -331,7 +332,7 @@ export class Execution {
       due: end.due !== undefined ? end.due : toHuman.has(end.reason) ? human : null,
       startFailed: this.#start && end.status === "failed",
       upward: {
-        secrets: this.secrets,
+        secrets: { values: this.secrets, names: agent?.secrets.names ?? new Set<string>() },
         delivered: (parentId: string) => {
           this.#delivered = parentId
         },

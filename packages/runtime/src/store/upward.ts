@@ -4,7 +4,7 @@ import { codeMessage } from "#runtime/execution/admission.ts"
 import { type Database, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
-import { writeStatusText } from "#runtime/store/SubagentStore.ts"
+import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
 import { text, textColumn } from "#runtime/store/schema.ts"
 
 // Finding 10: a lost run left no live set behind, so its text is this constant, picked from the cause alone.
@@ -94,7 +94,7 @@ export const upward = (db: Database) => {
       if (released.session.kind !== "close" && !released.failedStart) return
       const parent = yield* link(childId)
       if (parent === undefined) return
-      const secrets = facts?.secrets ?? new Set<string>()
+      const secrets = yield* classifiedAt(sql, childId, facts?.secrets ?? { values: new Set(), names: new Set() })
       // Rule 42: only stopSession records a label and a notification, and only its own close writes them.
       const own =
         released.session.kind === "close" && released.session.cause === "state_stop_session" ? facts : undefined
@@ -116,13 +116,13 @@ export const upward = (db: Database) => {
   // Rule 40 and finding 10: a standalone notification commits when it is called, fenced on the child's own origin
   // first and again last. It returns the parent to claim, or nothing when it wrote nothing.
   const notifyParent = Effect.fn("RunStore.notifyParent")(
-    function* (childId: string, content: string, origin: WriteOrigin, secrets: ReadonlySet<string>) {
+    function* (childId: string, content: string, origin: WriteOrigin, known: ChildSecrets) {
       const row = yield* selectRun(childId)
       const refusal = yield* fence(childId, row, origin)
       if (refusal) return yield* refusal
       const parent = yield* link(childId)
       const live = parent !== undefined && parent.terminated_at === null
-      if (live) yield* entry(parent, childId, content, secrets, yield* nowMicros)
+      if (live) yield* entry(parent, childId, content, yield* classifiedAt(sql, childId, known), yield* nowMicros)
       const late = yield* fence(childId, row, origin)
       if (late) return yield* late
       return live ? parent.parent_id : undefined

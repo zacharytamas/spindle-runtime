@@ -330,7 +330,7 @@ const sessionCall = (
   }
   const origin = { kind: "flow", flowId: thread.run.flowId } as const
   const label = (text: string) =>
-    SubagentStore.use((store) => store.setStatusText(thread.thread.id, text, origin, thread.secrets.values))
+    SubagentStore.use((store) => store.setStatusText(thread.thread.id, text, origin, thread.secrets))
   return Effect.tap(runToolCall({ ...context, onEnter }, call), () =>
     entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void,
   )

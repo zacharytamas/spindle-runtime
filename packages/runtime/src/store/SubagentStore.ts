@@ -4,7 +4,15 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
-import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
+import {
+  stored,
+  type ThreadEnvRow,
+  type ThreadRow,
+  text,
+  textColumn,
+  threadEnvColumns,
+  toThreadEnv,
+} from "#runtime/store/schema.ts"
 
 export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances")<{
   readonly relationship: string
@@ -212,6 +220,24 @@ const createChild = ({ sql, selectRun, fence }: Database) =>
     unyielding,
   )
 
+// Review finding 1: what an upward write redacts with is the writer's live set and every value the child classifies as
+// secret when the write commits, a row stored as secret or one whose name a definition declares secret. So a value that
+// another handle of the child classified after the writer's set was made is still redacted.
+export interface ChildSecrets {
+  readonly values: ReadonlySet<string>
+  readonly names: ReadonlySet<string>
+}
+
+export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
+  Effect.map(
+    sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env WHERE thread_id = ${threadId}`,
+    (rows) =>
+      new Set([
+        ...values,
+        ...rows.map(toThreadEnv).flatMap((row) => (row.type === "secret" || names.has(row.name) ? [row.value] : [])),
+      ]),
+  )
+
 // Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
 // it in the settlement's transaction, and setStatus in its own.
 export const writeStatusText = (sql: SqlClient) => (reference: string, text: string, secrets: ReadonlySet<string>) =>
@@ -221,11 +247,11 @@ export const writeStatusText = (sql: SqlClient) => (reference: string, text: str
 // so a handle that expires while the transaction waits writes nothing.
 const setStatusText = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("SubagentStore.setStatusText")(
-    function* (threadId: string, text: string, origin: WriteOrigin, secrets: ReadonlySet<string>) {
+    function* (threadId: string, text: string, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      yield* writeStatusText(sql)(threadId, text, secrets)
+      yield* writeStatusText(sql)(threadId, text, yield* classifiedAt(sql, threadId, secrets))
       const late = yield* fence(threadId, row, origin)
       if (late) return yield* late
     },

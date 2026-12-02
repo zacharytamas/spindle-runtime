@@ -829,7 +829,7 @@ const parentSignals = (state: StateContext, bridge: Bridge): Pick<ThreadState, "
     if (problem !== undefined) return invalid(problem)
     return bridge.run(state.thread.parentId === null ? Effect.void : write(value as string))
   }
-  const secrets = state.secrets.values
+  const { secrets } = state
   return {
     notifyParent: async (content) =>
       send("notifyParent", content, (text) =>
