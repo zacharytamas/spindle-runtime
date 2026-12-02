@@ -160,13 +160,15 @@ export const projected = (sql: SqlClient) =>
   })
 
 // Design note rules 15 and 17: the cap count and every row of the child commit in one transaction fenced on the
-// parent's origin, checked first and again last.
+// parent's origin, checked first and again last. The child may be a policy, which runs after the fence with no yield
+// before the commit, so the rows store what it decides with the live values it reads then (recheck finding 11).
 const createChild = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("SubagentStore.create")(
-    function* (parentId: string, child: NewChild, origin: WriteOrigin) {
+    function* <E = never>(parentId: string, given: NewChild | (() => Effect.Effect<NewChild, E>), origin: WriteOrigin) {
       const parent = yield* selectRun(parentId)
       const refusal = yield* fence(parentId, parent, origin)
       if (refusal) return yield* refusal
+      const child = typeof given === "function" ? yield* given() : given
       const live = yield* sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
           JOIN subagents s ON s.reference = t.id
           WHERE t.parent_id = ${parentId} AND s.relationship = ${child.relationship} AND t.terminated_at IS NULL

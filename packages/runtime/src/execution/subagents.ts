@@ -23,7 +23,6 @@ import { relayFrom } from "#runtime/execution/thread-state.ts"
 import { describe, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { unyielding } from "#runtime/store/database.ts"
 import { toJson, toPlain } from "#runtime/store/json.ts"
 import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
 import { SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
@@ -232,7 +231,7 @@ const childRow = Effect.fnUntraced(function* (
 }, Effect.orDie)
 
 // Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
-// redacted with no yield before the create commits, as an admission's policy runs at its commit (review finding 1).
+// redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
 const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: LifecycleCall["view"][number],
@@ -242,12 +241,8 @@ const commitChild = Effect.fnUntraced(function* (
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
-  const created = yield* unyielding(
-    Effect.result(
-      Effect.flatMap(childRow(call, relationship, child, name, given), (row) =>
-        subagents.create(context.thread.id, row, origin),
-      ),
-    ),
+  const created = yield* Effect.result(
+    subagents.create(context.thread.id, () => childRow(call, relationship, child, name, given), origin),
   )
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
