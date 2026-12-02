@@ -31,7 +31,7 @@ function nested(
     {
       byModel: {
         lead: { responses: [calls("inner"), ...Array.from({ length: 8 }, () => ({ text: "lead done" }))] },
-        asker: { responses: [{ text: "ready" }, calls("finish")] },
+        asker: { responses: [calls("finish"), { text: "ready" }] },
       },
     },
     { tools: { probe: fnTool(action), finish: fnTool((s) => s.stopSession({ result: "child result" })) } },

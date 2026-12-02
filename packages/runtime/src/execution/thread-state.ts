@@ -49,7 +49,7 @@ import { injectMessage, updateMessage, type WriteContext } from "#runtime/execut
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
-import { agentDeclares, declaresRelationships, notAvailable } from "#runtime/execution/relationships.ts"
+import { agentDeclares, callerSide, declaresRelationships, notAvailable } from "#runtime/execution/relationships.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import {
@@ -654,6 +654,13 @@ const queueTargetOf = (state: StateContext, toolName: string) =>
     return yield* queueTarget(state.caller, state.from, toolName, state.thread.id, source, declares)
   })
 
+// Review R3 and brief answer 10: a queued lifecycle call records the side whose view admitted it, so the drain runs it
+// with that view. Every other target records the run's current side (sides and turns rule 27).
+const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
+  state.execution && target.kind === "lifecycle"
+    ? callerSide(state.execution.toolContext.turn, state.execution.run)
+    : (state.execution?.run.currentSide ?? null)
+
 function toolMethods(
   state: StateContext,
   { check, runPromise, runSync, signal, origin, relayed }: Bridge,
@@ -673,7 +680,7 @@ function toolMethods(
             })
           const target = yield* queueTargetOf(state, toolName)
           if (relayed) return yield* relayed.queueTool(target, given)
-          const side = state.execution?.run.currentSide ?? null
+          const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
         }),
       ),

@@ -76,13 +76,17 @@ const learnPromptSecrets = Effect.fnUntraced(function* (
   }
 })
 
+// Brief section 9: a nested prompt prepared for a side value names that side as its owner, so its code reaches the
+// owning side's relationships. A prompt nested in a nested prompt names the side, never the outer prompt.
 export const preparePromptTool = Effect.fnUntraced(function* (
-  owner: Pick<AutomatedSide, "agent" | "side">,
+  owner: Pick<AutomatedSide, "agent" | "side"> | AutomatedSide,
   prompt: PromptSideValue["prompt"],
   shared: Secrets,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
-  const turn = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entryEnv)
+  const prepared = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entryEnv)
+  const turn: PromptSideValue =
+    "kind" in owner ? { ...prepared, owner: owner.kind === "prompt" ? (owner.owner ?? owner) : owner } : prepared
   const secrets = promptSecrets(turn, shared)
   yield* learnPromptSecrets([turn], secrets, owner.agent)
   const problem = requiredToolsProblem(turn)

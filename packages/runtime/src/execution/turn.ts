@@ -98,6 +98,8 @@ export interface PromptSideValue extends SideIdentity {
   readonly prompt: Loaded<PromptDefinition>
   readonly model: Loaded<ModelDefinition>
   readonly tools: ReadonlyMap<string, ExposedTool>
+  // Brief section 9: the side a nested prompt runs on. A side's own prompt has none.
+  readonly owner?: AutomatedSide
 }
 
 export interface HandlerSideValue extends SideIdentity {

@@ -31,9 +31,15 @@ const callerOf = (turn: ToolEnvironment, run: Execution | undefined): Caller => 
   return { side, config: side === "a" ? agent.sideA : agent.sideB, scope: scopeFor(turn, undefined) }
 }
 
+// Brief section 9: code inside a nested prompt has the view that its owning side's code has.
+const sideOf = (turn: ToolEnvironment) => (turn.kind === "prompt" && turn.owner ? turn.owner : turn)
+
+// The side whose code view a call from this turn has.
+export const callerSide = (turn: ToolEnvironment, run: Execution | undefined) => callerOf(sideOf(turn), run).side
+
 // Whether a lifecycle name reaches the lifecycle tools for code on this turn: the side declares any relationship.
 export const declaresRelationships = (turn: ToolEnvironment, run: Execution | undefined) =>
-  relationshipsOf(callerOf(turn, run).config).length > 0
+  relationshipsOf(callerOf(sideOf(turn), run).config).length > 0
 
 // At rest no side is active, so a queued lifecycle call is accepted when either side declares a relationship, and the
 // owning side's view decides it when the call runs.
@@ -56,14 +62,15 @@ const viewOf = Effect.fnUntraced(function* (caller: Caller, secrets: Secrets, mo
   return view
 })
 
-// A call's side and its view (rule 11): the model's view leaves out hidden relationships, and code's does not.
+// A call's side and its view (rule 11): the model's view leaves out hidden relationships, and code's does not. A nested
+// prompt's model sees its own empty config, and its code sees the owning side's.
 export const callerView = Effect.fnUntraced(function* (
   turn: ToolEnvironment,
   run: Execution | undefined,
   secrets: Secrets,
   model: boolean,
 ) {
-  const caller = callerOf(turn, run)
+  const caller = callerOf(model ? turn : sideOf(turn), run)
   return { side: caller.side, view: yield* viewOf(caller, secrets, model) }
 })
 
