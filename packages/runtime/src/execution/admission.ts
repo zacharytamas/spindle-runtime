@@ -7,7 +7,7 @@ import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.
 import { type NotJson, toPlain } from "#runtime/store/json.ts"
 import { type QueuedMessage, type QueueEntry, SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
-import { someIndex } from "#runtime/untrusted.ts"
+import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
 export class SecretInArguments extends Data.TaggedError("SecretInArguments") {
   override get message() {
@@ -56,6 +56,20 @@ export const plainMetadata = (metadata: object, secrets: ReadonlySet<string>) =>
   Result.mapError(toPlain(metadata) as Result.Result<Record<string, unknown>, NotJson>, (found) =>
     notJson("queued metadata", found, secrets),
   )
+
+// Narrow recheck finding 2: a relayed message's own fields are read once, and a getter's error leaves redacted.
+export const plainFields = (input: object, keys: ReadonlyArray<string>, secrets: ReadonlySet<string>) => {
+  const fields: Record<string, unknown> = {}
+  for (const key of keys) {
+    try {
+      fields[key] = Reflect.get(input, key)
+    } catch (cause) {
+      const found = `a property that threw ${describeCause(cause, "a value that has no string form")}`
+      return Result.fail(notJson("queued message", { path: `$.${key}`, found }, secrets))
+    }
+  }
+  return Result.succeed(fields)
+}
 
 // Rule 23: each attachment is read once into a snapshot of its reference fields and its data.
 const attachmentFields = (item: unknown) =>

@@ -9,7 +9,7 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { plainMetadata, relayedValue, type SecretInArguments } from "#runtime/execution/admission.ts"
+import { plainFields, plainMetadata, relayedValue, type SecretInArguments } from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -383,7 +383,11 @@ const stateBridge = (state: StateContext) => {
     if (refused !== undefined) throw refused
     const exit = Effect.runSyncExitWith(services)(effect)
     if (Exit.isSuccess(exit)) return exit.value
-    throw Cause.squash(exit.cause)
+    const failure = Cause.squash(exit.cause)
+    // Narrow recheck finding 1: a call that would wait for the connection is stopped before it writes, so its throw
+    // means nothing was queued and a retry cannot run the tool twice.
+    if (Cause.isAsyncFiberError(failure)) failure.fiber.interruptUnsafe()
+    throw failure
   }
   // A relayed handle's properties and synchronous methods pass the gate too, which returns the target's current agent
   // and termination (review finding 13). Recheck regression 1: they cannot wait for a connection, so while another
@@ -502,9 +506,12 @@ function messageMethods(
           )
         : invalid("deleteMessage takes a string id"),
     queueMessage: (input) => {
-      if (!relayed) return run(state.control.queueMessage(input, state.secrets, origin))
+      const { authority } = state
+      if (!relayed || authority === undefined) return run(state.control.queueMessage(input, state.secrets, origin))
       if (!Predicate.isObject(input)) return run(relayed.queueMessage(input))
-      const { role, content, silent, metadata, attachments } = input
+      const fields = plainFields(input, ["role", "content", "silent", "metadata", "attachments"], authority.secrets)
+      if (Result.isFailure(fields)) return Promise.reject(fields.failure)
+      const { role, content, silent, metadata, attachments } = fields.success
       if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
       const tags = provenance(metadata)
       if (Result.isFailure(tags)) return Promise.reject(tags.failure)

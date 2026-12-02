@@ -271,7 +271,8 @@ GPT-6.2 Astra rechecked the build at `abbe7ec`. It found five of the 14 findings
 
 - **Regression 1.** A relayed method that returns a Promise awaits the store gate. A synchronous member never waits for it (rule C14).
 - **Finding 9.** A send's settings hold its command's console with its loggers (rule C2).
-- **Finding 10.** A relayed message's metadata is read once into plain data before its provenance is added, so a getter's error reaches the caller only as the redacted `ValueNotJson` (rule C9).
+- **Finding 10.** A relayed message's own fields are read once, and its metadata is read once into plain data before its provenance is added, so a getter's error at either level reaches the caller only as the redacted `ValueNotJson` (rule C9). The narrow recheck of `c2d6a0e` found the first read missing for the message's own fields, and `plainFields` adds it.
+- **A synchronous `queueTool` under contention.** When the admission would wait for the connection, `runSync` stops it before it writes, so the throw means nothing was queued. Before the narrow recheck of `c2d6a0e`, the admission resumed after the throw and its tool ran, so a caller that retried ran it twice.
 - **Finding 11.** The create's transaction redacts its rows after its fence (rule 17).
 
 ### Known limit: definitions are module code
