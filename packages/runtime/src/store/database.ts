@@ -5,6 +5,7 @@ import {
   FlowEnded,
   HandleExpired,
   originFlow,
+  type QueueEntry,
   ThreadNotFound,
   ThreadTerminated,
   ValueNotJson,
@@ -12,8 +13,10 @@ import {
 } from "#runtime/store/model.ts"
 import {
   callsIn,
+  decodeQueued,
   type MessageRow,
   type QueueRow,
+  queuePayload,
   runReasonColumn,
   type ThreadRow,
   text,
@@ -77,6 +80,20 @@ export const pending = (sql: SqlClient, threadId: string) => sql`disposition = '
 export const queueHead = (sql: SqlClient, threadId: string) =>
   sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pending(sql, threadId)} ORDER BY seq LIMIT 1`
 
+// The one insert of a queue row, a Database helper and never a store member (store/unfenced.test.ts). Ownership decision
+// 7: a new entry lets a thread whose start failed try again, so a delivery to a parent whose start failed does too.
+const enqueue = (sql: SqlClient) => (threadId: string, entry: QueueEntry, wake: boolean, now: number) =>
+  Effect.gen(function* () {
+    yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
+    const payload = yield* json("the queue entry", queuePayload(entry))
+    const rows = yield* sql<QueueRow>`
+      INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
+      RETURNING seq, kind, payload, queued_at`
+    const queued = decodeQueued(yield* requireThread(threadId, rows))
+    if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
+    return queued
+  })
+
 export const database = (sql: SqlClient) => {
   const threadRows = <A extends object>(threadId: string, columns: string) =>
     sql<A>`SELECT ${sql.literal(columns)} FROM threads WHERE id = ${threadId}`
@@ -126,6 +143,6 @@ export const database = (sql: SqlClient) => {
         session_flow = ${flowId}, session_due = NULL
         WHERE id = ${threadId}`
     })
-  return { deliveryCursor, sql, threadRows, runRows, selectRun, openCalls, fence, takePart }
+  return { deliveryCursor, sql, threadRows, runRows, selectRun, openCalls, fence, takePart, enqueue: enqueue(sql) }
 }
 export type Database = ReturnType<typeof database>

@@ -7,7 +7,6 @@ import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import {
   authorize,
   type Database,
-  json,
   nowMicros,
   pending,
   queueHead,
@@ -39,7 +38,6 @@ import {
   messageColumns,
   messageRow,
   type QueueRow,
-  queuePayload,
   runReasonColumn,
   stored,
   type ThreadRow,
@@ -132,7 +130,7 @@ export interface Admitted {
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
 const admissions = (db: Database) => {
-  const { sql, selectRun, fence } = db
+  const { sql, selectRun, fence, enqueue } = db
   const writeFiles = pendingFiles(db)
   // Execution State section 4.3: a run starts from idle or failed.
   const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
@@ -161,8 +159,6 @@ const admissions = (db: Database) => {
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
       const { entry, files } = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
-      // Ownership decision 7: a new entry lets a thread whose start failed try again.
-      yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       const admitted =
         entry.kind === "message" && files.length > 0
@@ -178,13 +174,8 @@ const admissions = (db: Database) => {
               },
             }
           : entry
-      const payload = yield* json("the queue entry", queuePayload(admitted))
       const now = yield* nowMicros
-      const rows = yield* sql<QueueRow>`
-            INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
-            RETURNING seq, kind, payload, queued_at`
-      const queued = decodeQueued(yield* requireThread(threadId, rows))
-      if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
+      const queued = yield* enqueue(threadId, admitted, wake, now)
       if (waitForDelivery && claim)
         yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
       // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
