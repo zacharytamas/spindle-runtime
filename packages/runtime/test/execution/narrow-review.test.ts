@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { defineHook, defineTool } from "@standardagents/spec"
-import { Effect, Fiber, Logger, Result, Scheduler } from "effect"
+import { Effect, Fiber, Layer, Logger, Result, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
@@ -307,8 +307,12 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     const warnings = lines.filter(([, line]) => line.includes("Hook report_sample")).map(([name]) => name)
     expect({ warnings, seen }).toEqual({ warnings: ["current command"], seen: ["current command"] })
   }).pipe(
-    Effect.provide(recording(lines, "supervisor default")),
-    Effect.provide(treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer),
+    Effect.provide(
+      Layer.merge(
+        treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer,
+        recording(lines, "supervisor default"),
+      ),
+    ),
   )
 })
 
@@ -328,5 +332,5 @@ it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of th
     const logged = lines.filter(([, line]) => line.includes("onAdmitted"))
     expect(logged).toHaveLength(1)
     expect(logged.filter(([, line]) => line.includes(secret))).toEqual([])
-  }).pipe(Effect.provide(recording(lines, "command")), Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(Layer.merge(treeSetup().layer, recording(lines, "command"))))
 })
