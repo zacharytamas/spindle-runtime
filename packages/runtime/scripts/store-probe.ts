@@ -78,6 +78,12 @@ const option = (name: string): string | undefined => {
 }
 const required = (name: string): string => option(name) ?? fail(`--${name} is required`)
 const has = (name: string) => args.includes(`--${name}`)
+// Review finding 7: a lane refuses a round count that is not a positive integer, so it never passes with no rounds.
+const roundsOption = (fallback: number) => {
+  const given = option("rounds")
+  if (given === undefined) return fallback
+  return /^[1-9]\d*$/.test(given) ? Number(given) : fail("--rounds takes a positive integer")
+}
 const fail = (message: string): never => {
   console.error(`store-probe ${command}: ${message}`)
   process.exit(1)
@@ -604,11 +610,14 @@ const killMidClose = async (db: string, round: number, cut: string, gate: string
   const send = await spawnProbe("send", [lead, "-m", "tick", ...flags], platformName, cliMain, gate).exited
   const seen = closeState(db, finisher)
   const delivered = [...seen.entries, ...seen.messages]
-  const expected =
-    cut === "in-settlement"
-      ? seen.run_state === "failed" && seen.run_reason === "execution_lost" && delivered[0]?.endsWith(LOST) === true
-      : seen.run_state === "idle" && seen.run_reason === "session_stop" && delivered[0]?.endsWith("\n\ndone") === true
-  const passed = status.code === 0 && send.code === 0 && delivered.length === 1 && expected && seen.integrity === "ok"
+  const lost = cut === "in-settlement"
+  const header = `Subagent (reference: ${finisher})`
+  const message = lost ? `${header} failed:\n\n${LOST}` : `${header} has returned the following result:\n\ndone`
+  const settled = lost
+    ? seen.run_state === "failed" && seen.run_reason === "execution_lost"
+    : seen.run_state === "idle" && seen.run_reason === "session_stop"
+  const exact = delivered.length === 1 && delivered[0] === message
+  const passed = status.code === 0 && send.code === 0 && exact && settled && seen.integrity === "ok"
   print({ round, cut, holder: holder.pid, lead, finisher, status, send, ...seen, passed })
   return passed
 }
@@ -725,7 +734,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "kill-mid-transaction": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 0)
+    const rounds = roundsOption(0)
     const thread = await createThread(db)
     const child = spawnProbe("step", ["--db", db, "--thread", thread.id, "--hold"])
     await child.waitForLine((line) => line.includes('"insideTransaction"'))
@@ -1016,7 +1025,7 @@ const commands: Record<string, () => Promise<void>> = {
   },
 
   "bench-interleaved": async () => {
-    const rounds = Number(option("rounds") ?? 10)
+    const rounds = roundsOption(10)
     const dir = option("dir") ?? fs.mkdtempSync(path.join(os.tmpdir(), "spindle-bench-"))
     const flags = ["--appends", option("appends") ?? "2000", "--reads", option("reads") ?? "50"]
     const results: Record<"node" | "bun", Array<{ appendMedianMs: number; read1000MedianMs: number }>> = {
@@ -1139,7 +1148,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "files-kill-mid-write": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 1)
+    const rounds = roundsOption(1)
     // Hidden: --corrupt-seed makes each killed child delete one existing chunk first, so the lane must report failure.
     const corrupt = has("corrupt-seed") ? ["--corrupt-seed"] : []
     const results = []
@@ -1281,7 +1290,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "subagent-kill-mid-close": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 1)
+    const rounds = roundsOption(1)
     const fixed = option("cut")
     if (fixed !== undefined && !closeCuts.some((cut) => cut === fixed)) fail(`--cut takes ${closeCuts.join(", ")}`)
     const results = []
@@ -1303,7 +1312,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "subagent-kill-mid-create": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 1)
+    const rounds = roundsOption(1)
     const fixed = option("cut")
     if (fixed !== undefined && !createCuts.some((cut) => cut === fixed)) fail(`--cut takes ${createCuts.join(", ")}`)
     const results = []
@@ -1317,7 +1326,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "files-kill-mid-result": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 1)
+    const rounds = roundsOption(1)
     const mutations = ["precommit-file", "separate-file-commit"].filter(has).map((name) => `--${name}`)
     const results = []
     for (let round = 1; round <= rounds; round++)
@@ -1379,7 +1388,7 @@ const commands: Record<string, () => Promise<void>> = {
   },
 
   "files-bench": async () => {
-    const rounds = Number(option("rounds") ?? 3)
+    const rounds = roundsOption(3)
     const mib = Number(option("mib") ?? 100)
     const runs = await withStore(
       required("db"),
