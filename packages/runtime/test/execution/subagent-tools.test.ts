@@ -489,7 +489,7 @@ it.effect(
             { type: "text", content: "A=" },
             { type: "env", property: "topic" },
           ],
-          requiredSchema: z.object({ topic: z.string(), label: z.string().optional() }),
+          requiredSchema: z.looseObject({ topic: z.string(), label: z.string().optional() }),
         }),
       ],
     })
