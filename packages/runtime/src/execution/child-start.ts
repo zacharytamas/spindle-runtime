@@ -27,6 +27,7 @@ const initialize = Effect.fnUntraced(function* (
 ) {
   const thread = yield* (yield* ThreadStore).getThread(threadId)
   if (thread.parentId === null || thread.initializedAt !== null) return
+  run.servesStart()
   const agent = yield* loadAgent(thread.agentId, true)
   // Design note rule C6: initialization redacts with its run's one set.
   const known = newSecrets(run.secrets)

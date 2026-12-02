@@ -159,7 +159,7 @@ export class Execution {
 
   readonly directWatermark: number | undefined
   // Claimed for a start obligation (ownership decision 7), so a failure before its first take marks the start failed.
-  readonly #start: boolean
+  #start: boolean
   // Design note rule 3: the human side a handler's last event handed the turn to, or null.
   handlerDue: Side | null = null
   // Design note rule C6: the one secret set that the execution, its initialization, and every callback in it redact
@@ -177,6 +177,10 @@ export class Execution {
     this.flowId = flowId
     this.#start = start
     this.secrets = secrets
+  }
+  // Decision 7: a run that initializes a child serves its start, even when a human send claimed it.
+  servesStart() {
+    this.#start = true
   }
   recordTaken(seq: number) {
     this.#tookEntry = true
