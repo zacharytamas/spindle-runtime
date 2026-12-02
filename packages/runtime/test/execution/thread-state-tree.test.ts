@@ -1,12 +1,13 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import {
   toolCall as call,
   childHandle,
@@ -14,11 +15,12 @@ import {
   createChild,
   invoke,
   row,
+  seedChild,
   settled,
   treeSetup,
 } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
-import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect(
   "rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field",
@@ -116,7 +118,10 @@ it.effect(
           message: expect.stringContaining("another thread"),
         })
         for (const member of ["setStatus", "notifyParent"] as const)
-          await expect(target[member]("later")).rejects.toThrow("M3b-2")
+          await expect(target[member]("")).rejects.toMatchObject({
+            _tag: "InvalidArguments",
+            message: expect.stringContaining("non-empty"),
+          })
         const attachment = {
           role: "user",
           content: "attachment",
@@ -569,3 +574,64 @@ it.effect("rule C13 a handoff through a relayed handle is refused and leaves the
     expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref} AND kind='agent'`).toEqual([])
   }).pipe(Effect.provide(layer))
 })
+
+it.effect(
+  "rules 25 and C14 uncached local and relayed children throw StoreBusy under contention and retry without orphan reads",
+  () => {
+    let completed = 0
+    const observed = Layer.effect(
+      SubagentStore,
+      SubagentStore.use((store) =>
+        Effect.succeed({
+          ...store,
+          list: (id: string) =>
+            store.list(id).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  completed++
+                }),
+              ),
+            ),
+        }),
+      ),
+    )
+    const stores = Layer.provideMerge(observed, inMemory)
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant"),
+        child = yield* seedChild(id)
+      const cached = yield* stateAtRest(id),
+        snapshot = cached.children
+      const local = yield* stateAtRest(id),
+        childState = yield* stateAtRest(child.id)
+      const remote = yield* Effect.promise(() => childState.getParentThread())
+      expect.assert(remote)
+      const initial = completed,
+        entered = gate(),
+        leave = gate(),
+        sql = yield* SqlClient
+      const lock = yield* Effect.forkScoped(
+        sql.withTransaction(
+          Effect.promise(async () => {
+            entered.release()
+            await leave.opened
+          }),
+        ),
+      )
+      yield* Effect.promise(() => entered.opened)
+      try {
+        expect(cached.children).toBe(snapshot)
+        for (const state of [local, remote])
+          expect(() => state.children).toThrow(
+            expect.objectContaining({ _tag: "StoreBusy", code: "store_busy", member: "children" }),
+          )
+      } finally {
+        leave.release()
+        yield* Fiber.join(lock)
+      }
+      yield* Effect.yieldNow
+      expect(completed).toBe(initial)
+      for (const state of [local, remote]) expect(state.children.map((c) => c.reference)).toEqual([child.id])
+      expect(completed).toBe(initial + 2)
+    }).pipe(Effect.provide(makeLayer(treeSetup().setup, { stores })))
+  },
+)
