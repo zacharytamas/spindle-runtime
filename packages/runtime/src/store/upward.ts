@@ -1,0 +1,116 @@
+import { Effect } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
+import { codeMessage } from "#runtime/execution/admission.ts"
+import { type Database, nowMicros } from "#runtime/store/database.ts"
+import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
+import { writeStatusText } from "#runtime/store/SubagentStore.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+
+// Finding 10: a lost run left no live set behind, so its text is this constant, picked from the cause alone.
+const LOST = "Spindle lost the child's run before it settled, so it does not know the outcome."
+
+interface Link {
+  readonly side: "a" | "b"
+  readonly parent_communication: "implicit" | "explicit"
+  readonly parent_id: string
+  readonly terminated_at: number | null
+}
+
+const body = (value: string | undefined) => (value ? `\n\n${value}` : "")
+
+// Rule 39, until M3b-4: a result's attachment paths are named and nothing is copied.
+const note = (paths: ReadonlyArray<string> | undefined) =>
+  paths?.length
+    ? `\n\nSpindle did not copy ${paths.join(", ")}, because this version does not copy files between threads.`
+    : ""
+
+// Rule 5: the implicit text of a close. A limit never reads as a returned result.
+const closeText = (ref: string, cause: string, facts: UpwardFacts | undefined, reply: string | undefined) => {
+  const header = `Subagent (reference: ${ref})`
+  if (cause === "execution_lost") return `${header} failed:${body(LOST)}`
+  if (cause === "max_session_turns")
+    return `${header} reached its turn limit without returning a result.${reply ? `\n\nLast reply:\n${reply}` : ""}`
+  if (cause === "session_stop" || cause === "state_stop_session")
+    return `${header} has returned the following result:${body(facts?.result)}${note(facts?.attachments)}`
+  if (cause === "session_fail") return `${header} failed:${body(facts?.result)}${note(facts?.attachments)}`
+  return `${header} failed:${body(facts?.error)}`
+}
+
+// No row is a root, or a thread seeded with a parent and no registry row. Nothing goes up from either.
+const linkOf = (sql: SqlClient) => (childId: string) =>
+  Effect.map(
+    sql<Link>`SELECT s.side, s.parent_communication, t.parent_id, p.terminated_at FROM subagents s
+      JOIN threads t ON t.id = s.reference JOIN threads p ON p.id = t.parent_id WHERE s.reference = ${childId}`,
+    (rows) => rows[0],
+  )
+
+// Rule 22: the registry row's side decides the role. The policy runs inside the caller's transaction, so it redacts
+// with the live set as it is at the commit, and writes the provenance after it redacts (review R6). Its input is plain
+// data with a string content, so neither its refusal nor an encoding error can happen.
+const entryOf =
+  (enqueue: Database["enqueue"]) =>
+  (link: Link, childId: string, content: string, secrets: ReadonlySet<string>, now: number) =>
+    Effect.gen(function* () {
+      const input = { role: link.side === "a" ? "user" : "assistant", content, silent: true }
+      const policy = yield* codeMessage(input, secrets, { subagent_id: childId })
+      const { entry } = yield* policy()
+      return yield* enqueue(link.parent_id, entry, true, now)
+    }).pipe(Effect.catchTags({ QueueRefused: Effect.die, ValueNotJson: Effect.die }))
+
+// Review R1 and N5: the last reply that the closing run's own side A wrote in this session, never a delivered entry.
+const lastReply = (sql: SqlClient, childId: string, flowId: string | null) =>
+  Effect.map(
+    sql<{ content: Uint8Array | string }>`SELECT ${sql.literal(textColumn("content"))} FROM messages
+      WHERE thread_id = ${childId} AND flow_id = ${flowId} AND admission_seq IS NULL
+        AND seq >= (SELECT session_seq FROM threads WHERE id = ${childId})
+        AND role = 'assistant' AND depth = 0 AND content IS NOT NULL AND content <> ''
+      ORDER BY seq DESC LIMIT 1`,
+    (rows) => (rows[0] === undefined ? undefined : text(rows[0].content)),
+  )
+
+// A settlement with no facts never quotes a reply, because it has no live set to redact one with.
+const textOf =
+  (sql: SqlClient) => (childId: string, flowId: string | null, released: Released, facts: UpwardFacts | undefined) =>
+    Effect.gen(function* () {
+      if (released.session.kind !== "close")
+        return `Subagent (reference: ${childId}) failed to start:${body(facts?.error)}`
+      const { cause } = released.session
+      const reply = cause === "max_session_turns" && facts ? yield* lastReply(sql, childId, flowId) : undefined
+      return closeText(childId, cause, facts, reply)
+    })
+
+// The upward writes of a child: a close's and a start failure's entries in the settlement's transaction. Every entry
+// passes the one policy for a message from code (rule C9).
+export const upward = (db: Database) => {
+  const { sql } = db
+  const link = linkOf(sql)
+  const entry = entryOf(db.enqueue)
+  const message = textOf(sql)
+
+  // Rule 5 and brief section 4: what a settlement writes upward, in its own transaction, in this order.
+  const settled = (childId: string, flowId: string | null, released: Released, facts: UpwardFacts | undefined) =>
+    Effect.gen(function* () {
+      if (released.session.kind !== "close" && !released.failedStart) return
+      const parent = yield* link(childId)
+      if (parent === undefined) return
+      const secrets = facts?.secrets ?? new Set<string>()
+      // Rule 42: only stopSession records a label and a notification, and only its own close writes them.
+      const own =
+        released.session.kind === "close" && released.session.cause === "state_stop_session" ? facts : undefined
+      if (own?.status !== undefined) yield* writeStatusText(sql)(childId, own.status, secrets)
+      if (parent.terminated_at !== null) return
+      const now = yield* nowMicros
+      let delivered = false
+      if (own?.notify !== undefined) {
+        yield* entry(parent, childId, own.notify, secrets, now)
+        delivered = true
+      }
+      if (parent.parent_communication === "implicit") {
+        yield* entry(parent, childId, yield* message(childId, flowId, released, facts), secrets, now)
+        delivered = true
+      }
+      if (delivered) facts?.delivered?.(parent.parent_id)
+    })
+
+  return { settled }
+}

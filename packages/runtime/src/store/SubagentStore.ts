@@ -1,6 +1,7 @@
 import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
@@ -210,6 +211,11 @@ const createChild = ({ sql, selectRun, fence }: Database) =>
     sql.withTransaction,
     unyielding,
   )
+
+// Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
+// it in the settlement's transaction.
+export const writeStatusText = (sql: SqlClient) => (reference: string, text: string, secrets: ReadonlySet<string>) =>
+  sql`UPDATE subagents SET status_text = ${stored(redactor(secrets)(text))} WHERE reference = ${reference}`
 
 export const makeSubagentStore = (db: Database) => {
   const { sql } = db

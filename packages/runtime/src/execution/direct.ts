@@ -55,6 +55,7 @@ export function directExecution(call: DirectCall) {
         ),
       )
       const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
+      run.startServed()
       result = yield* invokeTool(
         { ...toolContext, deadlineNanos: call.deadlineNanos },
         call.from,

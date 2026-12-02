@@ -1,6 +1,6 @@
 import type { ThreadStatus } from "@standardagents/spec"
 import { Context, Effect } from "effect"
-import { BeginTransaction } from "effect/sql/SqlClient"
+import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
@@ -47,6 +47,7 @@ import {
   toStatus,
   toThread,
 } from "#runtime/store/schema.ts"
+import { upward } from "#runtime/store/upward.ts"
 
 type DirectSettlement = { readonly watermark: number; readonly wakeSenders: boolean }
 
@@ -62,18 +63,50 @@ export type SessionAction = "session_stop" | "session_fail" | "state_stop_sessio
 const sessionActions = new Set<string>(["session_stop", "session_fail", "state_stop_session", "max_session_turns"])
 const failures = new Set<string>(["step_error", "fatal_error", "execution_lost"])
 
+// Rule 5: what a close reports to the parent.
+const outcomeOf = (cause: string) =>
+  cause === "max_session_turns"
+    ? ("limit" as const)
+    : cause === "session_stop" || cause === "state_stop_session"
+      ? ("success" as const)
+      : ("failure" as const)
+
 // Design note rule 1, the one place a settlement's effect on the session is decided. A session-terminal action closes
 // whether or not the run took part. A run that took part closes on a failure and pauses otherwise. A run that took no
-// part leaves the session as it was.
+// part leaves the session as it was. Rule 5: it is also the one place a close's outcome is decided.
 const disposition = (facts: {
   readonly tookPart: boolean
   readonly reason: string
   readonly sessionAction?: SessionAction | undefined
 }) => {
   const action = facts.sessionAction ?? (sessionActions.has(facts.reason) ? facts.reason : undefined)
-  if (action !== undefined) return { kind: "close", cause: action } as const
-  if (facts.tookPart && failures.has(facts.reason)) return { kind: "close", cause: facts.reason } as const
+  const cause = action ?? (facts.tookPart && failures.has(facts.reason) ? facts.reason : undefined)
+  if (cause !== undefined) return { kind: "close", cause, outcome: outcomeOf(cause) } as const
   return facts.tookPart ? ({ kind: "pause" } as const) : ({ kind: "none" } as const)
+}
+
+// What a release decided, which the settlement's upward writes read in the same transaction.
+export interface Released {
+  readonly session: ReturnType<typeof disposition>
+  readonly failedStart: boolean
+}
+
+// The child's text that a settlement may send up, carried from the run (rule 5). Recovery, terminate, and the poll's
+// orphan settlement carry none, so they deliver only fixed text and notify no execution (review N1).
+export interface UpwardFacts {
+  // Execution.secrets, the run's live set (rule C6), never a copy.
+  readonly secrets: ReadonlySet<string>
+  // session_stop and session_fail: the bound call's messageProperty. state_stop_session: options.result.
+  readonly result?: string | undefined
+  // session_stop and session_fail: the bound call's attachmentsProperty paths.
+  readonly attachments?: ReadonlyArray<string> | undefined
+  // The End's error.message, for step_error, fatal_error, and a start failure.
+  readonly error?: string | undefined
+  // state_stop_session: options.notifyParent and options.status, already validated.
+  readonly notify?: string | undefined
+  readonly status?: string | undefined
+  // Called when this settlement enqueues an upward entry (review R5).
+  readonly delivered?: ((parentId: string) => void) | undefined
 }
 
 // The session facts a settlement carries from the run. due is the human-backed side whose turn is next.
@@ -81,6 +114,26 @@ export interface SessionFacts {
   readonly sessionAction?: SessionAction | undefined
   readonly due?: "a" | "b" | null | undefined
   readonly startFailed?: boolean | undefined
+  readonly upward?: UpwardFacts | undefined
+}
+
+// A settlement's release of its run, which returns what it decided for the session and the start.
+const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
+  const tookPart = row.flow_id !== null && row.session_flow === row.flow_id
+  const session = disposition({ tookPart, reason: status.reason ?? "", sessionAction: facts.sessionAction })
+  const failedStart = facts.startFailed === true && !tookPart && status.state === "failed"
+  const writes =
+    session.kind === "close"
+      ? sql`session_id = NULL, session_due = NULL, session_turns = 0`
+      : session.kind === "pause"
+        ? sql`session_due = ${facts.due ?? null}`
+        : sql.literal("session_due = session_due")
+  return Effect.as(
+    sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
+      start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
+      run_since = ${status.since}, holder_id = NULL, flow_id = NULL WHERE id = ${threadId}`,
+    { session, failedStart } satisfies Released,
+  )
 }
 
 // Reads that a crossing makes: the read gate of a relayed handle and the root that keys a tree's settings.
@@ -198,6 +251,7 @@ const admissions = (db: Database) => {
 export const makeRunStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const { claimRun, admit } = admissions(db)
+  const toParent = upward(db)
   const project = projected(sql)
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
@@ -243,21 +297,7 @@ export const makeRunStore = (db: Database) => {
       }
     })
 
-  const release = (threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
-    const tookPart = row.flow_id !== null && row.session_flow === row.flow_id
-    const session = disposition({ tookPart, reason: status.reason ?? "", sessionAction: facts.sessionAction })
-    const failedStart = facts.startFailed === true && !tookPart && status.state === "failed"
-    const writes =
-      session.kind === "close"
-        ? sql`session_id = NULL, session_due = NULL, session_turns = 0`
-        : session.kind === "pause"
-          ? sql`session_due = ${facts.due ?? null}`
-          : sql.literal("session_due = session_due")
-    return sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
-        start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
-        run_since = ${status.since}, holder_id = NULL, flow_id = NULL WHERE id = ${threadId}`
-  }
-
+  // Rule 39: every settlement path runs this, so a delivery commits in the settlement that decides it.
   const settleWith = (
     threadId: string,
     row: RunRow,
@@ -273,13 +313,14 @@ export const makeRunStore = (db: Database) => {
       const next = transition(toStatus(row), event, now)
       if (next === undefined)
         return yield* Effect.die(new Error(`run status ${row.run_state} cannot take ${event.type}`))
-      yield* release(threadId, row, next, facts)
+      const released = yield* release(sql, threadId, row, next, facts)
       // New senders behind a direct call await the normal run that will take their entries.
       yield* sql`UPDATE waiting_senders SET settled_flow = ${row.flow_id}, settled_state = ${next.state},
         settled_reason = ${next.reason}, settled_since = ${next.since}, took_entry = ${Number(tookEntry)},
         finished = failed OR NOT EXISTS (SELECT 1 FROM queue WHERE seq = waiting_senders.seq)
         WHERE thread_id = ${threadId} AND finished = 0
           ${direct?.wakeSenders ? sql`AND seq <= ${direct.watermark}` : sql.literal("")}`
+      yield* toParent.settled(threadId, row.flow_id, released, facts.upward)
       return next
     })
 

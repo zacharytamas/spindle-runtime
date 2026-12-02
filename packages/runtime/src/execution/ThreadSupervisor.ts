@@ -1,5 +1,5 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope } from "effect"
+import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
@@ -146,6 +146,8 @@ function senderMayResume(settlement: { tookEntry: boolean; status: ThreadStatus 
 interface TreeDeps {
   readonly runStore: RunStore["Service"]
   readonly live: ReadonlyMap<string, Execution>
+  // Review R11: held by the whole control poll and by the quiet check, so no check falls inside a poll.
+  readonly poll: Semaphore.Semaphore
   readonly isClosing: () => boolean
   readonly claimStart: (threadId: string) => Effect.Effect<unknown, never, Registry | Stores>
   // The services the control poll starts a run with. A supervisor built without a registry cannot take over a tree.
@@ -154,6 +156,34 @@ interface TreeDeps {
 }
 
 const settledQuietly = (run: Execution) => Effect.exit(run.settlement.await)
+
+// Ownership decision 5: resolves once no execution of this process is live and the subtree is idle in the store. Review
+// N2: an execution counts until its settlement completes, after it claimed any parent its close woke.
+const quietWait =
+  (
+    runStore: RunStore["Service"],
+    running: () => Execution | undefined,
+    stopped: () => boolean,
+    poll: Semaphore.Semaphore,
+  ) =>
+  (threadId: string) =>
+    Effect.gen(function* () {
+      const quiet = poll.withPermits(1)(
+        Effect.map(runStore.subtreeBusy(threadId), (busy) =>
+          busy.running === 0 && (stopped() || busy.waiting === 0) && running() === undefined ? busy.waiting : undefined,
+        ),
+      )
+      while (true) {
+        const local = running()
+        if (local) {
+          yield* settledQuietly(local)
+          continue
+        }
+        const waiting = yield* quiet
+        if (waiting !== undefined) return waiting
+        yield* Effect.sleep(CONTROL_POLL)
+      }
+    })
 
 // What a claim adds to its run: a direct run's watermark, a start obligation, a local chain, and, for a direct run at
 // rest, the call's secret set, which the execution redacts with (design note rule C6).
@@ -216,7 +246,7 @@ const commandLogging = Effect.gen(function* () {
   return { loggers: yield* Effect.service(Logger.CurrentLoggers), console: yield* Effect.service(Console.Console) }
 })
 
-const treeMethods = ({ runStore, live, isClosing, claimStart, ambient, defaults }: TreeDeps) => {
+const treeMethods = ({ runStore, live, poll, isClosing, claimStart, ambient, defaults }: TreeDeps) => {
   // Ownership decision 5: set by the first Ctrl-C and cleared only by a human's new send. Every claim for a start
   // obligation reads it under the write lock (startClaim), so a stop that arrives before the claim commits keeps the
   // obligation for the next command. The read in wake only skips a claim that would be withdrawn.
@@ -226,7 +256,7 @@ const treeMethods = ({ runStore, live, isClosing, claimStart, ambient, defaults 
   const settings = treeSettings(runStore, defaults)
   const wake = (threadId: string) =>
     Effect.suspend(() => (isClosing() || startsStopped ? Effect.void : Effect.asVoid(claimStart(threadId))))
-  const running = () => [...live.values()].find((run) => !run.ended)
+  const running = () => [...live.values()].find((run) => !run.settlement.isDone())
   return {
     wake,
     rootOf: settings.rootOf,
@@ -247,20 +277,7 @@ const treeMethods = ({ runStore, live, isClosing, claimStart, ambient, defaults 
         for (const id of yield* runStore.treeObligations(threadId))
           yield* Effect.provideContext(wake(id), ambient.value)
     }),
-    awaitQuiet: (threadId: string) =>
-      Effect.gen(function* () {
-        while (true) {
-          const local = running()
-          if (local) {
-            yield* settledQuietly(local)
-            continue
-          }
-          const busy = yield* runStore.subtreeBusy(threadId)
-          if (busy.running === 0 && (startsStopped || busy.waiting === 0) && running() === undefined)
-            return busy.waiting
-          yield* Effect.sleep(CONTROL_POLL)
-        }
-      }),
+    awaitQuiet: quietWait(runStore, running, () => startsStopped, poll),
     stopAll: Effect.sync(() => {
       startsStopped = true
       let accepted = false
@@ -348,9 +365,11 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       const flows = new Set<string>()
       const senders = new Map<number, Execution | undefined>()
       const stores = yield* Effect.context<Stores>()
+      const poll = yield* Semaphore.make(1)
       const tree = treeMethods({
         runStore,
         live,
+        poll,
         ambient: Option.map(yield* Effect.serviceOption(Registry), (registry) =>
           Context.add(stores, Registry, registry),
         ),
@@ -405,6 +424,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           const prior = live.get(threadId)
           if (prior && !prior.ended) prior.cancel("displace")
           live.set(threadId, run)
+          const wakeDelivered = Effect.suspend(() => (run.delivered ? tree.wake(run.delivered) : Effect.void))
           const resume = Effect.suspend(() =>
             closing
               ? Effect.undefined
@@ -413,7 +433,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
                     .claim(threadId, startClaim(nextId), watermark === undefined ? undefined : { watermark })
                     .pipe(orFalse),
                 ),
-          )
+          ).pipe(Effect.tap(() => wakeDelivered))
           yield* run
             .start(
               threadId,
@@ -425,7 +445,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
                 if (live.get(threadId) === run) live.delete(threadId)
               },
               settings.onHold,
-              tree.wake(threadId),
+              Effect.andThen(tree.wake(threadId), wakeDelivered),
             )
             .pipe(withLoggers(settings))
           return run
@@ -535,12 +555,9 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         relayed: (authority) => relayedControl(authority, admit, terminate, statusOf),
       })
 
-      // Each poll also settles the runs whose holders died, settles a claim of this holder that has no execution
-      // behind it, and interrupts an execution here whose run another process settled, by terminate or as lost.
+      // Each poll settles this holder's claims with no execution behind them before its takeover (review R11), settles
+      // runs whose holders died, and interrupts a run here that another process settled. The quiet check shares its permit.
       const tick = Effect.gen(function* () {
-        yield* runStore.recoverLost()
-        yield* tree.takeover
-        yield* runStore.pruneHolders()
         const running = [...live]
         const owned = yield* runStore.owned(holder.id)
         for (const [threadId, flowId] of owned)
@@ -551,9 +568,12 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               { state: "failed", reason: "execution_lost" },
               { continueIfQueued: false, closing: CLOSING.lost },
             )
+        yield* runStore.recoverLost()
+        yield* tree.takeover
+        yield* runStore.pruneHolders()
         for (const [threadId, run] of running)
           if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
-      })
+      }).pipe(poll.withPermits(1))
 
       yield* Effect.addFinalizer(() => {
         closing = true
