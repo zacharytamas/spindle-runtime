@@ -202,19 +202,22 @@ const ungated = new Set<string>([...refusedOnRelayed, "stopSession", "notifyPare
 const synchronous = new Set(["queueTool", "emit", "getAgentNames", "getModelNames", "getPromptNames", "runCode"])
 
 // Rule C14 and review finding 6: every allowed method of a relayed handle passes the store gate before it reads any
-// argument, so no getter of an argument runs for a handle whose chain has ended.
-const gateFirst = (handle: ThreadState, gate: () => void) => {
+// argument, so no getter of an argument runs for a handle whose chain has ended. Recheck regression 1: a method that
+// returns a Promise awaits the gate, so it waits for a connection another transaction holds.
+const gateFirst = (handle: ThreadState, { gateNow, awaitGate }: Pick<Bridge, "gateNow" | "awaitGate">) => {
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
     const method: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined
     if (typeof method !== "function" || ungated.has(key)) continue
-    const call = (args: ReadonlyArray<unknown>) => {
-      gate()
-      return Reflect.apply(method, handle, args)
-    }
     const value = synchronous.has(key)
-      ? (...args: ReadonlyArray<unknown>) => call(args)
-      : async (...args: ReadonlyArray<unknown>) => call(args)
+      ? (...args: ReadonlyArray<unknown>) => {
+          gateNow()
+          return Reflect.apply(method, handle, args)
+        }
+      : async (...args: ReadonlyArray<unknown>) => {
+          await awaitGate()
+          return Reflect.apply(method, handle, args)
+        }
     Reflect.defineProperty(handle, key, { ...descriptor, value })
   }
 }
@@ -373,21 +376,33 @@ const stateBridge = (state: StateContext) => {
       throw error
     })
   }
-  // queueTool returns void, so its work is done when it returns, and a refusal is thrown.
-  const runUngated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => {
+  // queueTool returns void, so its work is done when it returns, and a refusal is thrown. A relayed handle's queueTool
+  // passed gateNow before it got here.
+  const runSync = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => {
     const refused = expired()
     if (refused !== undefined) throw refused
     const exit = Effect.runSyncExitWith(services)(effect)
     if (Exit.isSuccess(exit)) return exit.value
     throw Cause.squash(exit.cause)
   }
-  const runSync = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => runUngated(gated(effect))
-  // A relayed handle's properties are reads too, so each access passes the same gate, which returns the target's
-  // current agent and termination (review finding 13).
-  const readProperty = () => (gate ? runUngated(gate) : undefined)
+  // A relayed handle's properties and synchronous methods pass the gate too, which returns the target's current agent
+  // and termination (review finding 13). Recheck regression 1: they cannot wait for a connection, so while another
+  // transaction holds it they check only the chain this process knows, and the stopped gate runs no statement.
+  const gateNow = () => {
+    if (gate === undefined) return undefined
+    const refused = expired()
+    if (refused !== undefined) throw refused
+    const exit = Effect.runSyncExitWith(services)(gate)
+    if (Exit.isSuccess(exit)) return exit.value
+    const failure = Cause.squash(exit.cause)
+    if (!Cause.isAsyncFiberError(failure)) throw failure
+    failure.fiber.interruptUnsafe()
+    return undefined
+  }
+  const awaitGate = () => run(Effect.void)
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
-  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, readProperty }
+  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, gateNow, awaitGate }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -880,7 +895,7 @@ const executionOf = (state: StateContext, check: () => void) => {
 
 export const makeThreadState = (state: StateContext): ThreadState => {
   const bridge = stateBridge(state)
-  const { runPromise, origin, check, readProperty } = bridge
+  const { runPromise, origin, check, gateNow } = bridge
   const threadId = state.thread.id
   let terminated = state.thread.terminated
   const args = freezeArguments(structuredClone(state.thread.creationArguments ?? state.thread.arguments))
@@ -888,7 +903,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
   let children: SubagentRegistryEntry[] | undefined
   const handle: ThreadState = {
     get children() {
-      readProperty()
+      gateNow()
       children ??= Effect.runSyncWith(state.services)(Context.get(state.services, SubagentStore).list(threadId)).map(
         registryEntry,
       )
@@ -896,16 +911,16 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     },
     threadId,
     get agentId() {
-      return readProperty()?.agentId ?? state.thread.agentId
+      return gateNow()?.agentId ?? state.thread.agentId
     },
     userId: null,
     createdAt: state.thread.createdAt,
     get terminated() {
-      const current = readProperty()
+      const current = gateNow()
       return current ? current.terminated : terminated
     },
     get arguments() {
-      readProperty()
+      gateNow()
       return args as Record<string, unknown>
     },
     context: state.context,
@@ -927,7 +942,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...treeMembers(state, bridge),
     ...(state.authority !== undefined && refusedMethods()),
   }
-  if (state.authority) gateFirst(handle, readProperty)
+  if (state.authority) gateFirst(handle, bridge)
   crossings.set(handle, { source: crossingSource(state, bridge), control: state.control })
   return handle
 }
