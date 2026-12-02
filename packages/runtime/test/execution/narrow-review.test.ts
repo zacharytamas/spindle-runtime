@@ -311,3 +311,22 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     Effect.provide(treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer),
   )
 })
+
+it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of the send's printing set", () => {
+  const secret = "admitted-secret-9902"
+  const lines: Array<[string, string]> = []
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    yield* ThreadSupervisor.use((supervisor) =>
+      supervisor.send(id, "ordinary message", {
+        secrets: new Set([secret]),
+        onAdmitted: () => {
+          throw new Error(`callback failed near ${secret}`)
+        },
+      }),
+    )
+    const logged = lines.filter(([, line]) => line.includes("onAdmitted"))
+    expect(logged).toHaveLength(1)
+    expect(logged.filter(([, line]) => line.includes(secret))).toEqual([])
+  }).pipe(Effect.provide(recording(lines, "command")), Effect.provide(treeSetup().layer))
+})
