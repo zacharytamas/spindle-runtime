@@ -3,6 +3,7 @@ import type { Execution, ExecutionWork } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
 import { agentHooks, strictHooks } from "#runtime/execution/hooks.ts"
+import { declaredSides, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import type { ThreadControl } from "#runtime/execution/thread-state.ts"
@@ -32,7 +33,12 @@ const initialize = Effect.fnUntraced(function* (
   // Design note rule C6: initialization redacts with its run's one set.
   const known = newSecrets(run.secrets)
   yield* learnRegistrySecrets(known)
-  const secrets = yield* loadThreadSecrets(threadId, known, { kind: "flow", flowId: run.flowId })
+  const flow: WriteOrigin = { kind: "flow", flowId: run.flowId }
+  // A stored text value that the child's sides declare secret is learned before the hook runs, as classify does, with no
+  // side prepared, so setup validation still comes after initialization.
+  const stored = yield* loadThreadSecrets(threadId, known, flow)
+  yield* Effect.ignore(learnSideSecrets(yield* declaredSides(agent), stored, agent))
+  const secrets = yield* loadThreadSecrets(threadId, stored, flow)
   const services = yield* Effect.context<Registry | Stores>()
   const base = { thread, control, run, services, history: makeHistory(threadId), context: run.context, secrets, chain }
   const { hooks } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
