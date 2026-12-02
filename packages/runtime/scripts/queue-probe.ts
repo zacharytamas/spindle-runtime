@@ -196,13 +196,11 @@ else {
   await Effect.runPromise(
     main.pipe(
       Effect.provide(
-        Layer.mergeAll(
-          Registry.layer(path.resolve(required("dir"))),
-          Layer.provideMerge(
-            supervisorLayer(provider === undefined ? {} : { provider }),
-            Layer.provide(layer, SqliteLive({ filename: path.resolve(required("db")) })),
-          ),
-        ).pipe(Layer.provide(PlatformLive)),
+        // The supervisor captures the registry when it is built, which tree takeover needs.
+        Layer.provideMerge(
+          supervisorLayer(provider === undefined ? {} : { provider }),
+          Layer.provide(layer, SqliteLive({ filename: path.resolve(required("db")) })),
+        ).pipe(Layer.provideMerge(Registry.layer(path.resolve(required("dir")))), Layer.provide(PlatformLive)),
       ),
     ),
   )
