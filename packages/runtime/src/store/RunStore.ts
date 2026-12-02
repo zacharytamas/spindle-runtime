@@ -133,14 +133,18 @@ const admissions = (db: Database) => {
   const { sql, selectRun, fence, enqueue } = db
   const writeFiles = pendingFiles(db)
   // Execution State section 4.3: a run starts from idle or failed.
+  // Review R2: "start" when the thread held a start obligation in this claim's own transaction, so the run's start
+  // flag is the claim's committed fact.
   const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
     Effect.gen(function* () {
       const next = transition(toStatus(row), { type: "start" }, now)
       if (next === undefined || claim.withdrawn?.()) return false
+      const [obliged] =
+        yield* sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
       yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
           holder_id = ${claim.holder}, flow_id = ${claim.flowId}
           WHERE id = ${threadId}`
-      return true
+      return obliged === undefined ? true : ("start" as const)
     })
   // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
   // yield before the commit, so the row stores what the policy decides with the live values it reads at that moment.

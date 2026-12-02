@@ -81,7 +81,7 @@ export class ThreadSupervisor extends Context.Service<
   }
 >()("spindle/ThreadSupervisor") {}
 
-const orFalse = <E, R>(claim: Effect.Effect<boolean, E, R>) => Effect.orElseSucceed(claim, () => false)
+const orFalse = <A, E, R>(claim: Effect.Effect<A, E, R>) => Effect.orElseSucceed(claim, () => false as const)
 
 const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
@@ -357,7 +357,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         isClosing: () => closing,
         defaults,
         claimStart: (threadId) =>
-          claimWith(threadId, (flowId) => orFalse(runStore.claimStart(threadId, startClaim(flowId))), undefined, true),
+          claimWith(threadId, (flowId) => orFalse(runStore.claimStart(threadId, startClaim(flowId)))),
       })
       // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, or a wake entry's admission.
       const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.startsStopped })
@@ -411,7 +411,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               : claimWith(threadId, (nextId) =>
                   runStore
                     .claim(threadId, startClaim(nextId), watermark === undefined ? undefined : { watermark })
-                    .pipe(Effect.orElseSucceed(() => false)),
+                    .pipe(orFalse),
                 ),
           )
           yield* run
@@ -434,14 +434,14 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       // A claim reports with its tree's settings as they are when it claims, unless it is a send's own (rule C3).
       const claimWith = <E>(
         threadId: string,
-        take: (flowId: string) => Effect.Effect<boolean, E>,
+        take: (flowId: string) => Effect.Effect<boolean | "start", E>,
         options?: ExecutionOptions,
-        start = false,
       ): Effect.Effect<Execution | undefined, E, Registry | Stores> =>
         Effect.gen(function* () {
           const select = options ? () => options : yield* tree.selector(threadId)
           const { flowId, value } = yield* reserve(selectAtCommit(take, select))
-          if (value.value) return yield* attach(threadId, flowId, value.settings, prepareSteps, { start })
+          if (value.value)
+            return yield* attach(threadId, flowId, value.settings, prepareSteps, { start: value.value === "start" })
           flows.delete(flowId)
         }).pipe(Effect.uninterruptible)
 
