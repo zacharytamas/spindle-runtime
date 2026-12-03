@@ -1,7 +1,8 @@
 import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
-import { type Crossing, crossedMessage } from "#runtime/execution/crossing-files.ts"
+import type { SqlError } from "effect/sql/SqlError"
+import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
@@ -34,9 +35,15 @@ export interface NewChild {
   readonly maxInstances: number
   readonly creationArguments: Readonly<Record<string, unknown>>
   readonly firstMessage: QueueMessageInput
-  // Rule 50: the files that initAttachmentsProperty names, copied into the child before its first entry is written.
-  readonly crossing?: Crossing | undefined
+  // Rule 50: a policy that copies the files initAttachmentsProperty names into the target, in the create's transaction,
+  // and returns the first message naming the copies.
+  readonly withCopies?:
+    | ((sql: SqlClient, target: string) => Effect.Effect<QueueMessageInput, AttachmentRefused | SqlError>)
+    | undefined
 }
+
+const firstMessage = (sql: SqlClient, child: NewChild, target: string) =>
+  child.withCopies?.(sql, target) ?? Effect.succeed(child.firstMessage)
 
 type Text = string | Uint8Array
 
@@ -196,10 +203,7 @@ const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: num
       thread_name: stored(child.threadName),
       parent_communication: child.parentCommunication,
     })}`
-    const payload = yield* json(
-      "the queue entry",
-      yield* crossedMessage(sql, child.firstMessage, child.crossing, reference),
-    )
+    const payload = yield* json("the queue entry", yield* firstMessage(sql, child, reference))
     const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
       ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })} RETURNING seq`
     return { reference, seq: entry?.seq ?? 0 }
@@ -208,7 +212,7 @@ const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: num
 // Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton with its
 // copies (rule 50).
 const continuation = (sql: SqlClient, child: NewChild, singleton: string) =>
-  Effect.map(crossedMessage(sql, child.firstMessage, child.crossing, singleton), (message) => ({
+  Effect.map(firstMessage(sql, child, singleton), (message) => ({
     kind: "message" as const,
     message,
   }))

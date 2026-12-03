@@ -1,12 +1,13 @@
 import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
 import { Duration, Effect, Predicate, Result } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
 import { type CrossingSource, classify, cross } from "#runtime/execution/authority.ts"
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
-import { createSelector } from "#runtime/execution/crossing-files.ts"
+import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -230,7 +231,13 @@ const childRow = Effect.fnUntraced(function* (
     maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
     creationArguments: args,
     firstMessage: admitted.entry.message,
-    crossing: { source: context.thread.id, items: files, secrets: context.secrets },
+    withCopies: (sql: SqlClient, target: string) =>
+      crossedMessage(
+        sql,
+        admitted.entry.message,
+        { source: context.thread.id, items: files, secrets: context.secrets },
+        target,
+      ),
   } as const
 }, Effect.orDie)
 

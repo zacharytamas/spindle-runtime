@@ -148,7 +148,7 @@ export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSid
   ]
 })
 
-export const notAvailable = (what: string, arrival: string) =>
+const notAvailable = (what: string, arrival: string) =>
   `${what} is not available in this version of Spindle. It arrives with ${arrival}.`
 
 // Rule 20: options a later pull request builds are refused before anything is written.
