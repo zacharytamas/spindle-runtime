@@ -45,6 +45,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         updateMessage: messages.updateMessage(id, "m", { content: "edited" }, external),
         getMessage: messages.getMessage(id, "m"),
         messageAt: messages.messageAt(id, 1),
+        visibleAt: messages.visibleAt(id, 1),
         getMessages: messages.getMessages(id),
         latestMessageSeq: messages.latestMessageSeq(id),
         messagesAfter: messages.messagesAfter(id, 0),

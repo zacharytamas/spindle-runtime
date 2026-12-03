@@ -62,11 +62,16 @@ const formatLines = (message: Message, chat: Printing, reply: boolean) => {
   return message.role === "user" || message.role === "assistant" ? [chat.clean(`[elsewhere] ${content}`)] : []
 }
 
-// Fix round 3, item 5: a message creation's printer wrote does not print again.
-const messageLines = (message: Message, chat: Conversation, own: boolean) =>
-  message.silent || own || chat.printed.delete(message.id)
-    ? []
-    : formatLines(message, chat, isModelMessage(message, chat.role))
+// The content creation's printer wrote for each message id. Fix round 3, item 5, and recheck 3: a message prints again
+// only when its stored content changed since then.
+type Printed = Map<string, string | null>
+const printedAs = (printed: Printed, message: Message) => printed.get(message.id) === (message.content ?? null)
+
+const messageLines = (message: Message, chat: Conversation, own: boolean) => {
+  const replay = printedAs(chat.printed, message)
+  chat.printed.delete(message.id)
+  return message.silent || own || replay ? [] : formatLines(message, chat, isModelMessage(message, chat.role))
+}
 
 const report = (result: RunOutcome | ThreadStatus) =>
   Effect.gen(function* () {
@@ -142,29 +147,37 @@ const childOutput = (
   chat: Printing,
   event: ExecutionEvent,
   write: (text: string) => Effect.Effect<void>,
-  printed?: Set<string>,
+  printed?: Printed,
 ) =>
   event.type !== "message" || event.message.silent || !printsEvent(event, chat.role)
     ? Effect.void
     : Effect.ensuring(
         replyLines(event.message, chat, write),
-        Effect.sync(() => printed?.add(event.message.id)),
+        Effect.sync(() => printed?.set(event.message.id, event.message.content ?? null)),
       )
 
 // Fix round 3, item 4: a creation ask shows the child's question from the store, the message at the prompt's position
 // when it comes from the side the human answers. The store holds a human side A's incoming message and another
 // process's revision, which creation's printer never wrote. A message that printer wrote shows once, and the question
-// is labelled as that printer labels a child's output.
+// is labelled as that printer labels a child's output. Recheck 3: the question is the last visible message, it is
+// redacted with the child's current secrets, which another process may have added, and it shows again when edited.
 const question =
-  (chat: Printing, printed: Set<string>, write: (text: string) => Effect.Effect<void>): Show =>
+  (chat: Printing, printed: Printed, write: (text: string) => Effect.Effect<void>): Show =>
   (row) =>
     Effect.gen(function* () {
-      const message = yield* MessageStore.use((store) => store.messageAt(row.id, row.position))
-      if (message === null || message.silent || message.role !== (row.due === "a" ? "user" : "assistant")) return
-      if (printed.has(message.id)) return
-      printed.add(message.id)
+      const message = yield* MessageStore.use((store) => store.visibleAt(row.id, row.position))
+      if (message === null || message.role !== (row.due === "a" ? "user" : "assistant")) return
+      // A question whose child's secrets cannot be read is not shown.
+      const rows = yield* Effect.option(ThreadStore.use((store) => store.listEnv(row.id)))
+      if (Option.isNone(rows)) return
+      for (const env of rows.value) learnRow(chat.known, env)
       const lines = (event: ExecutionEvent) =>
-        event.type === "message" ? replyLines(event.message, chat, write) : Effect.void
+        event.type !== "message" || printedAs(printed, event.message)
+          ? Effect.void
+          : Effect.andThen(
+              replyLines(event.message, chat, write),
+              Effect.sync(() => printed.set(event.message.id, event.message.content ?? null)),
+            )
       yield* (yield* outputLabel(row.id))({ observe: lines }).observe({ type: "message", message })
     })
 
@@ -206,7 +219,7 @@ interface Conversation {
   readonly trace: boolean
   readonly dumpRequests: boolean
   // The ids of the messages creation's printer wrote.
-  readonly printed: Set<string>
+  readonly printed: Printed
 }
 
 type Printing = Pick<Conversation, "known" | "clean" | "fullResults" | "role">
@@ -501,7 +514,7 @@ export const chatCommand = Command.make(
             }
             const open = openThread(args.agent, filename, args.thread, reportId, secrets, identify, clean)
             const printing = { known, clean, fullResults: args.fullResults, role }
-            const printed = new Set<string>()
+            const printed: Printed = new Map()
             const serve = (terminal: Terminal | undefined) => {
               creation = terminal && ((event) => childOutput(printing, event, terminal.write, printed))
             }
