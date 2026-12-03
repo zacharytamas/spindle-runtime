@@ -49,7 +49,7 @@ const initialize = Effect.fnUntraced(function* (
   yield* strictHooks(hooks, "after_thread_created", []).pipe(
     Effect.mapError((error) => new SetupError({ message: error.message })),
   )
-  yield* announceImmediate(hooks, agent, threadId)
+  yield* announceImmediate(hooks, threadId)
   const origin: WriteOrigin = chain?.length
     ? { kind: "handle", flowId: run.flowId, terminated: null, expired: () => false, chain }
     : { kind: "flow", flowId: run.flowId }

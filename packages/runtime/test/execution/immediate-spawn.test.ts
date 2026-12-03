@@ -602,3 +602,59 @@ it.effect("a manual create fences the parent after inserting its immediate desce
     }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename }))),
   ),
 )
+
+it.live(
+  "a reopened child announces its durable immediate children after its definition drops the relationship",
+  () =>
+    withDatabaseFile((filename) => {
+      const track = defineHook({
+        id: "track",
+        hook: "after_subagent_created",
+        execute: async (s, c) => {
+          const [own] = await Effect.runPromise(
+            query(filename, "SELECT initialized_at FROM threads WHERE id=?", [s.threadId]),
+          )
+          await s.setValue("announced", {
+            leaf: c.threadId,
+            initialized: own === undefined ? "missing" : own.initialized_at,
+          })
+        },
+      })
+      const layer = (immediate: boolean) =>
+        makeLayer(
+          {
+            provider: new ScriptedProvider([{ text: "done" }]),
+            side: { stopOnResponse: true, subagents: [{ agent: "branch", immediate: true }] },
+            agents: [
+              { ...worker("branch", [{ agent: "leaf", immediate }]), hooks: ["track"] },
+              { ...worker("leaf"), hooks: [] },
+            ],
+            hooks: [track],
+          },
+          { filename },
+        )
+      return Effect.gen(function* () {
+        const root = yield* Effect.gen(function* () {
+          yield* ThreadSupervisor.use((s) => s.stopAll)
+          return (yield* createThread("assistant")).id
+        }).pipe(Effect.provide(layer(true)))
+        expect(
+          yield* query(filename, "SELECT agent_id,initialized_at FROM threads WHERE parent_id IS NOT NULL"),
+        ).toEqual([
+          { agent_id: "branch", initialized_at: null },
+          { agent_id: "leaf", initialized_at: null },
+        ])
+        yield* Effect.gen(function* () {
+          yield* stateAtRest(root)
+          yield* quiet(root)
+        }).pipe(Effect.provide(layer(false)))
+        const [branch] = yield* query(filename, "SELECT id,initialized_at FROM threads WHERE agent_id='branch'")
+        const [leaf] = yield* query(filename, "SELECT id FROM threads WHERE agent_id='leaf'")
+        expect(branch?.initialized_at).toEqual(expect.any(Number))
+        expect(yield* query(filename, "SELECT key,value FROM kv WHERE thread_id=?", [branch?.id])).toEqual([
+          { key: "announced", value: JSON.stringify({ leaf: leaf?.id, initialized: null }) },
+        ])
+      })
+    }).pipe(Effect.timeout("15 seconds")),
+  20000,
+)

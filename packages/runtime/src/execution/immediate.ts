@@ -16,7 +16,6 @@ import type { ValueNotJson } from "#runtime/store/model.ts"
 import { type ChildRows, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note section 13: a thread's immediate children are created with it, in its creation's transaction.
 
@@ -160,16 +159,10 @@ export const announceChildren = Effect.fnUntraced(
 )
 
 // R2: a child's initialization announces its own immediate children before it records its start. They are the only
-// children it can have before then, and the only ones with a spawn group. An agent with no immediate relationship or no
-// hook to run reads nothing.
-export const announceImmediate = Effect.fnUntraced(function* (
-  hooks: HookScope,
-  agent: Loaded<AgentDefinition>,
-  threadId: string,
-) {
+// children it can have before then, and the only ones with a spawn group. The durable rows decide, because a reopened
+// registry may no longer declare the relationship that spawned them. An agent with no hook to run reads nothing.
+export const announceImmediate = Effect.fnUntraced(function* (hooks: HookScope, threadId: string) {
   if (countHooks(hooks, "after_subagent_created") === 0) return
-  const sides = [...relationshipsOf(agent.value.sideA), ...relationshipsOf(agent.value.sideB)]
-  if (!someIndex(sides, ({ declared }) => Boolean(declared.immediate))) return
   const rows = yield* (yield* SubagentStore).list(threadId)
   yield* announceChildren(
     hooks,
