@@ -1,17 +1,30 @@
 import { Effect, Predicate, Result } from "effect"
 import { promptScope } from "#runtime/execution/assemble.ts"
-import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "#runtime/execution/env.ts"
+import {
+  instanceEnv,
+  learnDefaults,
+  learnVariable,
+  registerVariables,
+  type Secrets,
+  variablesOf,
+} from "#runtime/execution/env.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
 import {
   type AgentSides,
   type AutomatedSide,
+  type DeclaredAgent,
+  type DeclaredPrompt,
+  type DeclaredTool,
   type DeclaredTurn,
-  type ExposedTool,
   isAgentTool,
+  isDeclaredAgent,
+  isDeclaredPrompt,
   isFunctionTool,
+  type Loaded,
   lookup,
   lookupAssigned,
   lookupCallable,
+  lookupRaw,
   type PromptSideValue,
   preparePrompt,
   prepareSideValue,
@@ -27,9 +40,9 @@ import type { Thread } from "#runtime/store/model.ts"
 // variable that the prompt or one of its tools declares.
 export const promptSecrets = (turn: DeclaredTurn, shared: Secrets): Secrets => {
   const local = { ...shared, declaredText: new Set<string>() }
-  registerVariables(local, turn.prompt.value.variables ?? [])
+  registerVariables(local, variablesOf(turn.prompt.value.variables))
   for (const { tool } of turn.tools.values()) {
-    if (isFunctionTool(tool)) registerVariables(local, tool.value.variables ?? [])
+    if (isFunctionTool(tool)) registerVariables(local, variablesOf(tool.value.variables))
   }
   return local
 }
@@ -37,20 +50,21 @@ export const promptSecrets = (turn: DeclaredTurn, shared: Secrets): Secrets => {
 const secretScopes = (turn: DeclaredTurn, shared: Secrets) => {
   const local = promptSecrets(turn, shared)
   return [
-    { secrets: local, scope: promptScope(turn), variables: turn.prompt.value.variables ?? [] },
-    ...[...turn.tools.values()]
-      .filter(({ tool }) => !isAgentTool(tool))
-      .map(({ tool, entry }) => {
-        const variables = "variables" in tool.value ? (tool.value.variables ?? []) : []
-        if (isFunctionTool(tool)) return { secrets: local, scope: scopeFor(turn, entry), variables }
-        const child = { ...shared, declaredText: new Set<string>() }
-        registerVariables(child, variables)
-        return {
+    { secrets: local, scope: promptScope(turn), variables: variablesOf(turn.prompt.value.variables) },
+    ...[...turn.tools.values()].flatMap(({ tool, entry }) => {
+      if (tool.kind === "agent") return []
+      const variables = variablesOf(tool.value.variables)
+      if (isFunctionTool(tool)) return [{ secrets: local, scope: scopeFor(turn, entry), variables }]
+      const child = { ...shared, declaredText: new Set<string>() }
+      registerVariables(child, variables)
+      return [
+        {
           secrets: child,
           scope: { agent: turn.agent.value.env, toolEntry: entry?.env, prompt: tool.value.env },
           variables,
-        }
-      }),
+        },
+      ]
+    }),
   ]
 }
 
@@ -59,7 +73,7 @@ const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseS
 const learnPromptSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
-  agent: AgentSides["agent"],
+  agent: Loaded<DeclaredAgent>,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
@@ -95,7 +109,7 @@ export const preparePromptTool = Effect.fnUntraced(function* (
 export const learnSideSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
-  agent: AgentSides["agent"],
+  agent: Loaded<DeclaredAgent>,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   for (const turn of prompts) {
@@ -104,24 +118,33 @@ export const learnSideSecrets = Effect.fnUntraced(function* (
   yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
 })
 
+const lookupDeclaredCallable = Effect.fnUntraced(function* (name: string, from: Loaded<DeclaredPrompt, "prompt">) {
+  const tool = yield* lookup("tool", name, from)
+  if (isFunctionTool(tool)) return tool
+  const prompt = yield* lookupRaw("prompt", name, from)
+  if (prompt !== undefined && isDeclaredPrompt(prompt)) return prompt
+  const agent = yield* lookupRaw("agent", name, from)
+  return agent !== undefined && isDeclaredAgent(agent) ? agent : undefined
+})
+
 // Design note rule C4 and review finding 3: the prompt sides an agent declares, read from its definitions as loaded
 // without preparing either side, so no schema is converted, and a tool or a model that no longer resolves leaves the
 // rest of the prompt's declarations in place. A definition's getter runs here as it does in a run, as module code.
 export const declaredSides = Effect.fnUntraced(function* (
-  agent: AgentSides["agent"],
+  agent: Loaded<DeclaredAgent, "agent">,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const turns: Array<DeclaredTurn> = []
-  for (const config of [agent.value.sideA, agent.value.sideB] as ReadonlyArray<unknown>) {
+  for (const config of [agent.value.sideA, agent.value.sideB]) {
     if (!Predicate.isObject(config) || typeof config.prompt !== "string") continue
-    const prompt = yield* lookup("prompt", config.prompt, agent)
-    if (prompt === undefined) continue
+    const prompt = yield* lookupRaw("prompt", config.prompt, agent)
+    if (prompt === undefined || !isDeclaredPrompt(prompt)) continue
     const named: unknown = prompt.value.model
     const model = typeof named === "string" ? yield* lookup("model", named, prompt) : undefined
-    const tools = new Map<string, Pick<ExposedTool, "tool" | "entry">>()
+    const tools = new Map<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>()
     for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
       const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
-      const tool = typeof name === "string" ? yield* lookupCallable(name, prompt) : undefined
+      const tool = typeof name === "string" ? yield* lookupDeclaredCallable(name, prompt) : undefined
       if (tool && !tools.has(tool.name))
         tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })
     }

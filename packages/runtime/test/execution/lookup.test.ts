@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
+import { classify } from "#runtime/execution/authority.ts"
 import {
   isAgentTool,
   isPromptTool,
@@ -13,6 +14,9 @@ import {
 import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { definitionIndex } from "#runtime/registry/resolve.ts"
+import { external } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const registryLayer = (definitions: ReadonlyArray<Definition>, packages: ReadonlyArray<Package> = []) =>
   Layer.succeed(Registry, {
@@ -218,6 +222,43 @@ describe("lookup", () => {
         expect(yield* lookupAssigned("prompt", "pack-x/internal")).toBe(hiddenPrompt)
         expect(yield* lookupAssigned("prompt", "pack-x/broken")).toBeUndefined()
       }).pipe(Effect.provide(registryLayer([hiddenPrompt, badPrompt], [pkg])))
+    }),
+  )
+
+  it.effect("classify preserves secret declarations on malformed agents and prompts", () =>
+    Effect.gen(function* () {
+      const oneSidedAgent = def("agent", "half_agent", {
+        name: "half_agent",
+        sideA: { prompt: "missing_model_prompt" },
+        env: { AGENT_DEFAULT_SECRET: "agent-default-canary" },
+      })
+      const missingModelPrompt = def("prompt", "missing_model_prompt", {
+        name: "missing_model_prompt",
+        prompt: "Hi.",
+        tools: ["nested_missing_model"],
+        variables: [{ name: "TARGET_SECRET", type: "secret", required: false, description: "Secret" }],
+      })
+      const nestedMissingModel = def("prompt", "nested_missing_model", {
+        name: "nested_missing_model",
+        prompt: "Nested.",
+        variables: [{ name: "NESTED_SECRET", type: "secret", required: false, description: "Nested secret" }],
+      })
+
+      const layer = Layer.merge(registryLayer([oneSidedAgent, missingModelPrompt, nestedMissingModel]), inMemory)
+
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const thread = yield* store.createThread({ agentId: "half_agent" })
+        yield* store.setEnv(thread.id, "TARGET_SECRET", "target-secret-canary", "text", external)
+        yield* store.setEnv(thread.id, "NESTED_SECRET", "nested-secret-canary", "text", external)
+
+        const classified = yield* classify(thread, new Set())
+        expect(classified.secrets.names.has("TARGET_SECRET")).toBe(true)
+        expect(classified.secrets.values.has("target-secret-canary")).toBe(true)
+        expect(classified.secrets.values.has("nested-secret-canary")).toBe(true)
+        expect(classified.secrets.values.has("agent-default-canary")).toBe(true)
+        expect(classified.env).toEqual({ AGENT_DEFAULT_SECRET: "agent-default-canary" })
+      }).pipe(Effect.provide(layer))
     }),
   )
 })

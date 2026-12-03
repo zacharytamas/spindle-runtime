@@ -110,15 +110,33 @@ export interface HandlerSideValue extends SideIdentity {
   readonly handler: Loaded<HandlerDefinition>
 }
 
+export interface DeclaredAgent {
+  readonly sideA?: unknown
+  readonly sideB?: unknown
+  readonly env?: AgentDefinition["env"]
+}
+
+export interface DeclaredPrompt {
+  readonly model?: unknown
+  readonly tools?: unknown
+  readonly variables?: PromptDefinition["variables"]
+  readonly env?: PromptDefinition["env"]
+}
+
+export type DeclaredTool =
+  | Loaded<FunctionTool, "tool">
+  | Loaded<DeclaredPrompt, "prompt">
+  | Loaded<DeclaredAgent, "agent">
+
 // What learning a prompt side's secrets reads. A prepared side is one, and so is the declaration that classification
 // reads without preparing the side, whose model or tools may not resolve (design note rule C4, review finding 3).
 export interface DeclaredTurn {
   readonly kind: "prompt"
-  readonly agent: Loaded<AgentDefinition>
+  readonly agent: Loaded<DeclaredAgent>
   readonly entryEnv?: PromptToolConfig["env"]
-  readonly prompt: Loaded<PromptDefinition>
+  readonly prompt: Loaded<DeclaredPrompt>
   readonly model: Loaded<ModelDefinition> | undefined
-  readonly tools: ReadonlyMap<string, Pick<ExposedTool, "tool" | "entry">>
+  readonly tools: ReadonlyMap<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>
 }
 
 export type AutomatedSide = PromptSideValue | HandlerSideValue
@@ -179,6 +197,12 @@ const isValueOf: { readonly [K in Kind]: Predicate.Refinement<unknown, Values[K]
 
 const hasValue = <K extends Kind>(definition: Definition<K>): definition is Loaded<unknown, K> =>
   Object.hasOwn(definition, "value")
+
+export const isDeclaredAgent = (definition: Definition<"agent">): definition is Loaded<DeclaredAgent, "agent"> =>
+  hasValue(definition) && Predicate.isObject(definition.value)
+
+export const isDeclaredPrompt = (definition: Definition<"prompt">): definition is Loaded<DeclaredPrompt, "prompt"> =>
+  hasValue(definition) && Predicate.isObject(definition.value)
 
 export const isLoaded = <K extends Kind>(definition: Definition<K>, kind: K): definition is Loaded<Values[K], K> =>
   hasValue(definition) && isValueOf[kind](definition.value)

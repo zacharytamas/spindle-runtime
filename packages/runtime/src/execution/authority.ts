@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
-import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
+import { type FunctionTool, isDeclaredAgent, type Loaded, lookupAssignedRaw } from "#runtime/execution/turn.ts"
 import type { Chain, Thread, WriteOrigin } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -29,8 +29,8 @@ const held: WriteOrigin = { kind: "handle", flowId: null, terminated: null, expi
 // scope an env read through the handle resolves in.
 export const classify = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
   const secrets = yield* loadThreadSecrets(target.id, newSecrets(values))
-  const agent = yield* assignedAgent(target.agentId)
-  if (agent === undefined) return { secrets, env: undefined }
+  const agent = yield* lookupAssignedRaw("agent", target.agentId)
+  if (agent === undefined || !isDeclaredAgent(agent)) return { secrets, env: undefined }
   const entryEnv = yield* Effect.orElseSucceed(handoffEntryEnv(target, target.agentId), () => undefined)
   yield* Effect.ignore(learnSideSecrets(yield* declaredSides(agent, entryEnv), secrets, agent, entryEnv))
   // A row stored as text that a side declares secret is learned again with the declared names.
