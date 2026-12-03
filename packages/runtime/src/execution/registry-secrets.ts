@@ -10,7 +10,8 @@ const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names
 const learnEntries = Effect.fnUntraced(function* (turn: PromptSideValue, secrets: Secrets) {
   for (const { tool, entry } of turn.tools.values()) {
     if (!entry?.env) continue
-    if (isAgentTool(tool)) yield* Effect.ignoreCause(prepareSides(tool, newSecrets(secrets.values), entry.env))
+    if (isAgentTool(tool))
+      yield* Effect.ignoreCause(prepareSides(tool, newSecrets(secrets.values, secrets.exempt), entry.env))
     else if (!isFunctionTool(tool))
       yield* Effect.ignoreCause(preparePromptTool(turn, tool, forPrompt(secrets), entry.env))
   }
@@ -33,12 +34,12 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
     )
   }
   for (const name of instanceNames) {
-    const value = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
+    const value = name === secrets.exempt ? undefined : yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
     if (value !== undefined) secrets.values.add(value)
   }
   for (const agent of definitions) {
     if (!isAgentTool(agent)) continue
-    const local = newSecrets(secrets.values)
+    const local = newSecrets(secrets.values, secrets.exempt)
     const sides = yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
     if (!sides) continue
     for (const side of [sides.a, sides.b]) {
@@ -53,7 +54,7 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
     const caller = { agent: { ...agent, value }, side: owner.side }
     for (const prompt of prompts) {
       const nested = yield* Effect.catchCause(
-        preparePromptTool(caller, prompt, newSecrets(secrets.values)),
+        preparePromptTool(caller, prompt, newSecrets(secrets.values, secrets.exempt)),
         () => Effect.undefined,
       )
       if (!nested) continue

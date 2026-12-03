@@ -719,6 +719,61 @@ it.effect("immediate display fields redact the parent's other transfers and the 
   }),
 )
 
+for (const source of ["only", "transfer", "caller", "registry", "row"] as const)
+  it.effect(
+    source === "only"
+      ? "an immediate promotion shows a secret-typed value that only its own name classifies"
+      : `an immediate promotion redacts a secret-typed value that ${{ transfer: "another transfer", caller: "the caller", registry: "another registry agent", row: "a manual creator's row of another name" }[source]} also holds`,
+    () =>
+      withDatabaseFile((filename) => {
+        const [label, about] = ["label-value-3141", "about-value-2718"]
+        const page = (name: string, extra: object = {}) =>
+          definePrompt({ name, model: "scripted", prompt: "Hold.", toolDescription: name, ...extra })
+        const agent = (name: string, prompt: string, subagents: SubagentRelationship[] = []) =>
+          defineAgent({ name, sideA: { prompt, stopOnResponse: true, subagents }, sideB: { human: true } })
+        const text = (name: string) => ({ name, type: "text" as const, required: false, description: name })
+        const transfer = source === "transfer"
+        const promoted: SubagentRelationship = {
+          agent: "member",
+          ...(transfer && { scopedEnv: ["WORK_ID", "NOTE"] }),
+          immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" },
+        }
+        const setup: ExtendedSetup = {
+          provider: new ScriptedProvider([]),
+          side: { subagents: [{ agent: "holder" }] },
+          agents: [
+            agent("holder", "holder_page", [promoted]),
+            agent("member", "member_page"),
+            ...(source === "registry" ? [{ ...agent("other", "member_page"), env: { KEY: label, KEY2: about } }] : []),
+          ],
+          prompts: [
+            page("holder_page", {
+              env: { LABEL: label, ABOUT: about, ...(transfer && { WORK_ID: label, NOTE: about }) },
+              ...(transfer && { variables: [text("WORK_ID"), text("NOTE")] }),
+            }),
+            page("member_page"),
+          ],
+        }
+        return Effect.gen(function* () {
+          if (source === "row") {
+            const { id } = yield* createThread("assistant")
+            const creator = yield* stateAtRest(id)
+            yield* Effect.promise(async () => {
+              await creator.setEnv("KEY", label, { type: "secret" })
+              await creator.setEnv("KEY2", about, { type: "secret" })
+            })
+            yield* invoke(id, "subagent_create", { agent: "holder", name: "holder" })
+          } else yield* createThread("holder", { secrets: new Set(source === "caller" ? [label, about] : []) })
+          const member = "SELECT thread_name,description FROM subagents WHERE relationship='member'"
+          expect(yield* query(filename, member)).toEqual([
+            source === "only"
+              ? { thread_name: label, description: about }
+              : { thread_name: "[redacted]", description: "[redacted]" },
+          ])
+        }).pipe(Effect.provide(makeLayer(setup, { filename })))
+      }),
+  )
+
 for (const required of [false, true])
   it.effect(
     `an immediate child ${required ? "refuses a missing required input" : "renders its schema's default"} before dispatch`,

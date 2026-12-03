@@ -6,6 +6,7 @@ import { type EnvScope, flagEnabled, learnRow, lookupEnv, newSecrets, type Secre
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { declaredSides, learnSideSecrets, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { descriptionOf } from "#runtime/execution/relationships.ts"
 import { resolveTransfers, type SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
 import { relayFrom, type ThreadControl } from "#runtime/execution/thread-state.ts"
@@ -49,6 +50,10 @@ interface Parent {
   readonly env: ReadonlyArray<Transfer>
   readonly ancestors: ReadonlyArray<string>
   readonly known: ReadonlySet<string>
+  // Recheck 1 F6: what a root's creating code classifies apart from any variable name, its own secrets, and the rows a
+  // manual creator classifies, by name.
+  readonly caller?: ReadonlySet<string>
+  readonly named?: ReadonlyArray<Transfer>
 }
 
 export interface Spawned {
@@ -60,9 +65,12 @@ type SideConfig = AgentDefinition["sideA"]
 
 // R2: the parent's transfers are seeded before its flags, hints and relationships are read, and its declarations
 // classify what it holds as a run would.
-const parentSecrets = Effect.fnUntraced(function* (parent: Parent) {
+const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: string) {
   const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
-  const secrets: Secrets = { ...newSecrets(new Set(parent.known)), threadEnv: (name) => Effect.succeed(rows.get(name)) }
+  const secrets: Secrets = {
+    ...newSecrets(new Set(parent.known), exempt),
+    threadEnv: (name) => Effect.succeed(rows.get(name)),
+  }
   for (const row of rows.values()) learnRow(secrets, row)
   const sides = yield* Effect.orElseSucceed(declaredSides(parent.agent), () => [])
   yield* Effect.ignore(learnSideSecrets(sides, secrets, parent.agent))
@@ -104,13 +112,27 @@ const immediateAgent = Effect.fnUntraced(function* (
   return agent
 })
 
-// Decision D4 and review finding 6: a promoted value shows itself, but not another secret or transfer inside it.
-const shown = (value: string, variable: string, all: ReadonlySet<string>, transfers: ReadonlyArray<Transfer>) => {
-  const others = new Set(all)
-  others.delete(value)
-  for (const row of transfers) if (row.name !== variable) others.add(row.value)
-  return redactor(others)(value)
-}
+// Decision D4, review finding 6 and recheck 1 F6: a promoted value shows itself, but not a value that a source besides
+// its own name classifies, learned again with that name exempt: a root caller's own secrets, a row or transfer of
+// another name, a definition's secret under another name, and what a manual caller's set holds besides the registry's
+// values and the rows of this name.
+// shortcut: a manual caller's run-level secret equal to a registry value or row of this name shows, until a run keeps
+// its caller's secrets apart from what it learns.
+const independentOf = Effect.fnUntraced(function* (
+  parent: Parent,
+  variable: string,
+  transfers: ReadonlyArray<Transfer>,
+) {
+  const rows = [...(parent.named ?? []), ...parent.env, ...transfers]
+  const own = new Set(rows.flatMap((row) => (row.name === variable ? [row.value] : [])))
+  const learned = newSecrets()
+  if (parent.caller === undefined) yield* learnRegistrySecrets(learned)
+  const caller = parent.caller ?? [...parent.known].filter((value) => !learned.values.has(value) && !own.has(value))
+  const other = rows.flatMap((row) => (row.name === variable ? [] : [row.value]))
+  const independent = newSecrets(new Set([...caller, ...other]), variable)
+  yield* learnRegistrySecrets(independent)
+  return (yield* parentSecrets({ ...parent, known: independent.values }, variable)).secrets.values
+})
 
 // Rule 62 and decision D4: nameEnv and descriptionEnv show their values, and every other field redacts the parent's
 // known secrets and every transferred value.
@@ -119,17 +141,16 @@ const childRows = Effect.fnUntraced(function* (
   child: Loaded<AgentDefinition>,
   scope: EnvScope,
   secrets: Secrets,
+  parent: Parent,
 ) {
   const transfers = yield* resolveTransfers(name, declared, scope, secrets)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
   const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
-  const promoted = (variable: string | undefined) =>
-    variable === undefined
-      ? Effect.undefined
-      : Effect.map(
-          lookupEnv(scope, variable, secrets),
-          (found) => found && shown(found.value, variable, all, transfers),
-        )
+  const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
+    if (variable === undefined) return undefined
+    const found = yield* lookupEnv(scope, variable, secrets)
+    return found && redactor(yield* independentOf(parent, variable, transfers))(found.value)
+  })
   const threadName = yield* promoted(form.nameEnv)
   const description = yield* promoted(form.descriptionEnv)
   const redact = redactor(all)
@@ -163,7 +184,7 @@ export const spawnImmediate = (
       for (const relationship of relationshipsOf(config)) {
         const agent = yield* immediateAgent(parent, relationship, scope, secrets)
         if (agent === undefined) continue
-        const rows = yield* childRows(relationship, agent, scope, secrets)
+        const rows = yield* childRows(relationship, agent, scope, secrets, parent)
         const { reference } = yield* insertChild(sql, parent.id, { ...rows, side, spawnGroupId }, yield* nowMicros)
         const ancestors = [...parent.ancestors, agent.qualifiedName]
         const below = yield* spawnImmediate(sql, { ...parent, id: reference, agent, env: rows.transfers, ancestors })

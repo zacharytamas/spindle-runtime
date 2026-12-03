@@ -51,7 +51,14 @@ export const createThread = (
       agent === undefined
         ? Effect.void
         : Effect.map(
-            spawnImmediate(sql, { id, agent, env: [], ancestors: [agent.qualifiedName], known: known.values }),
+            spawnImmediate(sql, {
+              id,
+              agent,
+              env: [],
+              ancestors: [agent.qualifiedName],
+              known: known.values,
+              caller: new Set(secrets),
+            }),
             (tree) => {
               spawned.push(...tree)
             },

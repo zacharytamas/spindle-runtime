@@ -240,8 +240,19 @@ const childRow = Effect.fnUntraced(function* (
     maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
     creationArguments: args,
     transfers,
+    // Recheck 1 F6: a promoted display value also redacts what a row of the caller's classifies under another name.
     immediate: (sql: SqlClient, id: string) =>
-      spawnImmediate(sql, { id, agent: child, env: transfers, ancestors: [child.qualifiedName], known: secrets }).pipe(
+      Effect.flatMap(envRowsAt(sql, context.thread.id), (rows) => {
+        const named = rows.filter((row) => row.type === "secret" || row.transfer || context.secrets.names.has(row.name))
+        return spawnImmediate(sql, {
+          id,
+          agent: child,
+          env: transfers,
+          ancestors: [child.qualifiedName],
+          known: secrets,
+          named,
+        })
+      }).pipe(
         Effect.map((tree) => tree.map((spawned) => spawned.reference)),
         Effect.provideContext(services),
       ),
