@@ -28,6 +28,12 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 - `pnpm test` runs the tests on Node. `bun --bun run test` runs them on Bun. Each result line names the runtime, as in `|bun|`.
 - `pnpm build` writes `packages/runtime/dist`. `node packages/runtime/dist/cli/main.js --version` prints the platform.
 
+## Trust boundary and review discipline
+
+- **In-process code is trusted, bug-tolerant.** Definitions, tools, hooks, and handlers run in the runtime process. Handle crashes, timeouts, bad return shapes, expired handles, and normal-path secret redaction, but do not add defensive cloning or hostile-JS armor for throwing getters, proxies, or prototype tricks. Adversarial hardening belongs at external boundaries (HTTP/WS in M4–M5, `runCode` in M6). See `docs/design/user-code-at-the-edge.md`.
+- **Keep hotspots from growing.** Do not add new responsibilities to `packages/runtime/src/execution/thread-state.ts` or `packages/runtime/src/execution/assemble.ts`; place new feature logic in dedicated modules under `packages/runtime/src/execution/` and keep wiring thin.
+- **Follow Rule 4 on reviews and bots.** Batch automated bot comments (Codex, Copilot) into Fix Round 1 or Fix Round 2. After two fix rounds, hand the pull request to the operator instead of chasing sequential bot commits unless a finding is a normal-path secret leak or data loss.
+
 ## Keep the ledger true
 
 A requirement counts as implemented only when `packages/conformance/ledger.json` maps it to a passing test. Name a test the way Vitest prints it, `<file> > <describe> > <title>`. Edit only the entries for the requirement ids that your change covers.

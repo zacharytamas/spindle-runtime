@@ -71,16 +71,18 @@ M3a was planned as three code pull requests and took five pull requests: the des
 ## Rules for the next milestones
 
 1. **The structure bar is part of the build brief.** A brief names the modules a feature may touch, the state it may share, and the size a function may reach. Fallow and the Effect checker now enforce part of this in CI.
-2. **A design note comes before the milestone that needs it.** Sides and turns before M2. Typed thread values and secrets before M2. The trust boundary of a server before M4.
+2. **A design note comes before the milestone that needs it.** Sides and turns before M2. Typed thread values and secrets before M2. The trust boundary of a server before M4. Keep design notes focused on data model and invariants, and cap pre-code review at one adversarial pass; let failing tests and the first build surface structural tensions.
 3. **Stacks stay short.** At most three open pull requests. A pull request lands when it is green and read, and the next one starts from `main`.
-4. **Review depth follows risk, and only some findings block.** A behavior audit for a feature. A thirty-minute reading review for code that reads a network or manages a lifetime. The builder's comparison of base against head for a pure refactor. The operator adopted the rest of this rule on 2026-11-30, after the M3a-1 pull request took three verifier rounds whose findings shrank each time.
+4. **Review depth follows risk, and only some findings block.** A behavior audit for a feature. A thirty-minute reading review for code that reads a network or manages a lifetime. The builder's comparison of base against head for a pure refactor. The operator adopted the rest of this rule on 2026-11-30, after the M3a-1 pull request took three verifier rounds whose findings shrank each time, and tightened it on 2026-12-02.
    - A finding blocks a merge only when a user on a normal path gets wrong data, loses data, or sees a secret leak, when a ledger claim is false, when a verified failure breaks durability, thread isolation, or security however rarely it happens, or when a required safety check is shown to pass on bad data.
+   - Hostile in-process JavaScript (throwing getters, proxies, prototype tricks) and non-secret debug-output corners (`--dump-requests`, `--trace`) do not block a merge. In-process definitions, tools, hooks, and handlers are trusted code that may have bugs, not adversarial attackers.
    - Every other finding is a note, such as a glob dialect corner, a test beyond the plan's checks, or style. The lead lists the notes in chat, and one cleanup pull request at the milestone's close takes the ones worth doing.
    - One full independent review runs per pull request, at its code-ready head. After a fix round a recheck confirms only the fixed findings and reruns the gates, and it opens nothing else.
-   - A pull request that still fails after two fix rounds goes to the operator instead of another round.
+   - Batch automated bot comments (Codex, Copilot) into Fix Round 1 or Fix Round 2. A pull request that still fails after two fix rounds goes to the operator instead of another round; do not chase sequential bot comments after Round 2 unless a finding is a normal-path secret leak or data loss.
 5. **Scenarios are written before the build**, from the spec text, by a different model than the one that builds.
 6. **Performance is reported and not gated.** One guard stays: the cost of a step must not grow with the length of the thread.
 7. **Local checks stay light.** One test file while iterating and the full check once at the end. The full check takes about 31 seconds.
+8. **Keep plan artifacts light.** Keep `docs/design/*.md`, `packages/conformance/ledger.json`, `packages/conformance/DIVERGENCES.md`, and milestone cost summaries in this file. Keep owner briefs to about one page (files, invariants, ledger ids). Do not maintain unchecked box lists or commit raw review dumps and terminal transcripts (`docs/plans/media/`, `docs/plans/trail/reviews/`); put verdicts and live-lane summaries in the pull request description.
 
 ## The revised list
 
@@ -205,7 +207,12 @@ Each has a recommendation. None is decided.
 
 - The 15 attachment-copying statements move from M3a to M3b. Only images become image content, `getFileThumbnail` returns `null`, one transaction stores at most 256 MiB of new file bytes, and an image on an assistant-perspective message stays a description. `docs/design/thread-files.md` section 7 records each.
 
+### Trust boundary and process rules, decided on 2026-12-02
+
+- **Question 5 (trust boundary).** In-process definitions, tools, hooks, and handlers are trusted code that may have bugs. Defend against accidental failures (crashes, timeouts, wrong shapes, expired handles, normal-path secret redaction) and do not add hostile-JS armor. External boundaries (HTTP/WS endpoints and streams in M4–M5, sandboxed `runCode` in M6) are untrusted and adversarial. `docs/design/user-code-at-the-edge.md` records the rule; the M4 design note settles HTTP/WS auth and stream redaction details.
+- **Process tightening.** Design notes take at most one adversarial pass before tests; automated bot comments batch into Fix Round 1 or 2 with no sequential bot-fix loop after Round 2; hostile in-process JS and non-secret debug-output corners do not block merges; plan artifacts stay light (Rule 8).
+
 ## Decisions the operator owes
 
-- Design question 5 above, which blocks M4.
+- HTTP/WS endpoint auth and stream redaction details in the M4 design note (building on Question 5 above).
 - Whether the official client may be used to test M5, once its license is checked against the clean-room rule.
