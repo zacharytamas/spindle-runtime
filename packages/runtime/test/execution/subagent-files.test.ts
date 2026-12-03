@@ -923,3 +923,60 @@ for (const kill of [false, true]) {
     40000,
   )
 }
+
+// Fix round 1, blocker 3: the selector's key is a parent secret, so redaction renames it, and the optional schema field
+// drops the renamed key. Two absent values are not an unchanged selector, so the call commits nothing.
+const selectorKey = "attachmentPaths"
+function droppedSelectorSetup(continuation: boolean) {
+  const env = upwardSetup([calls("finish", { result: "received" })], {
+    setup: {
+      side: {
+        stopOnResponse: true,
+        subagents: [
+          {
+            agent: "asker",
+            initUserMessageProperty: "topic",
+            initAttachmentsProperty: selectorKey,
+            blocking: continuation,
+            maxInstances: 1,
+            parentCommunication: "explicit",
+          },
+        ],
+      },
+    },
+  })
+  const requiredSchema = z.object({ topic: z.string(), [selectorKey]: z.array(z.string()).optional() })
+  return makeLayer({
+    ...env.setup,
+    prompts: [
+      definePrompt({
+        name: "worker",
+        model: "worker",
+        prompt: "Review the files.",
+        toolDescription: "review",
+        tools: ["finish"],
+        requiredSchema,
+      }),
+    ],
+  })
+}
+for (const continuation of [false, true]) {
+  const crossing = continuation ? "singleton continuation" : "create"
+  it.effect(`${crossing} refuses a supplied selector that redaction and the schema dropped`, () =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      if (continuation) yield* childOf(id, "explicit")
+      yield* sourceFile(id, "/review.txt")
+      const state = yield* stateAtRest(id)
+      yield* Effect.promise(() => state.setEnv("FIELD_NAME", selectorKey, { type: "secret" }))
+      const before = yield* effects
+      const result = yield* invoke(id, "subagent_create", {
+        agent: "asker",
+        name: "worker",
+        arguments: { topic: "read", [selectorKey]: ["/review.txt"] },
+      })
+      expect(result.status).toBe("error")
+      expect(yield* effects).toEqual(before)
+    }).pipe(Effect.provide(droppedSelectorSetup(continuation))),
+  )
+}
