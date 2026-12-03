@@ -362,6 +362,30 @@ it.effect("logger warnings and provider errors redact the transferred value", ()
   }).pipe(Effect.provide(makeLayer({ provider, hooks: [hook], agent: { hooks: [token] } }, { logs })))
 })
 
+it.effect("an at-rest hook warning redacts the thread's transferred value", () => {
+  const logs: string[] = []
+  const hook = defineHook({
+    id: token,
+    hook: "after_create_message",
+    execute: async () => {
+      throw new Error(`broken ${token}`)
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    yield* seedValue(id, "WORK_ID", token)
+    const state = yield* stateAtRest(id)
+    logs.length = 0
+    yield* Effect.promise(() => state.injectMessage({ role: "user", content: "checked" }))
+    expect(logs.join("\n")).toContain("after_create_message")
+    expect(logs.join("\n")).not.toContain(token)
+  }).pipe(
+    Effect.provide(
+      makeLayer({ provider: new ScriptedProvider([]), hooks: [hook], agent: { hooks: [token] } }, { logs }),
+    ),
+  )
+})
+
 it.effect("a fresh relayed read learns rotated marked text in the caller's live disclosure set", () => {
   const current = "rotated-notation-8421"
   let child = "",

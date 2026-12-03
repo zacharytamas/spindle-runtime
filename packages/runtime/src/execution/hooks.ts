@@ -275,6 +275,8 @@ export interface HookCall extends Callback {
 export interface HookScope {
   readonly deadlineNanos?: bigint | undefined
   readonly execution?: Execution
+  // An operation at rest has no execution, so its warnings redact with the set its state learned (rule 47).
+  readonly secrets?: ReadonlySet<string> | undefined
   readonly onInterrupt?: (call: Callback) => Effect.Effect<void>
   readonly set: HookSet
   // A chain extends the state's own, for a hook that a lifecycle call runs (design note rule 19).
@@ -414,7 +416,7 @@ function accept<V>(row: Transform<V>, returned: unknown, current: V): V | typeof
 
 // Design note rule 47: a warning can quote a value the run treats as secret, a transferred one included.
 const warn = (scope: HookScope, text: string) =>
-  Effect.logWarning(redactor(scope.execution?.secrets ?? new Set())(text))
+  Effect.logWarning(redactor(scope.execution?.secrets ?? scope.secrets ?? new Set())(text))
 
 const pipeline = <V, E = never>(
   scope: HookScope,

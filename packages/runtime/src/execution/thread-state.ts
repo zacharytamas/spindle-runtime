@@ -1084,6 +1084,7 @@ export const atRest = (
     }
     const hooks: HookScope = {
       set,
+      secrets: secrets.values,
       stateFor: (hook, call) => makeThreadState({ ...base, from: hook.definition, hooks, call }),
     }
     return { hooks, secrets, state: makeThreadState({ ...base, from: agent, hooks }) }
