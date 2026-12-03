@@ -83,8 +83,8 @@ export interface Package {
   readonly meta: Readonly<Record<string, unknown>>
 }
 
-export interface Definition {
-  readonly kind: Kind
+export interface Definition<K extends Kind = Kind> {
+  readonly kind: K
   readonly name: string
   readonly qualifiedName: string
   readonly package: Package | undefined

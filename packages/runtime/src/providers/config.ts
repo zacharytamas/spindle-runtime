@@ -9,7 +9,7 @@ import type {
 import { Effect, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { instanceEnv, type Secrets } from "#runtime/execution/env.ts"
-import { type Loaded, SetupError } from "#runtime/execution/turn.ts"
+import { type DeclaredModel, type Loaded, SetupError } from "#runtime/execution/turn.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 const isSource = (value: unknown): value is Record<string, unknown> =>
@@ -77,7 +77,7 @@ const isProvider = (value: unknown): value is LLMProviderInterface =>
   Predicate.isObject(value) && typeof value.stream === "function" && typeof value.generate === "function"
 
 export const resolveConfig = Effect.fn("resolveConfig")(function* (
-  model: Loaded<ModelDefinition>,
+  model: Loaded<DeclaredModel>,
   secrets: Secrets,
   readEnv = instanceEnv,
 ) {

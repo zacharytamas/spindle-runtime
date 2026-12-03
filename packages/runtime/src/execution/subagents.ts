@@ -211,7 +211,7 @@ const afterCreated = (call: LifecycleCall, reference: string) => {
 const childRow = Effect.fnUntraced(function* (
   call: LifecycleCall,
   { name: relationship, declared }: LifecycleCall["view"][number],
-  child: Loaded<AgentDefinition>,
+  child: Loaded<AgentDefinition, "agent">,
   name: string,
   given: Record<string, unknown>,
   files: ReadonlyArray<unknown>,
@@ -297,7 +297,7 @@ const liveSingleton = (call: LifecycleCall, { name, declared }: LifecycleCall["v
 const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: LifecycleCall["view"][number],
-  child: Loaded<AgentDefinition>,
+  child: Loaded<AgentDefinition, "agent">,
   name: string,
   given: Record<string, unknown>,
   files: ReadonlyArray<unknown>,

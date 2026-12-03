@@ -55,7 +55,7 @@ export type ImmediateRefused =
 // is what the code that created the tree classifies, which no field of the tree shows (review finding 6).
 interface Parent {
   readonly id: string
-  readonly agent: Loaded<AgentDefinition>
+  readonly agent: Loaded<AgentDefinition, "agent">
   readonly env: ReadonlyArray<Transfer>
   readonly ancestors: ReadonlyArray<string>
   readonly known: ReadonlySet<string>
@@ -88,7 +88,7 @@ const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: Secr
 
 // Review finding 8: a side reads with its own prompt's declarations, as that side's run would.
 const sideScope = Effect.fnUntraced(function* (
-  agent: Loaded<AgentDefinition>,
+  agent: Loaded<AgentDefinition, "agent">,
   config: SideConfig | undefined,
   sides: ReadonlyArray<DeclaredTurn>,
   shared: Secrets,
@@ -147,7 +147,7 @@ const independentOf = Effect.fnUntraced(function* (
 // known secrets and every transferred value.
 const childRows = Effect.fnUntraced(function* (
   { name, declared }: Relationship,
-  child: Loaded<AgentDefinition>,
+  child: Loaded<AgentDefinition, "agent">,
   scope: EnvScope,
   secrets: Secrets,
   parent: Parent,

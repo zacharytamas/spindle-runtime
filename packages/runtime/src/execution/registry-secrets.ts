@@ -1,8 +1,23 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import { instanceEnv, newSecrets, type Secrets, variablesOf } from "#runtime/execution/env.ts"
-import { preparePromptTool, prepareSides } from "#runtime/execution/prepare-sides.ts"
-import { isAgentTool, isFunctionTool, type Loaded, type PromptSideValue } from "#runtime/execution/turn.ts"
+import {
+  declaredPromptTurn,
+  declaredSides,
+  learnSideSecrets,
+  preparePromptTool,
+  prepareSides,
+} from "#runtime/execution/prepare-sides.ts"
+import {
+  type DeclaredPrompt,
+  isAgentTool,
+  isDeclaredAgent,
+  isDeclaredPrompt,
+  isFunctionTool,
+  isPromptTool,
+  type Loaded,
+  type PromptSideValue,
+} from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 
 // Speculative invocations share redaction values, not declarations learned by sibling calls.
@@ -27,14 +42,36 @@ const learnEntries = Effect.fnUntraced(function* (
   }
 })
 
+const learnUnowned = Effect.fnUntraced(function* (
+  caller: { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" },
+  prompts: ReadonlySet<Loaded<DeclaredPrompt>>,
+  secrets: Secrets,
+  exemptAgents?: ReadonlySet<string>,
+) {
+  const exempt = exemptAgents === undefined ? secrets.exempt : undefined
+  for (const prompt of prompts) {
+    const nested = isPromptTool(prompt)
+      ? yield* Effect.catchCause(
+          preparePromptTool(caller, prompt, newSecrets(secrets.values, exempt)),
+          () => Effect.undefined,
+        )
+      : undefined
+    if (nested) {
+      yield* Effect.ignoreCause(learnEntries(nested.turn, nested.secrets, exemptAgents))
+      continue
+    }
+    const turn = yield* Effect.catchCause(declaredPromptTurn(caller.agent, prompt), () => Effect.undefined)
+    if (turn) yield* Effect.ignoreCause(learnSideSecrets([turn], newSecrets(secrets.values, exempt), caller.agent))
+  }
+})
+
 // Redaction follows values across owners. Interpolation and envType still use the active owner's declarations.
 export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secrets, exemptAgents?: ReadonlySet<string>) {
   const { definitions } = yield* Registry
-  const prompts = new Set<PromptSideValue["prompt"]>()
+  const prompts = new Set<Loaded<DeclaredPrompt>>()
   const instanceNames = new Set<string>()
   for (const definition of definitions) {
-    if (definition.kind === "prompt" && Object.hasOwn(definition, "value"))
-      prompts.add(definition as PromptSideValue["prompt"])
+    if (isDeclaredPrompt(definition)) prompts.add(definition)
     if (definition.kind !== "tool") continue
     yield* Effect.ignoreCause(
       Effect.sync(() => {
@@ -54,10 +91,15 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
   }
   let caller: { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" } | undefined
   for (const agent of definitions) {
-    if (!isAgentTool(agent)) continue
+    if (!isDeclaredAgent(agent)) continue
     const local = newSecrets(secrets.values, exemptFor(secrets, agent.qualifiedName, exemptAgents))
-    const sides = yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
-    if (!sides) continue
+    const sides = isAgentTool(agent)
+      ? yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
+      : undefined
+    if (!sides) {
+      yield* Effect.ignoreCause(learnSideSecrets(yield* declaredSides(agent), local, agent))
+      continue
+    }
     for (const side of [sides.a, sides.b]) {
       if (side.kind !== "prompt") continue
       yield* Effect.ignoreCause(learnEntries(side, local, exemptAgents))
@@ -70,17 +112,5 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
       caller = { agent: { ...agent, value }, side: owner.side }
     }
   }
-  if (caller === undefined) return
-  for (const prompt of prompts) {
-    const nested = yield* Effect.catchCause(
-      preparePromptTool(
-        caller,
-        prompt,
-        newSecrets(secrets.values, exemptAgents === undefined ? secrets.exempt : undefined),
-      ),
-      () => Effect.undefined,
-    )
-    if (!nested) continue
-    yield* Effect.ignoreCause(learnEntries(nested.turn, nested.secrets, exemptAgents))
-  }
+  if (caller !== undefined && prompts.size) yield* learnUnowned(caller, prompts, secrets, exemptAgents)
 })
