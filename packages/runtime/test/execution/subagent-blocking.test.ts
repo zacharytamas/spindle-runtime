@@ -1384,6 +1384,41 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
   )
 }
 
+// Recheck blocker 1: a text row whose name the parent's definitions declare secret is secret to the parent, so a repair
+// made after the parent's run is gone still redacts it.
+const declaredCatalog = { name: "CATALOG", type: "secret", required: false, description: "fixture" } as const
+for (const cut of ["inserted", "recovered", "terminated"] as const) {
+  it.effect(`a ${cut} parent's stored answer redacts a text row the parent declares secret`, () =>
+    Effect.gen(function* () {
+      const token = "declared-catalog-canary"
+      const { id } = yield* createThread("assistant")
+      const parent = yield* stateAtRest(id)
+      yield* Effect.promise(() => parent.setEnv("CATALOG", token, { type: "text" }))
+      expect(yield* Effect.promise(() => parent.envType("CATALOG"))).toBe("secret")
+      const run = yield* Effect.forkScoped(Effect.exit(sendMessage(id, "go")))
+      yield* during(
+        run,
+        Effect.map(childRefs(id), (rows) => rows.length === 1),
+      )
+      const [ref] = yield* childRefs(id)
+      expect.assert(ref)
+      const c = yield* begin(ref.id)
+      yield* take(ref.id, c)
+      const runs = yield* RunStore
+      yield* (yield* SqlClient).withTransaction(
+        Effect.gen(function* () {
+          yield* close(ref.id, c, `answer ${token}`)
+          if (cut === "recovered") yield* runs.recoverThread(id, true)
+          if (cut === "terminated") yield* runs.terminate(id, external)
+        }),
+      )
+      yield* advance
+      yield* Fiber.join(run)
+      expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "answer [redacted]" })
+    }).pipe(Effect.provide(setup([], { setup: { prompt: { variables: [declaredCatalog] } } }, true))),
+  )
+}
+
 it.effect("a lost parent's unanswered call on a separately terminated child gets the unknown-outcome error", () =>
   Effect.gen(function* () {
     const { id, child, run } = yield* admitted
