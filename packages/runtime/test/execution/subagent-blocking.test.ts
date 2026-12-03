@@ -1242,6 +1242,37 @@ it.effect("limit settlement redacts the eligible last reply before storing the w
   }).pipe(Effect.provide(setup([], {}, true))),
 )
 
+for (const cut of ["inserted", "recovered", "terminated"] as const) {
+  it.effect(`a ${cut} parent's stored answer redacts the parent's own secret`, () =>
+    Effect.gen(function* () {
+      const token = "parent-only-canary"
+      const { id } = yield* createThread("assistant")
+      const parent = yield* stateAtRest(id)
+      yield* Effect.promise(() => parent.setEnv("PRIVATE", token, { type: "secret" }))
+      const run = yield* Effect.forkScoped(Effect.exit(sendMessage(id, "go")))
+      yield* during(
+        run,
+        Effect.map(childRefs(id), (rows) => rows.length === 1),
+      )
+      const [ref] = yield* childRefs(id)
+      expect.assert(ref)
+      const c = yield* begin(ref.id)
+      yield* take(ref.id, c)
+      const runs = yield* RunStore
+      yield* (yield* SqlClient).withTransaction(
+        Effect.gen(function* () {
+          yield* close(ref.id, c, `answer ${token}`)
+          if (cut === "recovered") yield* runs.recoverThread(id, true)
+          if (cut === "terminated") yield* runs.terminate(id, external)
+        }),
+      )
+      yield* advance
+      yield* Fiber.join(run)
+      expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "answer [redacted]" })
+    }).pipe(Effect.provide(setup([], {}, true))),
+  )
+}
+
 it.effect("review R10 a send whose admission check fails is refused inside the admission and admits nothing", () =>
   Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
