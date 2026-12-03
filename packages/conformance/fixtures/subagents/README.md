@@ -6,7 +6,7 @@ Run these scripts with `spindle run lead -m go --dir packages/conformance/fixtur
 | --- | --- | --- |
 | 1 | `scripts/01-spawn.json` | Spawn researcher |
 | 2 | `scripts/02-message-list.json` | Message by reference and list |
-| 3 | `scripts/03-refusals.json` | Sibling cap and invalid input |
+| 3 | `scripts/03-refusals.json` | Sibling cap and invalid input. Run it with `WORK_ID=demo`, because `work_notes` transfers `WORK_ID`. |
 | 4 | `scripts/04-wait.json` | Wait for the slow child |
 | 5 | `scripts/05-arguments.json` | Creation arguments on both prompt sides |
 | 6 | `scripts/06-visibility.json` | Model visibility |
