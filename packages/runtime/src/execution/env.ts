@@ -18,6 +18,8 @@ export interface Secrets {
   readonly agentText: Set<string>
   readonly declaredText: Set<string>
   readonly values: Set<string>
+  // Rule 47 and decision D6: the names of rows a parent transferred, which prompt interpolation refuses at any length.
+  readonly transferred: Set<string>
   readonly threadEnv: (
     name: string,
     origin?: WriteOrigin,
@@ -96,6 +98,7 @@ export const newSecrets = (values: Set<string> = new Set()): Secrets => ({
   agentText: new Set(),
   declaredText: new Set(),
   values,
+  transferred: new Set(),
   threadEnv: () => Effect.undefined,
 })
 
@@ -112,9 +115,11 @@ export const registerVariables = (secrets: Secrets, variables: ReadonlyArray<Var
 const threadType = (secrets: Secrets, row: ThreadEnv): EnvValueType =>
   secrets.names.has(row.name) ? "secret" : row.type
 
+// Rule 47: a transferred row is a secret of this thread whatever its display type, which is what this returns.
 export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value) => {
   const type = threadType(secrets, row)
-  if (type === "secret") {
+  if (row.transfer) secrets.transferred.add(row.name)
+  if (type === "secret" || row.transfer) {
     secrets.values.add(row.value)
     // User code can still echo its original string after SQLite normalizes a lone surrogate.
     if (original !== row.value) secrets.values.add(original)
@@ -171,13 +176,26 @@ export const lookupEnv = Effect.fnUntraced(function* (
   origin?: WriteOrigin,
 ) {
   const row = yield* secrets.threadEnv(name, origin)
-  if (row) return { value: row.value, secret: threadType(secrets, row) === "secret", fromInstance: false }
+  if (row) {
+    const type = threadType(secrets, row)
+    return {
+      value: row.value,
+      type,
+      secret: type === "secret" || row.transfer,
+      transfer: row.transfer,
+      fromInstance: false,
+    }
+  }
   for (const source of sources) {
     const value = own(scope[source], name)
-    if (value !== undefined) return { value, secret: secretDefault(secrets, name, source), fromInstance: false }
+    if (value === undefined) continue
+    const secret = secretDefault(secrets, name, source)
+    return { value, type: secret ? "secret" : "text", secret, transfer: false, fromInstance: false } as const
   }
   const instance = yield* instanceEnv(name)
-  return instance === undefined ? undefined : { value: instance, secret: true, fromInstance: true }
+  return instance === undefined
+    ? undefined
+    : ({ value: instance, type: "secret", secret: true, transfer: false, fromInstance: true } as const)
 })
 
 // Design note rule 7: a flag is on when its value reads true, 1, or yes in any case. A lookup that fails or finds

@@ -51,6 +51,7 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
+import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import {
@@ -647,7 +648,7 @@ function environment(
       if (type !== undefined && type !== "text" && type !== "secret")
         return invalid("setEnv type must be text or secret")
       await run(
-        Effect.map(store.setEnv(state.thread.id, name, value, type, origin), (row) => {
+        Effect.map(setEnvInherited(state.thread.id, name, value, type, origin), (row) => {
           learnRow(secrets, row, value)
         }),
       )

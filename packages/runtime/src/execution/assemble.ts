@@ -32,6 +32,7 @@ import {
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import { lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
+import { refuseTransferred } from "#runtime/execution/scoped-env.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import {
   assignedAgent,
@@ -148,6 +149,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
             return yield* new SetupError({
               message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, which a declaration or the provider config marks secret. A system prompt never holds a secret.`,
             })
+          yield* refuseTransferred(root.qualifiedName, part.property, secrets)
           if (validated && Object.hasOwn(validated, part.property)) {
             const value = validated[part.property]
             if (value !== undefined) {

@@ -66,6 +66,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
   if (run.turns.sessionTerminal) return toolFailure("The session is ending before this handoff.")
   const secrets = {
     ...newSecrets(new Set(context.secrets.values)),
+    transferred: context.secrets.transferred,
     threadEnv: context.secrets.threadEnv,
   }
   const work = Effect.gen(function* () {

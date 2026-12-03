@@ -10,6 +10,7 @@ import { Clock, Context, Data, Duration, Effect, Predicate, Schema } from "effec
 import { Callback } from "#runtime/execution/callback.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import { isRequestHistory, type RequestMessage } from "#runtime/execution/llm-history.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 import { isToolResult, readResult } from "#runtime/execution/tools.ts"
 import { type Loaded, lookup, type PromptSideValue, SetupError } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
@@ -411,6 +412,10 @@ function accept<V>(row: Transform<V>, returned: unknown, current: V): V | typeof
   }
 }
 
+// Design note rule 47: a warning can quote a value the run treats as secret, a transferred one included.
+const warn = (scope: HookScope, text: string) =>
+  Effect.logWarning(redactor(scope.execution?.secrets ?? new Set())(text))
+
 const pipeline = <V, E = never>(
   scope: HookScope,
   position: Position,
@@ -475,7 +480,7 @@ const pipeline = <V, E = never>(
         : ""
       const where = typeof contract === "string" ? contract : contract.where
       const action = refuse ? "refused the change" : (transform?.kept ?? "went on")
-      yield* Effect.logWarning(`Hook ${hook.id} (${position}, ${where}) ${problem}. Spindle ${action}.${late}`)
+      yield* warn(scope, `Hook ${hook.id} (${position}, ${where}) ${problem}. Spindle ${action}.${late}`)
       if (refuse) return yield* refuse(new HookFailed({ hook: hook.id, position, problem }))
     }
     return current
