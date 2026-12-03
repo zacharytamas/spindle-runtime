@@ -836,7 +836,9 @@ for (const source of ["same-name equality", "same-name substring", "manual run o
         ),
         side: { stopOnResponse: true, subagents: [{ agent: "holder" }] },
         agents: [
-          agent("holder", "holder_page", [{ agent: "member", immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" } }]),
+          agent("holder", "holder_page", [
+            { agent: "member", immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" } },
+          ]),
           agent("member", "member_page"),
           ...(!manual ? [{ ...agent("other", "member_page"), env: { LABEL: label, ABOUT: about } }] : []),
         ],

@@ -3,6 +3,7 @@ import { Cause, Deferred, Effect, Exit, type Fiber, Latch, Scheduler, type Scope
 import type { SqlError } from "effect/sql/SqlError"
 import { ProviderFailure } from "#runtime/execution/call.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
+import { callerSecretsOf } from "#runtime/execution/env.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import type { ExecutionOptions, RunOutcome, SideScope, ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import { atRuntimeCap } from "#runtime/execution/stop-rules.ts"
@@ -173,6 +174,7 @@ export class Execution {
   // Design note rule C6: the one secret set that the execution, its initialization, and every callback in it redact
   // with.
   readonly secrets: Set<string>
+  readonly callerSecrets: ReadonlySet<string>
   constructor(
     flowId: string,
     onTake?: (seq: number, run: Execution) => void,
@@ -185,6 +187,7 @@ export class Execution {
     this.flowId = flowId
     this.#start = start
     this.secrets = secrets
+    this.callerSecrets = callerSecretsOf(secrets)
   }
   // Decision 7: a run that initializes a child serves its start, even when a human send claimed it.
   servesStart() {

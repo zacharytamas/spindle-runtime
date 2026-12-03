@@ -2,7 +2,15 @@ import type { AgentDefinition } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { type EnvScope, flagEnabled, learnRow, lookupEnv, newSecrets, type Secrets } from "#runtime/execution/env.ts"
+import {
+  type EnvScope,
+  flagEnabled,
+  learnRow,
+  lookupEnv,
+  newSecrets,
+  type SecretExemption,
+  type Secrets,
+} from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { declaredSides, learnSideSecrets, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
@@ -24,6 +32,7 @@ import type { ValueNotJson } from "#runtime/store/model.ts"
 import { type ChildRows, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note section 13: a thread's immediate children are created with it, in its creation's transaction.
 
@@ -50,10 +59,10 @@ interface Parent {
   readonly env: ReadonlyArray<Transfer>
   readonly ancestors: ReadonlyArray<string>
   readonly known: ReadonlySet<string>
-  // Recheck 1 F6: what a root's creating code classifies apart from any variable name, its own secrets, and the rows a
-  // manual creator classifies, by name.
+  // Recheck 2 F6: independent caller secrets, the manual creator's classified rows, and its agent when transferred.
   readonly caller?: ReadonlySet<string>
   readonly named?: ReadonlyArray<Transfer>
+  readonly creatorAgent?: string
 }
 
 export interface Spawned {
@@ -65,7 +74,7 @@ type SideConfig = AgentDefinition["sideA"]
 
 // R2: the parent's transfers are seeded before its flags, hints and relationships are read, and its declarations
 // classify what it holds as a run would.
-const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: string) {
+const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: SecretExemption) {
   const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
   const secrets: Secrets = {
     ...newSecrets(new Set(parent.known), exempt),
@@ -112,26 +121,26 @@ const immediateAgent = Effect.fnUntraced(function* (
   return agent
 })
 
-// Decision D4, review finding 6 and recheck 1 F6: a promoted value shows itself, but not a value that a source besides
-// its own name classifies, learned again with that name exempt: a root caller's own secrets, a row or transfer of
-// another name, a definition's secret under another name, and what a manual caller's set holds besides the registry's
-// values and the rows of this name.
-// shortcut: a manual caller's run-level secret equal to a registry value or row of this name shows, until a run keeps
-// its caller's secrets apart from what it learns.
+// Decision D4 and recheck 2 F6: a promoted value shows itself, but not a value that any independent source classifies
+// (caller secrets, rows or transfers of another name or value, or any definition outside the transfer path).
 const independentOf = Effect.fnUntraced(function* (
   parent: Parent,
   variable: string,
+  found: { readonly value: string; readonly fromInstance: boolean },
   transfers: ReadonlyArray<Transfer>,
 ) {
   const rows = [...(parent.named ?? []), ...parent.env, ...transfers]
-  const own = new Set(rows.flatMap((row) => (row.name === variable ? [row.value] : [])))
-  const learned = newSecrets()
-  if (parent.caller === undefined) yield* learnRegistrySecrets(learned)
-  const caller = parent.caller ?? [...parent.known].filter((value) => !learned.values.has(value) && !own.has(value))
-  const other = rows.flatMap((row) => (row.name === variable ? [] : [row.value]))
-  const independent = newSecrets(new Set([...caller, ...other]), variable)
-  yield* learnRegistrySecrets(independent)
-  return (yield* parentSecrets({ ...parent, known: independent.values }, variable)).secrets.values
+  const exempt: SecretExemption = { name: variable, value: found.value, fromInstance: found.fromInstance }
+  const exemptAgents = new Set(parent.ancestors)
+  if (
+    parent.creatorAgent !== undefined &&
+    someIndex(parent.env, (row) => row.name === variable && row.value === found.value)
+  )
+    exemptAgents.add(parent.creatorAgent)
+  const other = rows.flatMap((row) => (row.name === variable && row.value === found.value ? [] : [row.value]))
+  const independent = newSecrets(new Set([...(parent.caller ?? []), ...other]), exempt)
+  yield* learnRegistrySecrets(independent, exemptAgents)
+  return (yield* parentSecrets({ ...parent, known: independent.values }, exempt)).secrets.values
 })
 
 // Rule 62 and decision D4: nameEnv and descriptionEnv show their values, and every other field redacts the parent's
@@ -149,7 +158,7 @@ const childRows = Effect.fnUntraced(function* (
   const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
     if (variable === undefined) return undefined
     const found = yield* lookupEnv(scope, variable, secrets)
-    return found && redactor(yield* independentOf(parent, variable, transfers))(found.value)
+    return found && redactor(yield* independentOf(parent, variable, found, transfers))(found.value)
   })
   const threadName = yield* promoted(form.nameEnv)
   const description = yield* promoted(form.descriptionEnv)

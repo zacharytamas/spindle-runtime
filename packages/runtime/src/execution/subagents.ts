@@ -250,7 +250,9 @@ const childRow = Effect.fnUntraced(function* (
           env: transfers,
           ancestors: [child.qualifiedName],
           known: secrets,
+          caller: context.execution.callerSecrets,
           named,
+          creatorAgent: context.turn.agent.qualifiedName,
         })
       }).pipe(
         Effect.map((tree) => tree.map((spawned) => spawned.reference)),
