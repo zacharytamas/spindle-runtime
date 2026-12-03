@@ -423,3 +423,36 @@ for (const file of [true, false]) {
       }),
   )
 }
+
+for (const file of [true, false]) {
+  scenario(`piped ${file ? "file-backed" : "in-memory"} chat never reads a child's answer from its input`, () =>
+    Effect.gen(function* () {
+      const s = yield* setup(["clerk"])
+      const flags = ["lead", "--dir", dir, "--script", s.script, ...(file ? ["--db", s.db] : [])]
+      const session = yield* chat(s.gate, flags)
+      yield* session.type("go\nnext-root-line\n")
+      yield* session.end
+      if (!file) {
+        expect(yield* session.exit, output(session)).toBe(1)
+        expect(output(session)).toMatch(new RegExp(memoryAbortLine(uid).replaceAll(/[.()]/g, "\\$&")))
+        expect(output(session)).not.toContain("next root reply")
+        return
+      }
+      const id = yield* shown(
+        session,
+        new RegExp(`child (${uid}) \\(clerk\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`),
+      )
+      const other = yield* spindleWith(s.gate, ["send", id, "-m", "approved", "--db", s.db, "--dir", dir])
+      expect(yield* other.exit, output(other)).toBe(0)
+      expect(yield* session.exit, output(session)).toBe(0)
+      expect(output(session).split(instruction(id, "clerk", s.db))).toHaveLength(2)
+      expect(output(session)).toContain("next root reply")
+      expect(yield* answers(s.db, id)).not.toContainEqual(expect.objectContaining({ content: "next-root-line" }))
+      const recipients = yield* query(
+        s.db,
+        "SELECT t.agent_id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.content='next-root-line'",
+      )
+      expect(recipients).toEqual([{ agent_id: "lead" }])
+    }),
+  )
+}
