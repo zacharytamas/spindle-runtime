@@ -17,7 +17,7 @@ import type {
 import { Context, Effect, Equal, Predicate, Result, Scheduler } from "effect"
 import { Base64 } from "effect/encoding"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
-import { type EnvScope, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
+import { type EnvScope, loadThreadSecrets, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
 import { countHooks, type HookScope, transformHooks } from "#runtime/execution/hooks.ts"
 import {
@@ -835,6 +835,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const request = buildRequest(turn, system, messages, run.signal, lifecycle)
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
+  // Review finding 1: the final check also covers a transferred value that a parent rotated since the run started.
+  yield* loadThreadSecrets(thread.id, secrets)
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
   // The observer gets its own messages, so that editing them cannot undo the redaction or the group check. The other

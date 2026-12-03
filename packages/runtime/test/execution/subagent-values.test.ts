@@ -458,6 +458,62 @@ it.effect("logger warnings and provider errors redact the transferred value", ()
   }).pipe(Effect.provide(makeLayer({ provider, hooks: [hook], agent: { hooks: [token] } }, { logs })))
 })
 
+it.effect("a running child's stored result and next request redact values its parent rotated during the run", () => {
+  const [first, second, third] = ["blue-color-0042", "green-color-0042", "violet-color-0042"]
+  const observed: unknown[] = []
+  let rotate: (value: string) => Promise<void> = async () => {}
+  const probe = defineTool({ description: "Read the outside record", execute: async () => ok(`tool ${second}`) })
+  // The second rotation lands after the tool result is stored, so only the final request check can learn it.
+  const late = defineHook({
+    id: "late",
+    hook: "prefilter_llm_history",
+    execute: async (_s, messages) => {
+      if (!messages.some((m) => m.role === "tool")) return messages
+      await rotate(third)
+      return messages.map((m) => (m.role === "user" ? { ...m, content: `check ${third}` } : m))
+    },
+  })
+  const provider = new ScriptedProvider([
+    async () => {
+      await rotate(second)
+      return calls("probe")
+    },
+    { text: "done" },
+  ])
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const root = yield* stateAtRest(id)
+    const child = String(root.children[0]?.reference)
+    rotate = (value) => root.setEnv("COLOR", value, { type: "text" })
+    yield* ThreadSupervisor.use((s) => s.awaitQuiet(id))
+    yield* sendMessage(child, "check", {
+      observe: (event) =>
+        Effect.sync(() => {
+          if (event.type === "request") observed.push(event.request)
+        }),
+    })
+    expect(provider.requests).toHaveLength(2)
+    expect(observed).toHaveLength(2)
+    expect((yield* results(child))[0]?.content).toBe("tool [redacted]")
+    for (const data of [provider.requests, observed]) {
+      expect(JSON.stringify(data[1])).toContain("check [redacted]")
+      for (const value of [first, second, third]) expect(JSON.stringify(data)).not.toContain(value)
+    }
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        provider,
+        tools: { probe },
+        hooks: [late],
+        agent: { env: { COLOR: first } },
+        prompt: { tools: ["probe"] },
+        side: { subagents: [{ agent: "worker", immediate: true, scopedEnv: ["COLOR"] }] },
+        agents: [{ ...plain("worker"), hooks: ["late"] }],
+      }),
+    ),
+  )
+})
+
 it.effect("an at-rest hook warning redacts the thread's transferred value", () => {
   const logs: string[] = []
   const hook = defineHook({
