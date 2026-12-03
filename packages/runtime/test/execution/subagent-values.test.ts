@@ -637,6 +637,60 @@ it.effect("a running child's stored result and next request redact values its pa
   )
 })
 
+it.effect("a tool result stores and reports a value its parent rotated during before_create_message redacted", () => {
+  const [first, next] = ["blue-color-0042", "green-color-0042"]
+  const seen: unknown[] = []
+  let rotate: () => Promise<void> = async () => {}
+  const probe = defineTool({ description: "Return a constant", execute: async () => ok("OK") })
+  const rotation = defineHook({
+    id: "rotation",
+    hook: "before_create_message",
+    execute: async (_s, message) => {
+      if (message.role !== "tool") return message
+      await rotate()
+      return { ...message, content: `${message.content} ${next}` }
+    },
+  })
+  const done = defineHook({
+    id: "done",
+    hook: "tool_call_done",
+    execute: async (_s, _call, result) => {
+      seen.push(result)
+    },
+  })
+  const stored = defineHook({
+    id: "stored",
+    hook: "after_create_message",
+    execute: async (_s, message) => {
+      if (message.role === "tool") seen.push(message)
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const root = yield* stateAtRest(id)
+    const child = String(root.children[0]?.reference)
+    rotate = () => root.setEnv("COLOR", next, { type: "text" })
+    yield* ThreadSupervisor.use((s) => s.awaitQuiet(id))
+    yield* sendMessage(child, "check")
+    expect((yield* results(child))[0]?.content).toBe("OK [redacted]")
+    expect(seen).toHaveLength(2)
+    expect(JSON.stringify(seen)).toContain("OK [redacted]")
+    expect(JSON.stringify(seen)).not.toContain(next)
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        provider: new ScriptedProvider([calls("probe"), { text: "done" }]),
+        tools: { probe },
+        hooks: [rotation, done, stored],
+        agent: { env: { COLOR: first } },
+        prompt: { tools: ["probe"] },
+        side: { subagents: [{ agent: "worker", immediate: true, scopedEnv: ["COLOR"] }] },
+        agents: [{ ...plain("worker"), hooks: ["rotation", "done", "stored"] }],
+      }),
+    ),
+  )
+})
+
 it.effect("an at-rest hook warning redacts the thread's transferred value", () => {
   const logs: string[] = []
   const hook = defineHook({
