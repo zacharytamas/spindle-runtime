@@ -839,3 +839,87 @@ for (const type of ["text", "secret"] as const) {
     }).pipe(Effect.provide(env.layer))
   })
 }
+
+// Fix round 1, blocker 2: the parent's hook classifies the copy's path as a secret before the tool message is stored.
+// The live insert drops the reference and says so, and recovery's repair after a SIGKILL must store the same.
+for (const kill of [false, true]) {
+  it.live(
+    `a blocking result whose path the parent classified is dropped with a note when ${kill ? "repaired" : "live"}`,
+    () =>
+      Effect.gen(function* () {
+        const { db, gate, at } = yield* setupWithPrefix("spindle-secret-path-")
+        const fs = yield* FileSystem.FileSystem
+        const defs = at("subagents")
+        yield* fs.copy(fixture("subagents"), defs)
+        yield* fs.symlink(conformanceModules, at("node_modules"))
+        yield* fs.symlink(fixture("queue"), at("queue"))
+        yield* fs.writeFileString(
+          `${defs}/agents/agents/lead.ts`,
+          `export default {
+      name: "lead", hooks: ["relay_before"], sideB: { human: true },
+      sideA: { prompt: "lead", stopOnResponse: true, subagents: [{ agent: "keeper", blocking: true, parentCommunication: "explicit" }] }
+    }`,
+        )
+        yield* fs.writeFileString(
+          `${defs}/agents/hooks/relay_before.ts`,
+          `export default {
+      id: "relay_before", hook: "before_create_message",
+      execute: async (state, draft) => {
+        if (draft.role === "tool" && draft.name === "subagent_create") {
+          await state.setEnv("LAST_REPORT_PATH", draft.attachments[0].path, { type: "secret" })
+          await state.invokeTool("hold", { name: "unacknowledged" })
+        }
+        return draft
+      }
+    }`,
+        )
+        const script = at("review.json")
+        const files = ["/report-keeper-token-5d2f9e81.txt"]
+        yield* fs.writeFileString(
+          script,
+          JSON.stringify({
+            responses: [{ text: "done" }],
+            byModel: {
+              lead: {
+                responses: [calls("subagent_create", { agent: "keeper", name: "private reviewer" }), { text: "done" }],
+              },
+              keeper: { responses: [calls("finish", { result: "review complete", files })] },
+            },
+          }),
+        )
+        const args = ["run", "lead", "-m", "review", "--dir", defs, "--db", db, "--script", script]
+        const parent = yield* spindle(gate, args)
+        const exiting = yield* Effect.forkScoped(parent.exit)
+        yield* until(
+          "the tool-result hook or process exit",
+          Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe()),
+        )
+        expect(yield* exists(at("tool-entered-unacknowledged")), parent.err.join("\n")).toBe(true)
+        const id = yield* threadIn(parent)
+        const [wait] = yield* query(db, "SELECT attachments FROM subagent_waits")
+        const path = JSON.parse(String(wait?.attachments))[0]?.path
+        expect(path).toMatch(copyPath)
+        expect(
+          yield* query(db, "SELECT value FROM thread_env WHERE thread_id=? AND type='secret'", [id]),
+        ).toContainEqual({ value: path })
+        if (kill) yield* parent.signal("SIGKILL")
+        else yield* fs.writeFileString(at("release-unacknowledged"), "")
+        yield* Fiber.join(exiting)
+        for (const _ of [1, 2]) {
+          const reader = yield* spindle(gate, ["status", id, "--db", db])
+          expect(yield* reader.exit, reader.err.join("\n")).toBe(0)
+          const rows = yield* query(
+            db,
+            "SELECT tool_status,content,attachments FROM messages WHERE thread_id=? AND role='tool' AND name='subagent_create'",
+            [id],
+          )
+          expect(rows).toMatchObject([{ tool_status: "success", attachments: null }])
+          expect(rows[0]?.content).toContain("review complete")
+          expect(rows[0]?.content).toContain("because a stored path may not hold a secret value")
+          expect(rows[0]?.content).not.toContain(path)
+          expect(yield* query(db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+        }
+      }).pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+    40000,
+  )
+}
