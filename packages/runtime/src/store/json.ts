@@ -1,6 +1,10 @@
 import { Result } from "effect"
 import { describeCause } from "#runtime/untrusted.ts"
 
+export type JsonPrimitive = string | number | boolean | null
+export type JsonValue = JsonPrimitive | ReadonlyArray<JsonValue> | JsonObject
+export type JsonObject = { readonly [key: string]: JsonValue }
+
 export const parseJson = (text: string | undefined): unknown => {
   try {
     return text === undefined ? undefined : JSON.parse(text)
@@ -97,9 +101,24 @@ export const toJson = (value: unknown): string | NotJson => {
   }
 }
 
+const nonObjectKind = (text: string): string => {
+  if (text.startsWith("[")) return "an array"
+  if (text === "null") return "null"
+  if (text.startsWith('"')) return "a string"
+  if (text === "true" || text === "false") return "a boolean"
+  return "a number"
+}
+
 // The one boundary where a value from user code becomes inert data. toJson reads each property once and describes a
 // throw with describeCause, and every later step, a policy check included, reads only the parsed copy.
 export const toPlain = (value: unknown): Result.Result<unknown, NotJson> => {
   const text = toJson(value)
   return typeof text === "string" ? Result.succeed(JSON.parse(text)) : Result.fail(text)
+}
+
+export const toPlainObject = (value: unknown): Result.Result<JsonObject, NotJson> => {
+  const text = toJson(value)
+  if (typeof text !== "string") return Result.fail(text)
+  if (!text.startsWith("{")) return Result.fail({ path: "$", found: nonObjectKind(text) })
+  return Result.succeed(JSON.parse(text))
 }

@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { validatedArguments } from "#runtime/execution/assemble.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
@@ -8,7 +8,7 @@ import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { lookup, SetupError } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { toJson } from "#runtime/store/json.ts"
+import { toPlainObject } from "#runtime/store/json.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // The ThreadState an endpoint or another caller outside an execution sees.
@@ -29,10 +29,10 @@ export const createThread = (
     const store = yield* ThreadStore
     const secrets = options instanceof Set ? options : options?.secrets
     const input = options instanceof Set || options?.arguments === undefined ? {} : options.arguments
-    const encoded = toJson(input)
-    if (typeof encoded !== "string" || !encoded.startsWith("{"))
+    const parsed = toPlainObject(input)
+    if (Result.isFailure(parsed))
       return yield* new SetupError({ message: "Thread arguments must be a plain JSON object" })
-    const args: Record<string, unknown> = JSON.parse(encoded)
+    const args = parsed.success
     const agent = yield* lookup("agent", agentId, undefined)
     if (!agent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
       return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
