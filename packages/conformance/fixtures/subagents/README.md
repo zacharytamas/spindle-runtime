@@ -54,3 +54,16 @@ follow_up() {
 - Lane 7. Read the lead's registry after the seed command exits to observe the committed labels of both children.
 - Lane 8. Run `follow_up m3b2-01-result.json finisher 0 finish`. For the terminated-parent case, seed another database, terminate its lead with `queue-probe terminate`, and repeat the follow-up for its child.
 - Lane 9. Run `follow_up m3b2-09-secrets.json keeper 2 fail` to exercise the provider error after the first session's bound result.
+
+## M3b-3
+
+| Relationship | Script or behavior |
+| --- | --- |
+| `lead.reviewer`, `relay.reviewer` | A blocking singleton. Pass `arguments.topic` and script `reviewer` to call `finish`. Send `review twice` to `relay` for concurrent calls. |
+| `lead.approver`, `lead.signer` | Script a question, then `finish`. The human is side B for the approver and side A for the signer. |
+| `lead.clerk` | The handler asks for approval and returns the human's answer. |
+| `lead.planner` | The handler creates a nonblocking researcher. Its implicit result closes the planner session. This forms the three-level cascade tree. |
+| `lead.step_limited` | Script a repeating `noop` to reach the runtime step cap. The open session stalls at `max_total_steps`. |
+| `lead.turn_limited` | Blocking alias of `drafter`. Its first completed turn reaches the session limit. |
+| `lead.broken_wait` | Blocking alias of `broken`, whose creation hook fails before dequeue. |
+| `lead.pauser` | Script `pauser` with one text response, then `finish`. A continuation wakes the singleton. |

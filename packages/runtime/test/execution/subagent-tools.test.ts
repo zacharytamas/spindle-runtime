@@ -289,7 +289,6 @@ it.effect(
   "rule 20 deferred relationship options and message attachments name their milestone and leave no rows",
   () => {
     const deferred = [
-      { agent: "notes", as: "block", blocking: true },
       { agent: "notes", as: "transfer", scopedEnv: ["X"] },
       { agent: "notes", as: "files", initAttachmentsProperty: "paths" },
       { agent: "immediate" },
@@ -312,7 +311,6 @@ it.effect(
     return Effect.gen(function* () {
       const { id } = yield* parent()
       for (const [agent, pr] of [
-        ["block", "M3b-3"],
         ["transfer", "M3b-4"],
         ["files", "M3b-4"],
         ["immediate", "M3b-4"],

@@ -6,7 +6,6 @@
       "responses": [
         {
           "toolCalls": [
-            { "name": "subagent_create", "arguments": { "agent": "block", "name": "b" } },
             { "name": "subagent_create", "arguments": { "agent": "transfer", "name": "t" } },
             {
               "name": "subagent_create",
