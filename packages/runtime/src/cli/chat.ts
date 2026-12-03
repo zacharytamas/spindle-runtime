@@ -62,8 +62,11 @@ const formatLines = (message: Message, chat: Printing, reply: boolean) => {
   return message.role === "user" || message.role === "assistant" ? [chat.clean(`[elsewhere] ${content}`)] : []
 }
 
+// Fix round 3, item 5: a message creation's printer wrote does not print again.
 const messageLines = (message: Message, chat: Conversation, own: boolean) =>
-  message.silent || own ? [] : formatLines(message, chat, isModelMessage(message, chat.role))
+  message.silent || own || chat.printed.delete(message.id)
+    ? []
+    : formatLines(message, chat, isModelMessage(message, chat.role))
 
 const report = (result: RunOutcome | ThreadStatus) =>
   Effect.gen(function* () {
@@ -202,6 +205,8 @@ interface Conversation {
   readonly fullResults: boolean
   readonly trace: boolean
   readonly dumpRequests: boolean
+  // The ids of the messages creation's printer wrote.
+  readonly printed: Set<string>
 }
 
 type Printing = Pick<Conversation, "known" | "clean" | "fullResults" | "role">
@@ -496,7 +501,6 @@ export const chatCommand = Command.make(
             }
             const open = openThread(args.agent, filename, args.thread, reportId, secrets, identify, clean)
             const printing = { known, clean, fullResults: args.fullResults, role }
-            // The ids of the messages creation's printer wrote.
             const printed = new Set<string>()
             const serve = (terminal: Terminal | undefined) => {
               creation = terminal && ((event) => childOutput(printing, event, terminal.write, printed))
@@ -512,7 +516,7 @@ export const chatCommand = Command.make(
                 const conversation = yield* Effect.exit(
                   restore(
                     chatting(filename, identify, open, serve, show, (thread, controls) =>
-                      converse({ ...args, ...thread, role, identify, clean, known }, events, own, controls),
+                      converse({ ...args, ...thread, role, identify, clean, known, printed }, events, own, controls),
                     ),
                   ),
                 )
