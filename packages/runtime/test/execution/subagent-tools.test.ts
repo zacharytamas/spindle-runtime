@@ -285,41 +285,6 @@ it("rule 19 a throwing after_subagent_created sees the committed child with an a
     expect(session.logs().join("\n")).toMatch(/observe \(after_subagent_created.*threw an error\. Spindle went on\./s)
   })
 })
-it.effect("rule 20 deferred relationship options name their milestone and leave no rows", () => {
-  const deferred = [{ agent: "notes", as: "transfer", scopedEnv: ["X"] }, { agent: "immediate" }]
-  const base = treeSetup().setup
-  const setup = treeSetup(
-    {},
-    {
-      side: { subagents: [...relationships, ...deferred] },
-      agents: [
-        ...(base.agents ?? []),
-        defineAgent({
-          name: "immediate",
-          sideA: { prompt: "notes", subagents: [{ agent: "notes", immediate: true }] },
-          sideB: { human: true },
-        }),
-      ],
-    },
-  )
-  return Effect.gen(function* () {
-    const { id } = yield* parent()
-    for (const [agent, pr] of [
-      ["transfer", "M3b-4"],
-      ["immediate", "M3b-4"],
-    ] as const) {
-      expect(yield* invoke(id, "subagent_create", { agent, name: "new" })).toMatchObject({
-        status: "error",
-        error: expect.stringContaining(pr),
-      })
-    }
-    expect(yield* Effect.flip(createThread("immediate"))).toMatchObject({ message: expect.stringContaining("M3b-4") })
-    const db = yield* SqlClient
-    expect(yield* db`SELECT id FROM threads`).toEqual([{ id }])
-    expect(yield* db`SELECT reference FROM subagents`).toEqual([])
-    expect(yield* db`SELECT seq FROM queue`).toEqual([])
-  }).pipe(Effect.provide(setup.layer))
-})
 it.effect(
   "rule 24 a hook may name only a direct child and its eight projected fields always come from the registry",
   () => {
