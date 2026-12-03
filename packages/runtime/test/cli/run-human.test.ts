@@ -707,3 +707,41 @@ scenario("chat prints a root reply that a creation hook corrected after it print
     expect(output(session)).toContain("Final root reply: shipment postponed.")
   }),
 )
+
+// Recheck 4: a redacted root reply that creation's printer wrote does not print again, because the flush compares the
+// text as printed, not the stored content.
+scenario("chat prints a redacted root reply stored during its creation once", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { lead: [{ text: "Root model replied once." }] })
+    const root = yield* project(s, {
+      ...queuesRootNote,
+      "hooks/queue_note.ts": `import { existsSync } from "node:fs"
+        export default {id:"queue_note",hook:"after_thread_created",execute:async state=>{
+          await state.setEnv("HIDDEN_WORD","model replied",{type:"secret"})
+          await state.queueMessage({role:"user",content:"Read the opening note."})
+          while (!existsSync(process.env.SPINDLE_TEST_ALLOW)) await new Promise((resolve) => setTimeout(resolve, 10))
+        }}`,
+    })
+    const env = { SPINDLE_TEST_ALLOW: s.at("allow") }
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+      env,
+    })
+    yield* until(
+      "the stored root reply",
+      Effect.map(
+        Effect.orElseSucceed(
+          query(s.db, "SELECT 1 FROM messages WHERE content=?", ["Root model replied once."]),
+          () => [],
+        ),
+        (rows) => rows.length === 1,
+      ),
+    )
+    yield* touch(env.SPINDLE_TEST_ALLOW)
+    yield* shown(session, /(?:^|\n)> /, "\0")
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+    expect(output(session)).not.toContain("model replied")
+    expect(output(session).split("Root [redacted] once.")).toHaveLength(2)
+  }),
+)
