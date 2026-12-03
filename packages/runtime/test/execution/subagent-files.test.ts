@@ -794,3 +794,48 @@ it.effect("the same inline relay names the file while live and reports HandleExp
     expect(liveError).toContain("late.txt")
   }).pipe(Effect.provide(layer))
 })
+
+// Fix round 1, blocker 1: a second handle of the child classifies a value after the writer's handle was issued, by a
+// row its definitions declare secret or by a secret row. The upward relay redacts it everywhere it persists.
+const declaredField = defineTool({
+  description: "Declare the child's field secret",
+  variables: [{ name: "FIELD", type: "secret", required: false, description: "A field the child keeps private" }],
+  execute: async () => ok("declared"),
+})
+for (const type of ["text", "secret"] as const) {
+  it.effect(`an upward relay redacts a ${type} row the child classified after the handle, in message and file`, () => {
+    const env = upwardSetup([], { tools: { declared: declaredField } })
+    return Effect.gen(function* () {
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id)
+      const writer = yield* stateAtRest(child)
+      const peer = yield* stateAtRest(child)
+      const relay = yield* Effect.promise(() => writer.getParentThread())
+      expect.assert(relay)
+      const source = yield* sourceFile(child)
+      yield* Effect.promise(() => peer.setEnv("FIELD", token, { type }))
+      expect(yield* Effect.promise(() => peer.envType("FIELD"))).toBe("secret")
+      const admission = yield* captureAdmissions
+      const before = yield* chunks
+      const input = { role: "user", content: `ready ${token}`, metadata: { caption: token } } as const
+      const attachments = [{ ...source, description: `caption ${token}` }]
+      yield* Effect.promise(() => relay.queueMessage({ ...input, attachments }))
+      yield* parent.resume
+      const msg = (yield* storedMessages(parent.id)).messages.find((m) => m.subagent_id === child)
+      expect(msg).toMatchObject({
+        content: "ready [redacted]",
+        metadata: { caption: "[redacted]", subagent_id: child },
+        attachments: [expect.anything()],
+      })
+      yield* admission(parent.id, "ready [redacted]", msg?.attachments)
+      yield* verifyCopy(parent.id, msg?.attachments?.[0], source, "draft-[redacted].txt", "caption [redacted]")
+      expect(yield* chunks).toBe(before)
+      const sql = yield* SqlClient
+      const stored = [
+        yield* sql`SELECT * FROM files WHERE thread_id=${parent.id}`,
+        yield* sql`SELECT * FROM messages WHERE thread_id=${parent.id}`,
+      ]
+      expect(JSON.stringify(stored)).not.toContain(token)
+    }).pipe(Effect.provide(env.layer))
+  })
+}
