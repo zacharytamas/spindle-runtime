@@ -50,12 +50,13 @@ const endOf = (child: string, seen: WaitSnapshot): Answer | undefined => {
 // Review R3: the call ends with its hook, its callback, or any link of the chain it was reached through.
 const expired = (context: ToolContext) => context.expired?.() === true || chainExpired(context.chain ?? [])
 
-// Until the next wake, or the call's inherited deadline, when a hook's time limit ends the call (rule 37, review R3).
+// Until the next wake, or the call's inherited deadline, when a hook's time limit ends the call (rule 37, review R3). A
+// call past a deadline that did not end it waits for the next wake, so the loop never spins.
 const pause = (deadline: bigint | undefined) =>
   deadline === undefined
     ? nextWake
     : Effect.flatMap(Clock.monotonicTimeNanos, (now) =>
-        now >= deadline ? Effect.void : Effect.raceFirst(nextWake, Effect.sleep(Duration.nanos(deadline - now))),
+        now >= deadline ? nextWake : Effect.raceFirst(nextWake, Effect.sleep(Duration.nanos(deadline - now))),
       )
 
 // Rule 34: the wait is read from SQLite, so a child in another process answers it too. An expired call stops observing,
