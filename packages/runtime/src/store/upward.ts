@@ -58,27 +58,26 @@ const entryOf =
       return yield* enqueue(link.parent_id, entry, true, now)
     }).pipe(Effect.catchTags({ QueueRefused: Effect.die, ValueNotJson: Effect.die }))
 
-// Review R1 and N5: the last reply that the closing run's own side A wrote in this session, never a delivered entry.
-const lastReply = (sql: SqlClient, childId: string, flowId: string | null) =>
+// Review R1, N5 and finding 6: the reply the closing run recorded as its side A prompt's, when it is still stored in this
+// session with text. Who wrote it is the run's record, never inferred from the row's role, flow or depth.
+const lastReply = (sql: SqlClient, childId: string, seq: number) =>
   Effect.map(
     sql<{ content: Uint8Array | string }>`SELECT ${sql.literal(textColumn("content"))} FROM messages
-      WHERE thread_id = ${childId} AND flow_id = ${flowId} AND admission_seq IS NULL
-        AND seq >= (SELECT session_seq FROM threads WHERE id = ${childId})
-        AND role = 'assistant' AND depth = 0 AND content IS NOT NULL AND content <> ''
-      ORDER BY seq DESC LIMIT 1`,
+      WHERE thread_id = ${childId} AND seq = ${seq} AND seq >= (SELECT session_seq FROM threads WHERE id = ${childId})
+        AND content IS NOT NULL AND content <> ''`,
     (rows) => (rows[0] === undefined ? undefined : text(rows[0].content)),
   )
 
 // A settlement with no facts never quotes a reply, because it has no live set to redact one with.
-const textOf =
-  (sql: SqlClient) => (childId: string, flowId: string | null, released: Released, facts: UpwardFacts | undefined) =>
-    Effect.gen(function* () {
-      if (released.session.kind !== "close")
-        return `Subagent (reference: ${childId}) failed to start:${body(facts?.error)}`
-      const { cause } = released.session
-      const reply = cause === "max_session_turns" && facts ? yield* lastReply(sql, childId, flowId) : undefined
-      return closeText(childId, cause, facts, reply)
-    })
+const textOf = (sql: SqlClient) => (childId: string, released: Released, facts: UpwardFacts | undefined) =>
+  Effect.gen(function* () {
+    if (released.session.kind !== "close")
+      return `Subagent (reference: ${childId}) failed to start:${body(facts?.error)}`
+    const { cause } = released.session
+    const seq = cause === "max_session_turns" ? facts?.reply : undefined
+    const reply = seq === undefined ? undefined : yield* lastReply(sql, childId, seq)
+    return closeText(childId, cause, facts, reply)
+  })
 
 // The upward writes of a child: a close's and a start failure's entries in the settlement's transaction, and a
 // standalone notifyParent in its own. Every entry passes the one policy for a message from code (rule C9).
@@ -89,7 +88,7 @@ export const upward = (db: Database) => {
   const message = textOf(sql)
 
   // Rule 5 and brief section 4: what a settlement writes upward, in its own transaction, in this order.
-  const settled = (childId: string, flowId: string | null, released: Released, facts: UpwardFacts | undefined) =>
+  const settled = (childId: string, released: Released, facts: UpwardFacts | undefined) =>
     Effect.gen(function* () {
       if (released.session.kind !== "close" && !released.failedStart) return
       const parent = yield* link(childId)
@@ -107,7 +106,7 @@ export const upward = (db: Database) => {
         delivered = true
       }
       if (parent.parent_communication === "implicit") {
-        yield* entry(parent, childId, yield* message(childId, flowId, released, facts), secrets, now)
+        yield* entry(parent, childId, yield* message(childId, released, facts), secrets, now)
         delivered = true
       }
       if (delivered) facts?.delivered?.(parent.parent_id)

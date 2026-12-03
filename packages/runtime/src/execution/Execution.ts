@@ -155,6 +155,8 @@ export class Execution {
   #completedTurns = 0
   #stopSession: { side: Side; reason: SessionReason; upward: SessionUpward } | undefined
   #delivered: string | undefined
+  // Review finding 6: the sequence of the last reply that side A's own prompt wrote in this run.
+  #reply: number | undefined
   #sessionEnd: End | undefined
   #promptFailure: PromptError | undefined
 
@@ -188,6 +190,9 @@ export class Execution {
   // Brief answer 5: a direct run's setup is done, so a failure of the dispatched tool is not a start failure.
   startServed() {
     this.#start = false
+  }
+  recordReply(seq: number) {
+    this.#reply = seq
   }
   // Review R5: the parent this run's committed settlement enqueued an upward entry for, read after the settlement.
   get delivered() {
@@ -337,6 +342,7 @@ export class Execution {
           this.#delivered = parentId
         },
         ...this.#stopSession?.upward,
+        ...(this.#reply !== undefined && { reply: this.#reply }),
         ...(end.error && { error: end.error.message }),
       },
     } as const

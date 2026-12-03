@@ -336,6 +336,12 @@ const sessionCall = (
   )
 }
 
+// Review finding 6: the run records its side A reply as it stores it, so a limit message never infers who wrote a reply.
+const persisted = (side: SideScope, thread: ThreadScope, assistant: Message, seq: number, calls: number) => {
+  if (side.turn.side === "a" && !thread.promptCallback && assistant.content) thread.run.recordReply(seq)
+  return thread.record("persist-response", `${assistant.id}, ${calls} tool calls`)
+}
+
 const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
   const calls = responseCalls(response)
   let completed = 0
@@ -352,7 +358,7 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
             }
           : undefined,
     })
-    yield* record("persist-response", `${assistant.id}, ${calls.length} tool calls`)
+    yield* persisted(side, thread, assistant, seq, calls.length)
     yield* observe({ type: "message", message: assistant })
     if (calls.length === 0) {
       yield* record("tools", "none")

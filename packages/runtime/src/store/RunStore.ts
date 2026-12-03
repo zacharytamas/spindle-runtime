@@ -100,6 +100,8 @@ export interface UpwardFacts {
   readonly result?: string | undefined
   // session_stop and session_fail: the bound call's attachmentsProperty paths.
   readonly attachments?: ReadonlyArray<string> | undefined
+  // The sequence of the last reply that the closing run's side A prompt wrote, which a limit message quotes.
+  readonly reply?: number | undefined
   // The End's error.message, for step_error, fatal_error, and a start failure.
   readonly error?: string | undefined
   // state_stop_session: options.notifyParent and options.status, already validated.
@@ -320,7 +322,7 @@ export const makeRunStore = (db: Database) => {
         finished = failed OR NOT EXISTS (SELECT 1 FROM queue WHERE seq = waiting_senders.seq)
         WHERE thread_id = ${threadId} AND finished = 0
           ${direct?.wakeSenders ? sql`AND seq <= ${direct.watermark}` : sql.literal("")}`
-      yield* toParent.settled(threadId, row.flow_id, released, facts.upward)
+      yield* toParent.settled(threadId, released, facts.upward)
       return next
     })
 
