@@ -1291,7 +1291,8 @@ const commands: Record<string, () => Promise<void>> = {
   },
 
   "subagent-kill-mid-close": async () => {
-    const db = required("db")
+    // Fix round 2: each round runs in its own directory, so a relative path is resolved against the caller's first.
+    const db = path.resolve(required("db"))
     const rounds = roundsOption(1)
     const fixed = option("cut")
     if (fixed !== undefined && !closeCuts.some((cut) => cut === fixed)) fail(`--cut takes ${closeCuts.join(", ")}`)
