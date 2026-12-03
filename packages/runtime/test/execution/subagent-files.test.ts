@@ -981,3 +981,51 @@ for (const continuation of [false, true]) {
     }).pipe(Effect.provide(droppedSelectorSetup(continuation))),
   )
 }
+
+// Fix round 1, blocker 4: an item that carries data is inline (decision D1), even when it also looks like a valid ref.
+const withData = (ref: AttachmentRef) => ({ ...ref, data: btoa("after!") })
+it.effect("a relay refuses a valid ref that also carries inline data and commits nothing", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const child = yield* childOf(id)
+    const state = yield* stateAtRest(id)
+    const target = yield* Effect.promise(() => childHandle(state, child))
+    const ref = yield* sourceFile(id, `/report-${token}.txt`)
+    yield* classify(id)
+    const before = yield* effects
+    const problem = yield* Effect.promise(() =>
+      target.queueMessage({ role: "user", content: "revised", attachments: [withData(ref)] }).then(
+        () => undefined,
+        (error: Error) => error.message,
+      ),
+    )
+    expect(yield* effects).toEqual(before)
+    expect(problem).toContain("report-[redacted].txt is new file data")
+    expect(problem).not.toContain(token)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("a close whose result names a valid ref with inline data degrades and copies nothing", () => {
+  let items: unknown[] = []
+  const env = upwardSetup([() => calls("return_files", { text: "analysis finished", files: items })], closeConfig)
+  return Effect.gen(function* () {
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
+    const good = yield* sourceFile(child, "/first.txt")
+    items = [good.path, withData(yield* sourceFile(child, `/second-${token}.txt`))]
+    yield* classify(child)
+    const before = yield* chunks
+    yield* sendMessage(child, "close")
+    expect(yield* row(child)).toMatchObject({ session_id: null, run_reason: "session_stop" })
+    expect(yield* SqlClient.use((sql) => sql`SELECT path FROM files WHERE thread_id=${parent.id}`)).toEqual([])
+    expect(yield* chunks).toBe(before)
+    const entries = yield* pending(parent.id)
+    expect(entries).toHaveLength(1)
+    const payload = entries[0]?.payload
+    expect(payload?.attachments ?? []).toEqual([])
+    expect(payload?.content).toContain("analysis finished")
+    expect(payload?.content).toContain("second-[redacted].txt is new file data")
+    expect(payload?.content).not.toContain(token)
+    yield* parent.resume
+  }).pipe(Effect.provide(env.layer))
+})
