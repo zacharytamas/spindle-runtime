@@ -1250,6 +1250,9 @@ it.effect("a terminated child refuses new messages and starts no run", () =>
     const child = (yield* seedChild(id)).id
     const runs = yield* RunStore,
       supervisor = yield* ThreadSupervisor
+    // Recheck blocker 5: an ordinary entry admitted before termination is queued work that a claim would start.
+    const ordinary = { kind: "message", message: { role: "user", content: "before" } } as const
+    const before = yield* runs.admit(child, ordinary, undefined, external)
     const stamp = yield* runs.terminate(child, external)
     const message = { kind: "message", message: { role: "user", content: "after" } } as const
     const queued = yield* Effect.result(runs.admit(child, message, undefined, external))
@@ -1259,7 +1262,7 @@ it.effect("a terminated child refuses new messages and starts no run", () =>
     const direct = yield* Effect.result(runs.claimDirect(child, yield* claim("after-termination"), external))
     expect(direct._tag === "Failure" && direct.failure._tag).toBe("ThreadTerminated")
     expect(yield* runs.claim(child, yield* claim("queued-after-termination"))).toBe(false)
-    expect(yield* pending(child)).toEqual([])
+    expect((yield* pending(child)).map((entry) => entry.seq)).toEqual([before.queued.seq])
     expect(yield* row(child)).toMatchObject({ terminated_at: stamp, run_state: "idle" })
     expect((yield* storedMessages(child)).messages).toEqual([])
   }).pipe(Effect.provide(setup())),
