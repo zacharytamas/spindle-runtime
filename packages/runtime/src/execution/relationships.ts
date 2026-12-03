@@ -12,6 +12,8 @@ import {
   relationshipsOf,
   type Side,
 } from "#runtime/execution/turn.ts"
+import type { Thread } from "#runtime/store/model.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 
 // Design note sections 3 and 4: what a side declares, what a caller may see of it, and what a request offers. Nothing
 // here writes, so the request assembly, ThreadState, and thread creation can all read it.
@@ -81,6 +83,13 @@ export const sideASchema = Effect.fnUntraced(function* (child: Loaded<AgentDefin
   const side = child.value.sideA
   if (side === undefined || typeof side.prompt !== "string") return undefined
   return (yield* lookup("prompt", side.prompt, child))?.value.requiredSchema
+})
+
+// R2 and review finding 4: an immediate child's empty creation payload never passed side A's schema, as a create's did.
+export const bornImmediate = Effect.fnUntraced(function* ({ id, parentId }: Pick<Thread, "id" | "parentId">) {
+  if (parentId === null) return false
+  const row = yield* (yield* SubagentStore).get(parentId, id)
+  return row !== undefined && row.spawn_group_id !== null
 })
 
 const schemaText = (schema: ToolArgs) => {

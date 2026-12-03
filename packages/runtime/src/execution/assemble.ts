@@ -31,7 +31,7 @@ import {
   toLLMMessage,
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
-import { lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
+import { bornImmediate, lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
 import { refuseTransferred } from "#runtime/execution/scoped-env.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import {
@@ -84,16 +84,18 @@ const creationSchema = (agentId: string) =>
 // over the stored ones where the prompt declares no schema. A root renders as it always has.
 const renderArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
-  thread: Pick<Thread, "agentId" | "arguments" | "creationArguments">,
+  thread: Pick<Thread, "id" | "parentId" | "agentId" | "arguments" | "creationArguments">,
 ) {
   if (thread.creationArguments === null) return yield* validatedArguments(prompt, thread.arguments)
   // The create stored side A's schema output, which is not that schema's input, so side A does not parse it again.
-  // Every other schema, side B's or a later handoff's, validates the invocation arguments (rule 29).
+  // Every other schema, side B's, a later handoff's, or one an immediate birth never ran, validates the invocation
+  // arguments (rule 29).
   const schema = prompt.value.requiredSchema
   if (
     schema !== undefined &&
     JSON.stringify(thread.arguments) === JSON.stringify(thread.creationArguments) &&
-    schema === (yield* creationSchema(thread.agentId))
+    schema === (yield* creationSchema(thread.agentId)) &&
+    !(yield* bornImmediate(thread))
   )
     return thread.creationArguments
   const validated = yield* validatedArguments(prompt, thread.arguments)

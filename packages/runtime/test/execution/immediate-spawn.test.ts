@@ -13,7 +13,7 @@ import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { PlatformLive } from "#platform"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { validate } from "#runtime/registry/validate.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
@@ -718,3 +718,46 @@ it.effect("immediate display fields redact the parent's other transfers and the 
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   }),
 )
+
+for (const required of [false, true])
+  it.effect(
+    `an immediate child ${required ? "refuses a missing required input" : "renders its schema's default"} before dispatch`,
+    () => {
+      const page = definePrompt({
+        name: "page",
+        model: "scripted",
+        toolDescription: "worker",
+        requiredSchema: z.object({ format: required ? z.string() : z.string().default("plain") }),
+        prompt: [
+          { type: "text", content: "Format=" },
+          { type: "env", property: "format" },
+          { type: "text", content: "." },
+        ],
+      })
+      const provider = new ScriptedProvider([{ text: "done" }])
+      const setup: ExtendedSetup = {
+        provider,
+        agents: [
+          defineAgent({ name: "worker", sideA: { prompt: "page", stopOnResponse: true }, sideB: { human: true } }),
+        ],
+        prompts: [page],
+        side: {
+          stopOnResponse: true,
+          subagents: [{ agent: "worker", immediate: true, parentCommunication: "explicit" }],
+        },
+      }
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const [child] = (yield* stateAtRest(id)).children
+        const run = yield* sendMessage(String(child?.reference), "go")
+        if (!required) expect(JSON.stringify(provider.requests[0]?.messages[0])).toContain("Format=plain.")
+        else {
+          expect(provider.requests).toHaveLength(0)
+          expect(run.outcome).toMatchObject({
+            status: "failed",
+            error: { message: expect.stringContaining("requiredSchema") },
+          })
+        }
+      }).pipe(Effect.provide(makeLayer(setup)))
+    },
+  )
