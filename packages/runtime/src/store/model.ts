@@ -20,6 +20,8 @@ export interface ThreadEnv {
   readonly name: string
   readonly value: string
   readonly type: EnvValueType
+  // Rule 47: a parent transferred the value, so it is a secret of this thread whatever its display type.
+  readonly transfer: boolean
 }
 
 export interface NewThread {

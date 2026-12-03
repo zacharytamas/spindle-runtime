@@ -651,7 +651,7 @@ describe("spindle run", () => {
       const first = yield* run(["main", "-m", "hi", "--script", reply, "--db", db], {}, root)
       expect(Exit.isSuccess(first.exit)).toBe(true)
       const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
-      yield* query(db, "INSERT INTO thread_env VALUES (?, 'REGION', ?, 'text')", [threadId, value])
+      yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'REGION', ?, 'text')", [threadId, value])
 
       const missing = path.join(root, `${value}.json`)
       const preStep = yield* invoke("send", [threadId, "-m", "hi", "--script", missing, "--db", db], {}, root)
@@ -689,7 +689,7 @@ describe("spindle run", () => {
     Effect.gen(function* () {
       const { root, db, id } = yield* billingThread
       const sample = "synthetic-region"
-      yield* query(db, "INSERT INTO thread_env VALUES (?, 'REGION', ?, 'text')", [id, sample])
+      yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'REGION', ?, 'text')", [id, sample])
       const edited = yield* editBillingEntry(root, [])
       const masked = yield* withProject(edited, db, { thread: id }, Option.none(), [], 30, new Set(), (_, __, known) =>
         Effect.succeed(redactor(known.values)(sample) === "[redacted]"),

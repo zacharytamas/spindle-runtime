@@ -283,7 +283,10 @@ export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }
   Effect.map(
     sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env WHERE thread_id = ${threadId}`,
     (rows) => {
-      const classified = rows.map(toThreadEnv).filter((row) => row.type === "secret" || names.has(row.name))
+      // Rule 47: a transferred row is a secret of the thread whatever its display type.
+      const classified = rows
+        .map(toThreadEnv)
+        .filter((row) => row.type === "secret" || row.transfer || names.has(row.name))
       // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
       return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
     },

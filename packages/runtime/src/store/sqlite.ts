@@ -18,6 +18,7 @@ import handoffEntry from "#runtime/store/migrations/0011_handoff_entry.ts"
 import files from "#runtime/store/migrations/0012_files.ts"
 import subagents from "#runtime/store/migrations/0013_subagents.ts"
 import subagentWaits from "#runtime/store/migrations/0014_subagent_waits.ts"
+import envTransfer from "#runtime/store/migrations/0015_env_transfer.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -38,6 +39,7 @@ const migrate = Migrator.make({})({
     "0012_files": files,
     "0013_subagents": subagents,
     "0014_subagent_waits": subagentWaits,
+    "0015_env_transfer": envTransfer,
   }),
 })
 
