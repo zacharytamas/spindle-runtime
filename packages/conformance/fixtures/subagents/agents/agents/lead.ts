@@ -9,6 +9,7 @@ export default defineAgent({
       {
         agent: "researcher",
         initUserMessageProperty: "topic",
+        initAttachmentsProperty: "files",
         initAgentNameProperty: "label",
       },
       {
