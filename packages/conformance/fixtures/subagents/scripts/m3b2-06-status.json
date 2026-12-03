@@ -1,0 +1,87 @@
+{
+  "responses": [
+    {
+      "text": "Lead settled."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "finisher",
+                "name": "finisher",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "signal",
+              "arguments": {
+                "status": "x"
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "subagents",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ],
+      "repeat": true
+    },
+    "finisher": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "signal",
+              "arguments": {
+                "status": "indexing"
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "update_status",
+              "arguments": {
+                "status": "half done"
+              }
+            },
+            {
+              "name": "hold",
+              "arguments": {
+                "name": "label-visible",
+                "watch": true
+              }
+            }
+          ]
+        },
+        {
+          "text": "Ready."
+        },
+        {
+          "error": {
+            "message": "status failure"
+          }
+        },
+        {
+          "text": "New session."
+        }
+      ],
+      "repeat": true
+    }
+  }
+}

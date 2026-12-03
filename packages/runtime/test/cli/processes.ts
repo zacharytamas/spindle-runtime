@@ -26,6 +26,9 @@ export interface Child {
 export interface SpawnOptions {
   // Moves the wall clock of the process by this many milliseconds.
   readonly clockShiftMs?: number
+  // Overrides the environment the command gets, SPINDLE_GATE_DIR included, and its working directory.
+  readonly env?: Record<string, string>
+  readonly cwd?: string
 }
 
 const collectLines = (stream: Stream.Stream<string, unknown>, into: Array<string>) =>
@@ -38,7 +41,7 @@ export const startCommand = (
   gate: string,
   words: ReadonlyArray<string>,
   read: (channel: "out" | "err", text: Stream.Stream<string, unknown>) => Effect.Effect<void, unknown>,
-  options: Pick<ChildProcess.CommandOptions, "env" | "stdin"> = {},
+  options: Pick<ChildProcess.CommandOptions, "env" | "stdin" | "cwd"> = {},
 ) =>
   Effect.gen(function* () {
     const [name = "", ...args] = words
@@ -76,7 +79,8 @@ export const spawn = (gate: string, script: string, args: ReadonlyArray<string>,
     ]
     const output: { out: Array<string>; err: Array<string> } = { out: [], err: [] }
     const child = yield* startCommand(gate, words, (channel, text) => collectLines(text, output[channel]), {
-      env: shifted ? { SPINDLE_CLOCK_SHIFT_MS: String(options.clockShiftMs) } : {},
+      env: { ...(shifted && { SPINDLE_CLOCK_SHIFT_MS: String(options.clockShiftMs) }), ...options.env },
+      ...(options.cwd && { cwd: options.cwd }),
     })
     return { ...child, ...output } satisfies Child
   })

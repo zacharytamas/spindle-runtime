@@ -10,20 +10,33 @@ import { projectAttachment } from "#runtime/execution/tools.ts"
 import { type PromptSideValue, roleOf } from "#runtime/execution/turn.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { NewMessage } from "#runtime/store/model.ts"
+import { everyIndex } from "#runtime/untrusted.ts"
 
 const preview = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}...` : text)
 
 // Messages section 1 stores arguments as the JSON text of an object, so arguments that are not one are kept as the
 // text of invalid_json.
-export const argumentsOf = (call: ToolCall) => JSON.stringify(call.arguments ?? { invalid_json: call.argumentsText })
+const serialized = (call: Pick<ToolCall, "arguments" | "argumentsText">) =>
+  JSON.stringify(call.arguments ?? { invalid_json: call.argumentsText })
 
-// A call is run only when the provider named it and finished its arguments as one JSON object.
+// Review R7: a response's call reads the text it stored, so a later change to the provider's object reaches nothing.
+export const argumentsOf = (call: ToolCall) => call.stored ?? serialized(call)
+
+// A bound call's arguments, as the response stored them.
+const storedArguments = (call: ToolCall) => {
+  const parsed = parseJson(argumentsOf(call))
+  return Predicate.isObject(parsed) ? (parsed as Record<string, unknown>) : undefined
+}
+
+// A call is run only when the provider named it and finished its arguments as one JSON object. Its arguments are
+// serialized here, before any user code runs (review R7, N6).
 export const responseCalls = (response: ModelResponse): Array<ToolCall> =>
   [...response.calls.values()].map((call) => ({
     id: call.id,
     name: call.name,
     arguments: call.arguments,
     argumentsText: call.argumentsText,
+    stored: serialized(call),
     problem:
       call.name === ""
         ? `The provider sent call ${call.id} without the name of a tool`
@@ -144,12 +157,36 @@ export function observedMessage(message: Message, redact: (text: string) => stri
 
 export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
   if (call.problem || !turn.tools.has(call.name)) return
+  const args = storedArguments(call)
   for (const key of ["sessionStatus", "sessionStop", "sessionFail"] as const) {
     const binding = turn.config[key]
     if (binding?.name !== call.name) continue
-    const text = binding.messageProperty === undefined ? undefined : call.arguments?.[binding.messageProperty]
-    yield { key, detail: typeof text === "string" ? `${key} ${text}` : key }
+    const value = binding.messageProperty === undefined ? undefined : args?.[binding.messageProperty]
+    const text = typeof value === "string" ? value : undefined
+    yield { key, text, detail: text === undefined ? key : `${key} ${text}` }
   }
+}
+
+// Rule 5 and brief answer 8: a bound close's result and attachment paths. The stop rule's precedence picks the reason,
+// and the first call bound to it gives the values, from the serialization the response stored (review R7).
+export const sessionResult = (
+  turn: PromptSideValue,
+  calls: ReadonlyArray<ToolCall>,
+  reason: "session_stop" | "session_fail",
+) => {
+  const binding = turn.config[reason === "session_stop" ? "sessionStop" : "sessionFail"]
+  const call = calls.find((call) => call.problem === undefined && call.name === binding?.name)
+  const args = call && storedArguments(call)
+  if (binding === undefined || args === undefined) return {}
+  const result = binding.messageProperty === undefined ? undefined : args[binding.messageProperty]
+  const paths = binding.attachmentsProperty === undefined ? undefined : args[binding.attachmentsProperty]
+  const attachments =
+    typeof paths === "string"
+      ? [paths]
+      : Array.isArray(paths) && everyIndex(paths, (path) => typeof path === "string")
+        ? (paths as Array<string>)
+        : undefined
+  return { ...(typeof result === "string" && { result }), ...(attachments && { attachments }) }
 }
 
 // The runtime reads the stop property from the result before redaction, and reports the value redacted.

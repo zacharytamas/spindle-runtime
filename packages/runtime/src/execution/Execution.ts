@@ -16,7 +16,7 @@ import {
 } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { FlowEnded, type ThreadNotFound } from "#runtime/store/model.ts"
-import { RunStore } from "#runtime/store/RunStore.ts"
+import { RunStore, type UpwardFacts } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -121,6 +121,8 @@ class TurnController {
 }
 
 type SessionReason = "session_stop" | "session_fail" | "state_stop_session"
+// What a session action sends up with its close: a bound call's values, or stopSession's options (rule 42).
+type SessionUpward = Pick<UpwardFacts, "result" | "attachments" | "notify" | "status">
 
 export class Execution {
   readonly flowId: string
@@ -151,7 +153,12 @@ export class Execution {
   #fiber?: Fiber.Fiber<RunOutcome, SqlError | ThreadNotFound>
   #tookEntry = false
   #completedTurns = 0
-  #stopSession: { side: Side; reason: SessionReason } | undefined
+  #stopSession: { side: Side; reason: SessionReason; upward: SessionUpward } | undefined
+  #delivered: string | undefined
+  // Fix round 2: the names a direct run's prepared definitions declare secret. A turn-driven run reads its agent scope's.
+  #declared: ReadonlySet<string> | undefined
+  // Review finding 6: the sequence and text of the last reply that side A's own prompt wrote in this run.
+  #reply: { readonly seq: number; readonly text: string } | undefined
   #sessionEnd: End | undefined
   #promptFailure: PromptError | undefined
 
@@ -181,6 +188,20 @@ export class Execution {
   // Decision 7: a run that initializes a child serves its start, even when a human send claimed it.
   servesStart() {
     this.#start = true
+  }
+  // Brief answer 5: a direct run's setup is done, so a failure of the dispatched tool is not a start failure.
+  startServed() {
+    this.#start = false
+  }
+  declare(names: ReadonlySet<string>) {
+    this.#declared = names
+  }
+  recordReply(reply: { readonly seq: number; readonly text: string }) {
+    this.#reply = reply
+  }
+  // Review R5: the parent this run's committed settlement enqueued an upward entry for, read after the settlement.
+  get delivered() {
+    return this.#delivered
   }
   recordTaken(seq: number) {
     this.#tookEntry = true
@@ -219,8 +240,9 @@ export class Execution {
   get stoppedBy() {
     return this.#stop === "user" ? undefined : (this.#stop ?? this.#stopSession?.side)
   }
-  stopSession(reason: SessionReason = "state_stop_session") {
-    this.#stopSession = { side: this.currentSide, reason }
+  // Brief answer 7: the last call of the run replaces the reason and the options whole.
+  stopSession(reason: SessionReason = "state_stop_session", upward: SessionUpward = {}) {
+    this.#stopSession = { side: this.currentSide, reason, upward }
     this.#stopRequested.openUnsafe()
   }
   get abortEnd() {
@@ -265,8 +287,13 @@ export class Execution {
   // invokeTool crosses a user Promise boundary. A tool can catch that rejection,
   // so the owning execution must also receive the storage or ownership failure.
   failPrompt(error: PromptError) {
-    this.#promptFailure ??= error
+    this.recordFailure(error)
     this.cancel("displace")
+  }
+
+  // Records the failure the settlement reports without changing how a stop already under way treats live callbacks.
+  recordFailure(error: PromptError) {
+    this.#promptFailure ??= error
   }
 
   get promptFailure() {
@@ -310,7 +337,8 @@ export class Execution {
 
   // Design note rules 1 and 3: the session facts that only the run knows, read before its scopes are cleared.
   #sessionFacts(end: End) {
-    const sides = this.turns.agents.get(this.turns.agentName ?? "")?.sides
+    const agent = this.turns.agents.get(this.turns.agentName ?? "")
+    const sides = agent?.sides
     const human = sides?.a.kind === "human" ? "a" : sides?.b.kind === "human" ? "b" : null
     const sessionAction =
       this.#stopSession?.reason ?? (this.#sessionEnd?.reason === "max_session_turns" ? "max_session_turns" : undefined)
@@ -318,6 +346,15 @@ export class Execution {
       sessionAction,
       due: end.due !== undefined ? end.due : toHuman.has(end.reason) ? human : null,
       startFailed: this.#start && end.status === "failed",
+      delivered: (parentId: string) => {
+        this.#delivered = parentId
+      },
+      upward: {
+        secrets: { values: this.secrets, names: agent?.secrets.names ?? this.#declared ?? new Set<string>() },
+        ...this.#stopSession?.upward,
+        ...(this.#reply !== undefined && { reply: this.#reply }),
+        ...(end.error && { error: end.error.message }),
+      },
     } as const
   }
 

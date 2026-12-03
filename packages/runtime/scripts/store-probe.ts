@@ -62,7 +62,14 @@ Helpers that the lanes spawn:
 Subagents (M3b-1, lane 9):
   subagent-kill-mid-create --rounds <n> [--cut <before-commit | after-commit | after-claim>] SIGKILL a lead that is
                        creating a child at the cut, which cycles when --cut is absent, then open the tree with
-                       spindle send in a new process and check that the child took its first entry exactly once`
+                       spindle send in a new process and check that the child took its first entry exactly once
+
+Subagents (M3b-2, lane 10):
+  close-hold --cut <in-settlement | after-commit> [--thread <lead>] park the lead in its own run, let its finisher
+                       close, and hold the close inside its settlement or after its commit
+  subagent-kill-mid-close --rounds <n> [--cut <in-settlement | after-commit>] SIGKILL a finisher's close at the cut,
+                       which cycles when --cut is absent, then run spindle status on the child and spindle send on the
+                       lead, and check that the lead holds exactly one entry from the child`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -71,6 +78,14 @@ const option = (name: string): string | undefined => {
 }
 const required = (name: string): string => option(name) ?? fail(`--${name} is required`)
 const has = (name: string) => args.includes(`--${name}`)
+// Review finding 7: a lane refuses a round count that is not a positive integer, so it never passes with no rounds. Fix
+// round 2: a supplied flag needs a value, and the value must be a safe integer.
+const roundsOption = (fallback: number) => {
+  if (!has("rounds")) return fallback
+  const given = option("rounds")
+  const rounds = given !== undefined && /^[1-9]\d*$/.test(given) ? Number(given) : Number.NaN
+  return Number.isSafeInteger(rounds) ? rounds : fail("--rounds takes a positive integer")
+}
 const fail = (message: string): never => {
   console.error(`store-probe ${command}: ${message}`)
   process.exit(1)
@@ -97,9 +112,12 @@ const spawnProbe = (
   flags: Array<string>,
   runtime = platformName,
   script = import.meta.filename,
+  // A fixture's tools write into SPINDLE_GATE_DIR, so a lane gives each child a directory of its own.
+  gate?: string,
 ): Child => {
   const child = spawn(runtimeCommand(runtime), ["--conditions=spindle-source", script, subcommand, ...flags], {
     stdio: ["ignore", "pipe", "pipe"],
+    ...(gate !== undefined && { cwd: gate, env: { ...process.env, SPINDLE_GATE_DIR: gate } }),
   })
   const lines: Array<string> = []
   const waiters: Array<() => void> = []
@@ -518,6 +536,94 @@ const killMidCreate = async (db: string, round: number, cut: string) => {
   return exit.code === 0 && checked.passed
 }
 
+const closeCuts = ["in-settlement", "after-commit"] as const
+const LOST = "Spindle lost the child's run before it settled, so it does not know the outcome."
+
+// What a second connection sees of a finisher and of the lead's entries from it.
+const closeState = (db: string, child: string) => {
+  const sqlite = new DatabaseSync(db, { readOnly: true })
+  try {
+    const row = sqlite.prepare("SELECT parent_id, run_state, run_reason FROM threads WHERE id = ?").get(child) as {
+      parent_id: string
+      run_state: string
+      run_reason: string | null
+    }
+    const entries = sqlite
+      .prepare(`SELECT json_extract(payload, '$.content') AS content FROM queue
+        WHERE thread_id = ? AND json_extract(payload, '$.subagent_id') = ?`)
+      .all(row.parent_id, child) as Array<{ content: string }>
+    const messages = sqlite
+      .prepare("SELECT content FROM messages WHERE thread_id = ? AND subagent_id = ?")
+      .all(row.parent_id, child) as Array<{ content: string }>
+    const { integrity } = sqlite.prepare("SELECT integrity_check AS integrity FROM pragma_integrity_check").get() as {
+      integrity: string
+    }
+    return { ...row, entries: entries.map((e) => e.content), messages: messages.map((m) => m.content), integrity }
+  } finally {
+    sqlite.close()
+  }
+}
+
+// Holds a finisher's close at one cut: on its upward entry's insert inside the settlement's transaction, or on the
+// finisher's own claimStart read, the first statement after the commit and before this process claims the lead.
+const holdClose = (db: string, cut: string): Statement.Transformer => {
+  let child: string | undefined
+  const held = (finisher: string) => {
+    const seen = closeState(db, finisher)
+    const ready =
+      cut === "in-settlement"
+        ? seen.run_state === "running"
+        : seen.run_state === "idle" && seen.run_reason === "session_stop" && seen.entries.length === 1
+    if (!ready) fail(`a second connection saw ${JSON.stringify(seen)} at the ${cut} cut`)
+    stayAlive()
+    console.log(`held ${cut}`)
+    return Effect.never
+  }
+  return (statement) => {
+    const [text, params] = statement.compile()
+    if (child === undefined && /^\s*insert\s+into\s+queue\b/i.test(text)) {
+      const payload = params.find((param) => typeof param === "string" && param.includes('"subagent_id"'))
+      child = typeof payload === "string" ? (JSON.parse(payload) as { subagent_id: string }).subagent_id : undefined
+      if (child !== undefined && cut === "in-settlement") return held(child)
+    }
+    if (cut === "after-commit" && child !== undefined && /run_state <> 'running'/.test(text) && params.includes(child))
+      return held(child)
+    return Effect.succeed(statement)
+  }
+}
+
+// One lane 10 round: the holder dies at the cut, a status read recovers the child, and a send drains the lead.
+const killMidClose = async (db: string, round: number, cut: string, gate: string) => {
+  const holder = spawnProbe("close-hold", ["--db", db, "--cut", cut], platformName, import.meta.filename, gate)
+  const lead = JSON.parse(await holder.waitForLine((line) => line.includes('"thread"'))).thread as string
+  await holder.waitForLine((line) => line === `held ${cut}`)
+  const sqlite = new DatabaseSync(db, { readOnly: true })
+  const finisher = (
+    sqlite
+      .prepare("SELECT t.id FROM threads t JOIN subagents s ON s.reference = t.id WHERE t.parent_id = ?")
+      .get(lead) as { id: string } | undefined
+  )?.id
+  sqlite.close()
+  holder.kill("SIGKILL")
+  killedBySignal(await holder.exited)
+  if (finisher === undefined) return fail(`round ${round} found no finisher under lead ${lead}`)
+  const status = await spawnProbe("status", [finisher, "--db", db], platformName, cliMain, gate).exited
+  const flags = ["--db", db, "--dir", subagentsProject, "--script", subagentScript("09-takeover.json")]
+  const send = await spawnProbe("send", [lead, "-m", "tick", ...flags], platformName, cliMain, gate).exited
+  const seen = closeState(db, finisher)
+  const delivered = [...seen.entries, ...seen.messages]
+  const lost = cut === "in-settlement"
+  const header = `Subagent (reference: ${finisher})`
+  const message = lost ? `${header} failed:\n\n${LOST}` : `${header} has returned the following result:\n\ndone`
+  const settled = lost
+    ? seen.run_state === "failed" && seen.run_reason === "execution_lost"
+    : seen.run_state === "idle" && seen.run_reason === "session_stop"
+  const exact = delivered.length === 1 && delivered[0] === message
+  const passed = status.code === 0 && send.code === 0 && exact && settled && seen.integrity === "ok"
+  print({ round, cut, holder: holder.pid, lead, finisher, status, send, ...seen, passed })
+  return passed
+}
+
 const commands: Record<string, () => Promise<void>> = {
   read: async () => {
     const messages = await withStore(required("db"), readThread(required("thread")))
@@ -630,7 +736,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "kill-mid-transaction": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 0)
+    const rounds = roundsOption(0)
     const thread = await createThread(db)
     const child = spawnProbe("step", ["--db", db, "--thread", thread.id, "--hold"])
     await child.waitForLine((line) => line.includes('"insideTransaction"'))
@@ -921,7 +1027,7 @@ const commands: Record<string, () => Promise<void>> = {
   },
 
   "bench-interleaved": async () => {
-    const rounds = Number(option("rounds") ?? 10)
+    const rounds = roundsOption(10)
     const dir = option("dir") ?? fs.mkdtempSync(path.join(os.tmpdir(), "spindle-bench-"))
     const flags = ["--appends", option("appends") ?? "2000", "--reads", option("reads") ?? "50"]
     const results: Record<"node" | "bun", Array<{ appendMedianMs: number; read1000MedianMs: number }>> = {
@@ -1044,7 +1150,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "files-kill-mid-write": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 1)
+    const rounds = roundsOption(1)
     // Hidden: --corrupt-seed makes each killed child delete one existing chunk first, so the lane must report failure.
     const corrupt = has("corrupt-seed") ? ["--corrupt-seed"] : []
     const results = []
@@ -1158,9 +1264,58 @@ const commands: Record<string, () => Promise<void>> = {
     )
   },
 
+  "close-hold": async () => {
+    const cut = required("cut")
+    if (!closeCuts.some((known) => known === cut)) fail(`--cut takes ${closeCuts.join(", ")}`)
+    const db = required("db")
+    const script = fs.readFileSync(subagentScript("m3b2-10-kill-mid-close.json"), "utf8")
+    const stores = Layer.provide(layer, SqliteLive({ filename: db }))
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const lead = option("thread") ?? (yield* startThread("lead")).id
+        print({ runtime: platformName, pid: process.pid, thread: lead })
+        // The lead parks in its hold, so the probe waits for the lead's subtree, where the finisher closes.
+        yield* Effect.andThen(
+          sendMessage(lead, "close", { provider: scriptedProvider(yield* decodeScript(script)) }),
+          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
+        ).pipe(Effect.provideService(Statement.CurrentTransformer, holdClose(db, cut)))
+        fail(`the close finished without reaching the ${cut} cut`)
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
+            Layer.provide(PlatformLive),
+          ),
+        ),
+      ),
+    )
+  },
+
+  "subagent-kill-mid-close": async () => {
+    // Fix round 2: each round runs in its own directory, so a relative path is resolved against the caller's first.
+    const db = path.resolve(required("db"))
+    const rounds = roundsOption(1)
+    const fixed = option("cut")
+    if (fixed !== undefined && !closeCuts.some((cut) => cut === fixed)) fail(`--cut takes ${closeCuts.join(", ")}`)
+    const results = []
+    // Review finding 2: each round's fixture writes go to its own directory under the lane's scratch directory.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-kill-mid-close-"))
+    try {
+      for (let round = 1; round <= rounds; round++) {
+        const gate = path.join(scratch, `round-${round}`)
+        fs.mkdirSync(gate)
+        const cut = fixed ?? closeCuts[(round - 1) % closeCuts.length] ?? "in-settlement"
+        results.push(await killMidClose(db, round, cut, gate))
+      }
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true })
+    }
+    print({ rounds, everyRoundPassed: results.every(Boolean) })
+    if (!results.every(Boolean)) process.exitCode = 1
+  },
+
   "subagent-kill-mid-create": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 1)
+    const rounds = roundsOption(1)
     const fixed = option("cut")
     if (fixed !== undefined && !createCuts.some((cut) => cut === fixed)) fail(`--cut takes ${createCuts.join(", ")}`)
     const results = []
@@ -1174,7 +1329,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   "files-kill-mid-result": async () => {
     const db = required("db")
-    const rounds = Number(option("rounds") ?? 1)
+    const rounds = roundsOption(1)
     const mutations = ["precommit-file", "separate-file-commit"].filter(has).map((name) => `--${name}`)
     const results = []
     for (let round = 1; round <= rounds; round++)
@@ -1236,7 +1391,7 @@ const commands: Record<string, () => Promise<void>> = {
   },
 
   "files-bench": async () => {
-    const rounds = Number(option("rounds") ?? 3)
+    const rounds = roundsOption(3)
     const mib = Number(option("mib") ?? 100)
     const runs = await withStore(
       required("db"),

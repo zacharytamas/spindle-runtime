@@ -1,0 +1,60 @@
+{
+  "responses": [
+    {
+      "text": "Lead settled."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "finisher",
+                "name": "finisher",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "signal",
+              "arguments": {
+                "notify": "x"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ],
+      "repeat": true
+    },
+    "finisher": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "signal",
+              "arguments": {
+                "notify": "halfway"
+              }
+            },
+            {
+              "name": "signal",
+              "arguments": {
+                "notify": ""
+              }
+            }
+          ]
+        },
+        {
+          "text": "Ready."
+        }
+      ],
+      "repeat": true
+    }
+  }
+}

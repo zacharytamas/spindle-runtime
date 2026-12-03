@@ -1,9 +1,18 @@
 import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
-import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
+import {
+  stored,
+  type ThreadEnvRow,
+  type ThreadRow,
+  text,
+  textColumn,
+  threadEnvColumns,
+  toThreadEnv,
+} from "#runtime/store/schema.ts"
 
 export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances")<{
   readonly relationship: string
@@ -211,6 +220,45 @@ const createChild = ({ sql, selectRun, fence }: Database) =>
     unyielding,
   )
 
+// Review finding 1: what an upward write redacts with is the writer's live set and every value the child classifies as
+// secret when the write commits, a row stored as secret or one whose name a definition declares secret. So a value that
+// another handle of the child classified after the writer's set was made is still redacted.
+export interface ChildSecrets {
+  readonly values: ReadonlySet<string>
+  readonly names: ReadonlySet<string>
+}
+
+export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
+  Effect.map(
+    sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env WHERE thread_id = ${threadId}`,
+    (rows) => {
+      const classified = rows.map(toThreadEnv).filter((row) => row.type === "secret" || names.has(row.name))
+      // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
+      return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
+    },
+  )
+
+// Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
+// it in the settlement's transaction, and setStatus in its own.
+export const writeStatusText = (sql: SqlClient) => (reference: string, text: string, secrets: ReadonlySet<string>) =>
+  sql`UPDATE subagents SET status_text = ${redactor(secrets)(stored(text))} WHERE reference = ${reference}`
+
+// Finding 10: a standalone setStatus commits when it is called, fenced on the caller's own origin first and again last,
+// so a handle that expires while the transaction waits writes nothing.
+const setStatusText = ({ sql, selectRun, fence }: Database) =>
+  Effect.fn("SubagentStore.setStatusText")(
+    function* (threadId: string, text: string, origin: WriteOrigin, secrets: ChildSecrets) {
+      const row = yield* selectRun(threadId)
+      const refusal = yield* fence(threadId, row, origin)
+      if (refusal) return yield* refusal
+      yield* writeStatusText(sql)(threadId, text, yield* classifiedAt(sql, threadId, secrets))
+      const late = yield* fence(threadId, row, origin)
+      if (late) return yield* late
+    },
+    sql.withTransaction,
+    unyielding,
+  )
+
 export const makeSubagentStore = (db: Database) => {
   const { sql } = db
   const list = (parentId: string) => registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`]))
@@ -221,6 +269,7 @@ export const makeSubagentStore = (db: Database) => {
     )
   return {
     create: createChild(db),
+    setStatusText: setStatusText(db),
     list: Effect.fn("SubagentStore.list")(list, unyielding),
     get: Effect.fn("SubagentStore.get")(get, unyielding),
     isChild: Effect.fn("SubagentStore.isChild")(

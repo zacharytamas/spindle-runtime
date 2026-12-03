@@ -1,0 +1,128 @@
+{
+  "responses": [
+    {
+      "text": "Lead settled."
+    }
+  ],
+  "repeat": true,
+  "byModel": {
+    "lead": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "quitter",
+                "name": "quitter",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "crasher",
+                "name": "crasher",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "drafter",
+                "name": "drafter",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "asker",
+                "name": "asker",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "wrecker",
+                "name": "wrecker",
+                "arguments": {}
+              }
+            },
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "broken",
+                "name": "broken",
+                "arguments": {}
+              }
+            }
+          ]
+        },
+        {
+          "text": "Lead settled."
+        }
+      ],
+      "repeat": true
+    },
+    "quitter": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "give_up",
+              "arguments": {
+                "reason": "could not finish"
+              }
+            }
+          ]
+        }
+      ],
+      "repeat": true
+    },
+    "crasher": {
+      "responses": [
+        {
+          "error": {
+            "message": "worker failed"
+          }
+        }
+      ],
+      "repeat": true
+    },
+    "drafter": {
+      "responses": [
+        {
+          "text": "Draft."
+        }
+      ],
+      "repeat": true
+    },
+    "asker": {
+      "responses": [
+        {
+          "text": "Waiting."
+        }
+      ],
+      "repeat": true
+    },
+    "wrecker": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "noop",
+              "arguments": {}
+            },
+            {
+              "name": "break_history",
+              "arguments": {}
+            }
+          ]
+        }
+      ],
+      "repeat": true
+    }
+  }
+}

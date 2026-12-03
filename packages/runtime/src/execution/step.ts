@@ -13,7 +13,7 @@ import { handoffEntryEnv, prepareSides, promptSecrets } from "#runtime/execution
 import { initMessage, prepareSide, promptRunner, promptStep } from "#runtime/execution/prompt-tool.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
-import { observedMessage, stopToolOutcome } from "#runtime/execution/response.ts"
+import { observedMessage, sessionResult, stopToolOutcome } from "#runtime/execution/response.ts"
 import { atRuntimeCap, stopReason } from "#runtime/execution/stop-rules.ts"
 import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
@@ -209,7 +209,7 @@ const afterStep = Effect.fnUntraced(function* (
   const progress = { text: response.content, calls, sideSteps, totalSteps: run.steps }
   const natural = stopReason(progress, side.turn.config, stepCap)
   if (natural === "session_stop" || natural === "session_fail") {
-    run.stopSession(natural)
+    run.stopSession(natural, sessionResult(side.turn, calls, natural))
     return run.abortEnd
   }
   if (natural === undefined && run.turns.pending === undefined) return undefined

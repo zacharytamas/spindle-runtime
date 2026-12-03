@@ -9,7 +9,13 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { plainFields, plainMetadata, relayedValue, type SecretInArguments } from "#runtime/execution/admission.ts"
+import {
+  type Provenance,
+  plainFields,
+  plainMetadata,
+  relayedValue,
+  type SecretInArguments,
+} from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -43,7 +49,7 @@ import { injectMessage, updateMessage, type WriteContext } from "#runtime/execut
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
-import { agentDeclares, declaresRelationships, notAvailable } from "#runtime/execution/relationships.ts"
+import { agentDeclares, callerSide, declaresRelationships, notAvailable } from "#runtime/execution/relationships.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import {
@@ -84,7 +90,6 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { registryEntry, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { someIndex } from "#runtime/untrusted.ts"
 
 interface ExecutionRecord {
   readonly durableHistory?: History | undefined
@@ -115,13 +120,13 @@ export interface ThreadControl {
     origin: WriteOrigin,
   ) => Effect.Effect<ToolResult, WriteError | ThreadBusy | SetupError, Registry | Stores>
   readonly runAgent: (agentName: string, origin: WriteOrigin) => Effect.Effect<void, AdmissionError, Registry | Stores>
-  // subagentId is the child reference the runtime sets on a message a child sends up. It never comes from input.
+  // The provenance is the runtime's, written after redaction (rules 23 and 44). It never comes from input.
   readonly queueMessage: (
     input: QueueMessageInput,
     secrets: Secrets,
     origin: WriteOrigin,
     wake?: boolean,
-    subagentId?: string,
+    provenance?: Provenance,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
   // The arguments are user data. The admission encodes them once and refuses a value of the live set (rule C9).
   readonly queueTool: (
@@ -145,7 +150,10 @@ export interface ThreadControl {
 // Design note rules C7, C9, and C12: what a relayed handle admits or ends on its target. Every member writes with the
 // authority's origin and redacts or refuses with its live set, and an admission wakes the target.
 export interface RelayedControl {
-  readonly queueMessage: (input: unknown, subagentId?: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  readonly queueMessage: (
+    input: unknown,
+    provenance?: Provenance,
+  ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
     args: unknown,
@@ -168,6 +176,30 @@ class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupporte
   override get message() {
     return `ThreadState.${this.method} is not available on a handle to another thread in this version of Spindle.`
   }
+}
+
+// Rule C14 and brief answer 1: the package declares children a property, so a read that would wait for the connection
+// throws this instead of returning an empty or stale array.
+class StoreBusy extends Data.TaggedError("StoreBusy")<{ readonly member: string }> {
+  readonly code = "store_busy"
+  override get message() {
+    return `ThreadState.${this.member} cannot be read while another transaction holds the store. Read it again after an await.`
+  }
+}
+
+// A synchronous read for a property. One that would wait for the connection is stopped before it reads, as
+// bridge.runSync stops a write, and throws StoreBusy.
+const readNow = <A, E>(
+  services: Context.Context<Registry | Stores>,
+  effect: Effect.Effect<A, E, Registry | Stores>,
+  member: string,
+) => {
+  const exit = Effect.runSyncExitWith(services)(effect)
+  if (Exit.isSuccess(exit)) return exit.value
+  const failure = Cause.squash(exit.cause)
+  if (!Cause.isAsyncFiberError(failure)) throw failure
+  failure.fiber.interruptUnsafe()
+  throw new StoreBusy({ member })
 }
 
 // Rule C1: each of these starts a run on the target in the caller's call, runs a target hook, or changes what the
@@ -515,29 +547,31 @@ function messageMethods(
       if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
       const tags = provenance(metadata)
       if (Result.isFailure(tags)) return Promise.reject(tags.failure)
-      const { subagent_id, ...tagged } = { role, content, ...(silent !== undefined && { silent }), ...tags.success }
-      return run(relayed.queueMessage(tagged, subagent_id))
+      const { provenance: given, ...tagged } = tags.success
+      return run(relayed.queueMessage({ role, content, ...(silent !== undefined && { silent }), ...tagged }, given))
     },
   }
 }
 
 // Brief answer 5: a relayed write keeps the caller's role. A write toward a child names the thread it came from, and a
 // write toward a parent names the child it came from. A value that is not an object is left for the check to refuse.
-// Recheck finding 10: the metadata is read once into plain data before the provenance is added.
-type Provenance = { readonly metadata?: Record<string, unknown>; readonly subagent_id?: string }
+// Recheck finding 10: the metadata is read once into plain data. Review R6: the provenance stays apart from it, so the
+// policy writes it after redacting the caller's metadata.
+type Relayed = { readonly metadata?: Record<string, unknown>; readonly provenance: Provenance }
 const relayProvenance =
   (state: StateContext) =>
-  (metadata: unknown): Result.Result<Provenance, ValueNotJson> => {
+  (metadata: unknown): Result.Result<Relayed, ValueNotJson> => {
     const { authority } = state
     const source = authority && sourceOf(authority)
     const given = metadata === undefined ? {} : metadata
     if (authority === undefined || source === undefined || !isRecord(given))
-      return Result.succeed(metadata === undefined ? {} : { metadata: metadata as Record<string, unknown> })
-    return Result.map(plainMetadata(given as object, authority.secrets), (plain) =>
-      state.thread.parentId === source
-        ? { metadata: { ...plain, forwarded_from: source } }
-        : { metadata: { ...plain, subagent_id: source }, subagent_id: source },
-    )
+      return Result.succeed(
+        metadata === undefined ? { provenance: {} } : { metadata: metadata as Record<string, unknown>, provenance: {} },
+      )
+    return Result.map(plainMetadata(given as object, authority.secrets), (plain) => ({
+      metadata: plain,
+      provenance: state.thread.parentId === source ? { forwarded_from: source } : { subagent_id: source },
+    }))
   }
 
 const relayedAttachments = (member: string) =>
@@ -643,6 +677,13 @@ const queueTargetOf = (state: StateContext, toolName: string) =>
     return yield* queueTarget(state.caller, state.from, toolName, state.thread.id, source, declares)
   })
 
+// Review R3 and brief answer 10: a queued lifecycle call records the side whose view admitted it, so the drain runs it
+// with that view. Every other target records the run's current side (sides and turns rule 27).
+const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
+  state.execution && target.kind === "lifecycle"
+    ? callerSide(state.execution.toolContext.turn, state.execution.run)
+    : (state.execution?.run.currentSide ?? null)
+
 function toolMethods(
   state: StateContext,
   { check, runPromise, runSync, signal, origin, relayed }: Bridge,
@@ -662,7 +703,7 @@ function toolMethods(
             })
           const target = yield* queueTargetOf(state, toolName)
           if (relayed) return yield* relayed.queueTool(target, given)
-          const side = state.execution?.run.currentSide ?? null
+          const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
         }),
       ),
@@ -737,8 +778,6 @@ function unavailableMethods(check: () => void) {
     return notYetAsync(member, arrival)()
   }
   return {
-    notifyParent: unavailableAsync("notifyParent", "M3, because this thread has no parent"),
-
     scheduleEffect: unavailableAsync("scheduleEffect", "M4"),
     getScheduledEffects: unavailableAsync("getScheduledEffects", "M4"),
     removeScheduledEffect: unavailableAsync("removeScheduledEffect", "M4"),
@@ -767,9 +806,64 @@ function freezeArguments<T>(value: T): T {
   return value
 }
 
-const laterMember = (bridge: Bridge, member: string) => async () => {
-  bridge.check()
-  throw new Error(notAvailable(`ThreadState.${member}`, "M3b-2"))
+// Rules 40 to 42 and review R10: the one check of a value a child sends up. A root accepts any string (brief answer 2).
+const signalProblem = (state: StateContext, member: string, value: unknown) =>
+  typeof value !== "string"
+    ? `${member} takes a string`
+    : value === "" && state.thread.parentId !== null
+      ? `${member} takes a non-empty string`
+      : undefined
+
+// Rules 40 and 41 and finding 10: a child's notification and label commit when called, in their own transactions fenced
+// on the caller's origin, and a notification then claims the parent. On a root a string writes nothing.
+const parentSignals = (state: StateContext, bridge: Bridge): Pick<ThreadState, "notifyParent" | "setStatus"> => {
+  const threadId = state.thread.id
+  const runs = Context.get(state.services, RunStore)
+  const registry = Context.get(state.services, SubagentStore)
+  const send = <E>(
+    member: string,
+    value: unknown,
+    write: (text: string) => Effect.Effect<void, E, Registry | Stores>,
+  ) => {
+    const problem = signalProblem(state, member, value)
+    if (problem !== undefined) return invalid(problem)
+    return bridge.run(state.thread.parentId === null ? Effect.void : write(value as string))
+  }
+  const { secrets } = state
+  return {
+    notifyParent: async (content) =>
+      send("notifyParent", content, (text) =>
+        Effect.flatMap(runs.notifyParent(threadId, text, bridge.origin, secrets), (parent) =>
+          parent === undefined ? Effect.void : state.control.of(parent).wake,
+        ),
+      ),
+    setStatus: async (status) =>
+      send("setStatus", status, (text) => registry.setStatusText(threadId, text, bridge.origin, secrets)),
+  }
+}
+
+// Rule 42 and review R4: stopSession's options are user data, read once inside one try, the prototype check included.
+// Each escalation option passes the check its standalone method makes. Undefined refuses.
+const sessionOptions = (state: StateContext, options: unknown) => {
+  try {
+    if (!Predicate.isObject(options) || Array.isArray(options) || !isPlain(options)) return undefined
+    const read = plainFields(options, ["result", "notifyParent", "status"], state.secrets.values)
+    if (Result.isFailure(read)) return undefined
+    const { result, notifyParent, status } = read.success
+    if (result !== undefined && typeof result !== "string") return undefined
+    for (const [member, value] of [
+      ["notifyParent", notifyParent],
+      ["status", status],
+    ] as const)
+      if (value !== undefined && signalProblem(state, member, value) !== undefined) return undefined
+    return { result, notify: notifyParent, status } as {
+      readonly result?: string | undefined
+      readonly notify?: string | undefined
+      readonly status?: string | undefined
+    }
+  } catch {
+    return undefined
+  }
 }
 
 const ownSession = (bridge: Bridge, member: string) => async () => {
@@ -819,14 +913,13 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
           ),
     getParentThread: () =>
       bridge.run(parentId === null ? Effect.succeed(null) : Effect.flatMap(threads.getThread(parentId), relay)),
-    ...(parentId !== null && {
-      setStatus: laterMember(bridge, "setStatus"),
-      notifyParent: laterMember(bridge, "notifyParent"),
-    }),
-    ...(state.authority !== undefined && {
-      stopSession: ownSession(bridge, "stopSession"),
-      notifyParent: ownSession(bridge, "notifyParent"),
-    }),
+    ...(state.authority === undefined
+      ? parentSignals(state, bridge)
+      : {
+          stopSession: ownSession(bridge, "stopSession"),
+          notifyParent: ownSession(bridge, "notifyParent"),
+          setStatus: ownSession(bridge, "setStatus"),
+        }),
   }
 }
 
@@ -834,7 +927,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
 const sessionMembers = (
   state: StateContext,
   { run, check, origin, relayed }: Bridge,
-): Pick<ThreadState, "runAgent" | "stopSession" | "setStatus" | "emit" | "user" | "status"> => ({
+): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
     return run(
@@ -848,18 +941,13 @@ const sessionMembers = (
   stopSession: async (options = {}) => {
     check()
     if (!state.execution) return invalid("stopSession needs an active execution")
-    if (
-      !isRecord(options) ||
-      Array.isArray(options) ||
-      someIndex(
-        ["result", "notifyParent", "status"] as const,
-        (key) => options[key] !== undefined && typeof options[key] !== "string",
-      )
-    )
+    const recorded = sessionOptions(state, options)
+    if (recorded === undefined)
       return invalid("stopSession takes an options object with optional string result, notifyParent and status")
-    state.execution.run.stopSession()
+    // A getter can run past the caller's deadline, so expiry is checked again before anything is recorded.
+    check()
+    state.execution.run.stopSession("state_stop_session", recorded)
   },
-  setStatus: (status) => (typeof status === "string" ? run(Effect.void) : invalid("setStatus takes a string")),
   // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
   emit: (event) => {
     check()
@@ -915,7 +1003,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
   const handle: ThreadState = {
     get children() {
       gateNow()
-      children ??= Effect.runSyncWith(state.services)(Context.get(state.services, SubagentStore).list(threadId)).map(
+      children ??= readNow(state.services, Context.get(state.services, SubagentStore).list(threadId), "children").map(
         registryEntry,
       )
       return children

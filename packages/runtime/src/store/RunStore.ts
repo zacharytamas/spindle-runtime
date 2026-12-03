@@ -1,13 +1,12 @@
 import type { ThreadStatus } from "@standardagents/spec"
 import { Context, Effect } from "effect"
-import { BeginTransaction } from "effect/sql/SqlClient"
+import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import {
   authorize,
   type Database,
-  json,
   nowMicros,
   pending,
   queueHead,
@@ -31,7 +30,7 @@ import {
   type ThreadNotFound,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { projected } from "#runtime/store/SubagentStore.ts"
+import { type ChildSecrets, projected } from "#runtime/store/SubagentStore.ts"
 import {
   decodeQueued,
   isAttachmentRef,
@@ -39,7 +38,6 @@ import {
   messageColumns,
   messageRow,
   type QueueRow,
-  queuePayload,
   runReasonColumn,
   stored,
   type ThreadRow,
@@ -49,6 +47,7 @@ import {
   toStatus,
   toThread,
 } from "#runtime/store/schema.ts"
+import { upward } from "#runtime/store/upward.ts"
 
 type DirectSettlement = { readonly watermark: number; readonly wakeSenders: boolean }
 
@@ -64,18 +63,50 @@ export type SessionAction = "session_stop" | "session_fail" | "state_stop_sessio
 const sessionActions = new Set<string>(["session_stop", "session_fail", "state_stop_session", "max_session_turns"])
 const failures = new Set<string>(["step_error", "fatal_error", "execution_lost"])
 
+// Rule 5: what a close reports to the parent.
+const outcomeOf = (cause: string) =>
+  cause === "max_session_turns"
+    ? ("limit" as const)
+    : cause === "session_stop" || cause === "state_stop_session"
+      ? ("success" as const)
+      : ("failure" as const)
+
 // Design note rule 1, the one place a settlement's effect on the session is decided. A session-terminal action closes
 // whether or not the run took part. A run that took part closes on a failure and pauses otherwise. A run that took no
-// part leaves the session as it was.
+// part leaves the session as it was. Rule 5: it is also the one place a close's outcome is decided.
 const disposition = (facts: {
   readonly tookPart: boolean
   readonly reason: string
   readonly sessionAction?: SessionAction | undefined
 }) => {
   const action = facts.sessionAction ?? (sessionActions.has(facts.reason) ? facts.reason : undefined)
-  if (action !== undefined) return { kind: "close", cause: action } as const
-  if (facts.tookPart && failures.has(facts.reason)) return { kind: "close", cause: facts.reason } as const
+  const cause = action ?? (facts.tookPart && failures.has(facts.reason) ? facts.reason : undefined)
+  if (cause !== undefined) return { kind: "close", cause, outcome: outcomeOf(cause) } as const
   return facts.tookPart ? ({ kind: "pause" } as const) : ({ kind: "none" } as const)
+}
+
+// What a release decided, which the settlement's upward writes read in the same transaction.
+export interface Released {
+  readonly session: ReturnType<typeof disposition>
+  readonly failedStart: boolean
+}
+
+// The child's text that a settlement may send up, carried from the run (rule 5). Recovery, terminate, and the poll's
+// orphan settlement carry none, so they deliver only fixed text and notify no execution (review N1).
+export interface UpwardFacts {
+  // Execution.secrets, the run's live set (rule C6), never a copy, and the names the run's definitions declare secret.
+  readonly secrets: ChildSecrets
+  // session_stop and session_fail: the bound call's messageProperty. state_stop_session: options.result.
+  readonly result?: string | undefined
+  // session_stop and session_fail: the bound call's attachmentsProperty paths.
+  readonly attachments?: ReadonlyArray<string> | undefined
+  // The sequence and text of the last reply that the closing run's side A prompt wrote, which a limit message quotes.
+  readonly reply?: { readonly seq: number; readonly text: string } | undefined
+  // The End's error.message, for step_error, fatal_error, and a start failure.
+  readonly error?: string | undefined
+  // state_stop_session: options.notifyParent and options.status, already validated.
+  readonly notify?: string | undefined
+  readonly status?: string | undefined
 }
 
 // The session facts a settlement carries from the run. due is the human-backed side whose turn is next.
@@ -83,6 +114,31 @@ export interface SessionFacts {
   readonly sessionAction?: SessionAction | undefined
   readonly due?: "a" | "b" | null | undefined
   readonly startFailed?: boolean | undefined
+  readonly upward?: UpwardFacts | undefined
+  // Called when this settlement enqueues an upward entry, so its parent is woken after the commit (review R5). A
+  // recovery has no child text, and the command that ran it still wakes the parent (review finding 3).
+  readonly delivered?: ((parentId: string) => void) | undefined
+}
+
+type Woke = SessionFacts["delivered"]
+
+// A settlement's release of its run, which returns what it decided for the session and the start.
+const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
+  const tookPart = row.flow_id !== null && row.session_flow === row.flow_id
+  const session = disposition({ tookPart, reason: status.reason ?? "", sessionAction: facts.sessionAction })
+  const failedStart = facts.startFailed === true && !tookPart && status.state === "failed"
+  const writes =
+    session.kind === "close"
+      ? sql`session_id = NULL, session_due = NULL, session_turns = 0`
+      : session.kind === "pause"
+        ? sql`session_due = ${facts.due ?? null}`
+        : sql.literal("session_due = session_due")
+  return Effect.as(
+    sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
+      start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
+      run_since = ${status.since}, holder_id = NULL, flow_id = NULL WHERE id = ${threadId}`,
+    { session, failedStart } satisfies Released,
+  )
 }
 
 // Reads that a crossing makes: the read gate of a relayed handle and the root that keys a tree's settings.
@@ -132,17 +188,21 @@ export interface Admitted {
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
 const admissions = (db: Database) => {
-  const { sql, selectRun, fence } = db
+  const { sql, selectRun, fence, enqueue } = db
   const writeFiles = pendingFiles(db)
   // Execution State section 4.3: a run starts from idle or failed.
+  // Review R2: "start" when the thread held a start obligation in this claim's own transaction, so the run's start
+  // flag is the claim's committed fact.
   const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
     Effect.gen(function* () {
       const next = transition(toStatus(row), { type: "start" }, now)
       if (next === undefined || claim.withdrawn?.()) return false
+      const [obliged] =
+        yield* sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
       yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
           holder_id = ${claim.holder}, flow_id = ${claim.flowId}
           WHERE id = ${threadId}`
-      return true
+      return obliged === undefined ? true : ("start" as const)
     })
   // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
   // yield before the commit, so the row stores what the policy decides with the live values it reads at that moment.
@@ -161,8 +221,6 @@ const admissions = (db: Database) => {
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
       const { entry, files } = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
-      // Ownership decision 7: a new entry lets a thread whose start failed try again.
-      yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       const admitted =
         entry.kind === "message" && files.length > 0
@@ -178,13 +236,8 @@ const admissions = (db: Database) => {
               },
             }
           : entry
-      const payload = yield* json("the queue entry", queuePayload(admitted))
       const now = yield* nowMicros
-      const rows = yield* sql<QueueRow>`
-            INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
-            RETURNING seq, kind, payload, queued_at`
-      const queued = decodeQueued(yield* requireThread(threadId, rows))
-      if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
+      const queued = yield* enqueue(threadId, admitted, wake, now)
       if (waitForDelivery && claim)
         yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
       // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
@@ -203,6 +256,7 @@ const admissions = (db: Database) => {
 export const makeRunStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const { claimRun, admit } = admissions(db)
+  const toParent = upward(db)
   const project = projected(sql)
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
@@ -248,21 +302,7 @@ export const makeRunStore = (db: Database) => {
       }
     })
 
-  const release = (threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
-    const tookPart = row.flow_id !== null && row.session_flow === row.flow_id
-    const session = disposition({ tookPart, reason: status.reason ?? "", sessionAction: facts.sessionAction })
-    const failedStart = facts.startFailed === true && !tookPart && status.state === "failed"
-    const writes =
-      session.kind === "close"
-        ? sql`session_id = NULL, session_due = NULL, session_turns = 0`
-        : session.kind === "pause"
-          ? sql`session_due = ${facts.due ?? null}`
-          : sql.literal("session_due = session_due")
-    return sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
-        start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
-        run_since = ${status.since}, holder_id = NULL, flow_id = NULL WHERE id = ${threadId}`
-  }
-
+  // Rule 39: every settlement path runs this, so a delivery commits in the settlement that decides it.
   const settleWith = (
     threadId: string,
     row: RunRow,
@@ -278,13 +318,14 @@ export const makeRunStore = (db: Database) => {
       const next = transition(toStatus(row), event, now)
       if (next === undefined)
         return yield* Effect.die(new Error(`run status ${row.run_state} cannot take ${event.type}`))
-      yield* release(threadId, row, next, facts)
+      const released = yield* release(sql, threadId, row, next, facts)
       // New senders behind a direct call await the normal run that will take their entries.
       yield* sql`UPDATE waiting_senders SET settled_flow = ${row.flow_id}, settled_state = ${next.state},
         settled_reason = ${next.reason}, settled_since = ${next.since}, took_entry = ${Number(tookEntry)},
         finished = failed OR NOT EXISTS (SELECT 1 FROM queue WHERE seq = waiting_senders.seq)
         WHERE thread_id = ${threadId} AND finished = 0
           ${direct?.wakeSenders ? sql`AND seq <= ${direct.watermark}` : sql.literal("")}`
+      yield* toParent.settled(threadId, released, facts.upward, facts.delivered)
       return next
     })
 
@@ -308,9 +349,9 @@ export const makeRunStore = (db: Database) => {
       ),
     )
 
-  const settleLost = (threadId: string, row: RunRow & HolderRow, dead: boolean) =>
+  const settleLost = (threadId: string, row: RunRow & HolderRow, dead: boolean, delivered?: Woke) =>
     Effect.gen(function* () {
-      const status = yield* settleWith(threadId, row, { type: "lose" }, CLOSING.lost)
+      const status = yield* settleWith(threadId, row, { type: "lose" }, CLOSING.lost, false, undefined, { delivered })
       if (dead && row.holder_id !== null) yield* removeUnclaimed(row)
       return status
     })
@@ -629,7 +670,7 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
-    recoverLost: (threadId?: string) =>
+    recoverLost: (threadId?: string, delivered?: Woke) =>
       Effect.gen(function* () {
         const candidates = heldRows<RunRow & { id: string }>(
           `id, ${runColumns}`,
@@ -643,7 +684,7 @@ export const makeRunStore = (db: Database) => {
             const recovered = []
             for (const row of yield* candidates) {
               if (!ids.has(row.flow_id) || !(yield* lost(row))) continue
-              yield* settleLost(row.id, row, true)
+              yield* settleLost(row.id, row, true, delivered)
               recovered.push(row.id)
             }
             return recovered
@@ -708,6 +749,7 @@ export const makeRunStore = (db: Database) => {
       return holder ?? null
     }, unyielding),
 
+    notifyParent: toParent.notifyParent,
     owned: Effect.fn("RunStore.owned")(
       (holderId: string) =>
         Effect.map(

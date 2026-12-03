@@ -33,6 +33,7 @@ import { type AutomatedSide, otherSide, type PromptSideValue, roleOf, SetupError
 import { providerFor } from "#runtime/providers/config.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { HistoryRow } from "#runtime/store/model.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -313,6 +314,45 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
   }
 })
 
+// Rule 41 and review R8: a sessionStatus binding's label commits once its tool was entered, before its result is
+// stored, so the result's insert and tool_call_done see it. A call kept from entering writes none.
+const sessionCall = (
+  thread: ThreadScope,
+  updates: ReadonlyArray<{ readonly key: string; readonly text?: string | undefined }>,
+  context: ToolContext<PromptSideValue>,
+  call: ToolCall,
+) => {
+  const labels = updates.flatMap((update) => (update.key === "sessionStatus" && update.text ? [update.text] : []))
+  if (labels.length === 0 || thread.thread.parentId === null) return runToolCall(context, call)
+  let entered = false
+  const onEnter = () => {
+    entered = true
+  }
+  const origin = { kind: "flow", flowId: thread.run.flowId } as const
+  const label = (text: string) =>
+    SubagentStore.use((store) => store.setStatusText(thread.thread.id, text, origin, thread.secrets))
+  const write = Effect.suspend(() =>
+    entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void,
+  )
+  // Review finding 4: an abort interrupts an entered call, whose label still commits before the result is synthesized.
+  // Fix round 2: the fence's refusal of an ended flow is that flow's outcome, and a storage failure fails the run.
+  const interrupted = write.pipe(
+    Effect.catchTag("FlowEnded", () => Effect.void),
+    Effect.catch((error) => Effect.sync(() => thread.run.recordFailure(error))),
+  )
+  return runToolCall({ ...context, onEnter }, call).pipe(
+    Effect.tap(() => write),
+    Effect.onInterrupt(() => interrupted),
+  )
+}
+
+// Review finding 6: the run records its side A reply as it stores it, so a limit message never infers who wrote a reply.
+const persisted = (side: SideScope, thread: ThreadScope, assistant: Message, seq: number, calls: number) => {
+  if (side.turn.side === "a" && !thread.promptCallback && assistant.content)
+    thread.run.recordReply({ seq, text: assistant.content })
+  return thread.record("persist-response", `${assistant.id}, ${calls} tool calls`)
+}
+
 const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
   const calls = responseCalls(response)
   let completed = 0
@@ -329,7 +369,7 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
             }
           : undefined,
     })
-    yield* record("persist-response", `${assistant.id}, ${calls.length} tool calls`)
+    yield* persisted(side, thread, assistant, seq, calls.length)
     yield* observe({ type: "message", message: assistant })
     if (calls.length === 0) {
       yield* record("tools", "none")
@@ -348,7 +388,7 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
           thread,
           seq,
           call,
-          runToolCall({ ...toolContext, callerMessage: assistant }, call),
+          sessionCall(thread, updates, { ...toolContext, callerMessage: assistant }, call),
           () => {
             invoked++
           },

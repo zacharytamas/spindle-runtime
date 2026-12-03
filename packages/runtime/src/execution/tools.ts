@@ -47,6 +47,8 @@ export interface ToolCall {
   readonly arguments: Record<string, unknown> | undefined
   readonly argumentsText: string
   readonly problem: string | undefined
+  // Review R7: the arguments as the response stored them, serialized before any user code ran.
+  readonly stored?: string
 }
 
 export type PromptError = Effect.Error<ReturnType<typeof commitMessage>> | ResultUnreadable | KeyNotWellFormed
@@ -59,6 +61,8 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly providerOverride: boolean
   readonly generation: Execution["turns"]["generation"]
   readonly expired?: () => boolean
+  // Review N3: called when the tool is entered, past its validation and the stop check. Nothing else reads it.
+  readonly onEnter?: () => void
   readonly callerMessage?: Message | undefined
   readonly promptPath?: readonly string[] | undefined
   readonly runPrompt?: (
@@ -170,6 +174,12 @@ export interface ToolOutcome {
 
 export const toolFailure = (message: string): ToolOutcome => ({ originalStatus: "error", result: failed(message) })
 
+// A tool is entered: onExecute marks it for its caller, and onEnter tells a sessionStatus binding (review N3).
+const enter = (context: ToolContext, onExecute: (() => void) | undefined) => {
+  onExecute?.()
+  context.onEnter?.()
+}
+
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.
 export const executeTool = Effect.fn("executeTool")(function* (
@@ -184,10 +194,10 @@ export const executeTool = Effect.fn("executeTool")(function* (
   if (tool.kind === "lifecycle") {
     // A lifecycle call commits its effects, so it is marked entered first, and a stop it causes keeps its result.
     if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
-    onExecute?.()
+    enter(context, onExecute)
     return yield* context.subagents.run(context, tool, input, contextOrigin(context))
   }
-  if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, onExecute)
+  if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, () => enter(context, onExecute))
   if (!isFunctionTool(tool)) {
     if (!context.callerMessage || !context.runPrompt)
       return toolFailure("A prompt tool requires a stored caller message for its parent_id")
@@ -196,7 +206,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     const encoded = toJson(input)
     if (typeof encoded !== "string") return toolFailure("Prompt arguments must be plain JSON data")
     if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
-    onExecute?.()
+    enter(context, onExecute)
     return yield* context.runPrompt(tool, entry, JSON.parse(encoded), context.callerMessage, context.deadlineNanos)
   }
   const name = tool.qualifiedName
@@ -251,7 +261,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     try: () =>
       context.execution.call(callback, `tool ${name}`, () => {
         if (state.execution?.stopped || context.execution.signal.aborted) return skipped
-        onExecute?.()
+        enter(context, onExecute)
         return schema === null ? tool.value.execute(state) : tool.value.execute(state, args)
       }),
     catch: (cause) => `Tool ${name} threw: ${describe(cause)}`,

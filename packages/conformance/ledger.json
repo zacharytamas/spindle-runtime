@@ -642,9 +642,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:7e19608c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > infrastructure:runtime:7e19608c a created child keeps its relationship's mode, and only an implicit close wakes the parent"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:e32d5b36": {
@@ -763,16 +765,23 @@
 		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"infrastructure:runtime:ec175c0b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rules 5 and 38 bound, programmatic and empty successes each enqueue their own result",
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rules 5 and 38 a bound failure, a provider error and invalid stored history each deliver a failure",
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rules 5 and 38 the turn limit quotes only the closing flow's own nonempty side A reply, preserving NUL"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:1a18a5ea": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 38 a nonblocking handler child delivers the result of stopSession",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 42 implicit stopSession commits the label and ordered parent entries with the close"
+		],
+		"reason": "stopSession's non-blocking handling is covered. The blocking caller's answer arrives with M3b-3."
 	},
 	"infrastructure:runtime:34b9e0d8": {
 		"status": "covered",
@@ -784,9 +793,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:86cae814": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > specification:subagents:f90a913f and infrastructure:runtime:86cae814 a delivered close keeps the child reusable with its original history"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:0953e887": {
@@ -2494,9 +2505,11 @@
 		"reason": ""
 	},
 	"specification:subagents:f90a913f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > specification:subagents:f90a913f and infrastructure:runtime:86cae814 a delivered close keeps the child reusable with its original history"
+		],
 		"reason": ""
 	},
 	"specification:subagents:33e1b504": {
@@ -2591,27 +2604,38 @@
 		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:subagents:ce7cb361": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > specification:subagents:ce7cb361 an explicit child's standalone notifyParent still reaches the parent",
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 38 explicit closes, recovery and start failure leave the parent untouched except for an explicit notification"
+		],
 		"reason": ""
 	},
 	"specification:subagents:5898017d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > section 1 a failure masks the label and the next session clears it",
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 38 explicit closes, recovery and start failure leave the parent untouched except for an explicit notification"
+		],
 		"reason": ""
 	},
 	"specification:subagents:72d479f3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 42 explicit stopSession commits the label and ordered parent entries with the close"
+		],
 		"reason": ""
 	},
 	"specification:subagents:caab9448": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 23 the originating reference survives redaction of its key and its value",
+			"packages/runtime/test/execution/subagent-secrets.test.ts > rule 44 notifications and closes retain the originating reference for every child"
+		],
 		"reason": ""
 	},
 	"specification:subagents:6900ef7a": {
@@ -2814,13 +2838,15 @@
 		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
 	},
 	"specification:threads:6a8e34ca": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > shares state.stopSession() session-end semantics on prompt x human (resets session_turns, keeps queued work pending, leaves thread open, unlike stopTool)",
-			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest"
+			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > specification:threads/execution-state:d0569ee5 and threads:6a8e34ca child status remains its run state and closing leaves the thread alive",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 42 implicit stopSession commits the label and ordered parent entries with the close"
 		],
-		"reason": "Root sessions end with their thread addressable and history intact. Parent notifications and registry updates belong to M3b."
+		"reason": ""
 	},
 	"specification:threads:7c070519": {
 		"status": "covered",
@@ -2890,14 +2916,15 @@
 		"reason": "Message, thread, value, registry and file lookups return their empty values: readFile, statFile and readFileStream return null and readdirFile returns no entries for a missing path, and findFiles and grepFiles return empty results when nothing matches. Empty effect schedules (M4) and missing skills (M7) reject until those services exist."
 	},
 	"specification:threads:28e54701": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M1c",
 		"tests": [
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > accepts omitted message options and distinguishes an absent instance variable from a required lookup",
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread",
-			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution"
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 40 rejects invalid child notifications and accepts root strings without a write"
 		],
-		"reason": "Message defaults, an absent instance value, a missing user, and a parent or child lookup that finds nothing are supported, and a lookup returns null rather than throwing. A root thread still rejects notifyParent with nonempty content until M3b-2 builds design note rule 40."
+		"reason": ""
 	},
 	"specification:threads/client-api:0d171793": {
 		"status": "planned",
@@ -4012,9 +4039,12 @@
 		"reason": ""
 	},
 	"specification:threads/messages:eef7a3ba": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 23 the originating reference survives redaction of its key and its value",
+			"packages/runtime/test/execution/subagent-secrets.test.ts > rule 44 notifications and closes retain the originating reference for every child"
+		],
 		"reason": ""
 	},
 	"specification:threads/messages:4f934f65": {
@@ -4027,9 +4057,11 @@
 		"reason": ""
 	},
 	"specification:threads/messages:5199f30e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > specification:threads/messages:5199f30e side B handles its delivery even if provenance is missing or names side A"
+		],
 		"reason": ""
 	},
 	"specification:threads/messages:7abccc72": {
@@ -4945,21 +4977,30 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:e96197b3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rules 5 and 38 bound, programmatic and empty successes each enqueue their own result",
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rules 5 and 38 a bound failure, a provider error and invalid stored history each deliver a failure"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:9a6fefbb": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 40 rejects invalid child notifications and accepts root strings without a write",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 setStatus is visible through a fresh parent handle before the child returns"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:2d21d911": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 sessionStatus is committed before the entered tool result, including self-stop but excluding a skipped call",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 setStatus is visible through a fresh parent handle before the child returns"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:b4305106": {
@@ -5325,9 +5366,12 @@
 		"reason": ""
 	},
 	"specification:threads/messages:3170d519": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 22 a child owned by side B delivers in the assistant role to the parent's handler",
+			"packages/runtime/test/execution/subagent-nested.test.ts > row 35 a nested side A callback queueing while B is current records A and drains through A's relationships"
+		],
 		"reason": ""
 	},
 	"specification:threads/messages:804046ad": {
@@ -7014,12 +7058,13 @@
 		"reason": ""
 	},
 	"specification:threads/execution-state:d0569ee5": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M3b",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > run status > R15 reads the run status at rest, inside a run, after success and failure, and from another session"
+			"packages/runtime/test/conformance.test.ts > run status > R15 reads the run status at rest, inside a run, after success and failure, and from another session",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > specification:threads/execution-state:d0569ee5 and threads:6a8e34ca child status remains its run state and closing leaves the thread alive"
 		],
-		"reason": "Thread run status is independent of termination. M3b must propagate setStatus labels to the parent registry."
+		"reason": ""
 	},
 	"specification:threads:b7c8285e": {
 		"status": "covered",
@@ -7581,6 +7626,41 @@
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/subagent-tools.test.ts > rule 11 a handler on relay side B creates a child through invokeTool"
+		],
+		"reason": ""
+	},
+	"specification:subagents:c7afd714": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rules 5 and 38 bound, programmatic and empty successes each enqueue their own result",
+			"packages/runtime/test/execution/subagent-nested.test.ts > row 35 a nested side A callback queueing while B is current records A and drains through A's relationships"
+		],
+		"reason": ""
+	},
+	"specification:subagents:d04a0a0f": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-delivery.test.ts > rules 5 and 38 a bound failure, a provider error and invalid stored history each deliver a failure"
+		],
+		"reason": ""
+	},
+	"specification:subagents:9401dd65": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 sessionStatus is committed before the entered tool result, including self-stop but excluding a skipped call",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 setStatus is visible through a fresh parent handle before the child returns"
+		],
+		"reason": ""
+	},
+	"specification:threads:eaf30e4c": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 40 rejects invalid child notifications and accepts root strings without a write",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 setStatus is visible through a fresh parent handle before the child returns"
 		],
 		"reason": ""
 	}

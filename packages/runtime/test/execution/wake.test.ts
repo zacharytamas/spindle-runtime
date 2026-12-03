@@ -201,6 +201,7 @@ for (const failure of ["initialization", "setup"]) {
         for (let n = 0; n < 10; n++) yield* TestClock.adjust("250 millis")
         expect(yield* sql`SELECT thread_id FROM starts WHERE thread_id=${ref}`).toHaveLength(1)
         if (failure === "setup") yield* sql`UPDATE threads SET agent_id='notes' WHERE id=${ref}`
+        yield* settled(id)
         yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "retry" })
         yield* settled(ref)
         expect(yield* sql`SELECT thread_id FROM starts WHERE thread_id=${ref}`).toHaveLength(2)
@@ -621,6 +622,7 @@ it.effect(
       const ref = yield* createChild(id, "asker")
       yield* settled(ref)
       yield* sql`INSERT INTO thread_env (thread_id, name, value, type) VALUES (${ref}, 'TOKEN', ${secret}, 'text')`
+      yield* settled(id)
       yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "retry" })
       yield* settled(ref)
       expect(attempts).toBe(2)
