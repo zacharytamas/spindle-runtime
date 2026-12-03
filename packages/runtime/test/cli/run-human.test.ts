@@ -481,3 +481,64 @@ scenario("chat asks for a quiet nonblocking child before the next root input", (
     expect(recipients).toEqual([{ id }])
   }),
 )
+
+// A root whose creation hook waits on a blocking clerk, so the command has to answer before the thread exists.
+const bootstrap = {
+  "agents/bootstrap.ts": `export default {name:"bootstrap",
+    sideA:{prompt:"lead",subagents:[{agent:"clerk",blocking:true}]},sideB:{human:true},hooks:["start_clerk"]}`,
+  "hooks/start_clerk.ts": `export default {id:"start_clerk",hook:"after_thread_created",
+    execute:async state=>{await state.setValue("plan",await state.invokeTool("subagent_create",{agent:"clerk",name:"plan"}))}}`,
+}
+const planned = (db: string) =>
+  Effect.map(query(db, "SELECT value FROM kv WHERE key='plan'"), ([row]) => JSON.parse(String(row?.value ?? "null")))
+
+scenario("chat prompts for a creation hook's wait before its first root prompt", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([])
+    const root = yield* project(s, bootstrap)
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    const id = yield* shown(session, promptFor("clerk"), "> ")
+    yield* session.type("creation answer\n")
+    yield* shown(session, /(?:^|\n)> /)
+    expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "creation answer" })
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+    expect(yield* answers(s.db, id)).toContainEqual({ role: "user", content: "creation answer" })
+  }),
+)
+
+scenario("the first Ctrl-C during a creation hook's wait stops spindle run gracefully", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([])
+    const root = yield* project(s, bootstrap)
+    const run = yield* terminalRun(s.gate, [
+      "run",
+      "bootstrap",
+      "-m",
+      "first send",
+      "--dir",
+      root,
+      "--script",
+      s.script,
+      "--db",
+      s.db,
+    ])
+    yield* shown(run, promptFor("clerk"))
+    yield* run.type("\x03")
+    yield* shown(run, /stopping .*after its current operation/)
+    expect(yield* query(s.db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).toEqual([
+      { run_reason: null },
+    ])
+    yield* run.type("creation answer\n")
+    expect(yield* run.exit, output(run)).toBe(0)
+    expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "creation answer" })
+    const sent = yield* query(
+      s.db,
+      "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND role='user'",
+    )
+    expect(sent).toEqual([])
+    expect(output(run)).toMatch(/the message was not sent/)
+  }),
+)
