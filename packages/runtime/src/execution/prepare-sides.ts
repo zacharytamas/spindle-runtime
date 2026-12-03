@@ -16,14 +16,12 @@ import {
   type DeclaredPrompt,
   type DeclaredTool,
   type DeclaredTurn,
-  isAgentTool,
   isDeclaredAgent,
   isDeclaredPrompt,
   isFunctionTool,
   type Loaded,
   lookup,
-  lookupAssigned,
-  lookupCallable,
+  lookupAssignedRaw,
   lookupRaw,
   type PromptSideValue,
   preparePrompt,
@@ -176,13 +174,16 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
 ) {
   const reference = thread.handoffEntry
   if (reference === null || name !== thread.agentId) return undefined
-  const prompt = yield* lookupAssigned("prompt", reference.prompt)
-  const entry = (prompt?.value.tools ?? []).find(
+  const rawPrompt = yield* lookupAssignedRaw("prompt", reference.prompt)
+  const prompt = rawPrompt !== undefined && isDeclaredPrompt(rawPrompt) ? rawPrompt : undefined
+  const tools = Array.isArray(prompt?.value.tools) ? prompt.value.tools : []
+  const entry = tools.find(
     (candidate): candidate is string | ToolEntry =>
       candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),
   )
-  const target = prompt && entry && (yield* lookupCallable(reference.tool, prompt))
-  if (!target || !isAgentTool(target) || target.qualifiedName !== thread.agentId)
+  const target =
+    prompt !== undefined && entry !== undefined ? yield* lookupDeclaredCallable(reference.tool, prompt) : undefined
+  if (target?.kind !== "agent" || target.qualifiedName !== thread.agentId)
     return yield* new SetupError({
       message: `Thread ${thread.id} was handed off by ${reference.prompt}'s entry for ${reference.tool}, which no longer exists`,
     })

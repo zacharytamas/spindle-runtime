@@ -2,12 +2,14 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { classify } from "#runtime/execution/authority.ts"
+import { handoffEntryEnv } from "#runtime/execution/prepare-sides.ts"
 import {
+  assignedAgent,
   isAgentTool,
   isPromptTool,
   loadAgent,
   lookup,
-  lookupAssigned,
+  lookupAssignedRaw,
   lookupRaw,
   prepareSideValue,
 } from "#runtime/execution/turn.ts"
@@ -199,7 +201,7 @@ describe("lookup", () => {
     }),
   )
 
-  it.effect("lookupAssigned resolves packed internal prompts and agents in their own namespace", () =>
+  it.effect("assignedAgent and lookupAssignedRaw resolve packed internal definitions in their own namespace", () =>
     Effect.gen(function* () {
       const pkg: Package = {
         signature: { packageId: "pack-x", version: "1.0.0", source: "npm", packedAt: 0 },
@@ -209,19 +211,54 @@ describe("lookup", () => {
         manifest: {},
         meta: {},
       }
+      const hiddenAgent = def(
+        "agent",
+        "internal_agent",
+        defineAgent({ name: "internal_agent", sideA: { prompt: "internal" }, sideB: { human: true } }),
+        pkg,
+      )
+      const badAgent = def("agent", "broken_agent", { name: "broken_agent" }, pkg)
       const hiddenPrompt = def(
         "prompt",
         "internal",
         definePrompt({ name: "internal", toolDescription: "Internal", model: "m", prompt: "Hi." }),
         pkg,
       )
-      const badPrompt = def("prompt", "broken", { name: "broken" }, pkg)
 
       yield* Effect.gen(function* () {
-        expect(yield* lookup("prompt", "pack-x/internal", undefined)).toBeUndefined()
-        expect(yield* lookupAssigned("prompt", "pack-x/internal")).toBe(hiddenPrompt)
-        expect(yield* lookupAssigned("prompt", "pack-x/broken")).toBeUndefined()
-      }).pipe(Effect.provide(registryLayer([hiddenPrompt, badPrompt], [pkg])))
+        expect(yield* lookup("agent", "pack-x/internal_agent", undefined)).toBeUndefined()
+        expect(yield* assignedAgent("pack-x/internal_agent")).toBe(hiddenAgent)
+        expect(yield* assignedAgent("pack-x/broken_agent")).toBeUndefined()
+        expect(yield* lookupAssignedRaw("prompt", "pack-x/internal")).toBe(hiddenPrompt)
+      }).pipe(Effect.provide(registryLayer([hiddenAgent, badAgent, hiddenPrompt], [pkg])))
+    }),
+  )
+
+  it.effect("handoffEntryEnv recovers entry env even if the originating prompt lost execution fields", () =>
+    Effect.gen(function* () {
+      const targetAgent = def(
+        "agent",
+        "billing",
+        defineAgent({
+          name: "billing",
+          exposeAsTool: true,
+          toolDescription: "Transfer to billing",
+          sideA: { prompt: "worker" },
+          sideB: { human: true },
+        }),
+      )
+      const originatingPrompt = def("prompt", "router", {
+        name: "router",
+        tools: [{ name: "billing", env: { QUEUE: "billing-public" } }],
+      })
+
+      yield* Effect.gen(function* () {
+        const env = yield* handoffEntryEnv(
+          { id: "t1", agentId: "billing", handoffEntry: { prompt: "router", tool: "billing" } },
+          "billing",
+        )
+        expect(env).toEqual({ QUEUE: "billing-public" })
+      }).pipe(Effect.provide(registryLayer([targetAgent, originatingPrompt])))
     }),
   )
 

@@ -282,7 +282,7 @@ export const lookupAssignedRaw = Effect.fnUntraced(function* <K extends Kind>(
   return resolveAssignedRaw(yield* Registry, kind, name)
 })
 
-export const lookupAssigned = Effect.fnUntraced(function* <K extends Kind>(
+const lookupAssigned = Effect.fnUntraced(function* <K extends Kind>(
   kind: K,
   name: string,
 ): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
