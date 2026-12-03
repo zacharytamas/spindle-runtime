@@ -48,6 +48,7 @@ import {
   toThread,
 } from "#runtime/store/schema.ts"
 import { upward } from "#runtime/store/upward.ts"
+import { failedDeliveryText, terminatedText, waits } from "#runtime/store/waits.ts"
 
 type DirectSettlement = { readonly watermark: number; readonly wakeSenders: boolean }
 
@@ -89,6 +90,8 @@ const disposition = (facts: {
 export interface Released {
   readonly session: ReturnType<typeof disposition>
   readonly failedStart: boolean
+  // Review R5: the session the settlement closed or paused, read under the settlement lock before release clears it.
+  readonly sessionId: string | null
 }
 
 // The child's text that a settlement may send up, carried from the run (rule 5). Recovery, terminate, and the poll's
@@ -118,6 +121,8 @@ export interface SessionFacts {
   // Called when this settlement enqueues an upward entry, so its parent is woken after the commit (review R5). A
   // recovery has no child text, and the command that ran it still wakes the parent (review finding 3).
   readonly delivered?: ((parentId: string) => void) | undefined
+  // Ownership decision 2 and review R8: a child run that served only this flow's deleted waits, cancelled after commit.
+  readonly served?: ((threadId: string, flowId: string) => void) | undefined
 }
 
 type Woke = SessionFacts["delivered"]
@@ -137,7 +142,7 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
     sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
       start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
       run_since = ${status.since}, holder_id = NULL, flow_id = NULL WHERE id = ${threadId}`,
-    { session, failedStart } satisfies Released,
+    { session, failedStart, sessionId: row.session_id } satisfies Released,
   )
 }
 
@@ -257,6 +262,7 @@ export const makeRunStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const { claimRun, admit } = admissions(db)
   const toParent = upward(db)
+  const wait = waits(sql)
   const project = projected(sql)
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
@@ -270,6 +276,21 @@ export const makeRunStore = (db: Database) => {
         LIMIT 1`
     return row?.disposition
   }, unyielding)
+  // Ownership decision 4 and review R9: a call whose wait holds an answer gets that answer, and a call whose child was
+  // terminated says so, in place of the settlement's generic text.
+  const repaired = (flowId: string, seq: number, callId: string) =>
+    Effect.map(wait.ofCall(flowId, seq, callId), (found) =>
+      found === undefined
+        ? undefined
+        : found.outcome !== null
+          ? {
+              status: found.outcome === "success" ? ("success" as const) : ("error" as const),
+              content: text(found.result),
+            }
+          : found.terminated_at !== null
+            ? { status: "error" as const, content: terminatedText(found.child) }
+            : undefined,
+    )
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
       const callers = yield* sql<Pick<MessageRow, "tool_calls" | "parent_id" | "prompt" | "depth"> & { seq: number }>`
@@ -277,7 +298,8 @@ export const makeRunStore = (db: Database) => {
           WHERE thread_id = ${threadId} AND flow_id = ${flowId} AND tool_calls IS NOT NULL
           ORDER BY seq`
       for (const caller of callers) {
-        for (const call of yield* openCalls(caller))
+        for (const call of yield* openCalls(caller)) {
+          const repair = flowId === null ? undefined : yield* repaired(flowId, caller.seq, call.id)
           yield* sql`INSERT INTO messages ${sql.insert({
             flow_id: flowId,
             caller_seq: caller.seq,
@@ -289,9 +311,9 @@ export const makeRunStore = (db: Database) => {
                 role: "tool",
                 name: call.name,
                 tool_call_id: call.id,
-                tool_status: "error",
+                tool_status: repair?.status ?? "error",
                 status: "completed",
-                content: closing,
+                content: repair?.content ?? closing,
                 prompt: text(caller.prompt),
                 parent_id: text(caller.parent_id),
                 depth: caller.depth,
@@ -299,6 +321,7 @@ export const makeRunStore = (db: Database) => {
               { attachments: null, metadata: "{}" },
             ),
           })}`
+        }
       }
     })
 
@@ -318,6 +341,9 @@ export const makeRunStore = (db: Database) => {
       const next = transition(toStatus(row), event, now)
       if (next === undefined)
         return yield* Effect.die(new Error(`run status ${row.run_state} cannot take ${event.type}`))
+      // Ownership decisions 2 and 4: a settled flow's waits go with it, after closeCalls read their answers.
+      if (row.flow_id !== null)
+        for (const run of yield* wait.releaseFlow(row.flow_id)) facts.served?.(run.id, run.flow_id)
       const released = yield* release(sql, threadId, row, next, facts)
       // New senders behind a direct call await the normal run that will take their entries.
       yield* sql`UPDATE waiting_senders SET settled_flow = ${row.flow_id}, settled_state = ${next.state},
@@ -357,19 +383,28 @@ export const makeRunStore = (db: Database) => {
     })
 
   return {
+    // Ownership decision 3 and review R9: one transaction terminates every live thread of the subtree and settles each
+    // running one. A repeat keeps the earlier timestamps and still reaches live descendants. settled names each run
+    // settled here, so the caller cancels the local ones after the commit.
     terminate: Effect.fn("RunStore.terminate")(
-      function* (threadId: string, origin: WriteOrigin) {
+      function* (threadId: string, origin: WriteOrigin, settled?: (threadId: string) => void) {
         const now = yield* nowMicros
         const run = yield* selectRun(threadId)
         const refusal = yield* fence(threadId, run, origin)
-        if (run.terminated_at !== null && ownTermination(threadId, refusal)) return run.terminated_at
-        if (refusal) return yield* refusal
-        yield* sql`UPDATE threads SET terminated_at = ${now} WHERE id = ${threadId}`
-        if (run.run_state === "running")
-          yield* settleWith(threadId, run, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated)
+        if (refusal && !(run.terminated_at !== null && ownTermination(threadId, refusal))) return yield* refusal
+        const tree = sql`WITH RECURSIVE tree(id) AS (SELECT ${threadId}
+          UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)`
+        const live = yield* sql<RunRow & { id: string }>`${tree} SELECT t.id, ${sql.literal(runColumns)}
+          FROM tree JOIN threads t ON t.id = tree.id WHERE t.terminated_at IS NULL`
+        yield* sql`${tree} UPDATE threads SET terminated_at = ${now} WHERE id IN (SELECT id FROM tree) AND terminated_at IS NULL`
+        for (const row of live) {
+          if (row.run_state !== "running") continue
+          yield* settleWith(row.id, row, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated)
+          settled?.(row.id)
+        }
         // Review finding 7: expiry last, as a deadline can elapse during repair. The flows were fenced under this lock.
         if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
-        return now
+        return run.terminated_at ?? now
       },
       sql.withTransaction,
       unyielding,
@@ -602,7 +637,10 @@ export const makeRunStore = (db: Database) => {
             if (!run || run.flow_id !== origin.flowId) return []
             const marked =
               yield* sql`UPDATE queue SET disposition = 'failed_delivery' WHERE ${pending(sql, threadId)} AND seq = ${row.seq} RETURNING seq`
-            if (marked.length) yield* sql`UPDATE waiting_senders SET failed = 1 WHERE seq = ${row.seq}`
+            if (marked.length) {
+              yield* sql`UPDATE waiting_senders SET failed = 1 WHERE seq = ${row.seq}`
+              yield* wait.endDelivery(threadId, row.seq, failedDeliveryText(threadId))
+            }
             return marked
           }),
         )
@@ -697,7 +735,7 @@ export const makeRunStore = (db: Database) => {
         const row = yield* requireThread(
           threadId,
           yield* heldRows<ThreadRow & RunRow>(
-            `${threadColumns}, flow_id, revision, session_flow`,
+            `${threadColumns}, flow_id, revision, session_flow, session_id`,
             sql`id = ${threadId}`,
           ),
         )

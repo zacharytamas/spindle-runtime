@@ -16,6 +16,7 @@ import {
 } from "#runtime/store/model.ts"
 import { projected } from "#runtime/store/SubagentStore.ts"
 import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "#runtime/store/schema.ts"
+import { waits } from "#runtime/store/waits.ts"
 
 const isCount = Schema.is(Schema.Natural)
 
@@ -23,6 +24,15 @@ export const makeMessageStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const writeFiles = pendingFiles(db)
   const project = projected(sql)
+  const wait = waits(sql)
+  // Rule 32 and review R4: the dequeue that takes an entry joins the session and binds the entry's waits to it.
+  const take = (threadId: string, flowId: string, seq: number) =>
+    Effect.andThen(takePart(threadId, flowId), wait.bind(threadId, seq))
+  // Rule 35 and review R2: a stored result acknowledges its call's wait in the insert's transaction.
+  const acknowledge = (flowId: string | null, callerSeq: number | undefined, message: IdentifiedMessage) =>
+    flowId !== null && callerSeq !== undefined && message.role === "tool" && typeof message.tool_call_id === "string"
+      ? wait.acknowledgeCall(flowId, callerSeq, message.tool_call_id)
+      : Effect.void
   // Design note rule 24: every message the store hands out carries the registry's projection as of that read.
   const projectOne = (row: MessageRow) =>
     Effect.map(project([toMessage(row)]), ([message]) => message ?? toMessage(row))
@@ -70,7 +80,7 @@ export const makeMessageStore = (db: Database) => {
             const removed =
               yield* sql`DELETE FROM queue WHERE ${pending(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
             if (removed.length === 0) return yield* new QueueEntryGone({ seq: dequeue })
-            yield* takePart(threadId, flowId)
+            yield* take(threadId, flowId, dequeue)
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
@@ -92,6 +102,7 @@ export const makeMessageStore = (db: Database) => {
             seq: number
           }>`INSERT INTO messages ${sql.insert({ ...row, ...facts })} RETURNING seq`
           if (!inserted) return yield* Effect.die("Message insert returned no sequence")
+          yield* acknowledge(flowId, callerSeq, message)
           if (deliveredTo)
             yield* sql`UPDATE threads SET ${deliveryCursor(deliveredTo)} = ${inserted.seq} WHERE id = ${threadId}`
           // The insert trigger added one, and BEGIN IMMEDIATE kept every other writer out since the read.

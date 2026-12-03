@@ -107,6 +107,8 @@ it.effect("every store operation prevents scheduler yields while using the conne
         get: subagents.get(id, "missing"),
         isChild: subagents.isChild(id, "missing"),
         setStatusText: subagents.setStatusText(direct.id, "label", external, { values: new Set(), names: new Set() }),
+        waitSnapshot: subagents.waitSnapshot("missing", id),
+        acknowledgeWait: subagents.acknowledgeWait("missing", id, claim.flowId),
       } satisfies Calls<typeof subagents>,
     ]
 
