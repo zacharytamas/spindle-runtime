@@ -13,7 +13,7 @@ export type Parked = Effect.Success<ReturnType<SubagentStore["Service"]["parkedH
 
 const POLL = "250 millis"
 
-export const promptLine = (row: Parked) => `child ${row.id} (${row.relationship}) awaits a human:`
+const promptLine = (row: Parked) => `child ${row.id} (${row.relationship}) awaits a human:`
 const instruction = (row: Parked, db: string) =>
   `child ${row.id} (${row.relationship}) awaits a human. Answer with: spindle send --db ${db} ${row.id} -m '<answer>'`
 const memoryAbort = (row: Parked) =>
@@ -21,7 +21,7 @@ const memoryAbort = (row: Parked) =>
 const memoryEnd = (row: Parked) => `child ${row.id} awaits a human. The in-memory thread ends with this command.`
 
 // Review R1: the parked descendants under a wait of this process whose subtree has nothing else to run.
-export const heldAsks = Effect.suspend(() => {
+const heldAsks = Effect.suspend(() => {
   const children = [...localWaits()]
   return children.length === 0 ? Effect.succeed([]) : SubagentStore.use((store) => store.parkedHumans(children, true))
 })
