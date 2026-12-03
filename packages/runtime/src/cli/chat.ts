@@ -2,6 +2,7 @@ import type { Message, ThreadStatus } from "@standardagents/spec"
 import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Option, Queue, Scheduler } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Interrupts, openChatTerminal } from "#platform"
+import { heldAsks, type Parked, promptLine, recheck, sendAnswer } from "#runtime/cli/human-answer.ts"
 import {
   CommandFailed,
   deliveryFlags,
@@ -150,6 +151,8 @@ type Event =
   | { kind: "record"; event: ExecutionEvent; ack: Deferred.Deferred<void> }
   | { kind: "settled"; settlement: Execution["settlement"] }
   | { kind: "done"; turn: Turn; exit: Exit.Exit<Delivery, SendError> }
+  | { kind: "ask"; row: Parked }
+  | { kind: "answer"; line: string | null }
 
 type Phase =
   | { kind: "prompt" }
@@ -191,7 +194,15 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       }
     })
     const open = Effect.flatMap(threadStore.getThread(chat.id), requireOpen)
+    // Ownership decision 5 and review R1: a child's human answer is read by this loop too, so it owns every line.
+    let asking: { readonly row: Parked; readonly read: Fiber.Fiber<void> } | undefined
+    const dropAsk = Effect.suspend(() => {
+      const read = asking?.read
+      asking = undefined
+      return read ? Fiber.interrupt(read) : Effect.void
+    })
     const prompt = Effect.gen(function* () {
+      yield* dropAsk
       yield* write("> ")
       yield* Effect.forkScoped(Effect.flatMap(terminal.readLine, (line) => offer({ kind: "line", line })))
       return { kind: "prompt" } as const
@@ -215,6 +226,18 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     yield* flush
     let phase: Phase = yield* prompt
     let poll: Fiber.Fiber<never> | undefined
+    yield* Effect.forkScoped(
+      Effect.forever(
+        Effect.andThen(
+          Effect.sleep("250 millis"),
+          Effect.suspend(() =>
+            asking || phase.kind === "prompt"
+              ? Effect.void
+              : Effect.flatMap(heldAsks, ([row]) => (row ? offer({ kind: "ask", row }) : Effect.void)),
+          ).pipe(Effect.ignore),
+        ),
+      ),
+    )
     while (true) {
       const event = yield* Queue.take(events)
       switch (event.kind) {
@@ -244,6 +267,27 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           )
           turn.addObserver((exit) => Queue.offerUnsafe(events, { kind: "done", turn, exit }))
           phase = { kind: "running", turn, admitted: false }
+          break
+        }
+        case "ask":
+          if (asking || phase.kind === "prompt" || phase.kind === "closing") break
+          yield* chat.identify(promptLine(event.row))
+          asking = {
+            row: event.row,
+            read: yield* Effect.forkScoped(
+              Effect.flatMap(terminal.readLine, (line) => Effect.asVoid(offer({ kind: "answer", line }))),
+            ),
+          }
+          break
+        case "answer": {
+          const shown = asking?.row
+          asking = undefined
+          if (shown === undefined) break
+          if (event.line === null) return yield* finish("input")
+          // Review R10: a line typed against an answer that changed since the prompt shows the prompt again.
+          const { now, same } = yield* recheck(shown)
+          if (now && !same) yield* offer({ kind: "ask", row: now })
+          else if (now) yield* Effect.forkScoped(sendAnswer(chat.identify, shown.id, event.line, { observe }))
           break
         }
         case "admitted":
