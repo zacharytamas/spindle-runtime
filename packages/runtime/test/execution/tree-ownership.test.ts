@@ -4,7 +4,7 @@ import { Effect, Fiber, FileSystem, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { gate } from "#conformance/scenarios/harness.ts"
-import { PlatformLive, SqliteLive } from "#platform"
+import { PlatformLive, processId, SqliteLive } from "#platform"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -80,6 +80,24 @@ it.effect(
       expect(times[0]?.terminated_at).toBe(times[1]?.terminated_at)
       expect((yield* row(branch))?.terminated_at).toBe(8)
     }).pipe(Effect.provide(inMemory)),
+)
+
+it.effect("a repeat terminate from a retired flow refuses and changes no live descendant", () =>
+  Effect.gen(function* () {
+    const { branch, grand, root } = yield* tree,
+      sql = yield* SqlClient,
+      runs = yield* RunStore
+    const holder = crypto.randomUUID()
+    yield* runs.acquireHolder({ id: holder, pid: processId })
+    const retired = { holder, flowId: "retired-flow" }
+    yield* runs.claimDirect(root, retired, external)
+    // Historical state (review R9): the root was terminated and its run settled, while its subtree stayed live.
+    yield* sql`UPDATE threads SET terminated_at=7, flow_id=NULL, holder_id=NULL, run_state='idle' WHERE id=${root}`
+    const refused = yield* Effect.result(runs.terminate(root, { kind: "flow", flowId: retired.flowId }))
+    expect(refused._tag === "Failure" && refused.failure._tag).toBe("FlowEnded")
+    expect((yield* row(branch))?.terminated_at).toBeNull()
+    expect((yield* row(grand))?.terminated_at).toBeNull()
+  }).pipe(Effect.provide(inMemory)),
 )
 
 // The child tool keeps its run in user code until the test releases it or its own abort signal fires.
