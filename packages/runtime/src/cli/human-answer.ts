@@ -1,5 +1,4 @@
 import { Deferred, Effect, Fiber } from "effect"
-import { openChatTerminal } from "#platform"
 import { fail, type note, quietTree } from "#runtime/cli/shared.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -92,15 +91,23 @@ const answer = (terminal: Terminal, identify: typeof note, row: Parked, options:
     return "gone" as const
   })
 
-type Terminal = { readonly readLine: Effect.Effect<string | null> }
+type Terminal = { readonly isTerminal: boolean; readonly readLine: Effect.Effect<string | null> }
 
-// What spindle run and spindle send do: holding asks beside delivery from the moment the thread exists (review R1), and
-// settle asks for each parked descendant of the quiet subtree before the command returns.
-export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: typeof note) {
+// The parked descendants of the addressed thread, which a command asks for once its subtree is quiet.
+const parkedBelow = (threadId: string) =>
+  Effect.map(
+    SubagentStore.use((store) => store.parkedHumans([threadId], false)),
+    (rows) => rows.filter((row) => row.id !== threadId),
+  )
+
+// What every command shares: holding asks beside delivery from the moment the thread exists (review R1), and settle
+// asks for each parked descendant of the quiet subtree before the command returns. Fix round 1, finding 10: the end of
+// input closes the terminal for every later ask, and those follow the rules for a command with no terminal.
+export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: typeof note, terminal: Terminal) {
   const supervisor = yield* ThreadSupervisor
-  const terminal = yield* openChatTerminal
   const memory = db === ":memory:"
   const printed = new Set<string>()
+  let interactive = terminal.isTerminal
   const once = (row: Parked, line: string) =>
     printed.has(row.id)
       ? Effect.void
@@ -108,29 +115,33 @@ export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: t
           Effect.sync(() => printed.add(row.id)),
           identify(line),
         )
-  const ask = (row: Parked) => answer(terminal, identify, row, undefined)
-  const holding = Effect.forever(
+  // With no terminal, a wait holds the tree: a file-backed line prints once, and an in-memory tree aborts.
+  const unattended = (row: Parked) =>
+    memory
+      ? Effect.andThen(supervisor.abortAll(true), fail(memoryAbort(row), identify))
+      : once(row, instruction(row, db))
+  // With no terminal, the tree is quiet: each child's line prints once.
+  const ending = (row: Parked) => once(row, memory ? memoryEnd(row) : instruction(row, db))
+  const held = (row: Parked) =>
     Effect.gen(function* () {
-      for (const row of yield* heldAsks) {
-        if (terminal.isTerminal) yield* ask(row)
-        else if (!memory) yield* once(row, instruction(row, db))
-        else return yield* Effect.andThen(supervisor.abortAll(true), fail(memoryAbort(row), identify))
-      }
-      yield* Effect.sleep(POLL)
-    }),
+      if (interactive && (yield* answer(terminal, identify, row, undefined)) !== "closed") return
+      interactive = false
+      yield* unattended(row)
+    })
+  const holding = Effect.forever(
+    Effect.andThen(
+      Effect.flatMap(heldAsks, (rows) => Effect.forEach(rows, held, { discard: true })),
+      Effect.sleep(POLL),
+    ),
   )
   const settle = (threadId: string) =>
     Effect.gen(function* () {
       while (true) {
         yield* quietTree(supervisor, threadId)
-        const rows = (yield* SubagentStore.use((store) => store.parkedHumans([threadId], false))).filter(
-          (row) => row.id !== threadId,
-        )
-        if (!terminal.isTerminal) {
-          for (const row of rows) yield* once(row, memory ? memoryEnd(row) : instruction(row, db))
-          return
-        }
-        if (rows[0] === undefined || (yield* ask(rows[0])) === "closed") return
+        const rows = yield* parkedBelow(threadId)
+        if (!interactive) return yield* Effect.forEach(rows, ending, { discard: true })
+        if (rows[0] === undefined) return
+        if ((yield* answer(terminal, identify, rows[0], undefined)) === "closed") interactive = false
       }
     })
   return { holding, settle }

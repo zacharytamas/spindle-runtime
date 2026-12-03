@@ -1,7 +1,7 @@
 import type { Message } from "@standardagents/spec"
 import { Console, Duration, Effect, Option, Queue } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { Interrupts } from "#platform"
+import { Interrupts, openChatTerminal } from "#platform"
 import { humanAnswers } from "#runtime/cli/human-answer.ts"
 import {
   deliveryFlags,
@@ -139,7 +139,7 @@ export const deliver = (args: DeliveryArgs, target: Target) =>
         Effect.gen(function* () {
           // Ownership decision 5 and review R1: the human ask runs from before the thread exists, because a creation
           // hook can wait on a child that awaits a human.
-          const human = yield* humanAnswers(filename, output.identify)
+          const human = yield* humanAnswers(filename, output.identify, yield* openChatTerminal)
           return yield* Effect.raceFirst(human.holding, deliverTo(args, target, output, filename, human.settle))
         }),
       (role) => printer(role, args, output.printMessage, output.clean),
