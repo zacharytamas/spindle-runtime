@@ -1327,6 +1327,25 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
   )
 }
 
+it.effect("a lost parent's unanswered call on a separately terminated child gets the unknown-outcome error", () =>
+  Effect.gen(function* () {
+    const { id, child, run } = yield* admitted
+    const c = yield* begin(child)
+    yield* take(child, c)
+    const runs = yield* RunStore
+    yield* (yield* SqlClient).withTransaction(
+      Effect.gen(function* () {
+        yield* runs.terminate(child, external)
+        expect((yield* waits(child))[0]?.outcome).toBeNull()
+        yield* runs.recoverThread(id, true)
+      }),
+    )
+    yield* advance
+    yield* Effect.exit(Fiber.join(run))
+    expect((yield* results(id))[0]).toMatchObject({ tool_status: "error", content: CLOSING.lost })
+  }).pipe(Effect.provide(setup([], {}, true))),
+)
+
 it.effect("review R10 a send whose admission check fails is refused inside the admission and admits nothing", () =>
   Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
