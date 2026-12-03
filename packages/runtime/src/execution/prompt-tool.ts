@@ -335,10 +335,14 @@ const sessionCall = (
     entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void,
   )
   // Review finding 4: an abort interrupts an entered call, whose label still commits before the result is synthesized.
-  // A label refused there is dropped, because its flow ended.
+  // Fix round 2: the fence's refusal of an ended flow is that flow's outcome, and a storage failure fails the run.
+  const interrupted = write.pipe(
+    Effect.catchTag("FlowEnded", () => Effect.void),
+    Effect.catch((error) => Effect.sync(() => thread.run.failPrompt(error))),
+  )
   return runToolCall({ ...context, onEnter }, call).pipe(
     Effect.tap(() => write),
-    Effect.onInterrupt(() => Effect.ignore(write)),
+    Effect.onInterrupt(() => interrupted),
   )
 }
 
