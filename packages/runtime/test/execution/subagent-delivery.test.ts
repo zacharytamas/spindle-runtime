@@ -421,21 +421,32 @@ it.effect("rule 1 a direct tool can report a result from an idle child with no s
 
 function routingFixture() {
   const received: string[] = []
+  // Which side has the turn when the parent stores a child's delivery, which is the side that took the queue entry.
+  const takenBy: Array<string | undefined> = []
   const handler = defineHandler({
     execute: async (_s, m) => {
       if (m.content) received.push(m.content)
     },
   })
+  const taker = defineHook({
+    id: "taker",
+    hook: "after_create_message",
+    execute: async (s, m) => {
+      if (m.content?.startsWith("Subagent (reference:")) takenBy.push(s.execution?.currentSide)
+    },
+  })
   const env = upwardSetup([calls("finish", { result: "side B" })], {
     handlers: { receive: handler },
+    hooks: [taker],
     setup: {
       agent: {
+        hooks: ["taker"],
         sideA: { prompt: "assistant", subagents: [{ agent: "asker", as: "other" }] },
         sideB: { handler: "receive", subagents: [{ agent: "asker" }] },
       },
     },
   })
-  return { ...env, received }
+  return { ...env, received, takenBy }
 }
 it.effect("rule 22 a child owned by side B delivers in the assistant role to the parent's handler", () => {
   const env = routingFixture()
@@ -468,6 +479,7 @@ it.effect(
           else
             yield* sql`UPDATE queue SET payload=json_set(payload,'$.metadata.subagent_id',${decoy},'$.subagent_id',${decoy}) WHERE seq=${entry.seq}`
           yield* parent.resume
+          expect(env.takenBy, `side that took the ${rewrite} entry`).toEqual(["b"])
           expect(env.received.filter((c) => c === resultText(child, "side B"))).toHaveLength(1)
           expect(
             yield* sql`SELECT role FROM messages WHERE thread_id=${parent.id} AND admission_seq=${entry.seq}`,
