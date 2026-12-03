@@ -76,3 +76,14 @@ follow_up() {
 | `lead.researcher` | Pass paths from the lead in `arguments.files` alongside `topic`. The researcher's first message carries the copies. |
 | `lead.reviewer` | Close the blocking call with `finish({ result, files })` to return the reviewer's files. |
 | `lead.keeper` | The creation hook writes `/report-keeper-token-5d2f9e81.txt` with the child's token in the name, MIME type and metadata. Pass this path in `finish.files` to inspect display redaction in the parent. |
+
+## M3b-4b
+
+| Relationship | Observable behavior |
+| --- | --- |
+| `lead.work_notes` | Transfers `WORK_ID`. The notes prompt names this text variable, so a child with a transferred value refuses interpolation. The `read_work_id` tool declares it scoped. |
+| `lead.home_notes` | Transfers `HOME_ID` to a separate notes instance. |
+| `hub.hub_branch` | Immediately creates a branch with the name from `LABEL` and the description from `ABOUT`. A transferred `NEST` enables its immediate leaf. |
+| `hub.sibling` | Immediately creates a second leaf in the same sibling group. |
+
+Inspect `starts` and `children_at_start` in each hub thread's KV after the tree settles.
