@@ -1152,3 +1152,23 @@ it.effect("fix round 2 item 2 a send after an earlier stopAll still wakes the pa
     ])
   }).pipe(Effect.provide(env.layer))
 })
+it.effect("fix round 2 item 4 a turn limit omits side A's reply once side B edited it in place", () => {
+  const editor = defineHandler({
+    execute: async (state, message) => {
+      await state.updateMessage(message.id, { content: "Revision written by B" })
+    },
+  })
+  const env = upwardSetup([{ text: "Draft written by A" }], {
+    child: { maxSessionTurns: 2, sideA: { prompt: "worker", stopOnResponse: true }, sideB: { handler: "editor" } },
+    handlers: { editor },
+  })
+  return Effect.gen(function* () {
+    const parent = yield* env.park,
+      child = yield* childOf(parent.id)
+    expect((yield* sendMessage(child, "start")).outcome?.reason).toBe("max_session_turns")
+    expect((yield* storedMessages(child)).messages.find((m) => m.role === "assistant")?.content).toBe(
+      "Revision written by B",
+    )
+    yield* verifyDelivery(parent, [delivery(child, limitText(child))])
+  }).pipe(Effect.provide(env.layer))
+})
