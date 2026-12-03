@@ -15,6 +15,7 @@ import * as Statement from "effect/sql/Statement"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
 import { crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
+import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { sendMessage, createThread as startThread } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
@@ -81,13 +82,23 @@ Subagents (M3b-3, lane 10):
                        and check that the call holds the unknown-outcome error for waiting and the child's answer for
                        answered, that no wait is left, and that the lead holds exactly one entry from the child
 
-Subagents (M3b-4a, lane 10 and perf):
-  copy-hold --cut copy [--mib <n>] write a file of 100 MiB by default in a new lead, create researcher with it as an
-                       attachment, and hold the create's transaction after its copy and before its first entry
-  subagent-kill-mid-copy --rounds <n> [--cut copy] [--mib <n>] SIGKILL the create at the cut, then check that no
-                       thread, registry row, or files row was added and that the lead's file reads back with its sha256
+Subagents (M3b-4a and M3b-4b, lane 10 and perf):
+  copy-hold --cut <copy | immediate | immediate-start> [--mib <n>] for copy, write a file of 100 MiB by default in a
+                       new lead, create researcher with it as an attachment, and hold the create's transaction after its
+                       copy and before its first entry. For immediate, create hub and hold its transaction after its
+                       first immediate child's registry row. For immediate-start, hold hub at its first start claim
+                       after the tree commits
+  subagent-kill-mid-copy --rounds <n> [--cut <copy | immediate | immediate-start>] [--mib <n>] SIGKILL the holder at the
+                       cut, which cycles when --cut is absent. For copy, check that no thread, registry row, or files
+                       row was added and that the lead's file reads back with its sha256. For immediate, check that no
+                       thread, registry row or thread_env row was added. For immediate-start, check that hub's three
+                       children wait uninitialized with no entry, then run spindle send on hub twice and check that each
+                       child ran after_thread_created exactly once, with no turn, entry or message
   copy-bench --rounds <n> after one untimed copy, alternate copying a 1 MiB and a 100 MiB attachment into a child, and
-                       report each size's median and the file_chunks count before and after`
+                       report each size's median and the file_chunks count before and after
+  set-env-bench --rounds <n> build trees of 10 and 100 live descendants, each with a tenth as many terminated, and after
+                       one untimed write to each, alternate one setEnv on each root through the runtime's walk. Report
+                       each size's median, the rows written, and the slope per descendant`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -728,7 +739,7 @@ const killMidWait = async (db: string, round: number, cut: string, gate: string)
   return passed
 }
 
-const copyCuts = ["copy"] as const
+const copyCuts = ["copy", "immediate", "immediate-start"] as const
 const copySource = "/notes/brief.bin"
 const mibOption = () => {
   const given = option("mib") ?? "100"
@@ -787,6 +798,173 @@ const killMidCopy = async (db: string, round: number) => {
   print({ round, cut: "copy", holder: holder.pid, lead: baseline.thread, baseline, after, passed })
   return passed
 }
+
+// M3b-4b lane 10's immediate cuts: inside hub's creation transaction, at the statement after its first immediate
+// registry row, or at the first start claim after the tree commits.
+const holdSpawn = (cut: string): Statement.Transformer => {
+  let inserted = false
+  return (statement) => {
+    const text = statement.compile()[0]
+    if (inserted && (cut === "immediate" || /^\s*update\s+["`]?threads["`]?\s+set\s+["`]?run_state\b/i.test(text))) {
+      stayAlive()
+      console.log(`held ${cut}`)
+      return Effect.never
+    }
+    if (/^\s*insert\s+into\s+["`]?subagents\b/i.test(text)) inserted = true
+    return Effect.succeed(statement)
+  }
+}
+
+interface SpawnedChild {
+  readonly id: string
+  readonly initialized_at: number | null
+  readonly session_turns: number
+  readonly starts: string | null
+  readonly queued: number
+  readonly messages: number
+}
+
+// What a killed creation must leave, and the newest hub's descendants with their start evidence.
+const spawnState = (db: string) => {
+  const sqlite = new DatabaseSync(db, { readOnly: true })
+  try {
+    const counts = sqlite
+      .prepare(`SELECT (SELECT count(*) FROM threads) AS threads, (SELECT count(*) FROM subagents) AS registry,
+        (SELECT count(*) FROM thread_env) AS env, (SELECT integrity_check FROM pragma_integrity_check) AS integrity`)
+      .get() as { threads: number; registry: number; env: number; integrity: string }
+    const hub = (
+      sqlite.prepare("SELECT id FROM threads WHERE agent_id = 'hub' ORDER BY rowid DESC LIMIT 1").get() as
+        | { id: string }
+        | undefined
+    )?.id
+    const children = sqlite
+      .prepare(`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE parent_id = ?
+          UNION ALL SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+        SELECT t.id, t.initialized_at, t.session_turns, (SELECT value FROM kv WHERE thread_id = t.id AND key = 'starts')
+          AS starts, (SELECT count(*) FROM queue WHERE thread_id = t.id) AS queued,
+          (SELECT count(*) FROM messages WHERE thread_id = t.id) AS messages
+        FROM tree JOIN threads t ON t.id = tree.id ORDER BY t.rowid`)
+      .all(hub ?? null) as unknown as Array<SpawnedChild>
+    return { ...counts, hub, children }
+  } finally {
+    sqlite.close()
+  }
+}
+
+const startedOnce = (children: ReadonlyArray<SpawnedChild>) =>
+  children.length === 3 &&
+  children.every(
+    (child) =>
+      child.starts === JSON.stringify([child.id]) &&
+      child.initialized_at !== null &&
+      child.session_turns === 0 &&
+      child.queued === 0 &&
+      child.messages === 0,
+  )
+
+// After a kill between commit and claim, two sends to hub each take the tree over. Ownership decision 7: each child
+// runs after_thread_created once, and the second send finds nothing left to start.
+const reopenSpawned = async (db: string, hub: string, gate: string) => {
+  const script = path.join(gate, "quiet.json")
+  fs.writeFileSync(script, JSON.stringify({ responses: [{ text: "quiet" }], repeat: true }))
+  const flags = ["--db", db, "--dir", subagentsProject, "--script", script]
+  const sends: Array<number | null> = []
+  const once: Array<boolean> = []
+  for (const message of ["take over", "reopen"]) {
+    sends.push((await spawnProbe("send", [hub, "-m", message, ...flags], platformName, cliMain, gate).exited).code)
+    once.push(startedOnce(spawnState(db).children))
+  }
+  return { sends, once }
+}
+
+// One M3b-4b lane 10 round: the holder creates hub, dies at the cut, and the database holds all of the tree or none.
+const killMidSpawn = async (db: string, round: number, cut: string, gate: string) => {
+  const holder = spawnProbe("copy-hold", ["--db", db, "--cut", cut])
+  const baseline = JSON.parse(await holder.waitForLine((line) => line.includes('"threads"')))
+  await holder.waitForLine((line) => line === `held ${cut}`)
+  holder.kill("SIGKILL")
+  killedBySignal(await holder.exited)
+  const atCut = spawnState(db)
+  if (cut === "immediate") {
+    const passed =
+      atCut.threads === baseline.threads &&
+      atCut.registry === baseline.registry &&
+      atCut.env === baseline.env &&
+      atCut.integrity === "ok"
+    print({ round, cut, holder: holder.pid, baseline, after: atCut, passed })
+    return passed
+  }
+  const waiting =
+    atCut.children.length === 3 &&
+    atCut.children.every((child) => child.initialized_at === null && child.starts === null && child.queued === 0)
+  const { sends, once } = atCut.hub === undefined ? { sends: [], once: [] } : await reopenSpawned(db, atCut.hub, gate)
+  const integrity = spawnState(db).integrity
+  const passed = waiting && sends.length === 2 && sends.every((code) => code === 0) && once.every(Boolean)
+  print({ round, cut, holder: holder.pid, hub: atCut.hub, waiting, sends, once, integrity, passed })
+  return passed && integrity === "ok"
+}
+
+// The holder of the immediate cuts reports the counts before it creates hub.
+const holdImmediate = (db: string, cut: string) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      print({ runtime: platformName, pid: process.pid, ...spawnState(db), children: undefined })
+      yield* startThread("hub").pipe(Effect.provideService(Statement.CurrentTransformer, holdSpawn(cut)))
+      fail(`hub's creation finished without reaching the ${cut} cut`)
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Registry.layer(subagentsProject),
+          Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: db }))),
+        ).pipe(Layer.provide(PlatformLive)),
+      ),
+    ),
+  )
+
+// The setEnv perf rule: a tree whose levels have these widths, all of agent hub_leaf, and a tenth as many terminated
+// leaves under its root.
+const benchTree = (widths: ReadonlyArray<number>) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadStore
+    const sql = yield* SqlClient
+    const root = (yield* threads.createThread({ agentId: "hub_leaf" })).id
+    let level = [root]
+    for (const width of widths) {
+      const next: Array<string> = []
+      for (let i = 0; i < width; i++)
+        next.push((yield* threads.createThread({ agentId: "hub_leaf", parentId: level[i % level.length] ?? root })).id)
+      level = next
+    }
+    const live = widths.reduce((sum, width) => sum + width, 0)
+    for (let i = 0; i < live / 10; i++) {
+      const dead = (yield* threads.createThread({ agentId: "hub_leaf", parentId: root })).id
+      yield* sql`UPDATE threads SET terminated_at = 1 WHERE id = ${dead}`
+    }
+    return { root, live }
+  })
+
+// One setEnv's whole transaction, from BEGIN IMMEDIATE through COMMIT, through the runtime's walk and its index.
+const setEnvBench = (rounds: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const trees = [yield* benchTree([2, 4, 4]), yield* benchTree([5, 25, 70])]
+    for (const { root } of trees) yield* setEnvInherited(root, "BENCH_WARM", "warm", "text", external)
+    const measured = new Map(trees.map(({ live }) => [live, [] as Array<number>]))
+    for (let n = 0; n < rounds; n++)
+      for (const { root, live } of trees) {
+        const start = performance.now()
+        yield* setEnvInherited(root, `BENCH_${n}`, `value-${n}`, "text", external)
+        measured.get(live)?.push(performance.now() - start)
+      }
+    const written = new Map<number, number>()
+    for (const { root, live } of trees) {
+      const [row] = yield* sql<{ n: number }>`WITH RECURSIVE tree(id) AS (SELECT ${root}
+          UNION ALL SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+        SELECT count(*) AS n FROM thread_env WHERE name = 'BENCH_0' AND thread_id IN (SELECT id FROM tree)`
+      written.set(live, row?.n ?? 0)
+    }
+    return { measured, written }
+  })
 
 // The perf metric: one crossing's whole transaction, from BEGIN IMMEDIATE through COMMIT, through the runtime's copy.
 const copyBench = (rounds: number) =>
@@ -1659,7 +1837,9 @@ const commands: Record<string, () => Promise<void>> = {
   },
 
   "copy-hold": async () => {
-    if (required("cut") !== "copy") fail(`--cut takes ${copyCuts.join(", ")}`)
+    const cut = required("cut")
+    if (!copyCuts.some((known) => known === cut)) fail(`--cut takes ${copyCuts.join(", ")}`)
+    if (cut !== "copy") return holdImmediate(required("db"), cut)
     const mib = mibOption()
     const script = JSON.stringify({
       responses: [{ text: "Lead settled." }],
@@ -1703,12 +1883,22 @@ const commands: Record<string, () => Promise<void>> = {
     )
   },
   "subagent-kill-mid-copy": async () => {
-    const db = required("db")
+    const db = path.resolve(required("db"))
     const rounds = roundsOption(1)
     const fixed = option("cut")
     if (fixed !== undefined && !copyCuts.some((cut) => cut === fixed)) fail(`--cut takes ${copyCuts.join(", ")}`)
     const results = []
-    for (let round = 1; round <= rounds; round++) results.push(await killMidCopy(db, round))
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-kill-mid-copy-"))
+    try {
+      for (let round = 1; round <= rounds; round++) {
+        const cut = fixed ?? copyCuts[(round - 1) % copyCuts.length] ?? "copy"
+        const gate = path.join(scratch, `round-${round}`)
+        fs.mkdirSync(gate)
+        results.push(cut === "copy" ? await killMidCopy(db, round) : await killMidSpawn(db, round, cut, gate))
+      }
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true })
+    }
     print({ rounds, everyRoundPassed: results.every(Boolean) })
     if (!results.every(Boolean)) process.exitCode = 1
   },
@@ -1728,6 +1918,34 @@ const commands: Record<string, () => Promise<void>> = {
       })
     print({ runtime: platformName, chunksBefore: before, chunksAfter: after, noChunkWritten: before === after })
     if (before !== after || [...sameBytes.values()].some((same) => !same)) process.exitCode = 1
+  },
+  "set-env-bench": async () => {
+    const rounds = roundsOption(5)
+    const { measured, written } = await Effect.runPromise(
+      setEnvBench(rounds).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Registry.layer(subagentsProject),
+            Layer.provideMerge(layer, SqliteLive({ filename: required("db") })),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
+    )
+    const medians = new Map([...measured].map(([live, times]) => [live, median(times)]))
+    for (const [live, times] of measured)
+      print({
+        runtime: platformName,
+        runtimeVersion: process.versions.bun ?? process.versions.node,
+        liveDescendants: live,
+        rounds,
+        medianMs: round(medians.get(live) ?? Number.NaN),
+        minMs: round(Math.min(...times)),
+        maxMs: round(Math.max(...times)),
+        rowsWritten: written.get(live),
+      })
+    const slope = ((medians.get(100) ?? Number.NaN) - (medians.get(10) ?? Number.NaN)) / 90
+    print({ runtime: platformName, slopeUsPerDescendant: round(slope * 1000) })
+    if ([...written].some(([live, rows]) => rows !== live + 1)) process.exitCode = 1
   },
   "files-bench": async () => {
     const rounds = roundsOption(3)
