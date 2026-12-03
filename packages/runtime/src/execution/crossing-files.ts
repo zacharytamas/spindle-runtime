@@ -216,7 +216,8 @@ export const writerOf = (authority: Authority): Writer => ({
 // R2: a create copies the files its caller named, apart from the redacted arguments that the child's schema and the
 // child see. The schema's output must keep the selector as the schema saw it, or the create is refused. A selector the
 // caller supplied must reach that output, because two absent values do not show it unchanged (fix round 1, blocker 3).
-// Equal compares an object's keys in any order, so a schema that only reorders a ref's fields keeps it.
+// Equal compares an object's keys in any order, so a schema that only reorders a ref's fields keeps it. The refusal is
+// fixed text, because the property may be a value the caller classifies after any redaction ran (fix round 2).
 export const createSelector = (
   property: string | undefined,
   raw: Readonly<Record<string, unknown>>,
@@ -227,7 +228,7 @@ export const createSelector = (
   const dropped = raw[property] !== undefined && validated[property] === undefined
   if (dropped || !Equal.equals(validated[property], seen[property]))
     return Result.fail(
-      `The requiredSchema of the child did not keep ${property}, the argument that names its files, as the caller gave it, so Spindle cannot tell which files to copy and created nothing.`,
+      "The requiredSchema of the child changed the attachment selector, so Spindle cannot tell which files to copy and created nothing.",
     )
   return Result.succeed(itemsOf(raw[property]))
 }
