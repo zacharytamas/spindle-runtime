@@ -88,7 +88,12 @@ export const upward = (db: Database) => {
   const message = textOf(sql)
 
   // Rule 5 and brief section 4: what a settlement writes upward, in its own transaction, in this order.
-  const settled = (childId: string, released: Released, facts: UpwardFacts | undefined) =>
+  const settled = (
+    childId: string,
+    released: Released,
+    facts: UpwardFacts | undefined,
+    woke: ((parentId: string) => void) | undefined,
+  ) =>
     Effect.gen(function* () {
       if (released.session.kind !== "close" && !released.failedStart) return
       const parent = yield* link(childId)
@@ -109,7 +114,7 @@ export const upward = (db: Database) => {
         yield* entry(parent, childId, yield* message(childId, released, facts), secrets, now)
         delivered = true
       }
-      if (delivered) facts?.delivered?.(parent.parent_id)
+      if (delivered) woke?.(parent.parent_id)
     })
 
   // Rule 40 and finding 10: a standalone notification commits when it is called, fenced on the child's own origin

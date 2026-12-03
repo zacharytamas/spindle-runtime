@@ -297,6 +297,18 @@ const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, de
   }
 }
 
+// Review finding 3: a command's recovery wakes each parent that its fixed-text delivery enqueued for, after the commit,
+// so no command waits for quiet between that delivery and its parent's claim. A status read wakes nothing.
+const recoverWaking =
+  (runStore: RunStore["Service"], wake: (threadId: string) => Effect.Effect<void, never, Registry | Stores>) =>
+  (threadId: string) =>
+    Effect.suspend(() => {
+      const parents: Array<string> = []
+      return runStore
+        .recoverLost(threadId, (parentId) => parents.push(parentId))
+        .pipe(Effect.andThen(Effect.suspend(() => Effect.forEach(parents, wake, { concurrency: 1, discard: true }))))
+    })
+
 // Each poll settles this holder's claims with no execution behind them before its takeover (review R11), settles runs
 // whose holders died, and interrupts a run here that another process settled. The quiet check shares its permit.
 const controlPoll = (deps: {
@@ -412,6 +424,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       })
       // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, or a wake entry's admission.
       const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.startsStopped })
+      const recover = recoverWaking(runStore, tree.wake)
 
       const statusOf = (threadId: string) =>
         Effect.andThen(
@@ -513,7 +526,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           const policy = yield* admissionPolicy(admission, secrets)
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
-          if (originFlow(origin) === null) yield* runStore.recoverLost(threadId)
+          if (originFlow(origin) === null) yield* recover(threadId)
           const root = send && (yield* Effect.orElseSucceed(tree.rootOf(threadId), () => threadId))
           let seq = 0
           // A wake entry is a start obligation, so its immediate claim is a start claim.
@@ -556,7 +569,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         direct: (call, origin) =>
           Effect.gen(function* () {
             const direct = directExecution(call)
-            yield* runStore.recoverLost(threadId)
+            yield* recover(threadId)
             const run = yield* Effect.uninterruptible(
               Effect.gen(function* () {
                 const claim = (id: string) => runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin)
@@ -624,7 +637,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           while (true) {
             const local = started ?? senders.get(admitted.seq)
             if (local) yield* local.settlement.await
-            yield* runStore.recoverLost(threadId)
+            yield* recover(threadId)
             const snapshot = yield* runStore.senderState(threadId, admitted.seq)
             // No progress ends this send while its entry is still pending, even if cleanup launched a successor.
             // After progress a sender can wait on a running successor without reclaiming the thread itself.

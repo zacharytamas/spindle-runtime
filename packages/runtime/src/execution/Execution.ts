@@ -336,11 +336,11 @@ export class Execution {
       sessionAction,
       due: end.due !== undefined ? end.due : toHuman.has(end.reason) ? human : null,
       startFailed: this.#start && end.status === "failed",
+      delivered: (parentId: string) => {
+        this.#delivered = parentId
+      },
       upward: {
         secrets: { values: this.secrets, names: agent?.secrets.names ?? new Set<string>() },
-        delivered: (parentId: string) => {
-          this.#delivered = parentId
-        },
         ...this.#stopSession?.upward,
         ...(this.#reply !== undefined && { reply: this.#reply }),
         ...(end.error && { error: end.error.message }),

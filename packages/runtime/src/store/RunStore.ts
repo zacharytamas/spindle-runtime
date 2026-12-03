@@ -107,8 +107,6 @@ export interface UpwardFacts {
   // state_stop_session: options.notifyParent and options.status, already validated.
   readonly notify?: string | undefined
   readonly status?: string | undefined
-  // Called when this settlement enqueues an upward entry (review R5).
-  readonly delivered?: ((parentId: string) => void) | undefined
 }
 
 // The session facts a settlement carries from the run. due is the human-backed side whose turn is next.
@@ -117,7 +115,12 @@ export interface SessionFacts {
   readonly due?: "a" | "b" | null | undefined
   readonly startFailed?: boolean | undefined
   readonly upward?: UpwardFacts | undefined
+  // Called when this settlement enqueues an upward entry, so its parent is woken after the commit (review R5). A
+  // recovery has no child text, and the command that ran it still wakes the parent (review finding 3).
+  readonly delivered?: ((parentId: string) => void) | undefined
 }
+
+type Woke = SessionFacts["delivered"]
 
 // A settlement's release of its run, which returns what it decided for the session and the start.
 const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
@@ -322,7 +325,7 @@ export const makeRunStore = (db: Database) => {
         finished = failed OR NOT EXISTS (SELECT 1 FROM queue WHERE seq = waiting_senders.seq)
         WHERE thread_id = ${threadId} AND finished = 0
           ${direct?.wakeSenders ? sql`AND seq <= ${direct.watermark}` : sql.literal("")}`
-      yield* toParent.settled(threadId, released, facts.upward)
+      yield* toParent.settled(threadId, released, facts.upward, facts.delivered)
       return next
     })
 
@@ -346,9 +349,9 @@ export const makeRunStore = (db: Database) => {
       ),
     )
 
-  const settleLost = (threadId: string, row: RunRow & HolderRow, dead: boolean) =>
+  const settleLost = (threadId: string, row: RunRow & HolderRow, dead: boolean, delivered?: Woke) =>
     Effect.gen(function* () {
-      const status = yield* settleWith(threadId, row, { type: "lose" }, CLOSING.lost)
+      const status = yield* settleWith(threadId, row, { type: "lose" }, CLOSING.lost, false, undefined, { delivered })
       if (dead && row.holder_id !== null) yield* removeUnclaimed(row)
       return status
     })
@@ -667,7 +670,7 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
-    recoverLost: (threadId?: string) =>
+    recoverLost: (threadId?: string, delivered?: Woke) =>
       Effect.gen(function* () {
         const candidates = heldRows<RunRow & { id: string }>(
           `id, ${runColumns}`,
@@ -681,7 +684,7 @@ export const makeRunStore = (db: Database) => {
             const recovered = []
             for (const row of yield* candidates) {
               if (!ids.has(row.flow_id) || !(yield* lost(row))) continue
-              yield* settleLost(row.id, row, true)
+              yield* settleLost(row.id, row, true, delivered)
               recovered.push(row.id)
             }
             return recovered
