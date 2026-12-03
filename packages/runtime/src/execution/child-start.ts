@@ -39,6 +39,8 @@ const initialize = Effect.fnUntraced(function* (
   const stored = yield* loadThreadSecrets(threadId, known, flow)
   yield* Effect.ignore(learnSideSecrets(yield* declaredSides(agent), stored, agent))
   const secrets = yield* loadThreadSecrets(threadId, stored, flow)
+  // Narrow recheck: a close the hook requests settles with the names this initialization declared secret.
+  run.declare(secrets.names)
   const services = yield* Effect.context<Registry | Stores>()
   const base = { thread, control, run, services, history: makeHistory(threadId), context: run.context, secrets, chain }
   const { hooks } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)

@@ -287,8 +287,13 @@ export class Execution {
   // invokeTool crosses a user Promise boundary. A tool can catch that rejection,
   // so the owning execution must also receive the storage or ownership failure.
   failPrompt(error: PromptError) {
-    this.#promptFailure ??= error
+    this.recordFailure(error)
     this.cancel("displace")
+  }
+
+  // Records the failure the settlement reports without changing how a stop already under way treats live callbacks.
+  recordFailure(error: PromptError) {
+    this.#promptFailure ??= error
   }
 
   get promptFailure() {

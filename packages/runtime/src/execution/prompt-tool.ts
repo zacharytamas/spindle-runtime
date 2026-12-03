@@ -338,7 +338,7 @@ const sessionCall = (
   // Fix round 2: the fence's refusal of an ended flow is that flow's outcome, and a storage failure fails the run.
   const interrupted = write.pipe(
     Effect.catchTag("FlowEnded", () => Effect.void),
-    Effect.catch((error) => Effect.sync(() => thread.run.failPrompt(error))),
+    Effect.catch((error) => Effect.sync(() => thread.run.recordFailure(error))),
   )
   return runToolCall({ ...context, onEnter }, call).pipe(
     Effect.tap(() => write),
