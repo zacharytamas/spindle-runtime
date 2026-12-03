@@ -155,6 +155,8 @@ export class Execution {
   #completedTurns = 0
   #stopSession: { side: Side; reason: SessionReason; upward: SessionUpward } | undefined
   #delivered: string | undefined
+  // Fix round 2: the names a direct run's prepared definitions declare secret. A turn-driven run reads its agent scope's.
+  #declared: ReadonlySet<string> | undefined
   // Review finding 6: the sequence of the last reply that side A's own prompt wrote in this run.
   #reply: number | undefined
   #sessionEnd: End | undefined
@@ -190,6 +192,9 @@ export class Execution {
   // Brief answer 5: a direct run's setup is done, so a failure of the dispatched tool is not a start failure.
   startServed() {
     this.#start = false
+  }
+  declare(names: ReadonlySet<string>) {
+    this.#declared = names
   }
   recordReply(seq: number) {
     this.#reply = seq
@@ -340,7 +345,7 @@ export class Execution {
         this.#delivered = parentId
       },
       upward: {
-        secrets: { values: this.secrets, names: agent?.secrets.names ?? new Set<string>() },
+        secrets: { values: this.secrets, names: agent?.secrets.names ?? this.#declared ?? new Set<string>() },
         ...this.#stopSession?.upward,
         ...(this.#reply !== undefined && { reply: this.#reply }),
         ...(end.error && { error: end.error.message }),

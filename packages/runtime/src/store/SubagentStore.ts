@@ -231,17 +231,17 @@ export interface ChildSecrets {
 export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
   Effect.map(
     sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env WHERE thread_id = ${threadId}`,
-    (rows) =>
-      new Set([
-        ...values,
-        ...rows.map(toThreadEnv).flatMap((row) => (row.type === "secret" || names.has(row.name) ? [row.value] : [])),
-      ]),
+    (rows) => {
+      const classified = rows.map(toThreadEnv).filter((row) => row.type === "secret" || names.has(row.name))
+      // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
+      return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
+    },
   )
 
 // Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
 // it in the settlement's transaction, and setStatus in its own.
 export const writeStatusText = (sql: SqlClient) => (reference: string, text: string, secrets: ReadonlySet<string>) =>
-  sql`UPDATE subagents SET status_text = ${stored(redactor(secrets)(text))} WHERE reference = ${reference}`
+  sql`UPDATE subagents SET status_text = ${redactor(secrets)(stored(text))} WHERE reference = ${reference}`
 
 // Finding 10: a standalone setStatus commits when it is called, fenced on the caller's own origin first and again last,
 // so a handle that expires while the transaction waits writes nothing.

@@ -5,7 +5,7 @@ import { type Database, nowMicros, unyielding } from "#runtime/store/database.ts
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
 import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
-import { text, textColumn } from "#runtime/store/schema.ts"
+import { stored, text, textColumn } from "#runtime/store/schema.ts"
 
 // Finding 10: a lost run left no live set behind, so its text is this constant, picked from the cause alone.
 const LOST = "Spindle lost the child's run before it settled, so it does not know the outcome."
@@ -52,7 +52,7 @@ const entryOf =
   (enqueue: Database["enqueue"]) =>
   (link: Link, childId: string, content: string, secrets: ReadonlySet<string>, now: number) =>
     Effect.gen(function* () {
-      const input = { role: link.side === "a" ? "user" : "assistant", content, silent: true }
+      const input = { role: link.side === "a" ? "user" : "assistant", content: stored(content), silent: true }
       const policy = yield* codeMessage(input, secrets, { subagent_id: childId })
       const { entry } = yield* policy()
       return yield* enqueue(link.parent_id, entry, true, now)
