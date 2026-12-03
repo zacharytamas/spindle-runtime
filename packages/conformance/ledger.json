@@ -5069,14 +5069,10 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:f89eb38a": {
-		"status": "covered",
+		"status": "not-testable",
 		"milestone": "M3b",
-		"tests": [
-			"packages/runtime/test/execution/subagent-values.test.ts > ordinary create fields redact transferred text while the child keeps its verbatim row",
-			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
-			"packages/runtime/test/execution/subagent-values.test.ts > stored results, final provider requests and observed requests redact marked text after hooks"
-		],
-		"reason": ""
+		"tests": [],
+		"reason": "Applies only inside the optional bootstrap-model pass (specification:subagents:34e53437). Spindle runs no such pass for an immediate child, so there is no bootstrap request to observe."
 	},
 	"infrastructure:runtime:c36ba9d1": {
 		"status": "planned",
