@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook } from "@standardagents/spec"
+import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, FileSystem } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate } from "#conformance/scenarios/harness.ts"
@@ -323,3 +323,47 @@ it.effect(
     }).pipe(Effect.provide(env.layer))
   },
 )
+it.effect("fix round 2 item 1 a direct close redacts a value whose name the child's own tool declares secret", () => {
+  const token = "changed-field-value-27182818"
+  let other: ThreadState | undefined
+  const close = defineTool({
+    description: "Change the field through another handle, then close with its value",
+    variables: [{ name: "FIELD", type: "secret", required: false, description: "A declared secret" }],
+    execute: async (state) => {
+      await other?.setEnv("FIELD", token, { type: "text" })
+      await state.stopSession({ result: token })
+      return { status: "success", result: "closed" }
+    },
+  })
+  const env = upwardSetup([], { tools: { close } })
+  return Effect.gen(function* () {
+    const parent = yield* env.park,
+      child = yield* childOf(parent.id)
+    other = yield* stateAtRest(child)
+    expect((yield* invoke(child, "close")).status).toBe("success")
+    yield* clean(parent.id, child, token)
+    yield* verifyDelivery(parent, [delivery(child, resultText(child, "[redacted]"))])
+    yield* clean(parent.id, child, token)
+  }).pipe(Effect.provide(env.layer))
+})
+it.effect("fix round 2 item 1 an upward write redacts a value in the form that the store keeps", () => {
+  const written = "lone\uD800surrogate-secret"
+  const kept = "lone\uFFFDsurrogate-secret"
+  const env = upwardSetup([])
+  return Effect.gen(function* () {
+    const parent = yield* env.park,
+      child = yield* childOf(parent.id),
+      sql = yield* SqlClient
+    const first = yield* stateAtRest(child),
+      second = yield* stateAtRest(child)
+    // The store keeps the value with U+FFFD in place of its lone surrogate.
+    yield* Effect.promise(() => second.setEnv("MARKER", written, { type: "secret" }))
+    yield* Effect.promise(() => first.notifyParent(written))
+    yield* Effect.promise(() => first.setStatus(written))
+    expect(yield* sql`SELECT status_text FROM subagents WHERE reference=${child}`).toEqual([
+      { status_text: "[redacted]" },
+    ])
+    yield* verifyDelivery(parent, [delivery(child, "[redacted]")])
+    yield* clean(parent.id, child, kept)
+  }).pipe(Effect.provide(env.layer))
+})
