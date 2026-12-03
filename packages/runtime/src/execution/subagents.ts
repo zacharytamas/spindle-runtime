@@ -162,9 +162,12 @@ const maxInstancesResult = (error: SubagentMaxInstances) => {
 
 // Fix round 2: a row that another handle of the caller wrote after the arguments were redacted, and that the caller
 // classifies, would reach the child unvalidated or in plain text, so the commit refuses it.
-class ArgumentsClassified extends Data.TaggedError("ArgumentsClassified")<{ readonly relationship: string }> {
+// Recheck 2: fixed text, so a relationship name that holds the new secret is not echoed.
+const argumentsClassified =
+  "The arguments gained a secret while Spindle validated and stored them, so it created nothing. Call subagent_create again."
+class ArgumentsClassified extends Data.TaggedError("ArgumentsClassified") {
   override get message() {
-    return `The arguments for relationship ${this.relationship} gained a secret while Spindle validated and stored them, so it created nothing. Call subagent_create again.`
+    return argumentsClassified
   }
 }
 
@@ -279,7 +282,7 @@ const commitChild = Effect.fnUntraced(function* (
       })
       const redact = redactor(classified)
       if (JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given))
-        return yield* new ArgumentsClassified({ relationship: relationship.name })
+        return yield* new ArgumentsClassified()
       if (singleton !== undefined)
         yield* Effect.flatMap(
           ThreadStore.use((store) => store.getThread(singleton)),
@@ -324,12 +327,14 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   const raw = parsed.success.arguments ?? {}
   const args = mapStrings(raw, redact, redact)
   const validated = yield* checkArguments(call.context, child, relationship.success.name, args)
-  if (Result.isFailure(validated)) return validated.failure
+  if (Result.isFailure(validated)) {
+    // Recheck 2: a schema's diagnostic can quote a key or value the caller classified before or while it ran.
+    yield* loadThreadSecrets(call.context.thread.id, call.context.secrets)
+    const again = redactor(call.context.secrets.values)
+    return mapStrings(validated.failure, again, again)
+  }
   // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
-  if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args))
-    return toolFailure(
-      `The arguments for relationship ${relationship.success.name} gained a secret while they were validated, so Spindle created nothing. Call subagent_create again.`,
-    )
+  if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args)) return toolFailure(argumentsClassified)
   // R2: the files come from the caller's own arguments, never from a redacted spelling.
   const property = relationship.success.declared.initAttachmentsProperty
   const files = createSelector(property, raw, args, validated.success)
