@@ -26,29 +26,54 @@ export const heldAsks = Effect.suspend(() => {
   return children.length === 0 ? Effect.succeed([]) : SubagentStore.use((store) => store.parkedHumans(children, true))
 })
 
-// Review R10: the child as it is now, when it still awaits a human, and whether the prompt the human saw still shows it.
-export const recheck = (shown: Parked) =>
+type SendOptions = Parameters<ThreadSupervisor["Service"]["send"]>[2]
+
+// The child as it is now, when it still awaits a human.
+const current = (shown: Parked) =>
   Effect.map(
     SubagentStore.use((store) => store.parkedHumans([shown.id], false)),
-    (rows) => {
-      const now = rows.find((row) => row.id === shown.id)
-      const same = now?.session === shown.session && now.due === shown.due && now.position === shown.position
-      return { now, same }
-    },
+    (rows) => rows.find((row) => row.id === shown.id),
   )
 
-// Rule 22 of the perspective: a human answer is a send from the child's human side, so send stores it as user for a
+// Review R10: the line is admitted only while the child still shows the session, due side, and position of the prompt,
+// read in the admission's own transaction. Rule 22: send stores it in the child's human perspective, as user for a
 // human side B and as assistant for a human side A.
-export const sendAnswer = (
-  identify: typeof note,
-  id: string,
-  line: string,
-  options?: Parameters<ThreadSupervisor["Service"]["send"]>[2],
-) =>
-  ThreadSupervisor.use((supervisor) => supervisor.send(id, line, options)).pipe(
-    Effect.asVoid,
-    Effect.catch((error) => identify(`the answer to child ${id} was not sent: ${describeCause(error)}`)),
-  )
+const sendAnswer = (identify: typeof note, shown: Parked, line: string, options: SendOptions) =>
+  Effect.gen(function* () {
+    const store = yield* SubagentStore
+    const admitIf = Effect.map(store.parkedHumans([shown.id], false), (rows) =>
+      rows.some(
+        (row) =>
+          row.id === shown.id &&
+          row.session === shown.session &&
+          row.due === shown.due &&
+          row.position === shown.position,
+      ),
+    )
+    return yield* ThreadSupervisor.use((supervisor) => supervisor.send(shown.id, line, { ...options, admitIf })).pipe(
+      Effect.as("sent" as const),
+      Effect.catchTag("QueueRefused", () => Effect.succeed("stale" as const)),
+      Effect.catch((error) =>
+        Effect.as(identify(`the answer to child ${shown.id} was not sent: ${describeCause(error)}`), "failed" as const),
+      ),
+    )
+  })
+
+// The prompt shows again, for the child as it is now, until a typed line is admitted or the child no longer waits.
+const answer = (terminal: Terminal, identify: typeof note, row: Parked, options: SendOptions) =>
+  Effect.gen(function* () {
+    let shown: Parked | undefined = row
+    while (shown !== undefined) {
+      yield* identify(promptLine(shown))
+      const line = yield* terminal.readLine
+      if (line === null) return "closed" as const
+      if ((yield* sendAnswer(identify, shown, line, options)) !== "stale") return "answered" as const
+      shown = yield* current(shown)
+    }
+    return "gone" as const
+  })
+
+type Terminal = { readonly readLine: Effect.Effect<string | null> }
 
 // What spindle run and spindle send do: holding asks beside delivery from the moment the thread exists (review R1), and
 // settle asks for each parked descendant of the quiet subtree before the command returns.
@@ -64,20 +89,7 @@ export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: t
           Effect.sync(() => printed.add(row.id)),
           identify(line),
         )
-  // Review R10: the prompt shows again until a line answers the child as the prompt showed it.
-  const ask = (row: Parked) =>
-    Effect.gen(function* () {
-      let shown = row
-      while (true) {
-        yield* identify(promptLine(shown))
-        const line = yield* terminal.readLine
-        if (line === null) return "closed" as const
-        const { now, same } = yield* recheck(shown)
-        if (now === undefined) return "gone" as const
-        if (same) return yield* Effect.as(sendAnswer(identify, shown.id, line), "sent" as const)
-        shown = now
-      }
-    })
+  const ask = (row: Parked) => answer(terminal, identify, row, undefined)
   const holding = Effect.forever(
     Effect.gen(function* () {
       for (const row of yield* heldAsks) {
@@ -105,14 +117,13 @@ export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: t
   return { holding, settle }
 })
 
-type SendOptions = Parameters<ThreadSupervisor["Service"]["send"]>[2]
 type AskEvent = { readonly kind: "ask"; readonly row: Parked } | { readonly kind: "line"; readonly line: null }
 
 // spindle chat: a poll offers its loop an ask, which the loop starts only during a turn, so one reader takes each line.
-// The ask prompts, reads one line, and sends it once it still answers the child as shown (review R10). The end of input
-// goes to the loop as its own. drop ends an ask that a new prompt of the loop replaces.
+// The ask prompts and reads until a line is admitted (review R10), and the end of input goes to the loop as its own. drop
+// ends an ask that a new prompt of the loop replaces, and an answer already admitted runs on.
 export const chatAsks = Effect.fnUntraced(function* (
-  terminal: { readonly readLine: Effect.Effect<string | null> },
+  terminal: Terminal,
   identify: typeof note,
   offer: (event: AskEvent) => Effect.Effect<unknown>,
   options: SendOptions,
@@ -122,18 +133,9 @@ export const chatAsks = Effect.fnUntraced(function* (
   const poll = Effect.flatMap(heldAsks, ([row]) => (row && !reading ? offer({ kind: "ask", row }) : Effect.void))
   yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))
   const read = (row: Parked) =>
-    Effect.gen(function* () {
-      let shown = row
-      while (true) {
-        yield* identify(promptLine(shown))
-        const line = yield* terminal.readLine
-        if (line === null) return yield* offer({ kind: "line", line: null })
-        const { now, same } = yield* recheck(shown)
-        if (now === undefined) return
-        if (same) return yield* Effect.forkScoped(sendAnswer(identify, shown.id, line, options))
-        shown = now
-      }
-    }).pipe(
+    Effect.flatMap(answer(terminal, identify, row, options), (ended) =>
+      ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void,
+    ).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           reading = undefined

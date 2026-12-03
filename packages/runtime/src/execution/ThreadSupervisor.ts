@@ -13,7 +13,7 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
-import { projectAttachment } from "#runtime/execution/tools.ts"
+import { projectAttachment, QueueRefused } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { unyielding } from "#runtime/store/database.ts"
@@ -26,7 +26,7 @@ import {
   ThreadTerminated,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { RunStore } from "#runtime/store/RunStore.ts"
+import { type Admitted, RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
@@ -52,6 +52,8 @@ interface SendOptions extends ExecutionOptions {
   readonly interruptedWhileQueued?: Effect.Effect<void>
   readonly onAdmitted?: (seq: number) => void
   readonly onWaiting?: (holder: WaitingHolder) => Effect.Effect<void>
+  // Review R10: read in the admission's transaction. False refuses the send with QueueRefused and admits nothing.
+  readonly admitIf?: Effect.Effect<boolean, SqlError>
 }
 
 export class ThreadSupervisor extends Context.Service<
@@ -97,7 +99,7 @@ const checkOptions = (options: ExecutionOptions) => {
   return undefined
 }
 
-const sendOnly = ["interruptedWhileQueued", "onAdmitted", "onWaiting"] as const
+const sendOnly = ["interruptedWhileQueued", "onAdmitted", "onWaiting", "admitIf"] as const
 
 // Admission and startup spread the options, so attachments leaves them first. Object rest syntax would not do, because
 // V8 reads an excluded getter too. Send reads its own options by name, so one on a prototype still counts. A callback
@@ -392,6 +394,16 @@ const relayedControl = (
   }
 }
 
+// Review R10: the admission's transaction runs a send's check before its policy, so a refused send commits nothing.
+const guarded =
+  <E>(policy: () => Effect.Effect<Admitted, E>, check: SendOptions["admitIf"]) =>
+  (): Effect.Effect<Admitted, E | SqlError | QueueRefused> =>
+    Effect.gen(function* () {
+      if (check !== undefined && !(yield* check))
+        return yield* new QueueRefused({ message: "The thread moved on, so Spindle did not send the message." })
+      return yield* policy()
+    })
+
 // Rule C3: a send's onAdmitted runs after its run is attached. A throw is logged and changes nothing, because the entry
 // and the claim are durable and the run is attached. Review finding 9: the text is redacted with the send's printing set.
 const admitted = (send: SendOptions, seq: number, printing: ReadonlySet<string> = new Set()) =>
@@ -561,7 +573,15 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           const claim = (flowId: string) => (wake ? startClaim(flowId) : { holder: holder.id, flowId })
           const take = (flowId: string) =>
             Effect.map(
-              runStore.admit(threadId, policy, claim(flowId), origin, send !== undefined, [], wake),
+              runStore.admit(
+                threadId,
+                guarded(policy, send?.admitIf),
+                claim(flowId),
+                origin,
+                send !== undefined,
+                [],
+                wake,
+              ),
               (admitted) => {
                 seq = admitted.queued.seq
                 // Rule C3: the install follows the commit with no yield between them, so installs keep commit order.

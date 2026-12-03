@@ -1210,3 +1210,18 @@ it.effect("limit settlement redacts the eligible last reply before storing the w
     expect((yield* results(id))[0]).toMatchObject({ tool_status: "error", content: expected })
   }).pipe(Effect.provide(setup([], {}, true))),
 )
+
+it.effect("review R10 a send whose admission check fails is refused inside the admission and admits nothing", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const supervisor = yield* ThreadSupervisor
+    const refused = yield* Effect.result(supervisor.send(id, "stale answer", { admitIf: Effect.succeed(false) }))
+    expect(refused._tag === "Failure" && refused.failure._tag).toBe("QueueRefused")
+    expect(yield* pending(id)).toEqual([])
+    expect((yield* storedMessages(id)).messages).toEqual([])
+    yield* supervisor.send(id, "current answer", { admitIf: Effect.succeed(true) })
+    expect((yield* storedMessages(id)).messages).toContainEqual(
+      expect.objectContaining({ role: "user", content: "current answer" }),
+    )
+  }).pipe(Effect.provide(setup([], { setup: { provider: new ScriptedProvider([{ text: "ok" }]) } }))),
+)
