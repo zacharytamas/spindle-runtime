@@ -6,7 +6,7 @@ import { hasImmediate, immediateRefusal } from "#runtime/execution/relationships
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
-import { lookup, SetupError } from "#runtime/execution/turn.ts"
+import { isLoaded, lookup, lookupRaw, SetupError } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -33,9 +33,12 @@ export const createThread = (
     if (Result.isFailure(parsed))
       return yield* new SetupError({ message: "Thread arguments must be a plain JSON object" })
     const args = parsed.success
-    const agent = yield* lookup("agent", agentId, undefined)
-    if (!agent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
+    const rawAgent = yield* lookupRaw("agent", agentId, undefined)
+    if (!rawAgent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
       return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
+    if (rawAgent && !isLoaded(rawAgent, "agent"))
+      return yield* new SetupError({ message: `Agent ${agentId} is not a valid agent definition` })
+    const agent = rawAgent
     if (agent && (yield* hasImmediate(agent, newSecrets()))) return yield* new SetupError({ message: immediateRefusal })
     if (agent?.value.sideA?.prompt) {
       const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)

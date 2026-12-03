@@ -12,6 +12,7 @@ import {
   isAgentTool,
   isFunctionTool,
   isLifecycleName,
+  isPromptTool,
   otherSide,
   roleOf,
 } from "#runtime/execution/turn.ts"
@@ -45,19 +46,13 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     )
     const definition =
       candidates.find(isFunctionTool) ??
-      candidates.find((candidate) => candidate.kind === "prompt" && Object.hasOwn(candidate, "value")) ??
+      candidates.find(isPromptTool) ??
       (entry.toolKind === "agent" ? candidates.find(isAgentTool) : undefined)
     const lifecycle =
       entry.toolKind === "lifecycle" && isLifecycleName(entry.toolName)
         ? ({ kind: "lifecycle", name: entry.toolName, caller: "code" } as const)
         : undefined
-    const tool =
-      lifecycle ??
-      (definition?.kind === "prompt" || definition?.kind === "agent"
-        ? (definition as Callable)
-        : isFunctionTool(definition)
-          ? definition
-          : undefined)
+    const tool: Callable | undefined = lifecycle ?? definition
     const exposed =
       turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
     const name = exposed?.name ?? definition?.name ?? entry.toolName

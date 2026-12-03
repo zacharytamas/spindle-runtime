@@ -1,19 +1,30 @@
-import type { PromptDefinition } from "@standardagents/spec"
-import { parseQualifiedName } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
 import { promptScope } from "#runtime/execution/assemble.ts"
-import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "#runtime/execution/env.ts"
+import {
+  instanceEnv,
+  learnDefaults,
+  learnVariable,
+  registerVariables,
+  type Secrets,
+  variablesOf,
+} from "#runtime/execution/env.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
 import {
   type AgentSides,
   type AutomatedSide,
+  type DeclaredAgent,
+  type DeclaredPrompt,
+  type DeclaredTool,
   type DeclaredTurn,
-  type ExposedTool,
-  isAgentTool,
+  isDeclaredAgent,
+  isDeclaredModel,
+  isDeclaredPrompt,
   isFunctionTool,
   type Loaded,
   lookup,
+  lookupAssignedRaw,
   lookupCallable,
+  lookupRaw,
   type PromptSideValue,
   preparePrompt,
   prepareSideValue,
@@ -22,7 +33,6 @@ import {
   type ToolEntry,
 } from "#runtime/execution/turn.ts"
 import { resolveConfig } from "#runtime/providers/config.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
 import type { Thread } from "#runtime/store/model.ts"
 
 // Before the first request, and before spindle run prints a line, the execution learns every secret value that the
@@ -30,9 +40,9 @@ import type { Thread } from "#runtime/store/model.ts"
 // variable that the prompt or one of its tools declares.
 export const promptSecrets = (turn: DeclaredTurn, shared: Secrets): Secrets => {
   const local = { ...shared, declaredText: new Set<string>() }
-  registerVariables(local, turn.prompt.value.variables ?? [])
+  registerVariables(local, variablesOf(turn.prompt.value.variables))
   for (const { tool } of turn.tools.values()) {
-    if (isFunctionTool(tool)) registerVariables(local, tool.value.variables ?? [])
+    if (isFunctionTool(tool)) registerVariables(local, variablesOf(tool.value.variables))
   }
   return local
 }
@@ -40,20 +50,21 @@ export const promptSecrets = (turn: DeclaredTurn, shared: Secrets): Secrets => {
 const secretScopes = (turn: DeclaredTurn, shared: Secrets) => {
   const local = promptSecrets(turn, shared)
   return [
-    { secrets: local, scope: promptScope(turn), variables: turn.prompt.value.variables ?? [] },
-    ...[...turn.tools.values()]
-      .filter(({ tool }) => !isAgentTool(tool))
-      .map(({ tool, entry }) => {
-        const variables = "variables" in tool.value ? (tool.value.variables ?? []) : []
-        if (isFunctionTool(tool)) return { secrets: local, scope: scopeFor(turn, entry), variables }
-        const child = { ...shared, declaredText: new Set<string>() }
-        registerVariables(child, variables)
-        return {
+    { secrets: local, scope: promptScope(turn), variables: variablesOf(turn.prompt.value.variables) },
+    ...[...turn.tools.values()].flatMap(({ tool, entry }) => {
+      if (tool.kind === "agent") return []
+      const variables = variablesOf(tool.value.variables)
+      if (isFunctionTool(tool)) return [{ secrets: local, scope: scopeFor(turn, entry), variables }]
+      const child = { ...shared, declaredText: new Set<string>() }
+      registerVariables(child, variables)
+      return [
+        {
           secrets: child,
           scope: { agent: turn.agent.value.env, toolEntry: entry?.env, prompt: tool.value.env },
           variables,
-        }
-      }),
+        },
+      ]
+    }),
   ]
 }
 
@@ -62,7 +73,7 @@ const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseS
 const learnPromptSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
-  agent: AgentSides["agent"],
+  agent: Loaded<DeclaredAgent>,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
@@ -98,7 +109,7 @@ export const preparePromptTool = Effect.fnUntraced(function* (
 export const learnSideSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
-  agent: AgentSides["agent"],
+  agent: Loaded<DeclaredAgent>,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   for (const turn of prompts) {
@@ -107,28 +118,46 @@ export const learnSideSecrets = Effect.fnUntraced(function* (
   yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
 })
 
+const lookupDeclaredCallable = Effect.fnUntraced(function* (name: string, from: Loaded<DeclaredPrompt>) {
+  const tool = yield* lookup("tool", name, from)
+  if (isFunctionTool(tool)) return tool
+  const prompt = yield* lookupRaw("prompt", name, from)
+  if (prompt !== undefined && isDeclaredPrompt(prompt)) return prompt
+  const agent = yield* lookupRaw("agent", name, from)
+  return agent !== undefined && isDeclaredAgent(agent) ? agent : undefined
+})
+
+export const declaredPromptTurn = Effect.fnUntraced(function* (
+  agent: Loaded<DeclaredAgent>,
+  prompt: Loaded<DeclaredPrompt>,
+  entryEnv?: PromptSideValue["entryEnv"],
+) {
+  const named: unknown = prompt.value.model
+  const rawModel = typeof named === "string" ? yield* lookupRaw("model", named, prompt) : undefined
+  const model = rawModel !== undefined && isDeclaredModel(rawModel) ? rawModel : undefined
+  const tools = new Map<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>()
+  for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
+    const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
+    const tool = typeof name === "string" ? yield* lookupDeclaredCallable(name, prompt) : undefined
+    if (tool && !tools.has(tool.name))
+      tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })
+  }
+  return { kind: "prompt", agent, ...(entryEnv && { entryEnv }), prompt, model, tools } satisfies DeclaredTurn
+})
+
 // Design note rule C4 and review finding 3: the prompt sides an agent declares, read from its definitions as loaded
 // without preparing either side, so no schema is converted, and a tool or a model that no longer resolves leaves the
 // rest of the prompt's declarations in place. A definition's getter runs here as it does in a run, as module code.
 export const declaredSides = Effect.fnUntraced(function* (
-  agent: AgentSides["agent"],
+  agent: Loaded<DeclaredAgent, "agent">,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const turns: Array<DeclaredTurn> = []
-  for (const config of [agent.value.sideA, agent.value.sideB] as ReadonlyArray<unknown>) {
+  for (const config of [agent.value.sideA, agent.value.sideB]) {
     if (!Predicate.isObject(config) || typeof config.prompt !== "string") continue
-    const prompt = yield* lookup("prompt", config.prompt, agent)
-    if (prompt === undefined) continue
-    const named: unknown = prompt.value.model
-    const model = typeof named === "string" ? yield* lookup("model", named, prompt) : undefined
-    const tools = new Map<string, Pick<ExposedTool, "tool" | "entry">>()
-    for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
-      const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
-      const tool = typeof name === "string" ? yield* lookupCallable(name, prompt) : undefined
-      if (tool && !tools.has(tool.name))
-        tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })
-    }
-    turns.push({ kind: "prompt", agent, ...(entryEnv && { entryEnv }), prompt, model, tools })
+    const prompt = yield* lookupRaw("prompt", config.prompt, agent)
+    if (prompt === undefined || !isDeclaredPrompt(prompt)) continue
+    turns.push(yield* declaredPromptTurn(agent, prompt, entryEnv))
   }
   return turns
 })
@@ -156,22 +185,15 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
 ) {
   const reference = thread.handoffEntry
   if (reference === null || name !== thread.agentId) return undefined
-  const [packageId] = parseQualifiedName(reference.prompt)
-  const found = (yield* Registry).resolve(
-    "prompt",
-    reference.prompt,
-    packageId ? { type: "packed", packageId } : { type: "global" },
-  )
-  const prompt =
-    found._tag === "Found" && Object.hasOwn(found.definition, "value")
-      ? (found.definition as Loaded<PromptDefinition>)
-      : undefined
-  const entry = (prompt?.value.tools ?? []).find(
+  const rawPrompt = yield* lookupAssignedRaw("prompt", reference.prompt)
+  const prompt = rawPrompt !== undefined && isDeclaredPrompt(rawPrompt) ? rawPrompt : undefined
+  const tools = Array.isArray(prompt?.value.tools) ? prompt.value.tools : []
+  const entry = tools.find(
     (candidate): candidate is string | ToolEntry =>
       candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),
   )
-  const target = prompt && entry && (yield* lookupCallable(reference.tool, prompt))
-  if (!target || !isAgentTool(target) || target.qualifiedName !== thread.agentId)
+  const target = prompt !== undefined && entry !== undefined ? yield* lookupCallable(reference.tool, prompt) : undefined
+  if (target?.kind !== "agent" || target.qualifiedName !== thread.agentId)
     return yield* new SetupError({
       message: `Thread ${thread.id} was handed off by ${reference.prompt}'s entry for ${reference.tool}, which no longer exists`,
     })

@@ -22,7 +22,7 @@ import { describeCause } from "#runtime/untrusted.ts"
 
 export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}
 
-export interface Loaded<A> extends Definition {
+export interface Loaded<A, K extends Kind = Kind> extends Definition<K> {
   readonly value: A
 }
 
@@ -74,7 +74,7 @@ export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): R
   )
 }
 
-type Defined = Loaded<FunctionTool> | Loaded<PromptDefinition> | Loaded<AgentDefinition>
+type Defined = Loaded<FunctionTool, "tool"> | Loaded<PromptDefinition, "prompt"> | Loaded<AgentDefinition, "agent">
 export type Callable = Defined | LifecycleTool
 export type ToolEntry = PromptToolConfig & SubpromptConfig
 
@@ -110,15 +110,37 @@ export interface HandlerSideValue extends SideIdentity {
   readonly handler: Loaded<HandlerDefinition>
 }
 
+export interface DeclaredAgent {
+  readonly sideA?: unknown
+  readonly sideB?: unknown
+  readonly env?: AgentDefinition["env"]
+}
+
+export interface DeclaredPrompt {
+  readonly model?: unknown
+  readonly tools?: unknown
+  readonly variables?: PromptDefinition["variables"]
+  readonly env?: PromptDefinition["env"]
+}
+
+export interface DeclaredModel {
+  readonly provider: ModelDefinition["provider"]
+}
+
+export type DeclaredTool =
+  | Loaded<FunctionTool, "tool">
+  | Loaded<DeclaredPrompt, "prompt">
+  | Loaded<DeclaredAgent, "agent">
+
 // What learning a prompt side's secrets reads. A prepared side is one, and so is the declaration that classification
 // reads without preparing the side, whose model or tools may not resolve (design note rule C4, review finding 3).
 export interface DeclaredTurn {
   readonly kind: "prompt"
-  readonly agent: Loaded<AgentDefinition>
+  readonly agent: Loaded<DeclaredAgent>
   readonly entryEnv?: PromptToolConfig["env"]
-  readonly prompt: Loaded<PromptDefinition>
-  readonly model: Loaded<ModelDefinition> | undefined
-  readonly tools: ReadonlyMap<string, Pick<ExposedTool, "tool" | "entry">>
+  readonly prompt: Loaded<DeclaredPrompt>
+  readonly model: Loaded<DeclaredModel> | undefined
+  readonly tools: ReadonlyMap<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>
 }
 
 export type AutomatedSide = PromptSideValue | HandlerSideValue
@@ -133,34 +155,96 @@ export interface AgentSides {
 
 export const otherSide = (side: Side): Side => (side === "a" ? "b" : "a")
 
-export const isFunctionTool = (definition: Definition | undefined): definition is Loaded<FunctionTool> => {
-  const value = definition?.value
+export const isFunctionTool = (definition: Definition | undefined): definition is Loaded<FunctionTool, "tool"> => {
+  if (definition?.kind !== "tool") return false
+  const value = definition.value
   return (
     Predicate.isObject(value) &&
-    typeof value.execute === "function" &&
-    typeof value.description === "string" &&
+    Predicate.isFunction(value.execute) &&
+    Predicate.isString(value.description) &&
     (value.args === null ||
       value.args === undefined ||
-      (Predicate.isObject(value.args) && typeof value.args.safeParseAsync === "function"))
+      (Predicate.isObject(value.args) && Predicate.isFunction(value.args.safeParseAsync)))
   )
 }
 
-type Values = Record<Kind, unknown> & {
-  agent: AgentDefinition
-  prompt: PromptDefinition
-  model: ModelDefinition
-  handler: HandlerDefinition
+type Values = {
+  readonly agent: AgentDefinition
+  readonly prompt: PromptDefinition
+  readonly model: ModelDefinition
+  readonly handler: unknown
+  readonly tool: unknown
+  readonly hook: unknown
+  readonly effect: unknown
 }
+
+const isAgentValue = (value: unknown): value is AgentDefinition =>
+  Predicate.isObject(value) && Predicate.isObject(value.sideA) && Predicate.isObject(value.sideB)
+
+const isPromptValue = (value: unknown): value is PromptDefinition =>
+  Predicate.isObject(value) &&
+  Predicate.isString(value.model) &&
+  (Predicate.isString(value.prompt) || Array.isArray(value.prompt))
+
+const isModelValue = (value: unknown): value is ModelDefinition =>
+  Predicate.isObject(value) && Predicate.isString(value.model) && Predicate.isFunction(value.provider)
+
+const isValueOf: { readonly [K in Kind]: Predicate.Refinement<unknown, Values[K]> } = {
+  agent: isAgentValue,
+  prompt: isPromptValue,
+  model: isModelValue,
+  handler: Predicate.isUnknown,
+  tool: Predicate.isUnknown,
+  hook: Predicate.isUnknown,
+  effect: Predicate.isUnknown,
+}
+
+const hasValue = <K extends Kind>(definition: Definition<K>): definition is Loaded<unknown, K> =>
+  Object.hasOwn(definition, "value")
+
+export const isDeclaredAgent = (definition: Definition): definition is Loaded<DeclaredAgent, "agent"> =>
+  definition.kind === "agent" && hasValue(definition) && Predicate.isObject(definition.value)
+
+export const isDeclaredPrompt = (definition: Definition): definition is Loaded<DeclaredPrompt, "prompt"> =>
+  definition.kind === "prompt" && hasValue(definition) && Predicate.isObject(definition.value)
+
+export const isDeclaredModel = (definition: Definition): definition is Loaded<DeclaredModel, "model"> =>
+  definition.kind === "model" &&
+  hasValue(definition) &&
+  Predicate.isObject(definition.value) &&
+  Predicate.isFunction(definition.value.provider)
+
+export const isLoaded = <K extends Kind>(definition: Definition<K>, kind: K): definition is Loaded<Values[K], K> =>
+  hasValue(definition) && isValueOf[kind](definition.value)
+
+const isLoadedHandler = (definition: Loaded<unknown, "handler">): definition is Loaded<HandlerDefinition, "handler"> =>
+  isHandler(definition.value) && Predicate.isFunction(definition.value.execute)
+
+const resolveRaw = <K extends Kind>(
+  registry: Registry["Service"],
+  kind: K,
+  name: string,
+  from: Definition | undefined,
+): Loaded<unknown, K> | undefined => {
+  const resolution = registry.resolve(kind, name, from === undefined ? { type: "global" } : namespaceOf(from))
+  return resolution._tag === "Found" && hasValue(resolution.definition) ? resolution.definition : undefined
+}
+
+export const lookupRaw = Effect.fn("lookupRaw")(function* <K extends Kind>(
+  kind: K,
+  name: string,
+  from: Definition | undefined,
+): Effect.fn.Return<Loaded<unknown, K> | undefined, never, Registry> {
+  return resolveRaw(yield* Registry, kind, name, from)
+})
 
 export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   kind: K,
   name: string,
   from: Definition | undefined,
-) {
-  const registry = yield* Registry
-  const resolution = registry.resolve(kind, name, from === undefined ? { type: "global" } : namespaceOf(from))
-  if (resolution._tag !== "Found" || !Object.hasOwn(resolution.definition, "value")) return undefined
-  return resolution.definition as Loaded<Values[K]> & { readonly kind: K }
+): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
+  const found = resolveRaw(yield* Registry, kind, name, from)
+  return found !== undefined && isLoaded(found, kind) ? found : undefined
 })
 
 export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {
@@ -168,8 +252,11 @@ export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: 
   return isFunctionTool(tool) ? tool : ((yield* lookup("prompt", name, from)) ?? (yield* lookup("agent", name, from)))
 })
 
-export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition> =>
-  tool.kind === "agent" && Object.hasOwn(tool, "value")
+export const isPromptTool = (tool: Definition): tool is Loaded<PromptDefinition, "prompt"> =>
+  tool.kind === "prompt" && Object.hasOwn(tool, "value") && isPromptValue(tool.value)
+
+export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition, "agent"> =>
+  tool.kind === "agent" && Object.hasOwn(tool, "value") && isAgentValue(tool.value)
 
 function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>) {
   if (target.value.exposeAsTool !== true) return `Agent ${target.qualifiedName} does not set exposeAsTool`
@@ -187,14 +274,33 @@ const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinitio
   if (typeof side?.prompt === "string") return yield* lookup("prompt", side.prompt, target)
 })
 
-// Durable owners and admitted queue entries were resolved at their original visibility boundary.
-export const assignedAgent = Effect.fnUntraced(function* (name: string) {
+const resolveAssignedRaw = <K extends Kind>(
+  registry: Registry["Service"],
+  kind: K,
+  name: string,
+): Loaded<unknown, K> | undefined => {
   const [packageId] = parseQualifiedName(name)
-  const registry = yield* Registry
-  const match = registry.resolve("agent", name, packageId ? { type: "packed", packageId } : { type: "global" })
-  if (match._tag === "Found" && Object.hasOwn(match.definition, "value"))
-    return match.definition as Loaded<AgentDefinition>
+  const match = registry.resolve(kind, name, packageId ? { type: "packed", packageId } : { type: "global" })
+  return match._tag === "Found" && hasValue(match.definition) ? match.definition : undefined
+}
+
+// Durable owners and admitted queue entries were resolved at their original visibility boundary.
+export const lookupAssignedRaw = Effect.fnUntraced(function* <K extends Kind>(
+  kind: K,
+  name: string,
+): Effect.fn.Return<Loaded<unknown, K> | undefined, never, Registry> {
+  return resolveAssignedRaw(yield* Registry, kind, name)
 })
+
+const lookupAssigned = Effect.fnUntraced(function* <K extends Kind>(
+  kind: K,
+  name: string,
+): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
+  const found = resolveAssignedRaw(yield* Registry, kind, name)
+  return found !== undefined && isLoaded(found, kind) ? found : undefined
+})
+
+export const assignedAgent = (name: string) => lookupAssigned("agent", name)
 
 export const handoffFromThread = Effect.fnUntraced(function* (
   ownerName: string,
@@ -210,8 +316,15 @@ const hasBacking = (side: AgentDefinition["sideA"] | undefined) =>
   side && (side.human === true || typeof side.prompt === "string" || typeof side.handler === "string")
 
 export const loadAgent = Effect.fn("loadAgent")(function* (agentName: string, assigned = false) {
-  const agent = assigned ? yield* assignedAgent(agentName) : yield* lookup("agent", agentName, undefined)
-  if (agent === undefined) return yield* new SetupError({ message: `No agent named ${agentName} is defined` })
+  const raw = assigned ? yield* lookupAssignedRaw("agent", agentName) : yield* lookupRaw("agent", agentName, undefined)
+  if (raw === undefined) return yield* new SetupError({ message: `No agent named ${agentName} is defined` })
+  if (!isLoaded(raw, "agent"))
+    return yield* new SetupError({
+      message: Predicate.isObject(raw.value)
+        ? `Agent ${agentName} must define a backing for both sides`
+        : `Agent ${agentName} is not a valid agent definition`,
+    })
+  const agent = raw
   for (const side of [agent.value.sideA, agent.value.sideB]) {
     if (!hasBacking(side))
       return yield* new SetupError({ message: `Agent ${agentName} must define a backing for both sides` })
@@ -328,18 +441,22 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
       return yield* new SetupError({
         message: `Agent ${agent.qualifiedName} names handler ${config.handler}, which is not defined`,
       })
-    if (!isHandler(handler.value) || typeof handler.value.execute !== "function")
+    if (!isLoadedHandler(handler))
       return yield* new SetupError({
         message: `Agent ${agent.qualifiedName} needs a handler defined with defineHandler() for ${config.handler}`,
       })
     return { kind: "handler", agent, side, role, config, handler, entryEnv } satisfies HandlerSideValue
   }
-  const prompt = yield* lookup("prompt", config.prompt, agent)
-  if (prompt === undefined)
+  const rawPrompt = yield* lookupRaw("prompt", config.prompt, agent)
+  if (rawPrompt === undefined)
     return yield* new SetupError({
       message: `Agent ${agent.qualifiedName} names prompt ${config.prompt}, which is not defined`,
     })
-  return yield* preparePrompt(agent, side, config, prompt, entryEnv)
+  if (!isLoaded(rawPrompt, "prompt"))
+    return yield* new SetupError({
+      message: `Prompt ${rawPrompt.qualifiedName} is not a valid prompt definition`,
+    })
+  return yield* preparePrompt(agent, side, config, rawPrompt, entryEnv)
 })
 
 export const preparePrompt = Effect.fnUntraced(function* (
@@ -350,11 +467,16 @@ export const preparePrompt = Effect.fnUntraced(function* (
   entryEnv?: PromptToolConfig["env"],
 ) {
   const role = roleOf(side)
-  const model = yield* lookup("model", prompt.value.model, prompt)
-  if (model === undefined)
+  const rawModel = yield* lookupRaw("model", prompt.value.model, prompt)
+  if (rawModel === undefined)
     return yield* new SetupError({
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
+  if (!isLoaded(rawModel, "model"))
+    return yield* new SetupError({
+      message: `Model ${rawModel.qualifiedName} is not a valid model definition`,
+    })
+  const model = rawModel
   const tools = yield* exposedTools(prompt, model, agent)
   return {
     agent,

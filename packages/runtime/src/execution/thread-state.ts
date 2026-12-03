@@ -67,6 +67,7 @@ import {
   type FunctionTool,
   type Loaded,
   lookup,
+  lookupRaw,
   otherSide,
   SetupError,
 } from "#runtime/execution/turn.ts"
@@ -580,7 +581,7 @@ function definitions(state: StateContext, { run, check }: Bridge) {
     (kind: "model" | "prompt" | "agent") =>
     <T = unknown>(name: string) => {
       if (typeof name !== "string") return invalid(`load ${kind} takes a string name`)
-      return run(lookup(kind, name, state.from)).then((found) => {
+      return run(lookupRaw(kind, name, state.from)).then((found) => {
         if (found === undefined) throw new Error(`No ${kind} named ${name} is defined`)
         return found.value as T
       })
