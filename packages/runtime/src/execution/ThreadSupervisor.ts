@@ -145,7 +145,9 @@ function senderMayResume(settlement: { tookEntry: boolean; status: ThreadStatus 
 
 interface TreeDeps {
   readonly runStore: RunStore["Service"]
-  readonly live: ReadonlyMap<string, Execution>
+  // Review finding 5: every flow this process holds or reserved, with its execution until that run has published, so
+  // a run whose thread already has a successor still counts until it has woken its parent.
+  readonly flows: ReadonlyMap<string, Execution | undefined>
   // Review R11: held by the whole control poll and by the quiet check, so no check falls inside a poll.
   readonly poll: Semaphore.Semaphore
   readonly isClosing: () => boolean
@@ -246,7 +248,8 @@ const commandLogging = Effect.gen(function* () {
   return { loggers: yield* Effect.service(Logger.CurrentLoggers), console: yield* Effect.service(Console.Console) }
 })
 
-const treeMethods = ({ runStore, live, poll, isClosing, claimStart, ambient, defaults }: TreeDeps) => {
+const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, defaults }: TreeDeps) => {
+  const runs = () => [...flows.values()].filter((run) => run !== undefined)
   // Ownership decision 5: set by the first Ctrl-C and cleared only by a human's new send. Every claim for a start
   // obligation reads it under the write lock (startClaim), so a stop that arrives before the claim commits keeps the
   // obligation for the next command. The read in wake only skips a claim that would be withdrawn.
@@ -256,7 +259,7 @@ const treeMethods = ({ runStore, live, poll, isClosing, claimStart, ambient, def
   const settings = treeSettings(runStore, defaults)
   const wake = (threadId: string) =>
     Effect.suspend(() => (isClosing() || startsStopped ? Effect.void : Effect.asVoid(claimStart(threadId))))
-  const running = () => [...live.values()].find((run) => !run.settlement.isDone())
+  const running = () => runs().find((run) => !run.settlement.isDone())
   return {
     wake,
     rootOf: settings.rootOf,
@@ -281,18 +284,47 @@ const treeMethods = ({ runStore, live, poll, isClosing, claimStart, ambient, def
     stopAll: Effect.sync(() => {
       startsStopped = true
       let accepted = false
-      for (const run of live.values()) if (run.requestStop()) accepted = true
+      for (const run of runs()) if (run.requestStop()) accepted = true
       return accepted
     }),
     abortAll: (exiting: boolean) =>
       Effect.sync(() => {
         startsStopped = true
-        const runs = [...live.values()].filter((run) => !run.ended)
-        for (const run of runs) run.cancel(exiting ? "exit" : "hold")
-        return runs.length > 0
+        const active = runs().filter((run) => !run.ended)
+        for (const run of active) run.cancel(exiting ? "exit" : "hold")
+        return active.length > 0
       }),
   }
 }
+
+// Each poll settles this holder's claims with no execution behind them before its takeover (review R11), settles runs
+// whose holders died, and interrupts a run here that another process settled. The quiet check shares its permit.
+const controlPoll = (deps: {
+  readonly runStore: RunStore["Service"]
+  readonly live: ReadonlyMap<string, Execution>
+  readonly flows: ReadonlyMap<string, Execution | undefined>
+  readonly holderId: string
+  readonly takeover: ReturnType<typeof treeMethods>["takeover"]
+  readonly poll: Semaphore.Semaphore
+}) =>
+  Effect.gen(function* () {
+    const { runStore, flows } = deps
+    const running = [...deps.live]
+    const owned = yield* runStore.owned(deps.holderId)
+    for (const [threadId, flowId] of owned)
+      if (!flows.has(flowId))
+        yield* runStore.settle(
+          threadId,
+          { flowId },
+          { state: "failed", reason: "execution_lost" },
+          { continueIfQueued: false, closing: CLOSING.lost },
+        )
+    yield* runStore.recoverLost()
+    yield* deps.takeover
+    yield* runStore.pruneHolders()
+    for (const [threadId, run] of running)
+      if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
+  }).pipe(deps.poll.withPermits(1))
 
 // Review finding 9: a relayed handle's control. The target, the fence, and the secret set all come from the authority,
 // bound once, and an admission wakes the target.
@@ -362,13 +394,13 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       // The threads that this process runs, and the flows it holds or is about to hold. A claim of this holder whose
       // flow is in neither has no execution behind it.
       const live = new Map<string, Execution>()
-      const flows = new Set<string>()
+      const flows = new Map<string, Execution | undefined>()
       const senders = new Map<number, Execution | undefined>()
       const stores = yield* Effect.context<Stores>()
       const poll = yield* Semaphore.make(1)
       const tree = treeMethods({
         runStore,
-        live,
+        flows,
         poll,
         ambient: Option.map(yield* Effect.serviceOption(Registry), (registry) =>
           Context.add(stores, Registry, registry),
@@ -391,7 +423,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
       const reserve = <A, E>(take: (flowId: string) => Effect.Effect<A, E>) =>
         Effect.gen(function* () {
           const flowId = crypto.randomUUID()
-          flows.add(flowId)
+          flows.set(flowId, undefined)
           const value = yield* take(flowId).pipe(Effect.onError(() => Effect.sync(() => flows.delete(flowId))))
           return { flowId, value }
         })
@@ -424,6 +456,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           const prior = live.get(threadId)
           if (prior && !prior.ended) prior.cancel("displace")
           live.set(threadId, run)
+          flows.set(flowId, run)
           const wakeDelivered = Effect.suspend(() => (run.delivered ? tree.wake(run.delivered) : Effect.void))
           const resume = Effect.suspend(() =>
             closing
@@ -555,25 +588,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         relayed: (authority) => relayedControl(authority, admit, terminate, statusOf),
       })
 
-      // Each poll settles this holder's claims with no execution behind them before its takeover (review R11), settles
-      // runs whose holders died, and interrupts a run here that another process settled. The quiet check shares its permit.
-      const tick = Effect.gen(function* () {
-        const running = [...live]
-        const owned = yield* runStore.owned(holder.id)
-        for (const [threadId, flowId] of owned)
-          if (!flows.has(flowId))
-            yield* runStore.settle(
-              threadId,
-              { flowId },
-              { state: "failed", reason: "execution_lost" },
-              { continueIfQueued: false, closing: CLOSING.lost },
-            )
-        yield* runStore.recoverLost()
-        yield* tree.takeover
-        yield* runStore.pruneHolders()
-        for (const [threadId, run] of running)
-          if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
-      }).pipe(poll.withPermits(1))
+      const tick = controlPoll({ runStore, live, flows, holderId: holder.id, takeover: tree.takeover, poll })
 
       yield* Effect.addFinalizer(() => {
         closing = true
