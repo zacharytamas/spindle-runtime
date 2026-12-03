@@ -125,8 +125,12 @@ interface WritePolicy {
 }
 
 // Rule 19: a path is never redacted, so a reference whose path holds a secret is not stored, and the text says so.
-// A secret can span the content and the note, or the joined names, so the joined text is redacted as a whole.
-const withoutSecretPaths = (message: Message, redact: (text: string) => string): Message => {
+// A secret can span the content and the note, or the joined names, so the joined text is redacted as a whole. Recovery's
+// repair of a tool message applies it too (fix round 1, blocker 2).
+export const withoutSecretPaths = <M extends Pick<Message, "content" | "attachments">>(
+  message: M,
+  redact: (text: string) => string,
+): M => {
   const refs = message.attachments ?? []
   const unsafe = refs.filter((ref) => redact(ref.path) !== ref.path)
   if (unsafe.length === 0) return message

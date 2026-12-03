@@ -1,9 +1,10 @@
-import type { AttachmentRef, ThreadStatus } from "@standardagents/spec"
+import type { AttachmentRef, Message, ThreadStatus } from "@standardagents/spec"
 import { Context, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
 import { crossedEntry, type MessageCrossing } from "#runtime/execution/crossing-files.ts"
+import { withoutSecretPaths } from "#runtime/execution/messages.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
@@ -330,7 +331,12 @@ export const makeRunStore = (db: Database) => {
       const repair = yield* wait.repair(flowId, seq, callId, cascade)
       if (repair?.content == null) return repair
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
-      return { ...repair, content: redactor(secrets)(stored(repair.content)), attachments: repairRefs(repair, secrets) }
+      const redact = redactor(secrets)
+      const message: Pick<Message, "content" | "attachments"> = {
+        content: redact(stored(repair.content)),
+        attachments: repairRefs(repair, secrets) ?? null,
+      }
+      return { ...repair, ...withoutSecretPaths(message, redact) }
     })
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
