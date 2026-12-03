@@ -456,3 +456,28 @@ for (const file of [true, false]) {
     }),
   )
 }
+
+scenario("chat asks for a quiet nonblocking child before the next root input", () =>
+  Effect.gen(function* () {
+    const end = { toolCalls: [{ name: "end_session", arguments: {} }] }
+    const s = yield* setup(["asker"], { asker: [{ text: "Approve deployment?" }, end, { text: "closed" }] })
+    const session = yield* chat(s.gate, ["lead", "--dir", dir, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    yield* shown(session, /(?:^|\n)> /)
+    yield* session.type("go\n")
+    const id = yield* shown(session, promptFor("asker"), "spindle: resume")
+    yield* session.type("approval-for-child\n")
+    yield* until(
+      "the root prompt after the child's answer",
+      Effect.sync(() => output(session).split(/(?:^|\n)> /).length >= 3),
+    )
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+    const recipients = yield* query(
+      s.db,
+      "SELECT t.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.content='approval-for-child'",
+    )
+    expect(recipients).toEqual([{ id }])
+  }),
+)
