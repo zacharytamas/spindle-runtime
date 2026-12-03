@@ -138,12 +138,12 @@ for (const interrupts of [1, 2, 3]) {
         yield* writeScript(at("hold.json"), {
           lead: {
             responses: [
-              { toolCalls: [create("asker", "one"), create("work_notes", "two")] },
+              { toolCalls: [create("asker", "one"), create("researcher", "two")] },
               { text: "lead finished" },
             ],
           },
           asker: { responses: [hold("one")] },
-          notes: { responses: [hold("two")] },
+          researcher: { responses: [hold("two")] },
         })
         const session = yield* chat(gate, ["lead", ...flags, "--db", db, "--script", at("hold.json")], {
           view: "merged",

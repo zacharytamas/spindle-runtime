@@ -468,7 +468,10 @@ describe("spindle chat", () => {
         const made = yield* spindleWith(gate, ["run", "main", "-m", "hi", "--dir", gate, "--db", db, "--script", reply])
         expect(yield* made.exit).toBe(0)
         const thread = yield* threadOf(made)
-        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'REGION', ?, 'text')", [thread, value])
+        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'REGION', ?, 'text')", [
+          thread,
+          value,
+        ])
         const resume = ["main", "--dir", gate, "--db", db, "--thread", thread]
 
         const failed = yield* chat(gate, [...resume, "--script", at(`${value}.json`)])
