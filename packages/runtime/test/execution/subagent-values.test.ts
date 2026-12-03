@@ -239,6 +239,43 @@ it.effect("a create's first message and copied attachment redact a transferred t
   }),
 )
 
+for (const mode of ["immediate", "by-name caller"] as const)
+  it.effect(`${mode} creation keeps the declared text type of a transferred value`, () => {
+    const color = textVariable("COLOR")
+    const launch = defineTool({
+      description: "Create a worker",
+      variables: [color],
+      uses: ["subagent_create"],
+      execute: async (s) => s.invokeTool("subagent_create", { agent: "worker", name: "chart" }),
+    })
+    const forward = defineTool({
+      description: "Dispatch the launcher by name",
+      uses: ["launch"],
+      execute: async (s) => s.invokeTool("launch", {}),
+    })
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([calls("forward"), { text: "done" }, { text: "done" }]),
+      tools: { launch, forward },
+      agents: [plain("worker", "page")],
+      prompts: [prompt("page")],
+      prompt: {
+        env: { COLOR: "blue" },
+        variables: mode === "immediate" ? [color] : [],
+        tools: mode === "immediate" ? [] : ["forward"],
+      },
+      side: {
+        stopOnResponse: true,
+        subagents: [{ agent: "worker", scopedEnv: ["COLOR"], immediate: mode === "immediate" }],
+      },
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      if (mode !== "immediate") yield* sendMessage(id, "work")
+      const rows = yield* SqlClient.use((sql) => sql`SELECT value,type,transfer FROM thread_env WHERE thread_id<>${id}`)
+      expect(rows).toEqual([{ value: "blue", type: "text", transfer: 1 }])
+    }).pipe(Effect.provide(makeLayer(setup)))
+  })
+
 const interpolation: Partial<PromptDefinition> = {
   variables: [textVariable("WORK_ID")],
   prompt: [{ type: "env", property: "WORK_ID" }],

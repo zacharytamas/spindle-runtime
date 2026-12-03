@@ -150,15 +150,20 @@ const fieldsOf = (value: unknown) => {
 
 const skipped = Symbol("skipped")
 
+// A tool reads with the run's declarations and its own.
+const toolSecrets = (tool: Loaded<FunctionTool> | Loaded<PromptDefinition>, secrets: Secrets): Secrets => {
+  const local: Secrets = { ...secrets, declaredText: new Set(secrets.declaredText) }
+  registerVariables(local, tool.value.variables ?? [])
+  return local
+}
+
 export const learnToolVariables = Effect.fnUntraced(function* (
   scope: EnvScope,
   tool: Loaded<FunctionTool> | Loaded<PromptDefinition>,
   secrets: Secrets,
 ) {
-  const variables = tool.value.variables ?? []
-  const local: Secrets = { ...secrets, declaredText: new Set(secrets.declaredText) }
-  registerVariables(local, variables)
-  for (const variable of variables) yield* learnVariable(scope, variable.name, local)
+  const local = toolSecrets(tool, secrets)
+  for (const variable of tool.value.variables ?? []) yield* learnVariable(scope, variable.name, local)
   return local
 })
 
@@ -401,13 +406,16 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
   if (outside !== undefined) return failed(outside)
   if (!target) return failed(`No tool named ${name} is defined`)
-  // Rule 46: a lifecycle call from code resolves its transfers in the env its calling tool reads.
+  // Rule 46: a lifecycle call from code resolves its transfers in the env its calling tool reads, with that tool's
+  // declarations even when the prompt does not list it (review finding 8).
   const exposedAs = target.kind === "lifecycle" ? caller : target
   const entry =
     context.turn.kind === "prompt"
       ? [...context.turn.tools.values()].find((exposed) => exposed.tool === exposedAs)?.entry
       : undefined
-  return (yield* executeTool(context, target, entry, input, onExecute, writeCall))?.result ?? notRun
+  const reads =
+    target.kind === "lifecycle" && caller ? { ...context, secrets: toolSecrets(caller, context.secrets) } : context
+  return (yield* executeTool(reads, target, entry, input, onExecute, writeCall))?.result ?? notRun
 })
 
 export const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const

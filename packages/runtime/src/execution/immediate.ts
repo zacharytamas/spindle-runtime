@@ -4,12 +4,19 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { type EnvScope, flagEnabled, learnRow, lookupEnv, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
-import { declaredSides, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
+import { declaredSides, learnSideSecrets, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { descriptionOf } from "#runtime/execution/relationships.ts"
 import { resolveTransfers, type SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
 import { relayFrom, type ThreadControl } from "#runtime/execution/thread-state.ts"
-import { type Loaded, lookup, type Relationship, relationshipsOf, SetupError } from "#runtime/execution/turn.ts"
+import {
+  type DeclaredTurn,
+  type Loaded,
+  lookup,
+  type Relationship,
+  relationshipsOf,
+  SetupError,
+} from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { ValueNotJson } from "#runtime/store/model.ts"
@@ -55,15 +62,24 @@ const parentSecrets = Effect.fnUntraced(function* (parent: Parent) {
   const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
   const secrets: Secrets = { ...newSecrets(), threadEnv: (name) => Effect.succeed(rows.get(name)) }
   for (const row of rows.values()) learnRow(secrets, row)
-  yield* Effect.ignore(
-    Effect.flatMap(declaredSides(parent.agent), (sides) => learnSideSecrets(sides, secrets, parent.agent)),
-  )
-  return secrets
+  const sides = yield* Effect.orElseSucceed(declaredSides(parent.agent), () => [])
+  yield* Effect.ignore(learnSideSecrets(sides, secrets, parent.agent))
+  return { secrets, sides }
 })
 
-const sideScope = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, config: SideConfig | undefined) {
+// Review finding 8: a side reads with its own prompt's declarations, as that side's run would.
+const sideScope = Effect.fnUntraced(function* (
+  agent: Loaded<AgentDefinition>,
+  config: SideConfig | undefined,
+  sides: ReadonlyArray<DeclaredTurn>,
+  shared: Secrets,
+) {
   const prompt = typeof config?.prompt === "string" ? yield* lookup("prompt", config.prompt, agent) : undefined
-  return { agent: agent.value.env, toolEntry: undefined, prompt: prompt?.value.env } satisfies EnvScope
+  const turn = sides.find((side) => side.prompt.qualifiedName === prompt?.qualifiedName)
+  return {
+    scope: { agent: agent.value.env, toolEntry: undefined, prompt: prompt?.value.env } satisfies EnvScope,
+    secrets: turn === undefined ? shared : promptSecrets(turn, shared),
+  }
 })
 
 // Rule 61: an enabled immediate relationship's agent, or nothing for one that is not immediate or is switched off.
@@ -123,12 +139,12 @@ export const spawnImmediate = (
   parent: Parent,
 ): Effect.Effect<ReadonlyArray<Spawned>, ImmediateRefused, Registry> =>
   Effect.gen(function* () {
-    const secrets = yield* parentSecrets(parent)
+    const { secrets: shared, sides } = yield* parentSecrets(parent)
     const spawnGroupId = crypto.randomUUID()
     const spawned: Array<Spawned> = []
     for (const side of ["a", "b"] as const) {
       const config = side === "a" ? parent.agent.value.sideA : parent.agent.value.sideB
-      const scope = yield* sideScope(parent.agent, config)
+      const { scope, secrets } = yield* sideScope(parent.agent, config, sides, shared)
       for (const relationship of relationshipsOf(config)) {
         const agent = yield* immediateAgent(parent, relationship, scope, secrets)
         if (agent === undefined) continue
