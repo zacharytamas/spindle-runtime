@@ -144,9 +144,8 @@ const transferredNames = (declared: SubagentRelationship) => {
 }
 
 // R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
-// instance environment.
-export const resolveTransfers = Effect.fnUntraced(function* (
-  relationship: string,
+// instance environment, and the names that resolve to nothing.
+export const lookupTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
@@ -158,6 +157,16 @@ export const resolveTransfers = Effect.fnUntraced(function* (
     if (found === undefined) missing.push(name)
     else transfers.push({ name, value: found.value, type: found.type })
   }
+  return { transfers, missing }
+})
+
+export const resolveTransfers = Effect.fnUntraced(function* (
+  relationship: string,
+  declared: SubagentRelationship,
+  scope: EnvScope,
+  secrets: Secrets,
+) {
+  const { transfers, missing } = yield* lookupTransfers(declared, scope, secrets)
   if (missing.length > 0) return yield* new SubagentEnvRequired({ relationship, missing })
   return transfers
 })

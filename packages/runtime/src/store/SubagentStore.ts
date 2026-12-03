@@ -305,18 +305,20 @@ export interface ChildSecrets {
   readonly names: ReadonlySet<string>
 }
 
-export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
+// A thread's rows as the caller's transaction reads them.
+export const envRowsAt = (sql: SqlClient, threadId: string) =>
   Effect.map(
     sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env WHERE thread_id = ${threadId}`,
-    (rows) => {
-      // Rule 47: a transferred row is a secret of the thread whatever its display type.
-      const classified = rows
-        .map(toThreadEnv)
-        .filter((row) => row.type === "secret" || row.transfer || names.has(row.name))
-      // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
-      return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
-    },
+    (rows) => rows.map(toThreadEnv),
   )
+
+export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
+  Effect.map(envRowsAt(sql, threadId), (rows) => {
+    // Rule 47: a transferred row is a secret of the thread whatever its display type.
+    const classified = rows.filter((row) => row.type === "secret" || row.transfer || names.has(row.name))
+    // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
+    return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
+  })
 
 // Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
 // it in the settlement's transaction, and setStatus in its own.

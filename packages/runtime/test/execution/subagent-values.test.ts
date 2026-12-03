@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import {
   defineAgent,
+  defineHandler,
   defineHook,
   defineModel,
   definePrompt,
@@ -275,6 +276,128 @@ for (const mode of ["immediate", "by-name caller"] as const)
       expect(rows).toEqual([{ value: "blue", type: "text", transfer: 1 }])
     }).pipe(Effect.provide(makeLayer(setup)))
   })
+
+const pageSetup = (
+  requiredSchema: NonNullable<PromptDefinition["requiredSchema"]>,
+  relationship: object,
+): ExtendedSetup => ({
+  provider: new ScriptedProvider(Array.from({ length: 4 }, () => ({ text: "done" }))),
+  side: { stopOnResponse: true, subagents: [{ agent: "worker", ...relationship }] },
+  agents: [plain("worker", "page")],
+  prompts: [prompt("page", { requiredSchema })],
+})
+
+it.effect("a manual create transfers a value the parent committed while the child's validator ran", () =>
+  withDatabaseFile((filename) => {
+    let reached = () => {},
+      resume = () => {}
+    const validating = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const schema = z.object({}).superRefine(async () => {
+      reached()
+      await released
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const caller = yield* stateAtRest(id)
+      const writer = yield* stateAtRest(id)
+      const result = yield* Effect.promise(async () => {
+        await caller.setEnv("COLOR", "blue", { type: "text" })
+        const created = caller.invokeTool("subagent_create", { agent: "worker", name: "chart" })
+        const early = await Promise.race([validating.then(() => undefined), created])
+        if (early) return early
+        await writer.setEnv("COLOR", "green", { type: "text" })
+        resume()
+        return created
+      })
+      expect(result, result.error).toMatchObject({ status: "success" })
+      const ref = JSON.parse(result.result ?? "{}").reference
+      expect(yield* storedRows(filename, ref)).toEqual([{ name: "COLOR", value: "green", type: "text", transfer: 1 }])
+    }).pipe(Effect.provide(makeLayer(pageSetup(schema, { scopedEnv: ["COLOR"] }), { filename })))
+  }),
+)
+
+it.effect("a create refuses an argument that a transferred value redacts before the child's schema reads it", () =>
+  withDatabaseFile((filename) =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const caller = yield* stateAtRest(id)
+      yield* Effect.promise(() => caller.setEnv("LABEL", "storybook", { type: "text" }))
+      const result = yield* invoke(id, "subagent_create", {
+        agent: "worker",
+        name: "chart",
+        arguments: { label: "storybook" },
+      })
+      expect(result).toMatchObject({
+        status: "error",
+        error_code: "subagent_arguments_required",
+        error_data: { invalid: ["label"] },
+      })
+      expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
+      for (const table of ["subagents", "queue"]) expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+    }).pipe(
+      Effect.provide(
+        makeLayer(pageSetup(z.object({ label: z.literal("storybook") }), { scopedEnv: ["LABEL"] }), { filename }),
+      ),
+    ),
+  ),
+)
+
+it.effect("a blocking singleton continues at rest without the value its launcher transferred", () =>
+  withDatabaseFile((filename) => {
+    const first = { agent: "worker", name: "blue", arguments: { topic: "first" } }
+    let launched: ToolResult | undefined
+    const launch = defineTool({
+      description: "Start a worker",
+      uses: ["subagent_create"],
+      execute: async (s) => {
+        launched = await s.invokeTool("subagent_create", first)
+        return ok("launched")
+      },
+    })
+    const answer = defineHandler({
+      execute: async (s, m) => {
+        await s.stopSession({ result: m.content ?? "" })
+      },
+    })
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([calls("launch"), { text: "done" }]),
+      tools: { launch },
+      handlers: { answer },
+      prompt: { tools: [{ name: "launch", env: { COLOR: "blue" } }] },
+      side: {
+        stopOnResponse: true,
+        subagents: [
+          {
+            agent: "worker",
+            scopedEnv: ["COLOR"],
+            maxInstances: 1,
+            blocking: true,
+            parentCommunication: "explicit",
+            initUserMessageProperty: "topic",
+          },
+        ],
+      },
+      agents: [defineAgent({ name: "worker", sideA: { handler: "answer" }, sideB: { human: true } })],
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* sendMessage(id, "start")
+      expect(launched, launched?.error).toMatchObject({ status: "success", result: "first" })
+      const second = yield* invoke(id, "subagent_create", { ...first, arguments: { topic: "second" } })
+      expect(second, second.error).toMatchObject({ status: "success", result: "second" })
+      const [worker] = yield* query(filename, "SELECT reference FROM subagents")
+      expect(yield* query(filename, "SELECT reference FROM subagents")).toHaveLength(1)
+      expect(yield* storedRows(filename, String(worker?.reference))).toEqual([
+        { name: "COLOR", value: "blue", type: "secret", transfer: 1 },
+      ])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
+)
 
 const interpolation: Partial<PromptDefinition> = {
   variables: [textVariable("WORK_ID")],
