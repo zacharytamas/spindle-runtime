@@ -1,5 +1,6 @@
 import type { EnvValueType, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Data } from "effect"
+import { Data, type Effect } from "effect"
+import type { SqlError } from "effect/sql/SqlError"
 
 export interface Thread {
   readonly id: string
@@ -159,7 +160,7 @@ export interface Claim {
   readonly holder: string
   readonly flowId: string
   // Read under the write lock just before the claim commits, for the thread it claims. True leaves it unclaimed.
-  readonly withdrawn?: (threadId: string) => boolean
+  readonly withdrawn?: (threadId: string) => Effect.Effect<boolean, SqlError>
 }
 
 export interface Holder {

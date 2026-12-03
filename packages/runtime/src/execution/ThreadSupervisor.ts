@@ -4,7 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
-import { localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
+import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
@@ -257,15 +257,20 @@ const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, de
   // obligation reads it under the write lock (startClaim), so a stop that arrives before the claim commits keeps the
   // obligation for the next command. The read in wake only skips a claim that would be withdrawn.
   let startsStopped = false
-  // Recheck blocker 2: after the first Ctrl-C, a child that a live local blocking wait observes still starts, because
+  // Recheck blocker 2: after the first Ctrl-C, a child that a live local blocking wait observes may still start, because
   // the waiting call is part of the operation the stop lets finish. After the second, nothing starts.
   let startsAborted = false
-  const withdrawn = (threadId: string) => startsStopped && (startsAborted || !localWaits().has(threadId))
+  const withheld = (threadId: string) => startsStopped && (startsAborted || !localWaits().has(threadId))
+  // Fix round 3, item 2: the claim starts it only while one of those waits has no answer, read under the write lock.
+  const withdrawn = (threadId: string) =>
+    !startsStopped || withheld(threadId)
+      ? Effect.succeed(startsStopped)
+      : Effect.map(awaitedStart(threadId), (awaited) => !awaited)
   // The threads this process opened, whose trees the control poll scans.
   const opened = new Set<string>()
   const settings = treeSettings(runStore, defaults)
   const wake = (threadId: string) =>
-    Effect.suspend(() => (isClosing() || withdrawn(threadId) ? Effect.void : Effect.asVoid(claimStart(threadId))))
+    Effect.suspend(() => (isClosing() || withheld(threadId) ? Effect.void : Effect.asVoid(claimStart(threadId))))
   const running = () => runs().find((run) => !run.settlement.isDone())
   return {
     wake,
@@ -468,7 +473,11 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           claimWith(threadId, (flowId) => orFalse(runStore.claimStart(threadId, startClaim(flowId)))),
       })
       // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, or a wake entry's admission.
-      const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.withdrawn })
+      const startClaim = (flowId: string): Claim => ({
+        holder: holder.id,
+        flowId,
+        withdrawn: (threadId) => Effect.provideContext(tree.withdrawn(threadId), stores),
+      })
       const recover = recoverWaking(runStore, tree.wake)
 
       const statusOf = (threadId: string) =>

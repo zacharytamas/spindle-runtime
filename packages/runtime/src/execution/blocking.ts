@@ -37,6 +37,19 @@ export const watching = <A, E, R>(wait: NewWait, child: string, effect: Effect.E
     () => Effect.sync(() => observed.delete(wait.waitId)),
   )
 
+// Fix round 3, item 2: whether a wait this process observes on the child still has no answer, read in the caller's
+// transaction, so a start claim under the write lock sees an answer that committed before it.
+export const awaitedStart = (child: string) =>
+  Effect.gen(function* () {
+    const store = yield* SubagentStore
+    for (const [waitId, observedChild] of [...observed]) {
+      if (observedChild !== child) continue
+      const seen = yield* store.waitSnapshot(waitId, child)
+      if (seen !== undefined && seen.answer === undefined) return true
+    }
+    return false
+  })
+
 // Rule 31 and review R2: each invocation makes its own wait, which names the stored call when the call has one.
 // Recheck blocker 1: it records the names the parent classifies secret, which a repair reads after the run is gone.
 export const newWait = (context: ToolContext): NewWait => ({

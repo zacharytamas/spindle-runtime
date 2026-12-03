@@ -232,7 +232,7 @@ const admissions = (db: Database) => {
   const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
     Effect.gen(function* () {
       const next = transition(toStatus(row), { type: "start" }, now)
-      if (next === undefined || claim.withdrawn?.(threadId)) return false
+      if (next === undefined || (claim.withdrawn && (yield* claim.withdrawn(threadId)))) return false
       const [obliged] =
         yield* sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
       yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
