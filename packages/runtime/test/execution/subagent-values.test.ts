@@ -15,6 +15,7 @@ import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ok } from "#conformance/scenarios/harness.ts"
 import { PlatformLive } from "#platform"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -176,6 +177,64 @@ it.effect("ordinary create fields redact transferred text while the child keeps 
         { content: "read [redacted]" },
       ])
       expect(yield* storedRows(filename, ref)).toEqual([{ name: "WORK_ID", value: token, type: "text", transfer: 1 }])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
+)
+
+it.effect("a create's first message and copied attachment redact a transferred text value", () =>
+  withDatabaseFile((filename) => {
+    const shade = "violet-colored"
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([]),
+      side: {
+        stopOnResponse: true,
+        subagents: [
+          {
+            agent: "worker",
+            scopedEnv: ["COLOR"],
+            initUserMessageProperty: "topic",
+            initAttachmentsProperty: "files",
+          },
+        ],
+      },
+      agents: [plain("worker", "page")],
+      prompts: [prompt("page")],
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* ThreadSupervisor.use((s) => s.stopAll)
+      const parent = yield* stateAtRest(id)
+      yield* Effect.promise(async () => {
+        await parent.setEnv("COLOR", shade, { type: "text" })
+        await parent.writeFile("/report.txt", "data", "text/plain", { metadata: { category: `shade ${shade}` } })
+      })
+      const [file] = yield* query(filename, "SELECT content_id FROM files WHERE thread_id=? AND path=?", [
+        id,
+        "/report.txt",
+      ])
+      const ref = {
+        type: "file",
+        id: String(file?.content_id),
+        path: "/report.txt",
+        name: `notes ${shade}`,
+        mimeType: "text/plain",
+        size: 4,
+      }
+      const created = yield* invoke(id, "subagent_create", {
+        agent: "worker",
+        name: "filer",
+        arguments: { topic: "file it", files: [ref] },
+      })
+      expect(created, created.error).toMatchObject({ status: "success" })
+      const child = JSON.parse(created.result ?? "{}").reference
+      const queued = yield* query(filename, "SELECT payload FROM queue WHERE thread_id=?", [child])
+      const copies = yield* query(filename, "SELECT name,metadata FROM files WHERE thread_id=? AND is_directory=0", [
+        child,
+      ])
+      expect(queued).toHaveLength(1)
+      expect(copies).toHaveLength(1)
+      expect(JSON.parse(String(queued[0]?.payload)).attachments).toMatchObject([{ name: "notes [redacted]" }])
+      expect(JSON.stringify([queued, copies])).not.toContain(shade)
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   }),
 )

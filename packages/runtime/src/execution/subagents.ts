@@ -250,7 +250,7 @@ const childRow = Effect.fnUntraced(function* (
       crossedMessage(
         sql,
         admitted.entry.message,
-        { source: context.thread.id, items: files, secrets: context.secrets },
+        { source: context.thread.id, items: files, secrets: { values: secrets, names: context.secrets.names } },
         target,
       ),
   } as const
