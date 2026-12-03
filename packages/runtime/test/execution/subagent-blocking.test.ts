@@ -1214,6 +1214,59 @@ it.effect("a hook observes its wait already acknowledged when invokeTool returns
   }).pipe(Effect.provide(layer))
 })
 
+// Subagents 4.1: only termination destroys an instance, and blocking is a waiting style, not a lifetime.
+for (const blocking of [false, true]) {
+  it.effect(`a ${blocking ? "blocking" : "non-blocking"} child's closed session leaves it live and reachable`, () =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const run = yield* Effect.forkScoped(sendMessage(id, "go"))
+      yield* during(
+        run,
+        Effect.map(childRefs(id), (rows) => rows.length === 1),
+      )
+      const [ref] = yield* childRefs(id)
+      expect.assert(ref)
+      const c = yield* begin(ref.id)
+      yield* take(ref.id, c)
+      yield* close(ref.id, c, "finished")
+      yield* advance
+      yield* Fiber.join(run)
+      expect(yield* row(ref.id)).toMatchObject({ terminated_at: null, session_id: null })
+      const parent = yield* stateAtRest(id)
+      expect(parent.children).toMatchObject([{ reference: ref.id, blocking, status: "idle" }])
+      const reached = yield* Effect.promise(() =>
+        parent.invokeTool("subagent_message", { reference: ref.id, agent: "asker", content: "later" }),
+      )
+      expect(reached).toMatchObject({ status: "success" })
+      expect((yield* row(ref.id))?.terminated_at).toBeNull()
+    }).pipe(
+      Effect.provide(setup([], { setup: { side: { subagents: [{ ...relationship, blocking }] } } }, true)),
+    ),
+  )
+}
+
+// Subagents 8: a terminated child refuses a new message and starts no execution.
+it.effect("a terminated child refuses new messages and starts no run", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const child = (yield* seedChild(id)).id
+    const runs = yield* RunStore,
+      supervisor = yield* ThreadSupervisor
+    const stamp = yield* runs.terminate(child, external)
+    const message = { kind: "message", message: { role: "user", content: "after" } } as const
+    const queued = yield* Effect.result(runs.admit(child, message, undefined, external))
+    expect(queued._tag === "Failure" && queued.failure._tag).toBe("ThreadTerminated")
+    const sent = yield* Effect.result(supervisor.send(child, "after"))
+    expect(sent._tag === "Failure" && sent.failure._tag).toBe("ThreadTerminated")
+    const direct = yield* Effect.result(runs.claimDirect(child, yield* claim("after-termination"), external))
+    expect(direct._tag === "Failure" && direct.failure._tag).toBe("ThreadTerminated")
+    expect(yield* runs.claim(child, yield* claim("queued-after-termination"))).toBe(false)
+    expect(yield* pending(child)).toEqual([])
+    expect(yield* row(child)).toMatchObject({ terminated_at: stamp, run_state: "idle" })
+    expect((yield* storedMessages(child)).messages).toEqual([])
+  }).pipe(Effect.provide(setup())),
+)
+
 it.effect("a hook that expires during its wait's acknowledgement gets the expiry error and no answer", () => {
   const acknowledging = gate(),
     release = gate()
