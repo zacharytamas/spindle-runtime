@@ -1113,3 +1113,42 @@ it.effect(
     }).pipe(Effect.provide(env.layer))
   },
 )
+it.effect("fix round 2 item 2 a send after an earlier stopAll still wakes the parent its recovery delivered to", () => {
+  const active = gate(),
+    release = gate()
+  const env = upwardSetup([{ text: "child paused" }], {
+    setup: {
+      provider: new ScriptedProvider([
+        async () => {
+          active.release()
+          await release.opened
+          return { text: "stopping earlier send" }
+        },
+        { text: "parent read the loss" },
+      ]),
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant"),
+      child = yield* childOf(id),
+      sql = yield* SqlClient,
+      supervisor = yield* ThreadSupervisor
+    yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child}`
+    yield* orphan(child, "dead", "lost")
+    // An earlier command's Ctrl-C stops new starts until a human sends again.
+    const earlier = yield* Effect.forkScoped(sendMessage(id, "first command"))
+    yield* Effect.promise(() => active.opened)
+    try {
+      expect(yield* supervisor.stopAll).toBe(true)
+    } finally {
+      release.release()
+    }
+    yield* Fiber.join(earlier)
+    expect((yield* sendMessage(child, "resume")).outcome?.reason).toBe("stop_on_response")
+    yield* supervisor.awaitQuiet(child)
+    expect(yield* pending(id)).toEqual([])
+    expect((yield* storedMessages(id)).messages.filter((m) => m.subagent_id === child)).toMatchObject([
+      { content: lostText(child) },
+    ])
+  }).pipe(Effect.provide(env.layer))
+})
