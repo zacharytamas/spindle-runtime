@@ -2040,5 +2040,17 @@
     "section": "8. Queue and Termination",
     "level": "MUST",
     "text": "`terminate()` is the *only* soft-destruction path: it aborts in-flight execution, rejects new execution and queued-message entry, and updates parent registry status to `terminated`."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "6.2 Child → Parent: Completion and Failure",
+    "level": "MUST",
+    "text": "Returned attachments (if any) are copied child → parent and included as parent-local paths."
+  },
+  {
+    "page": "infrastructure:runtime",
+    "section": "8.2 Child -> Parent",
+    "level": "MUST",
+    "text": "Attachment copying is required for correctness; linked paths from the source thread are not valid in the destination thread."
   }
 ]
