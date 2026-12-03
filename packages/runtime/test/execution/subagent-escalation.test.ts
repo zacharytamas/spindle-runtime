@@ -647,3 +647,44 @@ it.effect("review finding 4 an entered sessionStatus tool keeps its label when a
     expect(yield* sql`SELECT label FROM captured`).toEqual([{ label: "in progress" }])
   }).pipe(Effect.provide(env.layer))
 })
+for (const ending of ["abort with a failing label write", "terminate"] as const) {
+  it.effect(`fix round 2 item 3 an entered sessionStatus call's ${ending} reports what happened to its label`, () => {
+    const entered = gate(),
+      leave = gate()
+    const update = defineTool({
+      description: "Record update",
+      args: z.object({ status: z.string() }),
+      execute: async () => {
+        entered.release()
+        await leave.opened
+        return ok("completed")
+      },
+    })
+    const env = upwardSetup([calls("update_status", { status: "in progress" })], {
+      tools: { update_status: update },
+    })
+    return Effect.gen(function* () {
+      const parent = yield* env.park,
+        child = yield* childOf(parent.id),
+        sql = yield* SqlClient
+      yield* sql`CREATE TEMP TRIGGER failed_label BEFORE UPDATE OF status_text ON subagents
+        WHEN NEW.status_text='in progress' BEGIN SELECT RAISE(FAIL,'simulated status write failure'); END`
+      const run = yield* Effect.forkScoped(sendMessage(child, "go"))
+      yield* Effect.promise(() => entered.opened)
+      try {
+        if (ending === "terminate") {
+          yield* sql`DROP TRIGGER failed_label`
+          yield* ThreadSupervisor.use((s) => s.control(child).terminate(external))
+        } else yield* ThreadSupervisor.use((s) => s.abort(child))
+        yield* Effect.yieldNow
+      } finally {
+        leave.release()
+      }
+      const { outcome } = yield* Fiber.join(run)
+      expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
+      // A storage failure fails the run. A refusal because the flow ended is the termination's own outcome.
+      if (ending === "terminate") expect(outcome).toMatchObject({ status: "idle", reason: "aborted" })
+      else expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+    }).pipe(Effect.provide(env.layer))
+  })
+}
