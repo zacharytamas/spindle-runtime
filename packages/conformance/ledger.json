@@ -7693,7 +7693,8 @@
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/tree-ownership.test.ts > terminate commits a subtree at one timestamp, settles its runs and updates fresh parent registries",
-			"packages/runtime/test/execution/subagent-blocking.test.ts > a validated continuation preserves current and creation arguments and rejects invalid input without an admission"
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a validated continuation preserves current and creation arguments and rejects invalid input without an admission",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a non-blocking child's closed session leaves it live and reachable"
 		],
 		"reason": ""
 	},
@@ -7702,7 +7703,9 @@
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/subagent-blocking.test.ts > a validated continuation preserves current and creation arguments and rejects invalid input without an admission",
-			"packages/runtime/test/execution/subagent-blocking.test.ts > two handler continuations admitted while a singleton is paused survive a direct close of its old session"
+			"packages/runtime/test/execution/subagent-blocking.test.ts > two handler continuations admitted while a singleton is paused survive a direct close of its old session",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a non-blocking child's closed session leaves it live and reachable",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a blocking child's closed session leaves it live and reachable"
 		],
 		"reason": ""
 	},
@@ -7711,7 +7714,8 @@
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/tree-ownership.test.ts > terminate commits a subtree at one timestamp, settles its runs and updates fresh parent registries",
-			"packages/runtime/test/execution/tree-ownership.test.ts > local descendant cancellations observe the committed cascade before the next poll"
+			"packages/runtime/test/execution/tree-ownership.test.ts > local descendant cancellations observe the committed cascade before the next poll",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a terminated child refuses new messages and starts no run"
 		],
 		"reason": ""
 	}
