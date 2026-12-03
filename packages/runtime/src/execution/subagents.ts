@@ -1,5 +1,5 @@
 import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
-import { Duration, Effect, Predicate, Result } from "effect"
+import { Data, Duration, Effect, Predicate, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
@@ -8,7 +8,7 @@ import { type CrossingSource, classify, cross } from "#runtime/execution/authori
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
-import { newSecrets } from "#runtime/execution/env.ts"
+import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import {
@@ -27,7 +27,7 @@ import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/exe
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { toJson, toPlain } from "#runtime/store/json.ts"
 import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
-import { SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
+import { classifiedAt, SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -160,6 +160,14 @@ const maxInstancesResult = (error: SubagentMaxInstances) => {
   )
 }
 
+// Fix round 2: a row that another handle of the caller wrote after the arguments were redacted, and that the caller
+// classifies, would reach the child unvalidated or in plain text, so the commit refuses it.
+class ArgumentsClassified extends Data.TaggedError("ArgumentsClassified")<{ readonly relationship: string }> {
+  override get message() {
+    return `The arguments for relationship ${this.relationship} gained a secret while Spindle validated and stored them, so it created nothing. Call subagent_create again.`
+  }
+}
+
 type Lost = FlowEnded | ThreadTerminated | ThreadNotFound | SqlError
 const lost = new Set(["FlowEnded", "ThreadTerminated", "ThreadNotFound", "SqlError"])
 const isLost = (error: { readonly _tag: string }): error is Lost => lost.has(error._tag)
@@ -201,8 +209,8 @@ const afterCreated = Effect.fnUntraced(
 )
 
 // Rule 17: what a create writes, every value derived from the validated arguments and the definitions redacted with
-// the parent's live set, so none reaches the child or its registry entry in plain text (review finding 11). Rule 50:
-// the files its caller named cross from the caller's tree in the create's transaction.
+// the parent's classification at commit, so none reaches the child or its registry entry in plain text (review finding
+// 11, fix round 2). Rule 50: the files its caller named cross from the caller's tree in the create's transaction.
 const childRow = Effect.fnUntraced(function* (
   call: LifecycleCall,
   { name: relationship, declared }: LifecycleCall["view"][number],
@@ -210,15 +218,16 @@ const childRow = Effect.fnUntraced(function* (
   name: string,
   given: Record<string, unknown>,
   files: ReadonlyArray<unknown>,
+  secrets: ReadonlySet<string>,
 ) {
   const { context } = call
-  const redact = redactor(context.secrets.values)
+  const redact = redactor(secrets)
   const args = mapStrings(given, redact, redact)
   const label = declared.initAgentNameProperty === undefined ? undefined : args[declared.initAgentNameProperty]
   const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
   const content = typeof first === "string" ? first : JSON.stringify(args)
   const message = { role: "user", content }
-  const policy = yield* codeMessage(message, context.secrets.values, { forwarded_from: context.thread.id })
+  const policy = yield* codeMessage(message, secrets, { forwarded_from: context.thread.id })
   const admitted = yield* policy()
   return {
     side: call.side,
@@ -259,18 +268,26 @@ const commitChild = Effect.fnUntraced(function* (
   const { declared } = relationship
   const wait = declared.blocking === true ? newWait(context) : undefined
   const continues = declared.blocking === true && declared.maxInstances === 1 ? relationship.name : undefined
-  // Rule C5: a continuation's message redacts what subagent_message's crossing would, so the target's classification
-  // joins the caller's live set before the message is built.
-  const row = (singleton: string | undefined) =>
-    Effect.andThen(
-      singleton === undefined
-        ? Effect.void
-        : Effect.flatMap(
-            ThreadStore.use((store) => store.getThread(singleton)),
-            (target) => classify(target, context.secrets.values),
-          ).pipe(Effect.orDie),
-      childRow(call, relationship, child, name, given, files),
-    )
+  // Fix round 2: the rows of the caller classified when the create commits, which the live set may never learn, must
+  // leave the validated arguments as they are. Rule C5: then a continuation's message redacts what subagent_message's
+  // crossing would, so the target's classification joins the caller's live set before the message is built.
+  const row = (singleton: string | undefined, sql: SqlClient) =>
+    Effect.gen(function* () {
+      const classified = yield* classifiedAt(sql, context.thread.id, {
+        values: new Set(),
+        names: context.secrets.names,
+      })
+      const redact = redactor(classified)
+      if (JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given))
+        return yield* new ArgumentsClassified({ relationship: relationship.name })
+      if (singleton !== undefined)
+        yield* Effect.flatMap(
+          ThreadStore.use((store) => store.getThread(singleton)),
+          (target) => classify(target, context.secrets.values),
+        ).pipe(Effect.orDie)
+      const secrets = new Set([...classified, ...context.secrets.values])
+      return yield* childRow(call, relationship, child, name, given, files, secrets)
+    })
   const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
@@ -299,7 +316,10 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   const child = yield* lookup("agent", relationship.success.declared.agent, call.context.turn.agent)
   if (child === undefined) return toolFailure(`No agent named ${relationship.success.declared.agent} is defined`)
   if (yield* hasImmediate(child, newSecrets())) return toolFailure(immediateRefusal)
-  // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set.
+  // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set. Fix
+  // round 2: the live set first learns every row of the caller classified now, by type or by a declared name, which
+  // another handle may have written after the set was made.
+  yield* loadThreadSecrets(call.context.thread.id, call.context.secrets)
   const redact = redactor(call.context.secrets.values)
   const raw = parsed.success.arguments ?? {}
   const args = mapStrings(raw, redact, redact)
