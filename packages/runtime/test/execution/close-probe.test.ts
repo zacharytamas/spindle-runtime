@@ -46,29 +46,35 @@ it.live(
   65000,
 )
 
-it.live("review finding 7 the kill-mid-close lane refuses a round count that is not a positive integer", () =>
-  Effect.gen(function* () {
-    const { db, gate: dir } = yield* setupWithPrefix("spindle-close-rounds-")
-    for (const rounds of ["typo", "0", "-1", "1.5"]) {
-      const lane = yield* spawn(dir, probe, ["subagent-kill-mid-close", "--rounds", rounds, "--db", db])
-      expect(yield* lane.exit, `--rounds ${rounds}`).toBe(1)
-      expect(lane.err.join("\n")).toContain("--rounds takes a positive integer")
-    }
-  }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+it.live(
+  "review finding 7 the kill-mid-close lane refuses a round count that is not a positive integer",
+  () =>
+    Effect.gen(function* () {
+      const { db, gate: dir } = yield* setupWithPrefix("spindle-close-rounds-")
+      for (const rounds of ["typo", "0", "-1", "1.5"]) {
+        const lane = yield* spawn(dir, probe, ["subagent-kill-mid-close", "--rounds", rounds, "--db", db])
+        expect(yield* lane.exit, `--rounds ${rounds}`).toBe(1)
+        expect(lane.err.join("\n")).toContain("--rounds takes a positive integer")
+      }
+    }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+  65000,
 )
 
-it.live("fix round 2 item 5 the kill-mid-close lane refuses a missing or unsafe round count before it starts", () =>
-  Effect.gen(function* () {
-    const { db, gate: dir } = yield* setupWithPrefix("spindle-close-rounds-")
-    const fs = yield* FileSystem.FileSystem
-    // The missing value comes first, so a lane that ignores it runs one round and fails here quickly.
-    for (const flags of [["--rounds"], ["--rounds", "9007199254740993"], ["--rounds", "9".repeat(310)]]) {
-      const lane = yield* spawn(dir, probe, ["subagent-kill-mid-close", "--db", db, ...flags])
-      expect(yield* lane.exit, flags.join(" ")).toBe(1)
-      expect(lane.err.join("\n")).toContain("--rounds takes a positive integer")
-      expect(yield* fs.exists(db), "the lane opened no database").toBe(false)
-    }
-  }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+it.live(
+  "fix round 2 item 5 the kill-mid-close lane refuses a missing or unsafe round count before it starts",
+  () =>
+    Effect.gen(function* () {
+      const { db, gate: dir } = yield* setupWithPrefix("spindle-close-rounds-")
+      const fs = yield* FileSystem.FileSystem
+      // The missing value comes first, so a lane that ignores it runs one round and fails here quickly.
+      for (const flags of [["--rounds"], ["--rounds", "9007199254740993"], ["--rounds", "9".repeat(310)]]) {
+        const lane = yield* spawn(dir, probe, ["subagent-kill-mid-close", "--db", db, ...flags])
+        expect(yield* lane.exit, flags.join(" ")).toBe(1)
+        expect(lane.err.join("\n")).toContain("--rounds takes a positive integer")
+        expect(yield* fs.exists(db), "the lane opened no database").toBe(false)
+      }
+    }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+  65000,
 )
 
 it.live(
