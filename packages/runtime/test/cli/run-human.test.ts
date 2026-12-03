@@ -56,8 +56,8 @@ const instruction = (id: string, rel: string, db: string) =>
 const memoryAbortLine = (id: string) =>
   `child ${id} awaits a human, and an in-memory thread cannot be answered from another process. Run with --db <file>.`
 const promptFor = (rel: string) => new RegExp(`child (${uid}) \\(${rel}\\) awaits a human:`)
-const terminalRun = (gate: string, args: string[]) =>
-  shell(gate, 'exec python3 "$SPINDLE_TEST_TERMINAL" "$@"', args, { SPINDLE_TEST_TERMINAL: terminal })
+const terminalRun = (gate: string, args: string[], env: Record<string, string> = {}) =>
+  shell(gate, 'exec python3 "$SPINDLE_TEST_TERMINAL" "$@"', args, { SPINDLE_TEST_TERMINAL: terminal, ...env })
 const shown = (s: Session, pattern: RegExp, early = settledRoot) =>
   Effect.gen(function* () {
     const exit = yield* Effect.forkScoped(s.exit)
@@ -542,3 +542,51 @@ scenario("the first Ctrl-C during a creation hook's wait stops spindle run grace
     expect(output(run)).toMatch(/the message was not sent/)
   }),
 )
+
+// Recheck blocker 2: a creation hook's blocking approver whose argument validation holds until the test allows it, so a
+// Ctrl-C lands while the call is in flight and before its wait exists.
+const gatedBootstrap = {
+  "agents/bootstrap.ts": `export default {name:"bootstrap",
+    sideA:{prompt:"lead",subagents:[{agent:"approver",blocking:true}]},sideB:{human:true},hooks:["start_approver"]}`,
+  "hooks/start_approver.ts": `export default {id:"start_approver",hook:"after_thread_created",
+    execute:async state=>{await state.setValue("plan",await state.invokeTool("subagent_create",{agent:"approver",name:"plan"}))}}`,
+  "prompts/approver.ts": `import { existsSync, writeFileSync } from "node:fs"
+    import { z } from "zod"
+    const gate = async () => {
+      writeFileSync(process.env.SPINDLE_TEST_VALIDATING, "")
+      while (!existsSync(process.env.SPINDLE_TEST_ALLOW)) await new Promise((resolve) => setTimeout(resolve, 10))
+      return true
+    }
+    export default {name:"approver",model:"approver",toolDescription:"Runs approver",
+      prompt:"Answer the incoming message.",tools:["finish"],requiredSchema:z.object({}).refine(gate)}`,
+}
+
+for (const command of ["run", "chat"] as const) {
+  scenario(`the first Ctrl-C during a creation hook's argument validation still starts its child in ${command}`, () =>
+    Effect.gen(function* () {
+      const s = yield* setup([], { approver: [{ text: "Approve?" }, finish("finished approval")] })
+      const root = yield* project(s, gatedBootstrap)
+      const env = { SPINDLE_TEST_VALIDATING: s.at("validating"), SPINDLE_TEST_ALLOW: s.at("allow") }
+      const flags = ["--dir", root, "--script", s.script, "--db", s.db]
+      const session =
+        command === "run"
+          ? yield* terminalRun(s.gate, ["run", "bootstrap", "-m", "first send", ...flags, "--hook-timeout", "5"], env)
+          : yield* chat(s.gate, ["bootstrap", ...flags], { view: "terminal", env })
+      yield* until("argument validation", exists(env.SPINDLE_TEST_VALIDATING))
+      yield* session.type("\x03")
+      yield* shown(session, /stopping .*after (?:its|the) current operation/)
+      yield* touch(env.SPINDLE_TEST_ALLOW)
+      yield* shown(session, promptFor("approver"))
+      yield* session.type("approved\n")
+      if (command === "chat") {
+        yield* shown(session, /(?:^|\n)> /)
+        yield* session.type("\x04")
+      }
+      expect(yield* session.exit, output(session)).toBe(0)
+      expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "finished approval" })
+      expect(yield* query(s.db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).not.toContainEqual({
+        run_reason: "fatal_error",
+      })
+    }),
+  )
+}
