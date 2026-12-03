@@ -614,3 +614,36 @@ it.effect(
     }).pipe(Effect.provide(env.layer))
   },
 )
+it.effect("review finding 4 an entered sessionStatus tool keeps its label when an abort ends the run", () => {
+  const entered = gate(),
+    leave = gate()
+  const update = defineTool({
+    description: "Record update",
+    args: z.object({ status: z.string() }),
+    execute: async () => {
+      entered.release()
+      await leave.opened
+      return ok("completed")
+    },
+  })
+  const env = upwardSetup([calls("update_status", { status: "in progress" })], { tools: { update_status: update } })
+  return Effect.gen(function* () {
+    const parent = yield* env.park,
+      child = yield* childOf(parent.id),
+      sql = yield* SqlClient
+    yield* sql`CREATE TEMP TABLE captured(label TEXT)`
+    yield* sql`CREATE TEMP TRIGGER capture_label AFTER INSERT ON messages WHEN NEW.role='tool' BEGIN INSERT INTO captured SELECT status_text FROM subagents WHERE reference=NEW.thread_id; END`
+    const run = yield* Effect.forkScoped(sendMessage(child, "go"))
+    yield* Effect.promise(() => entered.opened)
+    try {
+      yield* ThreadSupervisor.use((s) => s.abort(child))
+      yield* Effect.yieldNow
+    } finally {
+      leave.release()
+    }
+    expect((yield* Fiber.join(run)).outcome?.reason).toBe("aborted_by_user")
+    expect(yield* label(parent.id, child)).toMatchObject({ statusText: "in progress" })
+    // The label commits before the call's result, here the one the abort synthesizes.
+    expect(yield* sql`SELECT label FROM captured`).toEqual([{ label: "in progress" }])
+  }).pipe(Effect.provide(env.layer))
+})
