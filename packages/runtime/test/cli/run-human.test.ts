@@ -590,3 +590,25 @@ for (const command of ["run", "chat"] as const) {
     }),
   )
 }
+
+// Recheck blocker 3: end of input at a creation hook's prompt ends chat as it does at an ordinary child's prompt.
+for (const file of [true, false]) {
+  scenario(`Ctrl-D at a creation hook's prompt ends ${file ? "file-backed" : "in-memory"} chat with zero`, () =>
+    Effect.gen(function* () {
+      const s = yield* setup([])
+      const root = yield* project(s, bootstrap)
+      const db = file ? s.db : ":memory:"
+      const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", db], {
+        view: "terminal",
+      })
+      yield* shown(session, promptFor("clerk"))
+      yield* session.type("\x04")
+      expect(yield* session.exit, output(session)).toBe(0)
+      expect(output(session)).not.toMatch(/Answer with:|cannot be answered from another process|did not settle/)
+      if (file)
+        expect(yield* query(db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).not.toContainEqual({
+          run_reason: "fatal_error",
+        })
+    }),
+  )
+}
