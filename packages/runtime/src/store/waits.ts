@@ -1,3 +1,4 @@
+import type { AttachmentRef } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { startObligation } from "#runtime/store/database.ts"
@@ -15,7 +16,13 @@ export type Outcome = "success" | "failure" | "limit" | "start_failed" | "failed
 export interface Answer {
   readonly outcome: Outcome
   readonly result: string
+  // R1: the parent-local copies of a close's result attachments, the same references the implicit entry names.
+  readonly attachments?: ReadonlyArray<AttachmentRef> | undefined
 }
+
+// R1: the stored column holds the references as JSON, or null when the answer has none.
+const refsOf = (column: string | null): ReadonlyArray<AttachmentRef> | undefined =>
+  column === null ? undefined : JSON.parse(column)
 
 // What an observer reads in one snapshot (review R6): the answer, the binding, termination, the open session, and
 // whether anything in the child's subtree runs, holds a start obligation, or awaits a human (rule 36).
@@ -33,6 +40,7 @@ type Text = string | Uint8Array
 interface SnapshotRow {
   readonly outcome: Outcome | null
   readonly result: Text | null
+  readonly attachments: string | null
   readonly bound: string | null
   readonly terminated_at: number | null
   readonly session_id: string | null
@@ -77,10 +85,18 @@ const lifecycle = (sql: SqlClient) => ({
     sql`UPDATE subagent_waits SET session_id = (SELECT session_id FROM threads WHERE id = ${child})
       WHERE child = ${child} AND entry_seq = ${entrySeq} AND session_id IS NULL AND outcome IS NULL`,
 
-  // Rule 33: a close answers the waits bound to its own session.
+  // Rule 33 and R1: a close answers the waits bound to its own session, each with the same parent-local references.
   answerSession: (child: string, session: string, answer: Answer) =>
-    sql`UPDATE subagent_waits SET outcome = ${answer.outcome}, result = ${answer.result}
+    sql`UPDATE subagent_waits SET outcome = ${answer.outcome}, result = ${answer.result},
+      attachments = ${answer.attachments?.length ? JSON.stringify(answer.attachments) : null}
       WHERE child = ${child} AND session_id = ${session} AND outcome IS NULL`,
+
+  // R1: whether a close has a wait to answer, so a close that no one receives copies nothing.
+  bound: (child: string, session: string) =>
+    Effect.map(
+      sql`SELECT 1 FROM subagent_waits WHERE child = ${child} AND session_id = ${session} AND outcome IS NULL LIMIT 1`,
+      (rows) => rows.length > 0,
+    ),
 
   // Rule 38: a start failure answers every wait whose entry is still pending, so a later admission cannot revive one.
   answerPending: (child: string, result: string) =>
@@ -117,8 +133,14 @@ const release = (sql: SqlClient) => ({
   // Every other settlement, a lost parent's included, keeps its own text for an unanswered call.
   repair: (flowId: string, seq: number, callId: string, cascade: boolean) =>
     Effect.map(
-      sql<{ outcome: Outcome | null; result: Text | null; child: string; secret_names: string }>`
-        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.child, w.secret_names
+      sql<{
+        outcome: Outcome | null
+        result: Text | null
+        attachments: string | null
+        child: string
+        secret_names: string
+      }>`
+        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.attachments, w.child, w.secret_names
         FROM subagent_waits w WHERE w.origin_flow = ${flowId} AND w.origin_seq = ${seq} AND w.origin_call = ${callId}`,
       ([found]) => {
         if (found === undefined) return undefined
@@ -127,6 +149,7 @@ const release = (sql: SqlClient) => ({
           return {
             status: found.outcome === "success" ? ("success" as const) : ("error" as const),
             content: text(found.result),
+            attachments: refsOf(found.attachments),
             secretNames,
           }
         return cascade ? { status: "error" as const, content: terminatedText(found.child), secretNames } : undefined
@@ -152,7 +175,8 @@ const release = (sql: SqlClient) => ({
 const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
   Effect.map(
     sql<SnapshotRow>`${subtree(sql, child)}
-        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.session_id AS bound, t.terminated_at,
+        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.attachments, w.session_id AS bound,
+          t.terminated_at,
           t.session_id, t.run_state, ${sql.literal(textColumn("t.run_reason", "run_reason"))},
           (SELECT count(*) FROM tree JOIN threads d ON d.id = tree.id WHERE ${sql.literal(liveThread("d"))}) AS live
         FROM subagent_waits w JOIN threads t ON t.id = w.child WHERE w.wait_id = ${waitId}`,
@@ -160,7 +184,10 @@ const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
       const row = rows[0]
       if (row === undefined) return undefined
       return {
-        answer: row.outcome === null ? undefined : { outcome: row.outcome, result: text(row.result) ?? "" },
+        answer:
+          row.outcome === null
+            ? undefined
+            : { outcome: row.outcome, result: text(row.result) ?? "", attachments: refsOf(row.attachments) },
         bound: row.bound,
         terminated: row.terminated_at !== null,
         session: row.session_id,

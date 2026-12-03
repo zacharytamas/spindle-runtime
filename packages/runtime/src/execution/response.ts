@@ -1,6 +1,7 @@
 import type { Message, ToolResult } from "@standardagents/spec"
 import { Predicate } from "effect"
 import type { ModelResponse } from "#runtime/execution/call.ts"
+import { itemsOf } from "#runtime/execution/crossing-files.ts"
 import { isDetail, projectDetail } from "#runtime/execution/llm-history.ts"
 import { redactMetadata } from "#runtime/execution/messages.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
@@ -10,7 +11,6 @@ import { projectAttachment } from "#runtime/execution/tools.ts"
 import { type PromptSideValue, roleOf } from "#runtime/execution/turn.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { NewMessage } from "#runtime/store/model.ts"
-import { everyIndex } from "#runtime/untrusted.ts"
 
 const preview = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}...` : text)
 
@@ -167,8 +167,9 @@ export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
   }
 }
 
-// Rule 5 and brief answer 8: a bound close's result and attachment paths. The stop rule's precedence picks the reason,
-// and the first call bound to it gives the values, from the serialization the response stored (review R7).
+// Rule 5 and brief answer 8: a bound close's result and attachments. The stop rule's precedence picks the reason, and
+// the first call bound to it gives the values, from the serialization the response stored (review R7). R1: every item
+// is kept, paths, references and invalid items alike, for the settlement to resolve whole.
 export const sessionResult = (
   turn: PromptSideValue,
   calls: ReadonlyArray<ToolCall>,
@@ -179,14 +180,8 @@ export const sessionResult = (
   const args = call && storedArguments(call)
   if (binding === undefined || args === undefined) return {}
   const result = binding.messageProperty === undefined ? undefined : args[binding.messageProperty]
-  const paths = binding.attachmentsProperty === undefined ? undefined : args[binding.attachmentsProperty]
-  const attachments =
-    typeof paths === "string"
-      ? [paths]
-      : Array.isArray(paths) && everyIndex(paths, (path) => typeof path === "string")
-        ? (paths as Array<string>)
-        : undefined
-  return { ...(typeof result === "string" && { result }), ...(attachments && { attachments }) }
+  const attachments = binding.attachmentsProperty === undefined ? [] : itemsOf(args[binding.attachmentsProperty])
+  return { ...(typeof result === "string" && { result }), ...(attachments.length > 0 && { attachments }) }
 }
 
 // The runtime reads the stop property from the result before redaction, and reports the value redacted.

@@ -1,4 +1,4 @@
-import type { ThreadStatus } from "@standardagents/spec"
+import type { AttachmentRef, ThreadStatus } from "@standardagents/spec"
 import { Context, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -6,6 +6,7 @@ import { processAlive, processId } from "#platform"
 import { type Crossing, crossedEntry } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
+import { projectAttachment } from "#runtime/execution/tools.ts"
 import {
   authorize,
   type Database,
@@ -103,8 +104,9 @@ export interface UpwardFacts {
   readonly secrets: ChildSecrets
   // session_stop and session_fail: the bound call's messageProperty. state_stop_session: options.result.
   readonly result?: string | undefined
-  // session_stop and session_fail: the bound call's attachmentsProperty paths.
-  readonly attachments?: ReadonlyArray<string> | undefined
+  // session_stop and session_fail: the bound call's attachmentsProperty items, paths, references and invalid items
+  // alike, which the close's settlement resolves whole (R1).
+  readonly attachments?: ReadonlyArray<unknown> | undefined
   // The sequence and text of the last reply that the closing run's side A prompt wrote, which a limit message quotes.
   readonly reply?: { readonly seq: number; readonly text: string } | undefined
   // The End's error.message, for step_error, fatal_error, and a start failure.
@@ -112,6 +114,15 @@ export interface UpwardFacts {
   // state_stop_session: options.notifyParent and options.status, already validated.
   readonly notify?: string | undefined
   readonly status?: string | undefined
+}
+
+// R1: a repaired call's parent-local references get the protections that a live insert gives them.
+const repairRefs = (
+  repair: { readonly attachments?: ReadonlyArray<AttachmentRef> | undefined },
+  secrets: ReadonlySet<string>,
+) => {
+  const refs = repair.attachments?.flatMap((ref) => projectAttachment(ref, redactor(secrets)) ?? [])
+  return refs?.length ? refs : undefined
 }
 
 // The session facts a settlement carries from the run. due is the human-backed side whose turn is next.
@@ -319,7 +330,7 @@ export const makeRunStore = (db: Database) => {
       const repair = yield* wait.repair(flowId, seq, callId, cascade)
       if (repair?.content == null) return repair
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
-      return { ...repair, content: redactor(secrets)(stored(repair.content)) }
+      return { ...repair, content: redactor(secrets)(stored(repair.content)), attachments: repairRefs(repair, secrets) }
     })
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
@@ -352,7 +363,7 @@ export const makeRunStore = (db: Database) => {
                 parent_id: text(caller.parent_id),
                 depth: caller.depth,
               },
-              { attachments: null, metadata: "{}" },
+              { attachments: repair?.attachments ? JSON.stringify(repair.attachments) : null, metadata: "{}" },
             ),
           })}`
         }

@@ -173,6 +173,24 @@ export const crossedEntry = (sql: SqlClient, { entry, files, crossing }: Admitte
       }))
     : Effect.succeed({ entry, files })
 
+// Rule 39 and R1: inside a close a refusal degrades. Nothing is copied, and the close's text names every attachment.
+export interface CloseFiles {
+  readonly refs: ReadonlyArray<AttachmentRef>
+  readonly note: string
+}
+export const noFiles: CloseFiles = { refs: [], note: "" }
+export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =>
+  Effect.map(
+    crossFiles(sql, crossing, target),
+    Result.match({
+      onFailure: (refusal): CloseFiles => ({
+        refs: [],
+        note: `\n\nSpindle did not copy ${refusal.labels.join(", ")}, because ${refusal.problem}.`,
+      }),
+      onSuccess: (refs): CloseFiles => ({ refs, note: "" }),
+    }),
+  )
+
 // Decision D3: the writer is the head of the authority chain, the code that makes the write. cross always adds a link.
 export const writerOf = (authority: Authority) => authority.chain[0]?.threadId ?? authority.target.id
 
