@@ -1085,7 +1085,8 @@ it.effect("a create and a continuation commit their wake entry and matching wait
 )
 
 it.effect("a runtime-authored retry retains the wait until the successful result insert", () => {
-  const attempts: unknown[] = []
+  const attempts: unknown[] = [],
+    committed: unknown[] = []
   const retry = Layer.effect(
     MessageStore,
     Effect.gen(function* () {
@@ -1107,7 +1108,11 @@ it.effect("a runtime-authored retry retains the wait until the successful result
                   found: "injected invalid data",
                 })
             }
-            return yield* store.insertMessage(...args)
+            const inserted = yield* store.insertMessage(...args)
+            // Read at the successful retry's commit, before the parent's settlement deletes its flow's waits.
+            if (attempts.length === 2 && m.role === "tool" && m.name === "subagent_create")
+              committed.push(yield* sql`SELECT count(*) AS remaining FROM subagent_waits`)
+            return inserted
           }),
       }
     }),
@@ -1116,6 +1121,7 @@ it.effect("a runtime-authored retry retains the wait until the successful result
     const { id } = yield* createThread("assistant")
     yield* sendMessage(id, "go")
     expect(attempts).toEqual([[{ result: "actual answer" }], [{ result: "actual answer" }]])
+    expect(committed).toEqual([[{ remaining: 0 }]])
     const [answer] = yield* results(id)
     expect(answer).toMatchObject({ tool_status: "error", content: expect.stringContaining("actual answer") })
     expect(answer?.content).toContain("injected invalid data")
