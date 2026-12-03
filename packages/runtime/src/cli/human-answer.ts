@@ -4,7 +4,7 @@ import { fail, type note, quietTree } from "#runtime/cli/shared.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
-import { describeCause } from "#runtime/untrusted.ts"
+import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
 // Ownership decision 5: a command asks for the answer of a descendant that awaits a human, because the default
 // database is :memory: and no other terminal can reach it. The lines below are the decision's exact text.
@@ -42,7 +42,8 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
   Effect.gen(function* () {
     const store = yield* SubagentStore
     const admitIf = Effect.map(store.parkedHumans([shown.id], false), (rows) =>
-      rows.some(
+      someIndex(
+        rows,
         (row) =>
           row.id === shown.id &&
           row.session === shown.session &&
