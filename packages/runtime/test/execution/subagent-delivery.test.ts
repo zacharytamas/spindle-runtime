@@ -1065,3 +1065,51 @@ it.effect("review finding 3 a send that recovers a lost child wakes the parent b
     ])
   }).pipe(Effect.provide(env.layer))
 })
+it.effect(
+  "infrastructure:runtime:7e19608c a created child keeps its relationship's mode, and only an implicit close wakes the parent",
+  () => {
+    const env = upwardSetup([calls("finish", { result: "quiet" }), calls("finish", { result: "loud" })], {
+      setup: {
+        provider: new ScriptedProvider([{ text: "parent read the result" }]),
+        side: {
+          stopOnResponse: true,
+          subagents: [{ agent: "asker" }, { agent: "asker", as: "quiet", parentCommunication: "explicit" }],
+        },
+      },
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant"),
+        sql = yield* SqlClient
+      yield* sql`CREATE TEMP TABLE parent_claims(id TEXT)`
+      yield* sql`CREATE TEMP TRIGGER count_claims AFTER UPDATE OF flow_id ON threads WHEN OLD.flow_id IS NULL AND NEW.flow_id IS NOT NULL BEGIN INSERT INTO parent_claims VALUES (NEW.id); END`
+      const claims = Effect.map(sql`SELECT id FROM parent_claims WHERE id=${id}`, (rows) => rows.length)
+      const create = (relationship: string) =>
+        Effect.gen(function* () {
+          const created = yield* invoke(id, "subagent_create", { agent: relationship, name: relationship })
+          expect.assert(created.status === "success" && created.result)
+          const child: string = JSON.parse(created.result).reference
+          yield* settled(child)
+          yield* settled(id)
+          return child
+        })
+      const quiet = yield* create("quiet")
+      expect(yield* sql`SELECT parent_communication FROM subagents WHERE reference=${quiet}`).toEqual([
+        { parent_communication: "explicit" },
+      ])
+      expect(yield* row(quiet)).toMatchObject({ run_reason: "session_stop", session_id: null })
+      // The create's own direct call is the parent's only claim, and nothing waits on its queue.
+      expect(yield* claims).toBe(1)
+      expect(yield* pending(id)).toEqual([])
+      const loud = yield* create("asker")
+      expect(yield* sql`SELECT parent_communication FROM subagents WHERE reference=${loud}`).toEqual([
+        { parent_communication: "implicit" },
+      ])
+      // The second create's direct call, then the claim that the close's delivery woke.
+      expect(yield* claims).toBe(3)
+      expect(yield* pending(id)).toEqual([])
+      expect((yield* storedMessages(id)).messages.filter((m) => m.subagent_id)).toMatchObject([
+        { subagent_id: loud, content: resultText(loud, "loud") },
+      ])
+    }).pipe(Effect.provide(env.layer))
+  },
+)
