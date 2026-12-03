@@ -313,7 +313,7 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   // R2: the files come from the caller's own arguments, never from a redacted spelling.
   const property = relationship.success.declared.initAttachmentsProperty
   const files = createSelector(property, raw, args, validated.success)
-  if (Result.isFailure(files)) return toolFailure(files.failure)
+  if (Result.isFailure(files)) return toolFailure(redact(files.failure))
   return yield* commitChild(call, relationship.success, child, parsed.success.name, validated.success, files.success)
 })
 

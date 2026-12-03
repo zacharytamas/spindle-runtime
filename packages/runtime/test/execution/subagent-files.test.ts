@@ -976,6 +976,7 @@ for (const continuation of [false, true]) {
         arguments: { topic: "read", [selectorKey]: ["/review.txt"] },
       })
       expect(result.status).toBe("error")
+      expect(result.error).not.toContain(selectorKey)
       expect(yield* effects).toEqual(before)
     }).pipe(Effect.provide(droppedSelectorSetup(continuation))),
   )
