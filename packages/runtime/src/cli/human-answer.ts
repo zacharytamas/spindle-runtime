@@ -1,4 +1,4 @@
-import { Effect, Fiber } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import { openChatTerminal } from "#platform"
 import { fail, type note, quietTree } from "#runtime/cli/shared.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
@@ -35,9 +35,12 @@ const current = (shown: Parked) =>
     (rows) => rows.find((row) => row.id === shown.id),
   )
 
+type Sent = "sent" | "stale" | "failed"
+
 // Review R10: the line is admitted only while the child still shows the session, due side, and position of the prompt,
 // read in the admission's own transaction. Rule 22: send stores it in the child's human perspective, as user for a
-// human side B and as assistant for a human side A.
+// human side B and as assistant for a human side A. Fix round 1, finding 7: the delivery runs on in the command's scope
+// once the line is admitted, so the reader gives up the terminal then, and a prompt the delivery starts can read it.
 const sendAnswer = (identify: typeof note, shown: Parked, line: string, options: SendOptions) =>
   Effect.gen(function* () {
     const store = yield* SubagentStore
@@ -51,13 +54,28 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
           row.position === shown.position,
       ),
     )
-    return yield* ThreadSupervisor.use((supervisor) => supervisor.send(shown.id, line, { ...options, admitIf })).pipe(
-      Effect.as("sent" as const),
-      Effect.catchTag("QueueRefused", () => Effect.succeed("stale" as const)),
+    const outcome = yield* Deferred.make<Sent>()
+    const settle = (sent: Sent) => Deferred.doneUnsafe(outcome, Effect.succeed(sent))
+    const onAdmitted = (seq: number) => {
+      options?.onAdmitted?.(seq)
+      settle("sent")
+    }
+    yield* ThreadSupervisor.use((supervisor) =>
+      supervisor.send(shown.id, line, { ...options, admitIf, onAdmitted }),
+    ).pipe(
+      Effect.catchTag("QueueRefused", () => Effect.sync(() => settle("stale"))),
       Effect.catch((error) =>
-        Effect.as(identify(`the answer to child ${shown.id} was not sent: ${describeCause(error)}`), "failed" as const),
+        Deferred.isDoneUnsafe(outcome)
+          ? identify(`the answer to child ${shown.id} was sent, but its run could not finish: ${describeCause(error)}`)
+          : Effect.andThen(
+              identify(`the answer to child ${shown.id} was not sent: ${describeCause(error)}`),
+              Effect.sync(() => settle("failed")),
+            ),
       ),
+      Effect.ensuring(Effect.sync(() => settle("failed"))),
+      Effect.forkScoped,
     )
+    return yield* Deferred.await(outcome)
   })
 
 // The prompt shows again, for the child as it is now, until a typed line is admitted or the child no longer waits.
