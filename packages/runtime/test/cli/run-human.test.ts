@@ -67,6 +67,21 @@ const shown = (s: Session, pattern: RegExp, early = settledRoot) =>
     expect.assert(found, `Expected ${pattern}, command showed:\n${output(s)}`)
     return found[1] ?? found[0]
   })
+// A copy of the fixture project whose named files are replaced, for agents and hooks that only one scenario needs.
+const project = (s: { readonly at: (name: string) => string }, files: Record<string, string>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const root = s.at("subagents")
+    yield* fs.copy(dir, root)
+    yield* fs.symlink(conformanceModules, s.at("node_modules"))
+    yield* fs.symlink(fixture("queue"), s.at("queue"))
+    for (const [file, text] of Object.entries(files)) yield* fs.writeFileString(`${root}/agents/${file}`, text)
+    return root
+  })
+// An approver whose answer makes it wait on a blocking clerk, which awaits a human in turn.
+const nestedApprover = `export default {name:"approver",
+  sideA:{prompt:"approver",stopOnResponse:true,sessionStop:{name:"finish",messageProperty:"result"},
+    subagents:[{agent:"clerk",blocking:true}]},sideB:{human:true}}`
 const answers = (db: string, id: string) =>
   query(db, "SELECT role,content FROM messages WHERE thread_id=? ORDER BY seq", [id])
 const storedResult = (db: string, result: string) =>
@@ -330,3 +345,36 @@ scenario("a creation hook's local wait prompts for its parked grandchild before 
     })
   }),
 )
+
+for (const command of ["run", "chat"] as const) {
+  scenario(`${command} prompts for a second approval that answering the first one starts`, () =>
+    Effect.gen(function* () {
+      const s = yield* setup(["approver"], { approver: [{ text: "Approve?" }, create("clerk"), finish("nested done")] })
+      const root = yield* project(s, { "agents/approver.ts": nestedApprover })
+      const flags = ["--dir", root, "--script", s.script, "--db", s.db]
+      const session =
+        command === "run"
+          ? yield* terminalRun(s.gate, ["run", "lead", "-m", "go", ...flags])
+          : yield* chat(s.gate, ["lead", ...flags], { view: "terminal" })
+      if (command === "chat") {
+        yield* shown(session, /(?:^|\n)> /)
+        yield* session.type("go\n")
+      }
+      yield* shown(session, promptFor("approver"))
+      yield* session.type("approve first\n")
+      const clerk = yield* shown(session, promptFor("clerk"))
+      yield* session.type("clerk answer\n")
+      yield* until(
+        "the approver's session result",
+        Effect.map(storedResult(s.db, "nested done"), (rows) => rows.length === 1),
+      )
+      expect(yield* answers(s.db, clerk)).toContainEqual({ role: "user", content: "clerk answer" })
+      if (command === "chat") {
+        yield* shown(session, /root settled/, "spindle: resume")
+        yield* session.type("\x04")
+      }
+      expect(yield* session.exit, output(session)).toBe(0)
+      expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+    }),
+  )
+}
