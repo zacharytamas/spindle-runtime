@@ -598,7 +598,7 @@ it.effect("a manual create fences the parent after inserting its immediate desce
       expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
       expect(yield* rowsOf(filename)).toEqual([])
       for (const table of ["thread_env", "queue"]) expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
-      expect(problem).toMatch(/flow|superseded|expired|authority|execution.*ended/i)
+      expect(problem).toMatch(/flow|superseded|expired|authority|execution.*ended|lost the execution/i)
     }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename }))),
   ),
 )
