@@ -1455,3 +1455,35 @@ it.effect("review R10 a send whose admission check fails is refused inside the a
     )
   }).pipe(Effect.provide(setup([], { setup: { provider: new ScriptedProvider([{ text: "ok" }]) } }))),
 )
+
+// Fix round 3, item 2: the first Ctrl-C still starts a child that an unanswered local wait depends on, read at the claim.
+// Once the wait holds its answer, a later entry for that child stays queued, though the waiting call has not returned.
+it.effect("after the first Ctrl-C an answered wait's child keeps a later entry queued and does not start", () => {
+  const entered = gate(),
+    proceed = gate()
+  const follow = defineHook({
+    id: "follow",
+    hook: "after_subagent_created",
+    execute: async (_s, child) => {
+      entered.release()
+      await proceed.opened
+      await child.queueMessage({ role: "user", content: "second assignment" })
+    },
+  })
+  const steps = [calls("finish", { result: "first done" }), calls("finish", { result: "second done" })]
+  return Effect.gen(function* () {
+    const { id, run, child } = yield* admitted
+    yield* Effect.promise(() => entered.opened)
+    yield* during(
+      run,
+      Effect.map(waits(child), ([wait]) => wait?.outcome === "success"),
+    )
+    expect(yield* (yield* ThreadSupervisor).stopAll).toBe(true)
+    proceed.release()
+    yield* Fiber.join(run)
+    expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "first done" })
+    expect((yield* pending(child)).map((entry) => entry.payload.content)).toEqual(["second assignment"])
+    expect(yield* row(child)).toMatchObject({ run_state: "idle", run_reason: "session_stop" })
+    expect((yield* storedMessages(child)).messages.map((message) => message.content)).not.toContain("second assignment")
+  }).pipe(Effect.provide(setup(steps, { hooks: [follow], setup: { agent: { hooks: ["follow"] } } })))
+})
