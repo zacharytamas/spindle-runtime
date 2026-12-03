@@ -816,3 +816,41 @@ for (const required of [false, true])
       }).pipe(Effect.provide(makeLayer(setup)))
     },
   )
+
+// Recheck 2 F6: an unrelated agent classifying the same variable name (equal or substring) and a manual run's own
+// caller-supplied secrets must both still redact promoted immediate display fields.
+for (const source of ["same-name equality", "same-name substring", "manual run option"] as const)
+  it.effect(`an immediate promotion redacts an independent secret from ${source}`, () =>
+    withDatabaseFile((filename) => {
+      const label = "paper-kite"
+      const about = "garden-map"
+      const prefix = source === "same-name substring" ? "Display " : ""
+      const manual = source === "manual run option"
+      const page = (name: string, extra: object = {}) =>
+        definePrompt({ name, model: "scripted", prompt: "Hold.", toolDescription: name, ...extra })
+      const agent = (name: string, prompt: string, subagents: SubagentRelationship[] = []) =>
+        defineAgent({ name, sideA: { prompt, stopOnResponse: true, subagents }, sideB: { human: true } })
+      const setup: ExtendedSetup = {
+        provider: new ScriptedProvider(
+          manual ? [{ toolCalls: [createCall("holder", "holder", {})] }, { text: "done" }] : [],
+        ),
+        side: { stopOnResponse: true, subagents: [{ agent: "holder" }] },
+        agents: [
+          agent("holder", "holder_page", [{ agent: "member", immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" } }]),
+          agent("member", "member_page"),
+          ...(!manual ? [{ ...agent("other", "member_page"), env: { LABEL: label, ABOUT: about } }] : []),
+        ],
+        prompts: [page("holder_page", { env: { LABEL: prefix + label, ABOUT: prefix + about } }), page("member_page")],
+      }
+      return Effect.gen(function* () {
+        if (manual) {
+          const { id } = yield* createThread("assistant")
+          yield* sendMessage(id, "Start", { secrets: new Set([label, about]) })
+        } else yield* createThread("holder")
+        const member = "SELECT thread_name,description FROM subagents WHERE relationship='member'"
+        expect(yield* query(filename, member)).toEqual([
+          { thread_name: `${prefix}[redacted]`, description: `${prefix}[redacted]` },
+        ])
+      }).pipe(Effect.provide(makeLayer(setup, { filename })))
+    }),
+  )
