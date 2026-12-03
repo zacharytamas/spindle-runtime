@@ -29,9 +29,11 @@ const observed = new Map<string, string>()
 export const localWaits = (): ReadonlySet<string> => new Set(observed.values())
 
 // Rule 31 and review R2: each invocation makes its own wait, which names the stored call when the call has one.
+// Recheck blocker 1: it records the names the parent classifies secret, which a repair reads after the run is gone.
 export const newWait = (context: ToolContext): NewWait => ({
   waitId: crypto.randomUUID(),
   origin: { flowId: context.execution.flowId, call: context.storedCall },
+  secretNames: context.secrets.names,
 })
 
 // Review R6: a stalled child stays reachable, so its end says so and names the child's state.

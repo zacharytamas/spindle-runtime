@@ -202,10 +202,11 @@ const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: num
 // Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton.
 const continuation = (child: NewChild) => ({ kind: "message" as const, message: child.firstMessage })
 
-// The wait a blocking call inserts with the entry it admits (rule 31).
+// The wait a blocking call inserts with the entry it admits (rule 31), with the names its parent declares secret then.
 export interface NewWait {
   readonly waitId: string
   readonly origin: WaitOrigin
+  readonly secretNames: ReadonlySet<string>
 }
 
 // Design note rules 15 to 17 and 31, and review R7: the cap count and every row of the child commit in one transaction
@@ -242,7 +243,7 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
         singleton === undefined
           ? yield* insertChild(sql, parentId, child, now)
           : { reference: singleton, seq: (yield* enqueue(singleton, continuation(child), true, now)).seq }
-      if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq)
+      if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
       const late = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (late) return yield* late
       return singleton === undefined ? { reference } : { reference, continued: true as const }

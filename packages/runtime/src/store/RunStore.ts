@@ -308,12 +308,13 @@ export const makeRunStore = (db: Database) => {
     return row?.disposition
   }, unyielding)
   // Ownership decision 4 and review R9: a wait's answer repairs its call with the text the parent's own classification
-  // leaves, as a normal insert redacts with the parent's live set. A settlement without a run reads the thread's rows.
+  // leaves, as a normal insert redacts with the parent's live set. A settlement without a run reads the thread's rows,
+  // classified with the names the parent declared secret when it inserted the wait (recheck blocker 1).
   const repaired = (threadId: string, flowId: string, seq: number, callId: string, cascade: boolean) =>
     Effect.gen(function* () {
       const repair = yield* wait.repair(flowId, seq, callId, cascade)
       if (repair?.content == null) return repair
-      const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: new Set() })
+      const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
       return { ...repair, content: redactor(secrets)(stored(repair.content)) }
     })
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>

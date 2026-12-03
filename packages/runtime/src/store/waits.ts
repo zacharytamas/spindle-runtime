@@ -61,7 +61,7 @@ export const failedDeliveryText = (child: string) =>
 // The writes that admit, bind, answer, and end a wait. Each runs in its caller's transaction.
 const lifecycle = (sql: SqlClient) => ({
   // Rule 31: in the transaction that admits the entry.
-  insert: (waitId: string, child: string, origin: WaitOrigin, entrySeq: number) =>
+  insert: (waitId: string, child: string, origin: WaitOrigin, entrySeq: number, secretNames: ReadonlySet<string>) =>
     sql`INSERT INTO subagent_waits ${sql.insert({
       wait_id: waitId,
       child,
@@ -69,6 +69,7 @@ const lifecycle = (sql: SqlClient) => ({
       origin_seq: origin.call?.seq ?? null,
       origin_call: origin.call?.id ?? null,
       entry_seq: entrySeq,
+      secret_names: JSON.stringify([...secretNames]),
     })}`,
 
   // Rule 32 and review R4: the dequeue that takes the entry binds its waits to the session it opened or continued.
@@ -116,20 +117,20 @@ const release = (sql: SqlClient) => ({
   // Every other settlement, a lost parent's included, keeps its own text for an unanswered call.
   repair: (flowId: string, seq: number, callId: string, cascade: boolean) =>
     Effect.map(
-      sql<{ outcome: Outcome | null; result: Text | null; child: string }>`
-        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.child FROM subagent_waits w
-        WHERE w.origin_flow = ${flowId} AND w.origin_seq = ${seq} AND w.origin_call = ${callId}`,
-      ([found]) =>
-        found === undefined
-          ? undefined
-          : found.outcome !== null
-            ? {
-                status: found.outcome === "success" ? ("success" as const) : ("error" as const),
-                content: text(found.result),
-              }
-            : cascade
-              ? { status: "error" as const, content: terminatedText(found.child) }
-              : undefined,
+      sql<{ outcome: Outcome | null; result: Text | null; child: string; secret_names: string }>`
+        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.child, w.secret_names
+        FROM subagent_waits w WHERE w.origin_flow = ${flowId} AND w.origin_seq = ${seq} AND w.origin_call = ${callId}`,
+      ([found]) => {
+        if (found === undefined) return undefined
+        const secretNames = new Set<string>(JSON.parse(found.secret_names))
+        if (found.outcome !== null)
+          return {
+            status: found.outcome === "success" ? ("success" as const) : ("error" as const),
+            content: text(found.result),
+            secretNames,
+          }
+        return cascade ? { status: "error" as const, content: terminatedText(found.child), secretNames } : undefined
+      },
     ),
 
   // Ownership decision 2 and review R8: the local child runs that serve only this flow's bound waits, read before the
