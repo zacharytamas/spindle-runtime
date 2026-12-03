@@ -92,6 +92,7 @@ const answer = (terminal: Terminal, identify: typeof note, row: Parked, options:
   })
 
 type Terminal = { readonly isTerminal: boolean; readonly readLine: Effect.Effect<string | null> }
+type Asked = Effect.Success<ReturnType<typeof answer>>
 
 // The parked descendants of the addressed thread, which a command asks for once its subtree is quiet.
 const parkedBelow = (threadId: string) =>
@@ -122,26 +123,27 @@ export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: t
       : once(row, instruction(row, db))
   // With no terminal, the tree is quiet: each child's line prints once.
   const ending = (row: Parked) => once(row, memory ? memoryEnd(row) : instruction(row, db))
+  const direct = (row: Parked) => answer(terminal, identify, row, undefined)
   const held = (row: Parked) =>
     Effect.gen(function* () {
-      if (interactive && (yield* answer(terminal, identify, row, undefined)) !== "closed") return
+      if (interactive && (yield* direct(row)) !== "closed") return
       interactive = false
       yield* unattended(row)
     })
   const holding = Effect.forever(
     Effect.andThen(
-      Effect.flatMap(heldAsks, (rows) => Effect.forEach(rows, held, { discard: true })),
+      Effect.flatMap(heldAsks, (rows) => Effect.forEach(rows, held, { concurrency: 1, discard: true })),
       Effect.sleep(POLL),
     ),
   )
-  const settle = (threadId: string) =>
+  const settle = (threadId: string, ask: typeof direct = direct) =>
     Effect.gen(function* () {
       while (true) {
         yield* quietTree(supervisor, threadId)
         const rows = yield* parkedBelow(threadId)
-        if (!interactive) return yield* Effect.forEach(rows, ending, { discard: true })
+        if (!interactive) return yield* Effect.forEach(rows, ending, { concurrency: 1, discard: true })
         if (rows[0] === undefined) return
-        if ((yield* answer(terminal, identify, rows[0], undefined)) === "closed") interactive = false
+        if ((yield* ask(rows[0])) === "closed") interactive = false
       }
     })
   return { holding, settle }
@@ -151,21 +153,23 @@ type AskEvent = { readonly kind: "ask"; readonly row: Parked } | { readonly kind
 
 // spindle chat: a poll offers its loop an ask, which the loop starts only during a turn, so one reader takes each line.
 // The ask prompts and reads until a line is admitted (review R10), and the end of input goes to the loop as its own. drop
-// ends an ask that a new prompt of the loop replaces, and an answer already admitted runs on.
+// ends an ask that a new prompt of the loop replaces, and an answer already admitted runs on. Fix round 1, finding 8:
+// settle ends a turn as a command does before it returns, asking through the same reader for each parked descendant.
 export const chatAsks = Effect.fnUntraced(function* (
   terminal: Terminal,
   identify: typeof note,
   offer: (event: AskEvent) => Effect.Effect<unknown>,
   options: SendOptions,
+  human: Effect.Success<ReturnType<typeof humanAnswers>>,
 ) {
   // A read that fails ends this ask, and the next poll offers it again.
-  let reading: Fiber.Fiber<unknown, unknown> | undefined
+  let reading: Fiber.Fiber<Asked, unknown> | undefined
   const poll = Effect.flatMap(heldAsks, ([row]) => (row && !reading ? offer({ kind: "ask", row }) : Effect.void))
   // Fix round 1, finding 6: a command with no terminal never reads a child's answer from its input.
   if (terminal.isTerminal)
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))
   const read = (row: Parked) =>
-    Effect.flatMap(answer(terminal, identify, row, options), (ended) =>
+    Effect.tap(answer(terminal, identify, row, options), (ended) =>
       ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void,
     ).pipe(
       Effect.ensuring(
@@ -174,15 +178,23 @@ export const chatAsks = Effect.fnUntraced(function* (
         }),
       ),
     )
+  const start = (row: Parked) =>
+    Effect.suspend(() =>
+      reading
+        ? Effect.succeed(reading)
+        : Effect.map(Effect.forkScoped(read(row)), (fiber) => {
+            reading = fiber
+            return fiber
+          }),
+    )
+  // An ask already reading answers first, and the settle loop asks again once the subtree is quiet.
+  const ask = (row: Parked) =>
+    Effect.flatMap(start(row), (fiber) =>
+      Effect.map(Fiber.await(fiber), (exit) => (exit._tag === "Success" ? exit.value : ("gone" as const))),
+    )
   return {
-    start: (row: Parked) =>
-      Effect.suspend(() =>
-        reading
-          ? Effect.void
-          : Effect.map(Effect.forkScoped(read(row)), (fiber) => {
-              reading = fiber
-            }),
-      ),
+    start: (row: Parked) => Effect.asVoid(start(row)),
     drop: Effect.suspend(() => (reading ? Fiber.interrupt(reading) : Effect.void)),
+    settle: (threadId: string) => human.settle(threadId, ask),
   }
 })

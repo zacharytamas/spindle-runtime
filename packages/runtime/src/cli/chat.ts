@@ -11,7 +11,6 @@ import {
   isModelMessage,
   note,
   printsEvent,
-  quietTree,
   requestText,
   toolCallLine,
   withOutput,
@@ -171,7 +170,9 @@ interface Conversation {
 
 type Terminal = Effect.Success<typeof openChatTerminal>
 
-const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, terminal: Terminal) =>
+type Human = Effect.Success<ReturnType<typeof humanAnswers>>
+
+const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, terminal: Terminal, human: Human) =>
   Effect.gen(function* () {
     const messageStore = yield* MessageStore
     const threadStore = yield* ThreadStore
@@ -217,7 +218,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       yield* report(outcome)
     })
     // Ownership decision 5 and review R1: this loop starts a child's human ask only during a turn, and prompt ends it.
-    const asks = yield* chatAsks(terminal, chat.identify, offer, { observe })
+    const asks = yield* chatAsks(terminal, chat.identify, offer, { observe }, human)
     yield* flush
     let phase: Phase = yield* prompt
     let poll: Fiber.Fiber<never> | undefined
@@ -246,7 +247,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
                 },
                 onWaiting: (holder) => Effect.asVoid(offer({ kind: "waiting", holder })),
               })
-              .pipe(Effect.tap(() => quietTree(supervisor, chat.id))),
+              .pipe(Effect.tap(() => asks.settle(chat.id))),
           )
           turn.addObserver((exit) => Queue.offerUnsafe(events, { kind: "done", turn, exit }))
           phase = { kind: "running", turn, admitted: false }
@@ -367,13 +368,13 @@ const chatting = <A, E, R, B, E2, R2>(
   filename: string,
   identify: typeof note,
   open: Effect.Effect<A, E, R>,
-  talk: (thread: A, terminal: Terminal) => Effect.Effect<B, E2, R2>,
+  talk: (thread: A, terminal: Terminal, human: Human) => Effect.Effect<B, E2, R2>,
 ) =>
   Effect.gen(function* () {
     const terminal = yield* openChatTerminal
     const human = yield* humanAnswers(filename, identify, terminal)
     const thread = yield* open
-    return yield* Effect.raceFirst(talk(thread, terminal), terminal.isTerminal ? Effect.never : human.holding)
+    return yield* Effect.raceFirst(talk(thread, terminal, human), terminal.isTerminal ? Effect.never : human.holding)
   }).pipe(Effect.scoped)
 
 export const chatCommand = Command.make(
@@ -422,8 +423,8 @@ export const chatCommand = Command.make(
                 const own = new Set<number>()
                 const conversation = yield* Effect.exit(
                   restore(
-                    chatting(filename, identify, open, (thread, terminal) =>
-                      converse({ ...args, ...thread, role, identify, clean, known }, events, own, terminal),
+                    chatting(filename, identify, open, (thread, terminal, human) =>
+                      converse({ ...args, ...thread, role, identify, clean, known }, events, own, terminal, human),
                     ),
                   ),
                 )
