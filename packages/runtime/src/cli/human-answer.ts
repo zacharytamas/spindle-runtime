@@ -161,7 +161,9 @@ export const chatAsks = Effect.fnUntraced(function* (
   // A read that fails ends this ask, and the next poll offers it again.
   let reading: Fiber.Fiber<unknown, unknown> | undefined
   const poll = Effect.flatMap(heldAsks, ([row]) => (row && !reading ? offer({ kind: "ask", row }) : Effect.void))
-  yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))
+  // Fix round 1, finding 6: a command with no terminal never reads a child's answer from its input.
+  if (terminal.isTerminal)
+    yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))
   const read = (row: Parked) =>
     Effect.flatMap(answer(terminal, identify, row, options), (ended) =>
       ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void,

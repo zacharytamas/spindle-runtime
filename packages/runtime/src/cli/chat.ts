@@ -2,7 +2,7 @@ import type { Message, ThreadStatus } from "@standardagents/spec"
 import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Option, Queue, Scheduler } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Interrupts, openChatTerminal } from "#platform"
-import { chatAsks, type Parked } from "#runtime/cli/human-answer.ts"
+import { chatAsks, humanAnswers, type Parked } from "#runtime/cli/human-answer.ts"
 import {
   CommandFailed,
   deliveryFlags,
@@ -169,9 +169,10 @@ interface Conversation {
   readonly dumpRequests: boolean
 }
 
-const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>) =>
+type Terminal = Effect.Success<typeof openChatTerminal>
+
+const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, terminal: Terminal) =>
   Effect.gen(function* () {
-    const terminal = yield* openChatTerminal
     const messageStore = yield* MessageStore
     const threadStore = yield* ThreadStore
     const supervisor = yield* ThreadSupervisor
@@ -360,6 +361,21 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     }
   })
 
+// Ownership decision 5: one terminal and one human-answer observer serve the conversation. Fix round 1, finding 6:
+// with no terminal, the observer follows the non-terminal rules beside it, so no child's answer is read from the input.
+const chatting = <A, E, R, B, E2, R2>(
+  filename: string,
+  identify: typeof note,
+  open: Effect.Effect<A, E, R>,
+  talk: (thread: A, terminal: Terminal) => Effect.Effect<B, E2, R2>,
+) =>
+  Effect.gen(function* () {
+    const terminal = yield* openChatTerminal
+    const human = yield* humanAnswers(filename, identify, terminal)
+    const thread = yield* open
+    return yield* Effect.raceFirst(talk(thread, terminal), terminal.isTerminal ? Effect.never : human.holding)
+  }).pipe(Effect.scoped)
+
 export const chatCommand = Command.make(
   "chat",
   {
@@ -406,8 +422,8 @@ export const chatCommand = Command.make(
                 const own = new Set<number>()
                 const conversation = yield* Effect.exit(
                   restore(
-                    Effect.flatMap(open, (thread) =>
-                      converse({ ...args, ...thread, role, identify, clean, known }, events, own).pipe(Effect.scoped),
+                    chatting(filename, identify, open, (thread, terminal) =>
+                      converse({ ...args, ...thread, role, identify, clean, known }, events, own, terminal),
                     ),
                   ),
                 )
