@@ -3,6 +3,7 @@ import { Context, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
+import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import {
   authorize,
@@ -30,7 +31,7 @@ import {
   type ThreadNotFound,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { type ChildSecrets, projected } from "#runtime/store/SubagentStore.ts"
+import { type ChildSecrets, classifiedAt, projected } from "#runtime/store/SubagentStore.ts"
 import {
   decodeQueued,
   isAttachmentRef,
@@ -307,6 +308,15 @@ export const makeRunStore = (db: Database) => {
         LIMIT 1`
     return row?.disposition
   }, unyielding)
+  // Ownership decision 4 and review R9: a wait's answer repairs its call with the text the parent's own classification
+  // leaves, as a normal insert redacts with the parent's live set. A settlement without a run reads the thread's rows.
+  const repaired = (threadId: string, flowId: string, seq: number, callId: string) =>
+    Effect.gen(function* () {
+      const repair = yield* wait.repair(flowId, seq, callId)
+      if (repair?.content == null) return repair
+      const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: new Set() })
+      return { ...repair, content: redactor(secrets)(stored(repair.content)) }
+    })
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
       const callers = yield* sql<Pick<MessageRow, "tool_calls" | "parent_id" | "prompt" | "depth"> & { seq: number }>`
@@ -315,7 +325,7 @@ export const makeRunStore = (db: Database) => {
           ORDER BY seq`
       for (const caller of callers) {
         for (const call of yield* openCalls(caller)) {
-          const repair = flowId === null ? undefined : yield* wait.repair(flowId, caller.seq, call.id)
+          const repair = flowId === null ? undefined : yield* repaired(threadId, flowId, caller.seq, call.id)
           yield* sql`INSERT INTO messages ${sql.insert({
             flow_id: flowId,
             caller_seq: caller.seq,
