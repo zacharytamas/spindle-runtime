@@ -993,3 +993,43 @@ it.effect("review finding 6 a turn limit never quotes text that side B injected 
     yield* verifyDelivery(parent, [delivery(child, limitText(child))])
   }).pipe(Effect.provide(env.layer))
 })
+it.effect("review finding 5 a second run on the child does not hide its predecessor's unpublished settlement", () => {
+  const held = gate(),
+    release = gate()
+  let reports = 0
+  const worker = new ScriptedProvider([calls("finish", { result: "first" }), { text: "second paused" }], {
+    getResponseMetadata: async () => {
+      if (++reports === 1) {
+        held.release()
+        await release.opened
+      }
+      return {}
+    },
+  })
+  const env = upwardSetup([], {
+    childProvider: worker,
+    setup: { provider: new ScriptedProvider([{ text: "Parent heard" }]) },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant"),
+      child = yield* childOf(id),
+      supervisor = yield* ThreadSupervisor
+    const first = yield* Effect.forkScoped(sendMessage(child, "finish"))
+    try {
+      yield* Effect.promise(() => held.opened)
+      // The first run's close committed its delivery and still owes the parent its wake.
+      expect(yield* pending(id)).toHaveLength(1)
+      expect((yield* sendMessage(child, "continue")).outcome?.reason).toBe("stop_on_response")
+      const quiet = yield* Effect.forkScoped(supervisor.awaitQuiet(child))
+      yield* TestClock.adjust("1 millis")
+      expect(quiet.pollUnsafe()).toBeUndefined()
+      release.release()
+      yield* Fiber.join(quiet)
+      expect(yield* pending(id)).toEqual([])
+      expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("Parent heard")
+    } finally {
+      release.release()
+    }
+    yield* Fiber.join(first)
+  }).pipe(Effect.provide(env.layer))
+})
