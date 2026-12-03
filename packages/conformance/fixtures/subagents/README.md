@@ -60,7 +60,8 @@ follow_up() {
 | Relationship | Script or behavior |
 | --- | --- |
 | `lead.reviewer`, `relay.reviewer` | A blocking singleton. Pass `arguments.topic` and script `reviewer` to call `finish`. Send `review twice` to `relay` for concurrent calls. |
-| `lead.approver`, `lead.signer` | Script a question, then `finish`. The human is side B for the approver and side A for the signer. |
+| `lead.approver` | Script a question, then `finish`. Side B answers the question. |
+| `lead.signer` | The initial user message parks for human side A. Script `finish` as the first model response after the signature. |
 | `lead.clerk` | The handler asks for approval and returns the human's answer. |
 | `lead.planner` | The handler creates a nonblocking researcher. Its implicit result closes the planner session. This forms the three-level cascade tree. |
 | `lead.step_limited` | Script a repeating `noop` to reach the runtime step cap. The open session stalls at `max_total_steps`. |
