@@ -1,5 +1,3 @@
-import type { PromptDefinition } from "@standardagents/spec"
-import { parseQualifiedName } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
 import { promptScope } from "#runtime/execution/assemble.ts"
 import { instanceEnv, learnDefaults, learnVariable, registerVariables, type Secrets } from "#runtime/execution/env.ts"
@@ -11,8 +9,8 @@ import {
   type ExposedTool,
   isAgentTool,
   isFunctionTool,
-  type Loaded,
   lookup,
+  lookupAssigned,
   lookupCallable,
   type PromptSideValue,
   preparePrompt,
@@ -22,7 +20,6 @@ import {
   type ToolEntry,
 } from "#runtime/execution/turn.ts"
 import { resolveConfig } from "#runtime/providers/config.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
 import type { Thread } from "#runtime/store/model.ts"
 
 // Before the first request, and before spindle run prints a line, the execution learns every secret value that the
@@ -156,16 +153,7 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
 ) {
   const reference = thread.handoffEntry
   if (reference === null || name !== thread.agentId) return undefined
-  const [packageId] = parseQualifiedName(reference.prompt)
-  const found = (yield* Registry).resolve(
-    "prompt",
-    reference.prompt,
-    packageId ? { type: "packed", packageId } : { type: "global" },
-  )
-  const prompt =
-    found._tag === "Found" && Object.hasOwn(found.definition, "value")
-      ? (found.definition as Loaded<PromptDefinition>)
-      : undefined
+  const prompt = yield* lookupAssigned("prompt", reference.prompt)
   const entry = (prompt?.value.tools ?? []).find(
     (candidate): candidate is string | ToolEntry =>
       candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),

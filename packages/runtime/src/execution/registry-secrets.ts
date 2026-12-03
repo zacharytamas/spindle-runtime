@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { instanceEnv, newSecrets, type Secrets, variablesOf } from "#runtime/execution/env.ts"
 import { preparePromptTool, prepareSides } from "#runtime/execution/prepare-sides.ts"
-import { isAgentTool, isFunctionTool, type PromptSideValue } from "#runtime/execution/turn.ts"
+import { isAgentTool, isFunctionTool, isPromptTool, type PromptSideValue } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 
 // Speculative invocations share redaction values, not declarations learned by sibling calls.
@@ -22,8 +22,7 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
   const prompts = new Set<PromptSideValue["prompt"]>()
   const instanceNames = new Set<string>()
   for (const definition of definitions) {
-    if (definition.kind === "prompt" && Object.hasOwn(definition, "value"))
-      prompts.add(definition as PromptSideValue["prompt"])
+    if (isPromptTool(definition)) prompts.add(definition)
     if (definition.kind !== "tool") continue
     yield* Effect.ignoreCause(
       Effect.sync(() => {
