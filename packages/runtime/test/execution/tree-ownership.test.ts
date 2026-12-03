@@ -204,6 +204,33 @@ it.effect("parent abort unwinds two same-flow handler waits and cancels the excl
   }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(waitingParent(held, 2)))
 })
 
+it.effect("a parent abort whose settlement rolls back cancels no served child", () => {
+  const held = heldChild()
+  return Effect.gen(function* () {
+    const parent = yield* startParent,
+      child = yield* enteredChild(parent, held)
+    yield* waitUntil(
+      parent,
+      Effect.map(childWaits(child), (w) => w.length === 2),
+    )
+    const sql = yield* SqlClient
+    yield* sql`CREATE TEMP TABLE fail_parent(id TEXT)`
+    yield* sql`INSERT INTO fail_parent VALUES (${parent.id})`
+    yield* sql`CREATE TEMP TRIGGER rollback_parent BEFORE UPDATE OF run_state ON threads
+      WHEN OLD.id IN (SELECT id FROM fail_parent) AND NEW.run_state = 'idle'
+      BEGIN SELECT RAISE(ABORT, 'injected settlement write failure'); END`
+    const ending = yield* ThreadSupervisor.use((s) => s.abort(parent.id))
+    expect.assert(ending, "Parent settled before abort reached it")
+    yield* Effect.exit(ending.await)
+    for (let n = 0; n < 20; n++) yield* Effect.yieldNow
+    expect((yield* row(parent.id))?.run_state).toBe("running")
+    expect(yield* childWaits(child)).toHaveLength(2)
+    expect(held.aborted).toEqual([])
+    expect((yield* row(child))?.run_state).toBe("running")
+    yield* sql`DROP TRIGGER rollback_parent`
+  }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(waitingParent(held, 2)))
+})
+
 it.effect("seeded other owner bound to the same session survives parent abort and receives the child result", () => {
   const held = heldChild()
   return Effect.gen(function* () {
