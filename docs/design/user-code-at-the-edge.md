@@ -1,8 +1,17 @@
 # User code at the edge
 
-**Status.** Draft. A reviewer wrote this note from the code at commit `f32f85a`, the settled readings in the milestone 1 plan, and the audit reports of milestone 1. The questions at the end are open. The project's lead has not answered them, and the answers will change this text.
+**Status.** Trust boundary decided on 2026-12-02 (settling Design Question 5 of `docs/plans/milestones.md`). The M1 baseline table below (`f32f85a`) is kept for historical reference.
 
 A tool owes its caller a result. A hook owes the operation it decorates a chance to finish. Read what the callback returned while failure can still be attributed to that callback. Keep the last accepted value, refuse an optional write, or record a tool error according to who owns the operation. A handler will own a turn, so its exception belongs to that turn.
+
+## Trust boundary
+
+Spindle separates code inside the runtime process from callers outside it:
+
+- **In-process code (definitions, tools, hooks, handlers): trusted, bug-tolerant.** Defend against *accidental* failures: thrown errors, timeouts, malformed return shapes, expired handles, and leaked secrets in normal string/JSON output. Do **not** build defensive cloning of definitions, getter/proxy traps, or hostile-JS armor against code running in the same JavaScript process.
+- **External boundaries (HTTP/WS endpoints and streams in M4–M5, sandboxed `runCode` in M6): untrusted, adversarial.** Callers crossing a network boundary or running in a sandbox are untrusted and receive only stored, redacted data. Adversarial hardening belongs at these boundaries, not inside in-process JS calls.
+
+Auditors and reviewers apply this boundary: hostile-JS tricks from in-process user code (throwing getters, proxies, prototype mutation) are not merge blockers.
 
 ## While a definition loads
 
