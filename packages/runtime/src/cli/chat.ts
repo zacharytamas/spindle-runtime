@@ -42,7 +42,7 @@ const escapeControls = (text: string) =>
     .replace(/\p{Bidi_Control}/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
 
 // A reply prints its content and its tool calls. Any other message prints as one line from elsewhere.
-const formatLines = (message: Message, chat: Conversation, reply: boolean) => {
+const formatLines = (message: Message, chat: Printing, reply: boolean) => {
   if (chat.known.values.size) message = observedMessage(message, redactor(chat.known.values))
   const content = message.content ?? ""
   if (message.role === "tool") {
@@ -129,6 +129,14 @@ const openThread = (
 
 // A child's output reaches the chat as an event of another thread, labelled with the child's name. The chat prints it
 // whenever spindle run would (printsEvent), and like the chat's own messages, never when it is silent.
+const childOutput = (chat: Printing, event: ExecutionEvent, write: (text: string) => Effect.Effect<void>) =>
+  event.type !== "message" || event.message.silent || !printsEvent(event, chat.role)
+    ? Effect.void
+    : Effect.forEach(formatLines(event.message, chat, true), (line) => write(`${line}\n`), {
+        concurrency: 1,
+        discard: true,
+      })
+
 const childLines = (
   chat: Conversation,
   event: Extract<ExecutionEvent, { type: "message" }>,
@@ -136,8 +144,7 @@ const childLines = (
 ) =>
   Effect.gen(function* () {
     const own = yield* MessageStore.use((store) => store.getMessage(chat.id, event.message.id))
-    if (own !== null || event.message.silent || !printsEvent(event, chat.role)) return
-    for (const line of formatLines(event.message, chat, true)) yield* write(`${line}\n`)
+    if (own === null) yield* childOutput(chat, event, write)
   })
 
 type SendError = Effect.Error<ReturnType<ThreadSupervisor["Service"]["send"]>>
@@ -168,6 +175,8 @@ interface Conversation {
   readonly trace: boolean
   readonly dumpRequests: boolean
 }
+
+type Printing = Pick<Conversation, "known" | "clean" | "fullResults" | "role">
 
 type Terminal = Effect.Success<typeof openChatTerminal>
 type Ending = "input" | "closed"
@@ -388,10 +397,12 @@ const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts:
 // the conversation after it, because a creation hook can wait on a child (fix round 1, finding 9). With no terminal, the
 // observer follows the non-terminal rules beside the conversation, so no child's answer is read from the input (finding 6).
 // Recheck blocker 3: the end of input at a creation hook's prompt ends the chat as it does at a turn's child prompt.
+// Recheck blocker 4: serve gets the terminal while the creation owns it, so a child's output prints then, as run does.
 const chatting = <A, E, R, E2, R2>(
   filename: string,
   identify: typeof note,
   open: Effect.Effect<A, E, R>,
+  serve: (terminal: Terminal | undefined) => void,
   talk: (thread: A, controls: Controls) => Effect.Effect<Ending, E2, R2>,
 ) =>
   Effect.gen(function* () {
@@ -405,10 +416,11 @@ const chatting = <A, E, R, E2, R2>(
       Effect.andThen(Deferred.succeed(ended, undefined), Effect.never),
     )
     const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts))
+    serve(terminal)
     const thread = yield* Effect.raceFirst(
       Effect.map(open, Option.some),
       Effect.raceFirst(watch, Effect.as(Deferred.await(ended), Option.none<A>())),
-    )
+    ).pipe(Effect.ensuring(Effect.sync(() => serve(undefined))))
     if (Option.isNone(thread)) return yield* finish(terminal, "input")
     const unattended = terminal.isTerminal ? Effect.never : human.holding
     return yield* Effect.raceFirst(talk(thread.value, { terminal, human, interrupts }), unattended)
@@ -434,6 +446,8 @@ export const chatCommand = Command.make(
   (args) =>
     withOutput(({ secrets, identify, clean }) => {
       const db = Option.getOrElse(args.db, () => ":memory:")
+      // The supervisor's default observer, which prints only while the thread's creation owns the terminal.
+      let creation: ((event: ExecutionEvent) => Effect.Effect<void>) | undefined
       return withProject(
         Option.getOrElse(args.dir, () => "."),
         db,
@@ -451,6 +465,10 @@ export const chatCommand = Command.make(
               return identify(`thread ${id}`)
             }
             const open = openThread(args.agent, filename, args.thread, reportId, secrets, identify, clean)
+            const printing = { known, clean, fullResults: args.fullResults, role }
+            const serve = (terminal: Terminal | undefined) => {
+              creation = terminal && ((event) => childOutput(printing, event, terminal.write))
+            }
             return yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 // A transcript acknowledgement must not give pending OS signals an extra event-loop turn.
@@ -460,7 +478,7 @@ export const chatCommand = Command.make(
                 const own = new Set<number>()
                 const conversation = yield* Effect.exit(
                   restore(
-                    chatting(filename, identify, open, (thread, controls) =>
+                    chatting(filename, identify, open, serve, (thread, controls) =>
                       converse({ ...args, ...thread, role, identify, clean, known }, events, own, controls),
                     ),
                   ),
@@ -489,6 +507,7 @@ export const chatCommand = Command.make(
               }),
             )
           }),
+        () => (event) => creation?.(event) ?? Effect.void,
       )
     }, escapeControls),
 ).pipe(
