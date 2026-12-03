@@ -309,9 +309,9 @@ export const makeRunStore = (db: Database) => {
   }, unyielding)
   // Ownership decision 4 and review R9: a wait's answer repairs its call with the text the parent's own classification
   // leaves, as a normal insert redacts with the parent's live set. A settlement without a run reads the thread's rows.
-  const repaired = (threadId: string, flowId: string, seq: number, callId: string) =>
+  const repaired = (threadId: string, flowId: string, seq: number, callId: string, cascade: boolean) =>
     Effect.gen(function* () {
-      const repair = yield* wait.repair(flowId, seq, callId)
+      const repair = yield* wait.repair(flowId, seq, callId, cascade)
       if (repair?.content == null) return repair
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: new Set() })
       return { ...repair, content: redactor(secrets)(stored(repair.content)) }
@@ -324,7 +324,11 @@ export const makeRunStore = (db: Database) => {
           ORDER BY seq`
       for (const caller of callers) {
         for (const call of yield* openCalls(caller)) {
-          const repair = flowId === null ? undefined : yield* repaired(threadId, flowId, caller.seq, call.id)
+          // Review R9: only the cascade's own settlement closes with the terminated text.
+          const repair =
+            flowId === null
+              ? undefined
+              : yield* repaired(threadId, flowId, caller.seq, call.id, closing === CLOSING.terminated)
           yield* sql`INSERT INTO messages ${sql.insert({
             flow_id: flowId,
             caller_seq: caller.seq,

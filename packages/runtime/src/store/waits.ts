@@ -111,13 +111,13 @@ const release = (sql: SqlClient) => ({
     sql<{ wait_id: string }>`DELETE FROM subagent_waits WHERE wait_id = ${waitId} AND origin_flow = ${flowId}
       AND EXISTS (SELECT 1 FROM threads WHERE id = ${parentId} AND flow_id = ${flowId}) RETURNING wait_id`,
 
-  // Ownership decision 4 and review R9: a call whose wait holds an answer is repaired with that answer, and a call whose
-  // child was terminated says so, in place of the settlement's generic text.
-  repair: (flowId: string, seq: number, callId: string) =>
+  // Ownership decision 4 and review R9: a call whose wait holds an answer is repaired with that answer. Inside the
+  // terminate cascade's own settlement, an unanswered call says its child was terminated, in place of the generic text.
+  // Every other settlement, a lost parent's included, keeps its own text for an unanswered call.
+  repair: (flowId: string, seq: number, callId: string, cascade: boolean) =>
     Effect.map(
-      sql<{ outcome: Outcome | null; result: Text | null; child: string; terminated_at: number | null }>`
-        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.child, t.terminated_at
-        FROM subagent_waits w JOIN threads t ON t.id = w.child
+      sql<{ outcome: Outcome | null; result: Text | null; child: string }>`
+        SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.child FROM subagent_waits w
         WHERE w.origin_flow = ${flowId} AND w.origin_seq = ${seq} AND w.origin_call = ${callId}`,
       ([found]) =>
         found === undefined
@@ -127,9 +127,9 @@ const release = (sql: SqlClient) => ({
                 status: found.outcome === "success" ? ("success" as const) : ("error" as const),
                 content: text(found.result),
               }
-            : found.terminated_at === null
-              ? undefined
-              : { status: "error" as const, content: terminatedText(found.child) },
+            : cascade
+              ? { status: "error" as const, content: terminatedText(found.child) }
+              : undefined,
     ),
 
   // Ownership decision 2 and review R8: the local child runs that serve only this flow's bound waits, read before the
