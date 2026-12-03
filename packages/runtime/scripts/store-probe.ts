@@ -13,6 +13,7 @@ import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
+import { CLOSING } from "#runtime/execution/run-status.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { sendMessage, createThread as startThread } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
@@ -69,7 +70,15 @@ Subagents (M3b-2, lane 10):
                        close, and hold the close inside its settlement or after its commit
   subagent-kill-mid-close --rounds <n> [--cut <in-settlement | after-commit>] SIGKILL a finisher's close at the cut,
                        which cycles when --cut is absent, then run spindle status on the child and spindle send on the
-                       lead, and check that the lead holds exactly one entry from the child`
+                       lead, and check that the lead holds exactly one entry from the child
+
+Subagents (M3b-3, lane 10):
+  wait-hold --cut <waiting | answered> start a lead that blocks on approver, and hold it while it waits on the parked
+                       approver, or after the approver's close committed the answer and before the lead stores it
+  subagent-kill-mid-wait --rounds <n> [--cut <waiting | answered>] SIGKILL the lead at the cut, which cycles when
+                       --cut is absent, then run spindle send on the lead, answer a parked approver with a second send,
+                       and check that the call holds the unknown-outcome error for waiting and the child's answer for
+                       answered, that no wait is left, and that the lead holds exactly one entry from the child`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -621,6 +630,92 @@ const killMidClose = async (db: string, round: number, cut: string, gate: string
   const exact = delivered.length === 1 && delivered[0] === message
   const passed = status.code === 0 && send.code === 0 && exact && settled && seen.integrity === "ok"
   print({ round, cut, holder: holder.pid, lead, finisher, status, send, ...seen, passed })
+  return passed
+}
+
+// M3b-3 lane 10: a lead blocks on approver. The approver parks for the waiting cut and finishes for the answered cut.
+const waitCuts = ["waiting", "answered"] as const
+const call = (name: string, args: Record<string, unknown>) => ({ toolCalls: [{ name, arguments: args }] })
+const waitScript = (cut: string) =>
+  JSON.stringify({
+    responses: [{ text: "lead settled" }],
+    repeat: true,
+    byModel: {
+      lead: { responses: [call("subagent_create", { agent: "approver", name: "gate" }), { text: "lead settled" }] },
+      approver: {
+        responses: [cut === "answered" ? call("finish", { result: "original answer" }) : { text: "Approve?" }],
+      },
+    },
+  })
+const resumeScript = JSON.stringify({
+  responses: [{ text: "resumed" }],
+  repeat: true,
+  byModel: { approver: { responses: [call("finish", { result: "later close" })] } },
+})
+
+// Holds the lead's subagent_create result insert, which follows the approver's committed close.
+const holdWaitResult = (): Statement.Transformer => (statement) => {
+  const [text, params] = statement.compile()
+  if (!/^\s*insert\s+into\s+messages\b/i.test(text) || !params.includes("subagent_create") || !params.includes("tool"))
+    return Effect.succeed(statement)
+  stayAlive()
+  console.log("held answered")
+  return Effect.never
+}
+
+// What a second connection sees of the lead's call, its waits, and what the approver delivered to it.
+const waitState = (db: string, lead: string) => {
+  const sqlite = new DatabaseSync(db, { readOnly: true })
+  try {
+    const child = (sqlite.prepare("SELECT id FROM threads WHERE parent_id = ?").get(lead) as { id: string } | undefined)
+      ?.id
+    const results = sqlite
+      .prepare("SELECT tool_status, content FROM messages WHERE thread_id = ? AND role = 'tool' AND name = ?")
+      .all(lead, "subagent_create") as Array<{ tool_status: string; content: string }>
+    const { waits, integrity } = sqlite
+      .prepare(`SELECT (SELECT count(*) FROM subagent_waits) AS waits,
+        (SELECT integrity_check FROM pragma_integrity_check) AS integrity`)
+      .get() as { waits: number; integrity: string }
+    const delivered = sqlite
+      .prepare(`SELECT content FROM messages WHERE thread_id = ? AND subagent_id = ? UNION ALL
+        SELECT json_extract(payload, '$.content') FROM queue WHERE thread_id = ? AND json_extract(payload, '$.subagent_id') = ?`)
+      .all(lead, child ?? "", lead, child ?? "") as Array<{ content: string }>
+    return { child, results, waits, delivered: delivered.map((row) => row.content), integrity }
+  } finally {
+    sqlite.close()
+  }
+}
+
+// One lane 10 round: the lead dies at the cut, a send opens it, and a waiting round answers the approver afterwards.
+const killMidWait = async (db: string, round: number, cut: string, gate: string) => {
+  const holder = spawnProbe("wait-hold", ["--db", db, "--cut", cut], platformName, import.meta.filename, gate)
+  const lead = JSON.parse(await holder.waitForLine((line) => line.includes('"thread"'))).thread as string
+  await holder.waitForLine((line) => line === `held ${cut}`)
+  holder.kill("SIGKILL")
+  killedBySignal(await holder.exited)
+  const before = waitState(db, lead)
+  const script = path.join(gate, "resume.json")
+  fs.writeFileSync(script, resumeScript)
+  const flags = ["--db", db, "--dir", subagentsProject, "--script", script]
+  const send = await spawnProbe("send", [lead, "-m", "recover", ...flags], platformName, cliMain, gate).exited
+  const answer =
+    cut === "waiting" && before.child !== undefined
+      ? await spawnProbe("send", [before.child, "-m", "answer", ...flags], platformName, cliMain, gate).exited
+      : undefined
+  const seen = waitState(db, lead)
+  const waiting = cut === "waiting"
+  const stored = waiting
+    ? { tool_status: "error", content: CLOSING.lost }
+    : { tool_status: "success", content: "original answer" }
+  // node:sqlite rows have no prototype, so the fields are compared one by one.
+  const [result] = seen.results
+  const exactResult =
+    seen.results.length === 1 && result?.tool_status === stored.tool_status && result.content === stored.content
+  const once = seen.delivered.length === 1 && seen.delivered[0]?.includes(waiting ? "later close" : "original answer")
+  const exits = send.code === 0 && (answer === undefined || answer.code === 0)
+  const passed =
+    exits && before.waits === 1 && exactResult && once === true && seen.waits === 0 && seen.integrity === "ok"
+  print({ round, cut, holder: holder.pid, lead, send, answer, waitsAtCut: before.waits, ...seen, passed })
   return passed
 }
 
@@ -1305,6 +1400,60 @@ const commands: Record<string, () => Promise<void>> = {
         fs.mkdirSync(gate)
         const cut = fixed ?? closeCuts[(round - 1) % closeCuts.length] ?? "in-settlement"
         results.push(await killMidClose(db, round, cut, gate))
+      }
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true })
+    }
+    print({ rounds, everyRoundPassed: results.every(Boolean) })
+    if (!results.every(Boolean)) process.exitCode = 1
+  },
+
+  "wait-hold": async () => {
+    const cut = required("cut")
+    if (!waitCuts.some((known) => known === cut)) fail(`--cut takes ${waitCuts.join(", ")}`)
+    const db = required("db")
+    const stores = Layer.provideMerge(layer, SqliteLive({ filename: db }))
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const lead = (yield* startThread("lead")).id
+        print({ runtime: platformName, pid: process.pid, thread: lead })
+        const send = sendMessage(lead, "wait", { provider: scriptedProvider(yield* decodeScript(waitScript(cut))) })
+        if (cut === "answered") {
+          yield* send.pipe(Effect.provideService(Statement.CurrentTransformer, holdWaitResult()))
+          return fail("the call stored its result without reaching the answered cut")
+        }
+        // The lead observes its wait while the approver awaits a human, which is the waiting cut.
+        yield* Effect.forkChild(send)
+        const parked = SqlClient.use(
+          (sql) => sql`SELECT 1 FROM subagent_waits w JOIN threads t ON t.id = w.child
+          WHERE t.parent_id = ${lead} AND t.session_due = 'b' AND w.session_id = t.session_id`,
+        )
+        while ((yield* parked).length === 0) yield* Effect.sleep("20 millis")
+        stayAlive()
+        console.log("held waiting")
+        return yield* Effect.never
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
+            Layer.provide(PlatformLive),
+          ),
+        ),
+      ),
+    )
+  },
+
+  "subagent-kill-mid-wait": async () => {
+    const db = path.resolve(required("db"))
+    const rounds = roundsOption(1)
+    const fixed = option("cut")
+    if (fixed !== undefined && !waitCuts.some((cut) => cut === fixed)) fail(`--cut takes ${waitCuts.join(", ")}`)
+    const results = []
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-kill-mid-wait-"))
+    try {
+      for (let round = 1; round <= rounds; round++) {
+        const gate = path.join(scratch, `round-${round}`)
+        fs.mkdirSync(gate)
+        results.push(await killMidWait(db, round, fixed ?? waitCuts[(round - 1) % waitCuts.length] ?? "waiting", gate))
       }
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true })
