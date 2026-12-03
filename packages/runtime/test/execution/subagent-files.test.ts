@@ -1144,3 +1144,47 @@ for (const continuation of [false, true]) {
     }).pipe(Effect.provide(env.layer))
   })
 }
+
+// Fix round 2, item 2: the selector refusal prints no property. The configured property is a value the caller
+// classifies through a row another handle writes, before the call or while the child's schema runs.
+const selectorName = "reportFiles"
+for (const when of ["before the call", "during validation"] as const) {
+  it.effect(`a selector refusal names no property the caller classified ${when}`, () => {
+    let peer: ThreadState | undefined
+    const classifyName = () => peer?.setEnv("FIELD", selectorName, { type: "text" }) ?? Promise.resolve()
+    const env = upwardSetup([], {
+      tools: { declared: declaredField },
+      setup: { side: { stopOnResponse: true, subagents: [{ agent: "asker", initAttachmentsProperty: selectorName }] } },
+    })
+    const requiredSchema = z
+      .object({})
+      .loose()
+      .refine(async () => {
+        if (when === "during validation") await classifyName()
+        return true
+      })
+      .overwrite(() => ({ [selectorName]: ["/changed.txt"] }))
+    const prompt = { name: "worker", model: "worker", prompt: "Review the files.", toolDescription: "review" }
+    const layer = makeLayer({ ...env.setup, prompts: [definePrompt({ ...prompt, tools: ["finish"], requiredSchema })] })
+    return Effect.gen(function* () {
+      const parent = yield* env.park
+      yield* sourceFile(parent.id, "/public.txt")
+      peer = yield* stateAtRest(parent.id)
+      if (when === "before the call") yield* Effect.promise(classifyName)
+      const before = yield* effects
+      const result = yield* Effect.promise(() =>
+        parent.state.invokeTool("subagent_create", {
+          agent: "asker",
+          name: "worker",
+          arguments: { [selectorName]: ["/public.txt"] },
+        }),
+      )
+      expect(yield* Effect.promise(() => (peer as ThreadState).envType("FIELD"))).toBe("secret")
+      expect(result.status).toBe("error")
+      expect(result.error).not.toContain(selectorName)
+      expect(result.error).toMatch(/files|attachment/i)
+      expect(yield* effects).toEqual(before)
+      yield* parent.resume
+    }).pipe(Effect.provide(layer))
+  })
+}
