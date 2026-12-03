@@ -382,22 +382,11 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       const updates = skipped ? [] : [...sessionUpdates(turn, call)]
       for (const update of updates) if (update.key !== "sessionStatus") run.turns.sessionTerminal = true
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
+      const context = { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } }
       results.push(
-        yield* completeCall(
-          side,
-          thread,
-          seq,
-          call,
-          sessionCall(
-            thread,
-            updates,
-            { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } },
-            call,
-          ),
-          () => {
-            invoked++
-          },
-        ),
+        yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), () => {
+          invoked++
+        }),
       )
       completed++
       invoked = 0

@@ -2,7 +2,7 @@ import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standar
 import { Context, Data, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { type Database, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import {
   stored,
@@ -306,6 +306,30 @@ const acknowledgeWait = ({ sql }: Database) =>
     unyielding,
   )
 
+// Ownership decision 5 and review R1: the threads awaiting a human in the subtrees of roots, roots included, with the
+// relationship, session, due side, and message position a prompt shows (review R10). held keeps only those under a root
+// whose subtree runs nothing and holds no start obligation, so a human's answer is the only work left there.
+const parkedHumans = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.parkedHumans")(
+    (roots: ReadonlyArray<string>, held: boolean) =>
+      Effect.map(
+        sql<{ id: string; relationship: Text | null; due: "a" | "b"; session: string; position: number }>`
+          WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM threads WHERE ${sql.in("id", [...roots])}
+            UNION SELECT tree.root, t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+          SELECT t.id, ${sql.literal(textColumn("s.relationship", "relationship"))}, t.session_due AS due,
+            t.session_id AS session, (SELECT coalesce(max(seq), 0) FROM messages WHERE thread_id = t.id) AS position
+          FROM tree JOIN threads t ON t.id = tree.id LEFT JOIN subagents s ON s.reference = t.id
+          WHERE t.terminated_at IS NULL AND t.session_id IS NOT NULL AND t.session_due IS NOT NULL
+            AND t.run_state <> 'running' AND (${held ? 0 : 1} OR NOT EXISTS (SELECT 1 FROM tree o
+              JOIN threads b ON b.id = o.id WHERE o.root = tree.root AND b.terminated_at IS NULL
+              AND (b.run_state = 'running' OR ${sql.literal(startObligation("b"))})))
+          ORDER BY t.rowid`,
+        // A thread under two roots is one ask.
+        (rows) => [...new Map(rows.map((row) => [row.id, { ...row, relationship: text(row.relationship) }])).values()],
+      ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
+    unyielding,
+  )
+
 export const makeSubagentStore = (db: Database) => {
   const { sql } = db
   const list = (parentId: string) => registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`]))
@@ -318,6 +342,7 @@ export const makeSubagentStore = (db: Database) => {
     create: createChild(db),
     waitSnapshot: waitSnapshot(db),
     acknowledgeWait: acknowledgeWait(db),
+    parkedHumans: parkedHumans(db),
     setStatusText: setStatusText(db),
     list: Effect.fn("SubagentStore.list")(list, unyielding),
     get: Effect.fn("SubagentStore.get")(get, unyielding),

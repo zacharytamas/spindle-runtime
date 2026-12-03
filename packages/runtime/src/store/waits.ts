@@ -58,8 +58,8 @@ export const terminatedText = (child: string) =>
 export const failedDeliveryText = (child: string) =>
   `The message to the child (reference: ${child}) failed delivery, so the child never took it and this call has no result. The child can still be reached with subagent_message.`
 
-// All wait SQL. Each function runs in its caller's transaction.
-export const waits = (sql: SqlClient) => ({
+// The writes that admit, bind, answer, and end a wait. Each runs in its caller's transaction.
+const lifecycle = (sql: SqlClient) => ({
   // Rule 31: in the transaction that admits the entry.
   insert: (waitId: string, child: string, origin: WaitOrigin, entrySeq: number) =>
     sql`INSERT INTO subagent_waits ${sql.insert({
@@ -91,24 +91,45 @@ export const waits = (sql: SqlClient) => ({
   endDelivery: (child: string, entrySeq: number, result: string) =>
     sql`UPDATE subagent_waits SET outcome = 'failed_delivery', result = ${result}
       WHERE child = ${child} AND entry_seq = ${entrySeq} AND outcome IS NULL`,
+})
 
+// The deletes that end a wait's life with its call or its flow, and the repair a settled call gets from its wait.
+const release = (sql: SqlClient) => ({
   // Rule 35 and review R2: the transaction that stores a call's result acknowledges that call's wait.
-  acknowledgeCall: (flowId: string, seq: number, callId: string) =>
-    sql`DELETE FROM subagent_waits WHERE origin_flow = ${flowId} AND origin_seq = ${seq} AND origin_call = ${callId}`,
+  acknowledgeResult: (
+    flowId: string | null,
+    callerSeq: number | undefined,
+    message: { readonly role: string; readonly tool_call_id?: string | null | undefined },
+  ) =>
+    flowId === null || callerSeq === undefined || message.role !== "tool" || typeof message.tool_call_id !== "string"
+      ? Effect.void
+      : sql`DELETE FROM subagent_waits
+          WHERE origin_flow = ${flowId} AND origin_seq = ${callerSeq} AND origin_call = ${message.tool_call_id}`,
 
   // Review R3: a call with no stored result deletes its own row, and only while its flow still holds the parent.
   acknowledge: (waitId: string, flowId: string, parentId: string) =>
     sql<{ wait_id: string }>`DELETE FROM subagent_waits WHERE wait_id = ${waitId} AND origin_flow = ${flowId}
       AND EXISTS (SELECT 1 FROM threads WHERE id = ${parentId} AND flow_id = ${flowId}) RETURNING wait_id`,
 
-  // Ownership decision 4 and review R9: the answer a lost or settled call's wait holds, and whether its child ended.
-  ofCall: (flowId: string, seq: number, callId: string) =>
+  // Ownership decision 4 and review R9: a call whose wait holds an answer is repaired with that answer, and a call whose
+  // child was terminated says so, in place of the settlement's generic text.
+  repair: (flowId: string, seq: number, callId: string) =>
     Effect.map(
       sql<{ outcome: Outcome | null; result: Text | null; child: string; terminated_at: number | null }>`
         SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.child, t.terminated_at
         FROM subagent_waits w JOIN threads t ON t.id = w.child
         WHERE w.origin_flow = ${flowId} AND w.origin_seq = ${seq} AND w.origin_call = ${callId}`,
-      (rows) => rows[0],
+      ([found]) =>
+        found === undefined
+          ? undefined
+          : found.outcome !== null
+            ? {
+                status: found.outcome === "success" ? ("success" as const) : ("error" as const),
+                content: text(found.result),
+              }
+            : found.terminated_at === null
+              ? undefined
+              : { status: "error" as const, content: terminatedText(found.child) },
     ),
 
   // Ownership decision 2 and review R8: the local child runs that serve only this flow's bound waits, read before the
@@ -124,29 +145,30 @@ export const waits = (sql: SqlClient) => ({
       yield* sql`DELETE FROM subagent_waits WHERE origin_flow = ${flowId}`
       return served
     }),
+})
 
-  // Rule 34: one snapshot of everything that decides whether the wait holds.
-  snapshot: (waitId: string, child: string) =>
-    Effect.map(
-      sql<SnapshotRow>`${subtree(sql, child)}
+// Rule 34: one snapshot of everything that decides whether the wait holds.
+const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
+  Effect.map(
+    sql<SnapshotRow>`${subtree(sql, child)}
         SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.session_id AS bound, t.terminated_at,
           t.session_id, t.run_state, ${sql.literal(textColumn("t.run_reason", "run_reason"))},
           (SELECT count(*) FROM tree JOIN threads d ON d.id = tree.id WHERE ${sql.literal(liveThread("d"))}) AS live
         FROM subagent_waits w JOIN threads t ON t.id = w.child WHERE w.wait_id = ${waitId}`,
-      (rows): WaitSnapshot | undefined => {
-        const row = rows[0]
-        if (row === undefined) return undefined
-        return {
-          answer: row.outcome === null ? undefined : { outcome: row.outcome, result: text(row.result) ?? "" },
-          bound: row.bound,
-          terminated: row.terminated_at !== null,
-          session: row.session_id,
-          state: row.run_state,
-          reason: text(row.run_reason),
-          live: row.live > 0,
-        }
-      },
-    ),
-})
+    (rows): WaitSnapshot | undefined => {
+      const row = rows[0]
+      if (row === undefined) return undefined
+      return {
+        answer: row.outcome === null ? undefined : { outcome: row.outcome, result: text(row.result) ?? "" },
+        bound: row.bound,
+        terminated: row.terminated_at !== null,
+        session: row.session_id,
+        state: row.run_state,
+        reason: text(row.run_reason),
+        live: row.live > 0,
+      }
+    },
+  )
 
-export type Waits = ReturnType<typeof waits>
+// All wait SQL. Each function runs in its caller's transaction.
+export const waits = (sql: SqlClient) => ({ ...lifecycle(sql), ...release(sql), snapshot: snapshot(sql) })

@@ -50,6 +50,18 @@ const answerText = (cause: string, facts: UpwardFacts | undefined, closing: stri
         ? (facts?.error ?? "")
         : `${facts?.result ?? ""}${note(facts?.attachments)}`
 
+// Rules 33 and 38 and review R5: the waits' answers, redacted with what the child classifies when the close commits.
+const answerWaits =
+  (sql: SqlClient) =>
+  (childId: string, released: Released, facts: UpwardFacts | undefined, text: string, secrets: ReadonlySet<string>) => {
+    const wait = waits(sql)
+    const redact = (value: string) => redactor(secrets)(stored(value))
+    if (released.session.kind !== "close") return wait.answerPending(childId, redact(text))
+    if (released.sessionId === null) return Effect.void
+    const { cause, outcome } = released.session
+    return wait.answerSession(childId, released.sessionId, { outcome, result: redact(answerText(cause, facts, text)) })
+  }
+
 // No row is a root, or a thread seeded with a parent and no registry row. Nothing goes up from either.
 const linkOf = (sql: SqlClient) => (childId: string) =>
   Effect.map(
@@ -100,22 +112,7 @@ export const upward = (db: Database) => {
   const link = linkOf(sql)
   const entry = entryOf(db.enqueue)
   const message = textOf(sql)
-  const wait = waits(sql)
-
-  // Rules 33 and 38 and review R5: the waits' answers, redacted with what the child classifies when the close commits.
-  const answer = (
-    childId: string,
-    released: Released,
-    facts: UpwardFacts | undefined,
-    text: string,
-    secrets: Set<string>,
-  ) => {
-    const redact = (value: string) => redactor(secrets)(stored(value))
-    if (released.session.kind !== "close") return wait.answerPending(childId, redact(text))
-    if (released.sessionId === null) return Effect.void
-    const { cause, outcome } = released.session
-    return wait.answerSession(childId, released.sessionId, { outcome, result: redact(answerText(cause, facts, text)) })
-  }
+  const answer = answerWaits(sql)
 
   // Rule 5 and brief section 4: what a settlement writes upward, in its own transaction, in this order.
   const settled = (

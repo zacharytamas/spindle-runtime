@@ -42,14 +42,13 @@ import {
   stored,
   type ThreadRow,
   text,
-  textColumn,
   threadColumns,
   toMessage,
   toStatus,
   toThread,
 } from "#runtime/store/schema.ts"
 import { upward } from "#runtime/store/upward.ts"
-import { failedDeliveryText, terminatedText, waits } from "#runtime/store/waits.ts"
+import { failedDeliveryText, waits } from "#runtime/store/waits.ts"
 
 type DirectSettlement = { readonly watermark: number; readonly wakeSenders: boolean }
 
@@ -186,6 +185,37 @@ const ownTermination = (threadId: string, refusal: Effect.Success<ReturnType<Dat
   refusal._tag === "ThreadTerminated" ||
   (refusal._tag === "FlowEnded" && refusal.threadId === threadId && refusal.why === "terminated")
 
+// Ownership decision 3 and review R9: one transaction terminates every live thread of the subtree and settles each
+// running one. A repeat keeps the earlier timestamps and still reaches live descendants. settled names each run settled
+// here, so the caller cancels the local ones after the commit.
+const cascade = <E>(
+  { sql, selectRun, fence }: Database,
+  settle: (threadId: string, row: RunRow) => Effect.Effect<unknown, E>,
+) =>
+  Effect.fn("RunStore.terminate")(
+    function* (threadId: string, origin: WriteOrigin, settled?: (threadId: string) => void) {
+      const now = yield* nowMicros
+      const run = yield* selectRun(threadId)
+      const refusal = yield* fence(threadId, run, origin)
+      if (refusal && !(run.terminated_at !== null && ownTermination(threadId, refusal))) return yield* refusal
+      const tree = sql`WITH RECURSIVE tree(id) AS (SELECT ${threadId}
+        UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)`
+      const live = yield* sql<RunRow & { id: string }>`${tree} SELECT t.id, ${sql.literal(runColumns)}
+        FROM tree JOIN threads t ON t.id = tree.id WHERE t.terminated_at IS NULL`
+      yield* sql`${tree} UPDATE threads SET terminated_at = ${now} WHERE id IN (SELECT id FROM tree) AND terminated_at IS NULL`
+      for (const row of live) {
+        if (row.run_state !== "running") continue
+        yield* settle(row.id, row)
+        settled?.(row.id)
+      }
+      // Review finding 7: expiry last, as a deadline can elapse during repair. The flows were fenced under this lock.
+      if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
+      return run.terminated_at ?? now
+    },
+    sql.withTransaction,
+    unyielding,
+  )
+
 // What a queue row stores: the entry and the new files of a message.
 export interface Admitted {
   readonly entry: QueueEntry
@@ -277,21 +307,6 @@ export const makeRunStore = (db: Database) => {
         LIMIT 1`
     return row?.disposition
   }, unyielding)
-  // Ownership decision 4 and review R9: a call whose wait holds an answer gets that answer, and a call whose child was
-  // terminated says so, in place of the settlement's generic text.
-  const repaired = (flowId: string, seq: number, callId: string) =>
-    Effect.map(wait.ofCall(flowId, seq, callId), (found) =>
-      found === undefined
-        ? undefined
-        : found.outcome !== null
-          ? {
-              status: found.outcome === "success" ? ("success" as const) : ("error" as const),
-              content: text(found.result),
-            }
-          : found.terminated_at !== null
-            ? { status: "error" as const, content: terminatedText(found.child) }
-            : undefined,
-    )
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
       const callers = yield* sql<Pick<MessageRow, "tool_calls" | "parent_id" | "prompt" | "depth"> & { seq: number }>`
@@ -300,7 +315,7 @@ export const makeRunStore = (db: Database) => {
           ORDER BY seq`
       for (const caller of callers) {
         for (const call of yield* openCalls(caller)) {
-          const repair = flowId === null ? undefined : yield* repaired(flowId, caller.seq, call.id)
+          const repair = flowId === null ? undefined : yield* wait.repair(flowId, caller.seq, call.id)
           yield* sql`INSERT INTO messages ${sql.insert({
             flow_id: flowId,
             caller_seq: caller.seq,
@@ -384,31 +399,8 @@ export const makeRunStore = (db: Database) => {
     })
 
   return {
-    // Ownership decision 3 and review R9: one transaction terminates every live thread of the subtree and settles each
-    // running one. A repeat keeps the earlier timestamps and still reaches live descendants. settled names each run
-    // settled here, so the caller cancels the local ones after the commit.
-    terminate: Effect.fn("RunStore.terminate")(
-      function* (threadId: string, origin: WriteOrigin, settled?: (threadId: string) => void) {
-        const now = yield* nowMicros
-        const run = yield* selectRun(threadId)
-        const refusal = yield* fence(threadId, run, origin)
-        if (refusal && !(run.terminated_at !== null && ownTermination(threadId, refusal))) return yield* refusal
-        const tree = sql`WITH RECURSIVE tree(id) AS (SELECT ${threadId}
-          UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)`
-        const live = yield* sql<RunRow & { id: string }>`${tree} SELECT t.id, ${sql.literal(runColumns)}
-          FROM tree JOIN threads t ON t.id = tree.id WHERE t.terminated_at IS NULL`
-        yield* sql`${tree} UPDATE threads SET terminated_at = ${now} WHERE id IN (SELECT id FROM tree) AND terminated_at IS NULL`
-        for (const row of live) {
-          if (row.run_state !== "running") continue
-          yield* settleWith(row.id, row, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated)
-          settled?.(row.id)
-        }
-        // Review finding 7: expiry last, as a deadline can elapse during repair. The flows were fenced under this lock.
-        if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
-        return run.terminated_at ?? now
-      },
-      sql.withTransaction,
-      unyielding,
+    terminate: cascade(db, (threadId, row) =>
+      settleWith(threadId, row, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated),
     ),
 
     admit,
@@ -494,37 +486,6 @@ export const makeRunStore = (db: Database) => {
               coalesce(sum(t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}), 0) AS waiting
             FROM tree JOIN threads t ON t.id = tree.id`,
           (rows) => ({ running: rows[0]?.running ?? 0, waiting: rows[0]?.waiting ?? 0 }),
-        ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
-      unyielding,
-    ),
-
-    // Ownership decision 5 and review R1: the threads awaiting a human in the subtrees of roots, roots included, with
-    // the session, due side, and message position a prompt shows (review R10). held keeps only those under a root whose
-    // subtree runs nothing and holds no start obligation, so a human's answer is the only work left there.
-    parkedHumans: Effect.fn("RunStore.parkedHumans")(
-      (roots: ReadonlyArray<string>, held: boolean) =>
-        Effect.map(
-          sql<{
-            id: string
-            relationship: string | Uint8Array | null
-            due: "a" | "b"
-            session: string
-            position: number
-          }>`
-            WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM threads WHERE ${sql.in("id", [...roots])}
-              UNION SELECT tree.root, t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
-            SELECT t.id, ${sql.literal(textColumn("s.relationship", "relationship"))}, t.session_due AS due,
-              t.session_id AS session, (SELECT coalesce(max(seq), 0) FROM messages WHERE thread_id = t.id) AS position
-            FROM tree JOIN threads t ON t.id = tree.id LEFT JOIN subagents s ON s.reference = t.id
-            WHERE t.terminated_at IS NULL AND t.session_id IS NOT NULL AND t.session_due IS NOT NULL
-              AND t.run_state <> 'running' AND (${held ? 0 : 1} OR NOT EXISTS (SELECT 1 FROM tree o
-                JOIN threads b ON b.id = o.id WHERE o.root = tree.root AND b.terminated_at IS NULL
-                AND (b.run_state = 'running' OR ${sql.literal(startObligation("b"))})))
-            ORDER BY t.rowid`,
-          // A thread under two roots is one ask.
-          (rows) => [
-            ...new Map(rows.map((row) => [row.id, { ...row, relationship: text(row.relationship) }])).values(),
-          ],
         ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
       unyielding,
     ),

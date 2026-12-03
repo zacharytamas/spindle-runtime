@@ -104,6 +104,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     yield* record("drain", `tool ${name} ${call.id}`)
     yield* observe({ type: "message", message })
     yield* callStarted(write.hooks, call)
+    const context = { ...toolContext, callerMessage: message, storedCall: { seq, id: call.id } }
     yield* completeCall(
       side,
       thread,
@@ -111,12 +112,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
       call,
       tool === undefined
         ? Effect.succeed(toolFailure(call.problem ?? ""))
-        : executeTool(
-            { ...toolContext, callerMessage: message, storedCall: { seq, id: call.id } },
-            tool,
-            exposed?.entry,
-            entry.args,
-          ),
+        : executeTool(context, tool, exposed?.entry, entry.args),
     )
   })
 

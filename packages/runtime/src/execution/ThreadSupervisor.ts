@@ -338,7 +338,32 @@ const controlPoll = (deps: {
     yield* runStore.pruneHolders()
     for (const [threadId, run] of running)
       if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
-  }).pipe(deps.poll.withPermits(1))
+    // Rule 34: each tick wakes the observers after its poll, so they read what it and other processes committed.
+  }).pipe(deps.poll.withPermits(1), Effect.ensuring(Effect.sync(wakeWaits)))
+
+// Ownership decision 2 and review R8: after a local run's settlement commits, it cancels each child run that served only
+// its deleted waits, while that run still holds its flow. Rule 34: it wakes the observers, upward entry or not (R5).
+const afterSettlement = (live: ReadonlyMap<string, Execution>, run: Execution) => {
+  for (const served of run.served) {
+    const local = live.get(served.threadId)
+    if (local?.flowId === served.flowId) local.cancel("hold")
+  }
+  wakeWaits()
+}
+
+// Runtime section 10 and ownership decision 3: the subtree is marked and its runs settled in one transaction. The
+// executions that ran them here are interrupted after the commit, all before any is awaited, and one in another process
+// stops at its next write or its next control poll.
+const terminateTree =
+  (runStore: RunStore["Service"], live: ReadonlyMap<string, Execution>) => (threadId: string, origin: WriteOrigin) =>
+    Effect.gen(function* () {
+      const settled = new Set([threadId])
+      const time = yield* runStore.terminate(threadId, origin, (id) => settled.add(id))
+      const cancelled = [...settled].flatMap((id) => live.get(id)?.cancel("displace") ?? [])
+      wakeWaits()
+      for (const settlement of cancelled) yield* Effect.exit(settlement.await)
+      return time
+    })
 
 // Review finding 9: a relayed handle's control. The target, the fence, and the secret set all come from the authority,
 // bound once, and an admission wakes the target.
@@ -491,9 +516,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               () => {
                 flows.delete(flowId)
                 if (live.get(threadId) === run) live.delete(threadId)
-                for (const served of run.served) cancelLocal(served.threadId, served.flowId)
-                // Rule 34: a local settlement wakes the observers after its commit, upward entry or not (review R5).
-                wakeWaits()
+                afterSettlement(live, run)
               },
               settings.onHold,
               Effect.andThen(tree.wake(threadId), wakeDelivered),
@@ -501,12 +524,6 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             .pipe(withLoggers(settings))
           return run
         })
-
-      // Ownership decision 2 and review R8: an abort cancels a served child only while that run still holds its flow.
-      const cancelLocal = (threadId: string, flowId: string) => {
-        const local = live.get(threadId)
-        if (local?.flowId === flowId) local.cancel("hold")
-      }
 
       // A claim reports with its tree's settings as they are when it claims, unless it is a send's own (rule C3).
       const claimWith = <E>(
@@ -559,18 +576,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           return { seq, started }
         })
 
-      // Runtime section 10: the thread is marked and its run settled in one transaction. The execution that ran it
-      // here is interrupted, and one in another process stops at its next write or its next control poll.
-      // Ownership decision 3: the cascade's local runs are cancelled after its commit, all before any is awaited.
-      const terminate = (threadId: string, origin: WriteOrigin) =>
-        Effect.gen(function* () {
-          const settled = new Set([threadId])
-          const time = yield* runStore.terminate(threadId, origin, (id) => settled.add(id))
-          const cancelled = [...settled].flatMap((id) => live.get(id)?.cancel("displace") ?? [])
-          wakeWaits()
-          for (const settlement of cancelled) yield* Effect.exit(settlement.await)
-          return time
-        })
+      const terminate = terminateTree(runStore, live)
 
       const control = (threadId: string): ThreadControl => {
         tree.open(threadId)
@@ -622,15 +628,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
         return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true })
       })
-      // Rule 34: each tick wakes the observers after its poll, so they read what the poll and other processes committed.
-      yield* Effect.forkScoped(
-        Effect.forever(
-          Effect.sleep(CONTROL_POLL).pipe(
-            Effect.andThen(Effect.ignoreCause(tick)),
-            Effect.andThen(Effect.sync(wakeWaits)),
-          ),
-        ),
-      )
+      yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(CONTROL_POLL), Effect.ignoreCause(tick))))
 
       const notifyWaiting = Effect.fnUntraced(function* (
         threadId: string,
