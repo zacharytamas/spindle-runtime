@@ -191,17 +191,6 @@ export const makeMessageStore = (db: Database) => {
       unyielding,
     ),
 
-    // Recheck 3: the last message a reader sees at or before seq, which a silent note after it does not hide.
-    visibleAt: Effect.fn("MessageStore.visibleAt")(
-      (threadId: string, seq: number) =>
-        Effect.flatMap(
-          sql<MessageRow>`SELECT ${sql.literal(messageColumns)} FROM messages
-            WHERE thread_id = ${threadId} AND seq <= ${seq} AND silent = 0 ORDER BY seq DESC LIMIT 1`,
-          one,
-        ),
-      unyielding,
-    ),
-
     updateMessage: Effect.fn("MessageStore.updateMessage")(
       function* (threadId: string, messageId: string, updates: MessageUpdates, origin: WriteOrigin) {
         yield* guardWrite(threadId, origin)
