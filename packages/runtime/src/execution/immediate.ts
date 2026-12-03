@@ -21,7 +21,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 // Design note section 13: a thread's immediate children are created with it, in its creation's transaction.
 
 // Rule 64 and R2: the definition check refuses an immediate cycle. A caller that skips it is stopped by the ancestors.
-export class ImmediateCycle extends Data.TaggedError("ImmediateCycle")<{ readonly members: ReadonlyArray<string> }> {
+class ImmediateCycle extends Data.TaggedError("ImmediateCycle")<{ readonly members: ReadonlyArray<string> }> {
   override get message() {
     return `Immediate relationships form a cycle, ${this.members.join(" -> ")}, so Spindle created none of them`
   }

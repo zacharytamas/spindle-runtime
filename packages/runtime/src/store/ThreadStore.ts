@@ -56,7 +56,7 @@ export interface Inheritance {
   readonly problem: (agentId: string) => string | undefined
 }
 
-export class EnvNotInherited extends Data.TaggedError("EnvNotInherited")<{ readonly message: string }> {}
+class EnvNotInherited extends Data.TaggedError("EnvNotInherited")<{ readonly message: string }> {}
 
 type Written = Pick<ThreadEnv, "name" | "value" | "type"> & { readonly transfer: 0 | 1 }
 
