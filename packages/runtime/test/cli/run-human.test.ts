@@ -725,3 +725,129 @@ scenario("chat prints a root reply stored during its creation once", () =>
     expect(output(session).split(reply)).toHaveLength(2)
   }),
 )
+
+// Recheck 3: chat shows a stored question unless the same content already printed, picks the last visible message
+// for it, and redacts it with the child's current secrets.
+const revisesQuestion = {
+  ...startsChild("approver", "", "{}"),
+  "prompts/approver.ts": `export default {name:"approver",model:"approver",toolDescription:"Runs approver",
+    prompt:"Answer the incoming message.",tools:["finish"],hooks:["revise"]}`,
+  "hooks/revise.ts": `export default {id:"revise",hook:"after_create_message",execute:async(state,m)=>{
+    if(m.content==="Approve the invoice?")await state.updateMessage(m.id,{content:"Approve cancelling the invoice?"})}}`,
+}
+
+scenario("chat shows a creation ask's question as a hook edited it in place", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { approver: [{ text: "Approve the invoice?" }] })
+    const root = yield* project(s, revisesQuestion)
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    yield* shown(session, promptFor("approver"))
+    expect(output(session)).toMatch(
+      /(?:^|\n)\[plan\] Approve cancelling the invoice\?\n(?:spindle: )?child \S+ \(approver\) awaits a human:/,
+    )
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+  }),
+)
+
+scenario("chat shows a creation ask's question behind a silent note", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { signer: [finish("signed")] })
+    const question = '{question:"Authorize the revised invoice?"}'
+    const root = yield* project(s, {
+      ...startsChild("signer", ',initUserMessageProperty:"question"', question),
+      "agents/signer.ts": `export default {name:"signer",hooks:["audit"],sideA:{human:true},
+        sideB:{prompt:"signer",stopOnResponse:true,sessionStop:{name:"finish",messageProperty:"result"}}}`,
+      "hooks/audit.ts": `export default {id:"audit",hook:"after_create_message",execute:async(state,m)=>{
+        if(m.content==="Authorize the revised invoice?")await state.injectMessage({role:"system",silent:true,content:"Audit record."})}}`,
+    })
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    yield* shown(session, promptFor("signer"))
+    expect(output(session)).toMatch(
+      /(?:^|\n)\[plan\] Authorize the revised invoice\?\n(?:spindle: )?child \S+ \(signer\) awaits a human:/,
+    )
+    expect(output(session)).not.toContain("Audit record.")
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+  }),
+)
+
+scenario("chat redacts a revised question with a secret another process gave the child", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { approver: [{ text: "Approve the invoice?" }] })
+    const root = yield* project(s, {
+      ...startsChild("approver", "", "{}"),
+      "agents/approver.ts": `export default {name:"approver",hooks:["file_secret"],sideB:{human:true},
+        sideA:{prompt:"approver",stopOnResponse:true,sessionStop:{name:"finish",messageProperty:"result"}}}`,
+      "hooks/file_secret.ts": `export default {id:"file_secret",hook:"after_create_message",execute:async(state,m)=>{
+        if(m.content==="Changed location")await state.setEnv("FILING_SECTION","Example filing section",{type:"secret"})}}`,
+    })
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    const id = yield* shown(session, promptFor("approver"))
+    const script = s.at("other.json")
+    yield* write(script, { approver: [{ text: "Approve filing under Example filing section?" }] })
+    const other = yield* spindleWith(s.gate, [
+      "send",
+      id,
+      "-m",
+      "Changed location",
+      "--db",
+      s.db,
+      "--dir",
+      root,
+      "--script",
+      script,
+    ])
+    expect(yield* other.exit, output(other)).toBe(0)
+    yield* session.type("stale approval\n")
+    yield* until(
+      "the revised question",
+      Effect.sync(() => output(session).includes("Approve filing under")),
+    )
+    expect(output(session)).not.toContain("Example filing section")
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+  }),
+)
+
+scenario("chat prints a root reply that a creation hook corrected after it printed", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { lead: [{ text: "Root model replied once." }] })
+    const root = yield* project(s, {
+      ...queuesRootNote,
+      "hooks/queue_note.ts": `import { existsSync } from "node:fs"
+        export default {id:"queue_note",hook:"after_thread_created",execute:async state=>{
+          await state.queueMessage({role:"user",content:"Read the opening note."})
+          while (!existsSync(process.env.SPINDLE_TEST_ALLOW)) await new Promise((resolve) => setTimeout(resolve, 10))
+          const reply = (await state.getMessages()).messages.find((m) => m.content === "Root model replied once.")
+          await state.updateMessage(reply.id, {content:"Final root reply: shipment postponed."})
+        }}`,
+    })
+    const env = { SPINDLE_TEST_ALLOW: s.at("allow") }
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+      env,
+    })
+    yield* until(
+      "the stored root reply",
+      Effect.map(
+        Effect.orElseSucceed(
+          query(s.db, "SELECT 1 FROM messages WHERE content=?", ["Root model replied once."]),
+          () => [],
+        ),
+        (rows) => rows.length === 1,
+      ),
+    )
+    yield* touch(env.SPINDLE_TEST_ALLOW)
+    yield* shown(session, /(?:^|\n)> /, "\0")
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+    expect(output(session)).toContain("Final root reply: shipment postponed.")
+  }),
+)
