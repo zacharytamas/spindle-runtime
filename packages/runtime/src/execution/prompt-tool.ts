@@ -388,7 +388,12 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
           thread,
           seq,
           call,
-          sessionCall(thread, updates, { ...toolContext, callerMessage: assistant }, call),
+          sessionCall(
+            thread,
+            updates,
+            { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } },
+            call,
+          ),
           () => {
             invoked++
           },

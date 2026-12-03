@@ -153,13 +153,11 @@ export const notAvailable = (what: string, arrival: string) =>
 
 // Rule 20: options a later pull request builds are refused before anything is written.
 export const deferredOption = (declared: SubagentRelationship) =>
-  declared.blocking === true
-    ? notAvailable("A subagent relationship with blocking: true", "M3b-3")
-    : (declared.scopedEnv?.length ?? 0) > 0
-      ? notAvailable("A subagent relationship with scopedEnv", "M3b-4")
-      : declared.initAttachmentsProperty !== undefined
-        ? notAvailable("A subagent relationship with initAttachmentsProperty", "M3b-4")
-        : undefined
+  (declared.scopedEnv?.length ?? 0) > 0
+    ? notAvailable("A subagent relationship with scopedEnv", "M3b-4")
+    : declared.initAttachmentsProperty !== undefined
+      ? notAvailable("A subagent relationship with initAttachmentsProperty", "M3b-4")
+      : undefined
 
 // An agent's immediate relationship, with its optional flag resolved on the agent's env and the instance env.
 export const hasImmediate = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, secrets: Secrets) {

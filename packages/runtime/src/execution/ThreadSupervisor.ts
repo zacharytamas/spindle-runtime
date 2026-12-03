@@ -4,6 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
+import { wakeWaits } from "#runtime/execution/blocking.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
@@ -490,6 +491,9 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               () => {
                 flows.delete(flowId)
                 if (live.get(threadId) === run) live.delete(threadId)
+                for (const served of run.served) cancelLocal(served.threadId, served.flowId)
+                // Rule 34: a local settlement wakes the observers after its commit, upward entry or not (review R5).
+                wakeWaits()
               },
               settings.onHold,
               Effect.andThen(tree.wake(threadId), wakeDelivered),
@@ -497,6 +501,12 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             .pipe(withLoggers(settings))
           return run
         })
+
+      // Ownership decision 2 and review R8: an abort cancels a served child only while that run still holds its flow.
+      const cancelLocal = (threadId: string, flowId: string) => {
+        const local = live.get(threadId)
+        if (local?.flowId === flowId) local.cancel("hold")
+      }
 
       // A claim reports with its tree's settings as they are when it claims, unless it is a send's own (rule C3).
       const claimWith = <E>(
@@ -551,11 +561,14 @@ export const layer = (defaults: ExecutionOptions = {}) =>
 
       // Runtime section 10: the thread is marked and its run settled in one transaction. The execution that ran it
       // here is interrupted, and one in another process stops at its next write or its next control poll.
+      // Ownership decision 3: the cascade's local runs are cancelled after its commit, all before any is awaited.
       const terminate = (threadId: string, origin: WriteOrigin) =>
         Effect.gen(function* () {
-          const time = yield* runStore.terminate(threadId, origin)
-          const local = live.get(threadId)
-          if (local) yield* Effect.exit(local.cancel("displace").await)
+          const settled = new Set([threadId])
+          const time = yield* runStore.terminate(threadId, origin, (id) => settled.add(id))
+          const cancelled = [...settled].flatMap((id) => live.get(id)?.cancel("displace") ?? [])
+          wakeWaits()
+          for (const settlement of cancelled) yield* Effect.exit(settlement.await)
           return time
         })
 
@@ -609,7 +622,15 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
         return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true })
       })
-      yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(CONTROL_POLL), Effect.ignoreCause(tick))))
+      // Rule 34: each tick wakes the observers after its poll, so they read what the poll and other processes committed.
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.sleep(CONTROL_POLL).pipe(
+            Effect.andThen(Effect.ignoreCause(tick)),
+            Effect.andThen(Effect.sync(wakeWaits)),
+          ),
+        ),
+      )
 
       const notifyWaiting = Effect.fnUntraced(function* (
         threadId: string,

@@ -111,7 +111,12 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
       call,
       tool === undefined
         ? Effect.succeed(toolFailure(call.problem ?? ""))
-        : executeTool({ ...toolContext, callerMessage: message }, tool, exposed?.entry, entry.args),
+        : executeTool(
+            { ...toolContext, callerMessage: message, storedCall: { seq, id: call.id } },
+            tool,
+            exposed?.entry,
+            entry.args,
+          ),
     )
   })
 

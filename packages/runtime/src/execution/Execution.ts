@@ -155,6 +155,7 @@ export class Execution {
   #completedTurns = 0
   #stopSession: { side: Side; reason: SessionReason; upward: SessionUpward } | undefined
   #delivered: string | undefined
+  readonly #served: Array<{ readonly threadId: string; readonly flowId: string }> = []
   // Fix round 2: the names a direct run's prepared definitions declare secret. A turn-driven run reads its agent scope's.
   #declared: ReadonlySet<string> | undefined
   // Review finding 6: the sequence and text of the last reply that side A's own prompt wrote in this run.
@@ -202,6 +203,10 @@ export class Execution {
   // Review R5: the parent this run's committed settlement enqueued an upward entry for, read after the settlement.
   get delivered() {
     return this.#delivered
+  }
+  // Ownership decision 2 and review R8: the child runs that served only this run's deleted waits, read after the commit.
+  get served(): ReadonlyArray<{ readonly threadId: string; readonly flowId: string }> {
+    return this.#served
   }
   recordTaken(seq: number) {
     this.#tookEntry = true
@@ -348,6 +353,9 @@ export class Execution {
       startFailed: this.#start && end.status === "failed",
       delivered: (parentId: string) => {
         this.#delivered = parentId
+      },
+      served: (threadId: string, flowId: string) => {
+        this.#served.push({ threadId, flowId })
       },
       upward: {
         secrets: { values: this.secrets, names: agent?.secrets.names ?? this.#declared ?? new Set<string>() },

@@ -4,6 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
 import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
+import { awaitAnswer, newWait } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
@@ -221,7 +222,7 @@ const childRow = Effect.fnUntraced(function* (
     agentId: child.qualifiedName,
     title: typeof child.value.title === "string" ? redact(child.value.title) : null,
     description: redact(descriptionOf(declared, child)),
-    blocking: 0,
+    blocking: declared.blocking === true ? 1 : 0,
     threadName: redact(typeof label === "string" && label !== "" ? label : name),
     parentCommunication: declared.parentCommunication ?? "implicit",
     maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
@@ -232,6 +233,8 @@ const childRow = Effect.fnUntraced(function* (
 
 // Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
 // redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
+// Rules 16 and 31 and review R7: a blocking call's transaction also inserts its wait, and may continue the live
+// singleton instead of creating one. A blocking create returns its wait's answer.
 const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: LifecycleCall["view"][number],
@@ -241,14 +244,19 @@ const commitChild = Effect.fnUntraced(function* (
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
+  const wait = relationship.declared.blocking === true ? newWait(context) : undefined
   const created = yield* Effect.result(
-    subagents.create(context.thread.id, () => childRow(call, relationship, child, name, given), origin),
+    subagents.create(context.thread.id, () => childRow(call, relationship, child, name, given), origin, wait),
   )
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
   yield* context.control.of(reference).wake
-  yield* afterCreated(call, reference)
-  return success({ reference, relationship: relationship.name, status: "running" })
+  if (!("continued" in created.success)) yield* afterCreated(call, reference)
+  if (wait === undefined) return success({ reference, relationship: relationship.name, status: "running" })
+  // Review R3: an expired call's HandleExpired reaches the code that started it, so nothing is delivered to it.
+  return yield* awaitAnswer(context, wait, reference).pipe(
+    Effect.catchTags({ FlowEnded: (error) => refused(context, error), SqlError: (error) => refused(context, error) }),
+  )
 })
 
 const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {

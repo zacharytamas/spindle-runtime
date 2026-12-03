@@ -42,6 +42,7 @@ import {
   stored,
   type ThreadRow,
   text,
+  textColumn,
   threadColumns,
   toMessage,
   toStatus,
@@ -493,6 +494,37 @@ export const makeRunStore = (db: Database) => {
               coalesce(sum(t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}), 0) AS waiting
             FROM tree JOIN threads t ON t.id = tree.id`,
           (rows) => ({ running: rows[0]?.running ?? 0, waiting: rows[0]?.waiting ?? 0 }),
+        ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
+      unyielding,
+    ),
+
+    // Ownership decision 5 and review R1: the threads awaiting a human in the subtrees of roots, roots included, with
+    // the session, due side, and message position a prompt shows (review R10). held keeps only those under a root whose
+    // subtree runs nothing and holds no start obligation, so a human's answer is the only work left there.
+    parkedHumans: Effect.fn("RunStore.parkedHumans")(
+      (roots: ReadonlyArray<string>, held: boolean) =>
+        Effect.map(
+          sql<{
+            id: string
+            relationship: string | Uint8Array | null
+            due: "a" | "b"
+            session: string
+            position: number
+          }>`
+            WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM threads WHERE ${sql.in("id", [...roots])}
+              UNION SELECT tree.root, t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+            SELECT t.id, ${sql.literal(textColumn("s.relationship", "relationship"))}, t.session_due AS due,
+              t.session_id AS session, (SELECT coalesce(max(seq), 0) FROM messages WHERE thread_id = t.id) AS position
+            FROM tree JOIN threads t ON t.id = tree.id LEFT JOIN subagents s ON s.reference = t.id
+            WHERE t.terminated_at IS NULL AND t.session_id IS NOT NULL AND t.session_due IS NOT NULL
+              AND t.run_state <> 'running' AND (${held ? 0 : 1} OR NOT EXISTS (SELECT 1 FROM tree o
+                JOIN threads b ON b.id = o.id WHERE o.root = tree.root AND b.terminated_at IS NULL
+                AND (b.run_state = 'running' OR ${sql.literal(startObligation("b"))})))
+            ORDER BY t.rowid`,
+          // A thread under two roots is one ask.
+          (rows) => [
+            ...new Map(rows.map((row) => [row.id, { ...row, relationship: text(row.relationship) }])).values(),
+          ],
         ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
       unyielding,
     ),
