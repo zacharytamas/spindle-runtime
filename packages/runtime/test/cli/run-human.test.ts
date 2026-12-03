@@ -627,3 +627,58 @@ scenario("chat prints a creation hook child's question before its prompt", () =>
     expect(yield* session.exit, output(session)).toBe(0)
   }),
 )
+
+// Fix round 3, item 4: chat shows a creation ask's question from the store, which holds a question the local output
+// never printed: a human side A's incoming message, and a revision another process made.
+const startsChild = (agent: string, extra: string, args: string) => ({
+  "agents/bootstrap.ts": `export default {name:"bootstrap",
+    sideA:{prompt:"lead",subagents:[{agent:"${agent}",blocking:true${extra}}]},sideB:{human:true},hooks:["start_child"]}`,
+  "hooks/start_child.ts": `export default {id:"start_child",hook:"after_thread_created",
+    execute:async state=>{await state.setValue("plan",await state.invokeTool("subagent_create",{agent:"${agent}",name:"plan",arguments:${args}}))}}`,
+})
+
+scenario("chat shows a creation ask's question to a human on side A before its prompt", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { signer: [finish("signed")] })
+    const question = '{question:"Authorize the revised invoice?"}'
+    const root = yield* project(s, startsChild("signer", ',initUserMessageProperty:"question"', question))
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    yield* shown(session, promptFor("signer"))
+    expect(output(session)).toMatch(
+      /(?:^|\n)\[plan\] Authorize the revised invoice\?\n(?:spindle: )?child \S+ \(signer\) awaits a human:/,
+    )
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+    expect(output(session).split("Authorize the revised invoice?")).toHaveLength(2)
+  }),
+)
+
+scenario("chat shows the revised question after another process makes a creation ask's answer stale", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { approver: [{ text: "Approve the invoice?" }] })
+    const root = yield* project(s, startsChild("approver", "", "{}"))
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    const id = yield* shown(session, promptFor("approver"))
+    const script = s.at("other.json")
+    yield* write(script, { approver: [{ text: "Approve the new warehouse?" }] })
+    const flags = ["--db", s.db, "--dir", root, "--script", script]
+    const other = yield* spindleWith(s.gate, ["send", id, "-m", "Changed location", ...flags])
+    expect(yield* other.exit, output(other)).toBe(0)
+    yield* session.type("stale approval\n")
+    const line = `child ${id} (approver) awaits a human:`
+    yield* until(
+      "a refreshed prompt",
+      Effect.sync(() => output(session).split(line).length >= 3),
+    )
+    expect(output(session)).toMatch(
+      /stale approval\n(?:\[plan\] )?Approve the new warehouse\?\n(?:spindle: )?child \S+ \(approver\) awaits a human:/,
+    )
+    expect(output(session).split("Approve the invoice?")).toHaveLength(2)
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+  }),
+)
