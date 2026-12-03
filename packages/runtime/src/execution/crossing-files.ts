@@ -65,15 +65,16 @@ const pathOf = (label: string, given: string, ref?: AttachmentRef): Result.Resul
   return Result.succeed({ label, path: path.success, version: ref?.id, name: ref?.name, description: ref?.description })
 }
 
-// Decision D1: only a path or an AttachmentRef crosses. Inline bytes and anything else are named and refused.
+// Decision D1: only a path or an AttachmentRef crosses. Inline bytes and anything else are named and refused. An item
+// that carries data is inline even when it also reads as a valid ref, so the check comes first (fix round 1, blocker 4).
 const namedOf = (item: unknown): Result.Result<Named, Problem> => {
   if (typeof item === "string") return pathOf(item, item)
-  if (isAttachmentRef(item)) return pathOf(item.path, item.path, item)
-  if (Predicate.isObject(item) && typeof item.data === "string")
+  if (Predicate.isObject(item) && item.data !== undefined)
     return Result.fail({
       label: typeof item.name === "string" ? item.name : "new file data",
       reason: "is new file data, and only a path or a file reference can cross to another thread",
     })
+  if (isAttachmentRef(item)) return pathOf(item.path, item.path, item)
   return Result.fail({ label: "an attachment", reason: "is neither a path nor a file reference" })
 }
 
