@@ -147,23 +147,3 @@ export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSid
     }),
   ]
 })
-
-const notAvailable = (what: string, arrival: string) =>
-  `${what} is not available in this version of Spindle. It arrives with ${arrival}.`
-
-// Rule 20: options a later pull request builds are refused before anything is written.
-export const deferredOption = (declared: SubagentRelationship) =>
-  (declared.scopedEnv?.length ?? 0) > 0 ? notAvailable("A subagent relationship with scopedEnv", "M3b-4b") : undefined
-
-// An agent's immediate relationship, with its optional flag resolved on the agent's env and the instance env.
-export const hasImmediate = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, secrets: Secrets) {
-  const scope: EnvScope = { agent: agent.value.env, toolEntry: undefined, prompt: undefined }
-  for (const config of [agent.value.sideA, agent.value.sideB])
-    for (const { declared } of relationshipsOf(config)) {
-      if (!declared.immediate) continue
-      if (typeof declared.optional !== "string" || (yield* flagEnabled(scope, declared.optional, secrets))) return true
-    }
-  return false
-})
-
-export const immediateRefusal = notAvailable("An agent with an immediate subagent relationship", "M3b-4b")

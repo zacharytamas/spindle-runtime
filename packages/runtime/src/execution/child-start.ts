@@ -3,6 +3,7 @@ import type { Execution, ExecutionWork } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
 import { agentHooks, strictHooks } from "#runtime/execution/hooks.ts"
+import { announceImmediate } from "#runtime/execution/immediate.ts"
 import { declaredSides, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
@@ -17,8 +18,9 @@ import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // What the supervisor adds to a child's run: its initialization before the first take, and its output's label.
-// Ownership decision 7: a child's first run runs after_thread_created under its own flow, then records it. Inside a
-// direct call at rest both write under the call's chain (rule 27), so they stop when the caller's handle ends.
+// Ownership decision 7: a child's first run runs after_thread_created under its own flow, then after_subagent_created for
+// its immediate children (R2), then records it. Inside a direct call at rest they write under the call's chain (rule 27),
+// so they stop when the caller's handle ends.
 const initialize = Effect.fnUntraced(function* (
   threadId: string,
   run: Execution,
@@ -47,6 +49,7 @@ const initialize = Effect.fnUntraced(function* (
   yield* strictHooks(hooks, "after_thread_created", []).pipe(
     Effect.mapError((error) => new SetupError({ message: error.message })),
   )
+  yield* announceImmediate(hooks, agent, threadId)
   const origin: WriteOrigin = chain?.length
     ? { kind: "handle", flowId: run.flowId, terminated: null, expired: () => false, chain }
     : { kind: "flow", flowId: run.flowId }

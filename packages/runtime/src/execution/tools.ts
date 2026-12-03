@@ -198,7 +198,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     // A lifecycle call commits its effects, so it is marked entered first, and a stop it causes keeps its result.
     if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
     enter(context, onExecute)
-    return yield* context.subagents.run(context, tool, input, contextOrigin(context))
+    return yield* context.subagents.run(context, tool, input, contextOrigin(context), entry)
   }
   if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, () => enter(context, onExecute))
   if (!isFunctionTool(tool)) {
@@ -401,9 +401,11 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
   if (outside !== undefined) return failed(outside)
   if (!target) return failed(`No tool named ${name} is defined`)
+  // Rule 46: a lifecycle call from code resolves its transfers in the env its calling tool reads.
+  const exposedAs = target.kind === "lifecycle" ? caller : target
   const entry =
-    context.turn.kind === "prompt" && target.kind !== "lifecycle"
-      ? [...context.turn.tools.values()].find((exposed) => exposed.tool === target)?.entry
+    context.turn.kind === "prompt"
+      ? [...context.turn.tools.values()].find((exposed) => exposed.tool === exposedAs)?.entry
       : undefined
   return (yield* executeTool(context, target, entry, input, onExecute, writeCall))?.result ?? notRun
 })

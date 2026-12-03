@@ -1,8 +1,8 @@
 import { Effect, Result } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
 import { validatedArguments } from "#runtime/execution/assemble.ts"
-import { newSecrets } from "#runtime/execution/env.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
-import { hasImmediate, immediateRefusal } from "#runtime/execution/relationships.ts"
+import { type Spawned, spawnImmediate, startImmediate } from "#runtime/execution/immediate.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
@@ -36,18 +36,26 @@ export const createThread = (
     const agent = yield* lookup("agent", agentId, undefined)
     if (!agent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
       return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
-    if (agent && (yield* hasImmediate(agent, newSecrets()))) return yield* new SetupError({ message: immediateRefusal })
     if (agent?.value.sideA?.prompt) {
       const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
       if (prompt) yield* validatedArguments(prompt, args)
     }
+    // Rules 61 and 63: the immediate tree commits with the root, and starts after the root's own hook.
+    const spawned: Array<Spawned> = []
+    const spawn = (sql: SqlClient, id: string) =>
+      agent === undefined
+        ? Effect.void
+        : Effect.map(spawnImmediate(sql, { id, agent, env: [], ancestors: [agent.qualifiedName] }), (tree) => {
+            spawned.push(...tree)
+          })
     return yield* Effect.acquireUseRelease(
-      store.createThread({ agentId, arguments: args }),
+      store.createThread({ agentId, arguments: args }, spawn),
       (thread) =>
         Effect.gen(function* () {
           const control = (yield* ThreadSupervisor).control(thread.id)
           const rest = yield* atRest(thread, control, { learn: false, ...(secrets ? { secrets } : {}) })
           yield* observeHooks(rest.hooks, "after_thread_created", [])
+          yield* startImmediate(rest.hooks, control, thread.id, spawned)
           return thread
         }),
       (thread) => reportCreated?.(thread.id) ?? Effect.void,

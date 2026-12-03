@@ -1,6 +1,6 @@
-import type { AgentDefinition, EnvValueType } from "@standardagents/spec"
-import { Effect, Predicate } from "effect"
-import { learnRow, type Secrets, variablesOf } from "#runtime/execution/env.ts"
+import type { AgentDefinition, EnvValueType, SubagentRelationship } from "@standardagents/spec"
+import { Data, Effect, Predicate } from "effect"
+import { type EnvScope, learnRow, lookupEnv, type Secrets, variablesOf } from "#runtime/execution/env.ts"
 import {
   isAgentTool,
   isFunctionTool,
@@ -12,7 +12,7 @@ import {
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import type { WriteOrigin } from "#runtime/store/model.ts"
+import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { type Inheritance, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Design note sections 10 and 13: what a parent's values become in its children. Rule 47 keeps a transferred value
@@ -121,4 +121,43 @@ export const refuseTransferred = Effect.fnUntraced(function* (prompt: string, na
   return yield* new SetupError({
     message: `Prompt ${prompt} interpolates variable ${name}, which a parent thread transferred. A transferred value never reaches a model.`,
   })
+})
+
+// Rule 46 and section 16 item 5: a transfer whose names do not resolve on the parent creates nothing, and names every
+// missing name at once. No bootstrap request id goes with it until M4.
+export class SubagentEnvRequired extends Data.TaggedError("SubagentEnvRequired")<{
+  readonly relationship: string
+  readonly missing: ReadonlyArray<string>
+}> {
+  override get message() {
+    const verb = this.missing.length === 1 ? "has" : "have"
+    return `Relationship ${this.relationship} transfers ${this.missing.join(", ")}, which ${verb} no value on the parent thread`
+  }
+}
+
+export type Transfer = Omit<ThreadEnv, "transfer">
+
+// R1: the relationship's scopedEnv, then the immediate object form's, in declaration order without repeats.
+const transferredNames = (declared: SubagentRelationship) => {
+  const immediate = Predicate.isObject(declared.immediate) ? declared.immediate.scopedEnv : undefined
+  return [...new Set([...(declared.scopedEnv ?? []), ...(immediate ?? [])])]
+}
+
+// R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
+// instance environment.
+export const resolveTransfers = Effect.fnUntraced(function* (
+  relationship: string,
+  declared: SubagentRelationship,
+  scope: EnvScope,
+  secrets: Secrets,
+) {
+  const transfers: Array<Transfer> = []
+  const missing: Array<string> = []
+  for (const name of transferredNames(declared)) {
+    const found = yield* lookupEnv(scope, name, secrets)
+    if (found === undefined) missing.push(name)
+    else transfers.push({ name, value: found.value, type: found.type })
+  }
+  if (missing.length > 0) return yield* new SubagentEnvRequired({ relationship, missing })
+  return transfers
 })
