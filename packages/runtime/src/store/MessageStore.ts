@@ -72,7 +72,6 @@ export const makeMessageStore = (db: Database) => {
             const removed =
               yield* sql`DELETE FROM queue WHERE ${pending(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
             if (removed.length === 0) return yield* new QueueEntryGone({ seq: dequeue })
-            // Rule 32 and review R4: the dequeue that takes an entry binds the entry's waits to the session it joined.
             yield* Effect.andThen(takePart(threadId, flowId), wait.bind(threadId, dequeue))
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.

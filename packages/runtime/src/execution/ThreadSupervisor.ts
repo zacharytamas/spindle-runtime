@@ -563,7 +563,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         wake = false,
       ) =>
         Effect.gen(function* () {
-          const policy = yield* admissionPolicy(admission, secrets)
+          const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf)
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
@@ -573,15 +573,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           const claim = (flowId: string) => (wake ? startClaim(flowId) : { holder: holder.id, flowId })
           const take = (flowId: string) =>
             Effect.map(
-              runStore.admit(
-                threadId,
-                guarded(policy, send?.admitIf),
-                claim(flowId),
-                origin,
-                send !== undefined,
-                [],
-                wake,
-              ),
+              runStore.admit(threadId, policy, claim(flowId), origin, send !== undefined, [], wake),
               (admitted) => {
                 seq = admitted.queued.seq
                 // Rule C3: the install follows the commit with no yield between them, so installs keep commit order.
