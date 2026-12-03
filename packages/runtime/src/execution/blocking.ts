@@ -28,6 +28,15 @@ const nextWake = Effect.callback<void>((resume) => {
 const observed = new Map<string, string>()
 export const localWaits = (): ReadonlySet<string> => new Set(observed.values())
 
+// Recheck blocker 2: a wait is local from its commit, before its child is woken, so a stop that arrived while the call
+// was in flight still starts that child.
+export const watching = <A, E, R>(wait: NewWait, child: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => observed.set(wait.waitId, child)),
+    () => effect,
+    () => Effect.sync(() => observed.delete(wait.waitId)),
+  )
+
 // Rule 31 and review R2: each invocation makes its own wait, which names the stored call when the call has one.
 // Recheck blocker 1: it records the names the parent classifies secret, which a repair reads after the run is gone.
 export const newWait = (context: ToolContext): NewWait => ({
@@ -92,16 +101,9 @@ const resultOf = ({ outcome, result }: Answer): ToolOutcome =>
 export const awaitAnswer = (context: ToolContext, wait: NewWait, child: string) =>
   Effect.gen(function* () {
     const answer = yield* Effect.acquireUseRelease(
-      Effect.sync(() => {
-        observed.set(wait.waitId, child)
-        return context.execution.track("tool subagent_create")
-      }),
+      Effect.sync(() => context.execution.track("tool subagent_create")),
       () => observe(context, wait, child),
-      (release) =>
-        Effect.sync(() => {
-          observed.delete(wait.waitId)
-          release()
-        }),
+      (release) => Effect.sync(release),
     )
     const { flowId, call } = wait.origin
     if (call !== undefined) return resultOf(answer)

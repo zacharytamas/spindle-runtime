@@ -4,7 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
 import { type CrossingSource, classify, cross } from "#runtime/execution/authority.ts"
-import { awaitAnswer, newWait } from "#runtime/execution/blocking.ts"
+import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
@@ -262,13 +262,19 @@ const commitChild = Effect.fnUntraced(function* (
   const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
-  yield* context.control.of(reference).wake
-  if (!("continued" in created.success)) yield* afterCreated(call, reference)
-  if (wait === undefined) return success({ reference, relationship: relationship.name, status: "running" })
+  const started = Effect.andThen(
+    context.control.of(reference).wake,
+    "continued" in created.success ? Effect.void : afterCreated(call, reference),
+  )
+  if (wait === undefined) {
+    yield* started
+    return success({ reference, relationship: relationship.name, status: "running" })
+  }
   // Review R3: an expired call's HandleExpired reaches the code that started it, so nothing is delivered to it.
-  return yield* awaitAnswer(context, wait, reference).pipe(
+  const answer = awaitAnswer(context, wait, reference).pipe(
     Effect.catchTags({ FlowEnded: (error) => refused(context, error), SqlError: (error) => refused(context, error) }),
   )
+  return yield* watching(wait, reference, Effect.andThen(started, answer))
 })
 
 const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {

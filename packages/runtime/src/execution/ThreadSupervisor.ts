@@ -4,7 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
-import { wakeWaits } from "#runtime/execution/blocking.ts"
+import { localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
@@ -257,23 +257,28 @@ const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, de
   // obligation reads it under the write lock (startClaim), so a stop that arrives before the claim commits keeps the
   // obligation for the next command. The read in wake only skips a claim that would be withdrawn.
   let startsStopped = false
+  // Recheck blocker 2: after the first Ctrl-C, a child that a live local blocking wait observes still starts, because
+  // the waiting call is part of the operation the stop lets finish. After the second, nothing starts.
+  let startsAborted = false
+  const withdrawn = (threadId: string) => startsStopped && (startsAborted || !localWaits().has(threadId))
   // The threads this process opened, whose trees the control poll scans.
   const opened = new Set<string>()
   const settings = treeSettings(runStore, defaults)
   const wake = (threadId: string) =>
-    Effect.suspend(() => (isClosing() || startsStopped ? Effect.void : Effect.asVoid(claimStart(threadId))))
+    Effect.suspend(() => (isClosing() || withdrawn(threadId) ? Effect.void : Effect.asVoid(claimStart(threadId))))
   const running = () => runs().find((run) => !run.settlement.isDone())
   return {
     wake,
     rootOf: settings.rootOf,
     selector: settings.selector,
-    startsStopped: () => startsStopped,
+    withdrawn,
     open: (threadId: string) => opened.add(threadId),
     // Rule C3: an admitted human send installs its settings as its tree's entry at its commit, and starts the tree's
     // work again after a Ctrl-C stopped it.
     install: (root: string, entry: ExecutionOptions, seq: number) => {
       settings.install(root, entry, seq)
       startsStopped = false
+      startsAborted = false
     },
     // Every poll, after recoverLost, claims each obligation of every opened tree that no live run holds, so work whose
     // holder died after an earlier poll still starts.
@@ -293,6 +298,7 @@ const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, de
     abortAll: (exiting: boolean) =>
       Effect.sync(() => {
         startsStopped = true
+        startsAborted = true
         const active = runs().filter((run) => !run.ended)
         for (const run of active) run.cancel(exiting ? "exit" : "hold")
         return active.length > 0
@@ -462,7 +468,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           claimWith(threadId, (flowId) => orFalse(runStore.claimStart(threadId, startClaim(flowId)))),
       })
       // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, or a wake entry's admission.
-      const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.startsStopped })
+      const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.withdrawn })
       const recover = recoverWaking(runStore, tree.wake)
 
       const statusOf = (threadId: string) =>
