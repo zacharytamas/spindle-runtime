@@ -1062,3 +1062,85 @@ it.effect("create keeps an object selector whose keys the child schema only reor
     expect(yield* copies(child.reference)).toHaveLength(1)
   }).pipe(Effect.provide(makeLayer({ ...env.setup, prompts: [prompt] })))
 })
+
+// Fix round 2, item 1: another handle of the caller writes a row the caller's definitions declare secret after the
+// caller's set was made. A create and a continuation redact it with the caller's classification, and a row written
+// while the child's schema runs refuses the call at commit, which writes nothing.
+const lateValue = "late-declared-5c1e09"
+function lateRowSetup(continuation: boolean, during?: () => Promise<unknown>) {
+  const env = upwardSetup([calls("finish", { result: "received" })], {
+    tools: { declared: declaredField },
+    setup: {
+      side: {
+        stopOnResponse: true,
+        subagents: [
+          { ...attachmentRelationship, blocking: continuation, maxInstances: 1, parentCommunication: "explicit" },
+        ],
+      },
+    },
+  })
+  // The child declares nothing, so only the caller's classification can redact the value.
+  const prompt = { name: "worker", model: "worker", prompt: "Review the files.", toolDescription: "review" }
+  const topic = z.string().refine(async () => {
+    await during?.()
+    return true
+  })
+  const requiredSchema = z.object({ topic, files: z.array(z.string()) })
+  const layer = makeLayer({ ...env.setup, prompts: [definePrompt({ ...prompt, tools: ["finish"], requiredSchema })] })
+  return { park: env.park, layer }
+}
+const lateCall = { agent: "asker", name: "worker", arguments: { topic: `about ${lateValue}`, files: ["/public.txt"] } }
+for (const continuation of [false, true]) {
+  const crossing = continuation ? "singleton continuation" : "create"
+  it.effect(`${crossing} redacts a row another handle of the caller classified, in its arguments and message`, () => {
+    const env = lateRowSetup(continuation)
+    return Effect.gen(function* () {
+      const parent = yield* env.park
+      const existing = continuation ? yield* childOf(parent.id, "explicit") : undefined
+      yield* sourceFile(parent.id, "/public.txt")
+      yield* classify(parent.id)
+      const peer = yield* stateAtRest(parent.id)
+      yield* Effect.promise(() => peer.setEnv("FIELD", lateValue, { type: "text" }))
+      expect(yield* Effect.promise(() => peer.envType("FIELD"))).toBe("secret")
+      const admission = yield* captureAdmissions
+      const result = yield* Effect.promise(() => parent.state.invokeTool("subagent_create", lateCall))
+      expect(result, result.error).toMatchObject({ status: "success" })
+      const child: string = existing ?? JSON.parse(result.result ?? "null").reference
+      yield* settled(child)
+      const stored = JSON.parse(String((yield* row(child))?.creation_arguments))
+      expect(stored).toEqual(existing ? {} : { topic: "about [redacted]", files: ["/public.txt"] })
+      const initial = (yield* storedMessages(child)).messages.find((m) => m.content === "about [redacted]")
+      expect(initial).toMatchObject({ role: "user", attachments: [expect.anything()] })
+      yield* admission(child, "about [redacted]", initial?.attachments)
+      const sql = yield* SqlClient
+      const written = [
+        yield* sql`SELECT * FROM admission_payloads`,
+        yield* sql`SELECT * FROM messages WHERE thread_id=${child}`,
+        yield* sql`SELECT creation_arguments, arguments FROM threads WHERE id=${child}`,
+        yield* sql`SELECT * FROM subagents WHERE reference=${child}`,
+      ]
+      expect(JSON.stringify(written)).not.toContain(lateValue)
+      yield* parent.resume
+    }).pipe(Effect.provide(env.layer))
+  })
+
+  it.effect(`${crossing} refuses arguments that a declared row written during validation would change`, () => {
+    let peer: ThreadState | undefined
+    const env = lateRowSetup(
+      continuation,
+      () => peer?.setEnv("FIELD", lateValue, { type: "text" }) ?? Promise.resolve(),
+    )
+    return Effect.gen(function* () {
+      const parent = yield* env.park
+      if (continuation) yield* childOf(parent.id, "explicit")
+      yield* sourceFile(parent.id, "/public.txt")
+      peer = yield* stateAtRest(parent.id)
+      const before = yield* effects
+      const result = yield* Effect.promise(() => parent.state.invokeTool("subagent_create", lateCall))
+      expect(result.status).toBe("error")
+      expect(JSON.stringify(result)).not.toContain(lateValue)
+      expect(yield* effects).toEqual(before)
+      yield* parent.resume
+    }).pipe(Effect.provide(env.layer))
+  })
+}
