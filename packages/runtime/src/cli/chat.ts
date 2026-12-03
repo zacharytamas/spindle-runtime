@@ -170,6 +170,16 @@ interface Conversation {
 }
 
 type Terminal = Effect.Success<typeof openChatTerminal>
+type Ending = "input" | "closed"
+
+// Chat's close handling: the end of input ends the chat, and a closed output fails it.
+const finish = (terminal: Terminal, ending: Ending) =>
+  Effect.gen(function* () {
+    if (ending === "input") yield* terminal.write("\n")
+    const closed = ending === "closed" || (yield* terminal.isOutputClosed)
+    if (closed) yield* note("standard output is closed")
+    return closed ? ("closed" as const) : ending
+  })
 
 // What the thread's creation and the conversation after it share (ownership decision 5, fix round 1, finding 9).
 interface Controls {
@@ -232,7 +242,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       const event = yield* Queue.take(events)
       switch (event.kind) {
         case "line": {
-          if (event.line === null) return yield* finish("input")
+          if (event.line === null) return yield* finish(terminal, "input")
           if (!terminal.isTerminal) yield* write(`${event.line}\n`)
           if (event.line.trim() === "") {
             yield* open
@@ -313,7 +323,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         }
         case "done":
           if (phase.kind === "prompt" || phase.turn !== event.turn) break
-          if (phase.kind === "closing") return yield* finish("closed")
+          if (phase.kind === "closing") return yield* finish(terminal, "closed")
           if (Exit.isSuccess(event.exit)) {
             yield* finishPrevious
             yield* flush
@@ -332,7 +342,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           if (phase.kind === "closing") break
           const ending = event.kind === "closed" ? "closed" : "input"
           if (phase.kind === "prompt" || phase.kind === "waiting" || !(yield* supervisor.stopAll))
-            return yield* finish(ending)
+            return yield* finish(terminal, ending)
           if (event.kind === "closed") phase.kind = "closing"
           else if (phase.kind === "stopping") {
             yield* note("aborting the run")
@@ -358,14 +368,6 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         poll = undefined
       }
     }
-    function finish(reason: "input" | "closed") {
-      return Effect.gen(function* () {
-        if (reason === "input") yield* write("\n")
-        if (yield* terminal.isOutputClosed) reason = "closed"
-        if (reason === "closed") yield* note("standard output is closed")
-        return reason
-      })
-    }
   })
 
 // Fix round 1, finding 9: Ctrl-C keeps its steps while a creation hook waits on a child. The first asks for a stop, the
@@ -385,20 +387,31 @@ const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts:
 // Ownership decision 5: one terminal, one Ctrl-C listener and one human-answer observer serve the thread's creation and
 // the conversation after it, because a creation hook can wait on a child (fix round 1, finding 9). With no terminal, the
 // observer follows the non-terminal rules beside the conversation, so no child's answer is read from the input (finding 6).
-const chatting = <A, E, R, B, E2, R2>(
+// Recheck blocker 3: the end of input at a creation hook's prompt ends the chat as it does at a turn's child prompt.
+const chatting = <A, E, R, E2, R2>(
   filename: string,
   identify: typeof note,
   open: Effect.Effect<A, E, R>,
-  talk: (thread: A, controls: Controls) => Effect.Effect<B, E2, R2>,
+  talk: (thread: A, controls: Controls) => Effect.Effect<Ending, E2, R2>,
 ) =>
   Effect.gen(function* () {
     const terminal = yield* openChatTerminal
     const interrupts = yield* (yield* Interrupts).listen
-    const human = yield* humanAnswers(filename, identify, terminal)
+    const ended = yield* Deferred.make<void>()
+    const human = yield* humanAnswers(
+      filename,
+      identify,
+      terminal,
+      Effect.andThen(Deferred.succeed(ended, undefined), Effect.never),
+    )
     const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts))
-    const thread = yield* Effect.raceFirst(open, watch)
+    const thread = yield* Effect.raceFirst(
+      Effect.map(open, Option.some),
+      Effect.raceFirst(watch, Effect.as(Deferred.await(ended), Option.none<A>())),
+    )
+    if (Option.isNone(thread)) return yield* finish(terminal, "input")
     const unattended = terminal.isTerminal ? Effect.never : human.holding
-    return yield* Effect.raceFirst(talk(thread, { terminal, human, interrupts }), unattended)
+    return yield* Effect.raceFirst(talk(thread.value, { terminal, human, interrupts }), unattended)
   }).pipe(Effect.scoped)
 
 export const chatCommand = Command.make(

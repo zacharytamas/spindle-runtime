@@ -103,8 +103,14 @@ const parkedBelow = (threadId: string) =>
 
 // What every command shares: holding asks beside delivery from the moment the thread exists (review R1), and settle
 // asks for each parked descendant of the quiet subtree before the command returns. Fix round 1, finding 10: the end of
-// input closes the terminal for every later ask, and those follow the rules for a command with no terminal.
-export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: typeof note, terminal: Terminal) {
+// input closes the terminal for every later ask, and those follow the rules for a command with no terminal. Recheck
+// blocker 3: a command that ends at the end of input passes closed, which a holding ask runs in their place.
+export const humanAnswers = Effect.fnUntraced(function* (
+  db: string,
+  identify: typeof note,
+  terminal: Terminal,
+  closed?: Effect.Effect<never>,
+) {
   const supervisor = yield* ThreadSupervisor
   const memory = db === ":memory:"
   const printed = new Set<string>()
@@ -126,8 +132,11 @@ export const humanAnswers = Effect.fnUntraced(function* (db: string, identify: t
   const direct = (row: Parked) => answer(terminal, identify, row, undefined)
   const held = (row: Parked) =>
     Effect.gen(function* () {
-      if (interactive && (yield* direct(row)) !== "closed") return
-      interactive = false
+      if (interactive) {
+        if ((yield* direct(row)) !== "closed") return
+        interactive = false
+        if (closed) return yield* closed
+      }
       yield* unattended(row)
     })
   const holding = Effect.forever(
