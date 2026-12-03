@@ -299,6 +299,7 @@ const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, de
 
 // Review finding 3: a command's recovery wakes each parent that its fixed-text delivery enqueued for, after the commit,
 // so no command waits for quiet between that delivery and its parent's claim. A status read wakes nothing.
+// Fix round 2: it returns those wakes, so a send runs them after its admission, which may clear an earlier stop.
 const recoverWaking =
   (runStore: RunStore["Service"], wake: (threadId: string) => Effect.Effect<void, never, Registry | Stores>) =>
   (threadId: string) =>
@@ -306,7 +307,7 @@ const recoverWaking =
       const parents: Array<string> = []
       return runStore
         .recoverLost(threadId, (parentId) => parents.push(parentId))
-        .pipe(Effect.andThen(Effect.suspend(() => Effect.forEach(parents, wake, { concurrency: 1, discard: true }))))
+        .pipe(Effect.as(Effect.suspend(() => Effect.forEach(parents, wake, { concurrency: 1, discard: true }))))
     })
 
 // Each poll settles this holder's claims with no execution behind them before its takeover (review R11), settles runs
@@ -526,7 +527,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           const policy = yield* admissionPolicy(admission, secrets)
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
-          if (originFlow(origin) === null) yield* recover(threadId)
+          const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
           const root = send && (yield* Effect.orElseSucceed(tree.rootOf(threadId), () => threadId))
           let seq = 0
           // A wake entry is a start obligation, so its immediate claim is a start claim.
@@ -543,7 +544,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               },
             )
           // A send's own claim reports with the send's settings, and prints the addressed thread as itself.
-          const started = yield* claimWith(threadId, take, send)
+          const started = yield* claimWith(threadId, take, send).pipe(Effect.ensuring(wakeRecovered))
           if (send?.onAdmitted) yield* admitted(send, seq, send.secrets ?? defaults.secrets)
           return { seq, started }
         })
@@ -569,7 +570,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         direct: (call, origin) =>
           Effect.gen(function* () {
             const direct = directExecution(call)
-            yield* recover(threadId)
+            yield* Effect.flatten(recover(threadId))
             const run = yield* Effect.uninterruptible(
               Effect.gen(function* () {
                 const claim = (id: string) => runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin)
@@ -637,7 +638,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           while (true) {
             const local = started ?? senders.get(admitted.seq)
             if (local) yield* local.settlement.await
-            yield* recover(threadId)
+            yield* Effect.flatten(recover(threadId))
             const snapshot = yield* runStore.senderState(threadId, admitted.seq)
             // No progress ends this send while its entry is still pending, even if cleanup launched a successor.
             // After progress a sender can wait on a running successor without reclaiming the thread itself.
