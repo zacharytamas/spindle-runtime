@@ -2052,5 +2052,23 @@
     "section": "8.2 Child -> Parent",
     "level": "MUST",
     "text": "Attachment copying is required for correctness; linked paths from the source thread are not valid in the destination thread."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "1. SubagentRelationship",
+    "level": "MUST",
+    "text": "| `scopedEnv` | Environment values copied into the child thread; runtime-only transfer data. |"
+  },
+  {
+    "page": "specification:subagents",
+    "section": "3.2 Immediate Spawning",
+    "level": "MUST",
+    "text": "`immediate` relationships spawn at **thread creation**, before any side takes a turn — immediate children exist even when the first inbound message arrives instantly, and when the owning side is a handler with no prompt to activate."
+  },
+  {
+    "page": "specification:subagents",
+    "section": "3.2 Immediate Spawning",
+    "level": "MUST",
+    "text": "Immediate spawning is recursive: if an immediate child's own sides declare immediate relationships, those spawn as the child thread activates."
   }
 ]
