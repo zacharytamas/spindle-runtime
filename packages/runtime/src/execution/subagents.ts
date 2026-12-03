@@ -3,7 +3,7 @@ import { Duration, Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
+import { type CrossingSource, classify, cross } from "#runtime/execution/authority.ts"
 import { awaitAnswer, newWait } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
@@ -244,10 +244,22 @@ const commitChild = Effect.fnUntraced(function* (
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
-  const wait = relationship.declared.blocking === true ? newWait(context) : undefined
-  const created = yield* Effect.result(
-    subagents.create(context.thread.id, () => childRow(call, relationship, child, name, given), origin, wait),
-  )
+  const { declared } = relationship
+  const wait = declared.blocking === true ? newWait(context) : undefined
+  const continues = declared.blocking === true && declared.maxInstances === 1 ? relationship.name : undefined
+  // Rule C5: a continuation's message redacts what subagent_message's crossing would, so the target's classification
+  // joins the caller's live set before the message is built.
+  const row = (singleton: string | undefined) =>
+    Effect.andThen(
+      singleton === undefined
+        ? Effect.void
+        : Effect.flatMap(
+            ThreadStore.use((store) => store.getThread(singleton)),
+            (target) => classify(target, context.secrets.values),
+          ).pipe(Effect.orDie),
+      childRow(call, relationship, child, name, given),
+    )
+  const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
   yield* context.control.of(reference).wake

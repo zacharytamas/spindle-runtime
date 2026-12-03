@@ -209,25 +209,28 @@ export interface NewWait {
 }
 
 // Design note rules 15 to 17 and 31, and review R7: the cap count and every row of the child commit in one transaction
-// fenced on the parent's origin, checked first and again last. With a wait on a blocking singleton that is live, the
-// same transaction admits the message to it instead, with a wake. The child may be a policy, which runs after the
-// fence with no yield before the commit, so the rows store what it decides with the live values it reads then.
+// fenced on the parent's origin, checked first and again last. continues names a blocking singleton relationship: when
+// it has a live instance, the same transaction admits the message to it instead, with a wake. The child may be a policy,
+// which runs after the fence and the singleton's selection with no yield before the commit, so the rows store what it
+// decides with the live values it reads then, and a continuation's policy can classify its target first (rule C5).
 const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
   Effect.fn("SubagentStore.create")(
-    function* <E = never>(
+    function* <E = never, R = never>(
       parentId: string,
-      given: NewChild | (() => Effect.Effect<NewChild, E>),
+      given: NewChild | ((singleton: string | undefined) => Effect.Effect<NewChild, E, R>),
       origin: WriteOrigin,
       wait?: NewWait,
+      continues?: string,
     ) {
       const refusal = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (refusal) return yield* refusal
-      const child = typeof given === "function" ? yield* given() : given
-      const live = yield* sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
+      const liveOf = (relationship: string) => sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
           JOIN subagents s ON s.reference = t.id
-          WHERE t.parent_id = ${parentId} AND s.relationship = ${child.relationship} AND t.terminated_at IS NULL
+          WHERE t.parent_id = ${parentId} AND s.relationship = ${relationship} AND t.terminated_at IS NULL
           ORDER BY s.rowid`
-      const singleton = wait && child.blocking === 1 && child.maxInstances === 1 ? live[0]?.reference : undefined
+      const singleton = wait && continues !== undefined ? (yield* liveOf(continues))[0]?.reference : undefined
+      const child = typeof given === "function" ? yield* given(singleton) : given
+      const live = singleton === undefined ? yield* liveOf(child.relationship) : []
       if (singleton === undefined && live.length >= child.maxInstances)
         return yield* new SubagentMaxInstances({
           relationship: child.relationship,
