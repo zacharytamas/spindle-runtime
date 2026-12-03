@@ -180,11 +180,10 @@ const crossingReads = ({ sql, threadRows, fence }: Database) => ({
 })
 
 // Review finding 6: a repeat terminate answers with the stored timestamp only when the fence refuses nothing but the
-// target's own termination, so an ended chain or an expired handle gets its refusal, as on any other call.
-const ownTermination = (threadId: string, refusal: Effect.Success<ReturnType<Database["fence"]>>) =>
-  refusal === undefined ||
-  refusal._tag === "ThreadTerminated" ||
-  (refusal._tag === "FlowEnded" && refusal.threadId === threadId && refusal.why === "terminated")
+// target's own termination, so an ended chain or an expired handle gets its refusal, as on any other call. Fix round 1
+// of M3b-3: a flow that no longer holds the target is no current authority, whatever ended it, so it refuses too.
+const ownTermination = (refusal: Effect.Success<ReturnType<Database["fence"]>>) =>
+  refusal === undefined || refusal._tag === "ThreadTerminated"
 
 // Ownership decision 3 and review R9: one transaction terminates every live thread of the subtree and settles each
 // running one. A repeat keeps the earlier timestamps and still reaches live descendants. settled names each run settled
@@ -198,7 +197,7 @@ const cascade = <E>(
       const now = yield* nowMicros
       const run = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, run, origin)
-      if (refusal && !(run.terminated_at !== null && ownTermination(threadId, refusal))) return yield* refusal
+      if (refusal && !(run.terminated_at !== null && ownTermination(refusal))) return yield* refusal
       const tree = sql`WITH RECURSIVE tree(id) AS (SELECT ${threadId}
         UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)`
       const live = yield* sql<RunRow & { id: string }>`${tree} SELECT t.id, ${sql.literal(runColumns)}
