@@ -241,7 +241,7 @@ const childRow = Effect.fnUntraced(function* (
     creationArguments: args,
     transfers,
     immediate: (sql: SqlClient, id: string) =>
-      spawnImmediate(sql, { id, agent: child, env: transfers, ancestors: [child.qualifiedName] }).pipe(
+      spawnImmediate(sql, { id, agent: child, env: transfers, ancestors: [child.qualifiedName], known: secrets }).pipe(
         Effect.map((tree) => tree.map((spawned) => spawned.reference)),
         Effect.provideContext(services),
       ),

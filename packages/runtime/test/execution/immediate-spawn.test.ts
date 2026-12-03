@@ -3,6 +3,7 @@ import {
   defineAgent,
   defineHandler,
   defineHook,
+  definePrompt,
   type SubagentRelationship,
   type ThreadState,
 } from "@standardagents/spec"
@@ -657,4 +658,63 @@ it.live(
       })
     }).pipe(Effect.timeout("15 seconds")),
   20000,
+)
+
+it.effect("immediate display fields redact the parent's other transfers and the caller's and registry's secrets", () =>
+  withDatabaseFile((filename) => {
+    const workId = "ledger-48152-x",
+      callerSecret = "caller-secret-77",
+      registrySecret = "registry91key"
+    const text = (name: string) => ({ name, type: "text" as const, required: false, description: name })
+    const page = (name: string, extra: object = {}) =>
+      definePrompt({ name, model: "scripted", prompt: "Hold.", toolDescription: name, ...extra })
+    const holder = defineAgent({
+      name: "holder",
+      sideA: {
+        prompt: "holder_page",
+        stopOnResponse: true,
+        subagents: [
+          {
+            agent: "member",
+            as: "named",
+            scopedEnv: ["WORK_ID"],
+            immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" },
+          },
+          { agent: "member", as: `keeper_${registrySecret}`, immediate: true },
+        ],
+      },
+      sideB: { human: true },
+    })
+    const member = defineAgent({
+      name: "member",
+      title: `Member ${callerSecret}`,
+      toolDescription: `Works on ${registrySecret}`,
+      sideA: { prompt: "member_page", stopOnResponse: true },
+      sideB: { human: true },
+    })
+    const other = defineAgent({
+      name: "other",
+      env: { KEY: registrySecret },
+      sideA: { prompt: "member_page", stopOnResponse: true },
+      sideB: { human: true },
+    })
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([]),
+      agents: [holder, member, other],
+      prompts: [
+        page("holder_page", {
+          variables: [text("LABEL"), text("ABOUT"), text("WORK_ID")],
+          env: { LABEL: `Label ${workId}`, ABOUT: `About ${callerSecret}`, WORK_ID: workId },
+        }),
+        page("member_page"),
+      ],
+    }
+    return Effect.gen(function* () {
+      yield* createThread("holder", { secrets: new Set([callerSecret]) })
+      expect(yield* query(filename, "SELECT title,description,thread_name FROM subagents ORDER BY rowid")).toEqual([
+        { title: "Member [redacted]", description: "About [redacted]", thread_name: "Label [redacted]" },
+        { title: "Member [redacted]", description: "Works on [redacted]", thread_name: "keeper_[redacted]" },
+      ])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
 )

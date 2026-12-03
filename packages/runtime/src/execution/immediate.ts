@@ -41,12 +41,14 @@ export type ImmediateRefused =
   | ValueNotJson
   | Effect.Error<ReturnType<typeof lookupEnv>>
 
-// A new thread whose immediate children are spawned: its rows so far are only the values its parent transferred.
+// A new thread whose immediate children are spawned: its rows so far are only the values its parent transferred. known
+// is what the code that created the tree classifies, which no field of the tree shows (review finding 6).
 interface Parent {
   readonly id: string
   readonly agent: Loaded<AgentDefinition>
   readonly env: ReadonlyArray<Transfer>
   readonly ancestors: ReadonlyArray<string>
+  readonly known: ReadonlySet<string>
 }
 
 export interface Spawned {
@@ -60,7 +62,7 @@ type SideConfig = AgentDefinition["sideA"]
 // classify what it holds as a run would.
 const parentSecrets = Effect.fnUntraced(function* (parent: Parent) {
   const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
-  const secrets: Secrets = { ...newSecrets(), threadEnv: (name) => Effect.succeed(rows.get(name)) }
+  const secrets: Secrets = { ...newSecrets(new Set(parent.known)), threadEnv: (name) => Effect.succeed(rows.get(name)) }
   for (const row of rows.values()) learnRow(secrets, row)
   const sides = yield* Effect.orElseSucceed(declaredSides(parent.agent), () => [])
   yield* Effect.ignore(learnSideSecrets(sides, secrets, parent.agent))
@@ -102,8 +104,16 @@ const immediateAgent = Effect.fnUntraced(function* (
   return agent
 })
 
+// Decision D4 and review finding 6: a promoted value shows itself, but not another secret or transfer inside it.
+const shown = (value: string, variable: string, all: ReadonlySet<string>, transfers: ReadonlyArray<Transfer>) => {
+  const others = new Set(all)
+  others.delete(value)
+  for (const row of transfers) if (row.name !== variable) others.add(row.value)
+  return redactor(others)(value)
+}
+
 // Rule 62 and decision D4: nameEnv and descriptionEnv show their values, and every other field redacts the parent's
-// secrets and each transferred value they do not designate.
+// known secrets and every transferred value.
 const childRows = Effect.fnUntraced(function* (
   { name, declared }: Relationship,
   child: Loaded<AgentDefinition>,
@@ -112,19 +122,24 @@ const childRows = Effect.fnUntraced(function* (
 ) {
   const transfers = yield* resolveTransfers(name, declared, scope, secrets)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
+  const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
   const promoted = (variable: string | undefined) =>
-    variable === undefined ? Effect.undefined : Effect.map(lookupEnv(scope, variable, secrets), (found) => found?.value)
+    variable === undefined
+      ? Effect.undefined
+      : Effect.map(
+          lookupEnv(scope, variable, secrets),
+          (found) => found && shown(found.value, variable, all, transfers),
+        )
   const threadName = yield* promoted(form.nameEnv)
   const description = yield* promoted(form.descriptionEnv)
-  const hidden = transfers.filter((row) => row.name !== form.nameEnv && row.name !== form.descriptionEnv)
-  const redact = redactor(new Set([...secrets.values, ...hidden.map((row) => row.value)]))
+  const redact = redactor(all)
   return {
     relationship: name,
     agentId: child.qualifiedName,
     title: typeof child.value.title === "string" ? redact(child.value.title) : null,
     description: description ?? redact(descriptionOf(declared, child)),
     blocking: declared.blocking === true ? 1 : 0,
-    threadName: threadName ?? name,
+    threadName: threadName ?? redact(name),
     parentCommunication: declared.parentCommunication ?? "implicit",
     creationArguments: {},
     transfers,
@@ -151,7 +166,7 @@ export const spawnImmediate = (
         const rows = yield* childRows(relationship, agent, scope, secrets)
         const { reference } = yield* insertChild(sql, parent.id, { ...rows, side, spawnGroupId }, yield* nowMicros)
         const ancestors = [...parent.ancestors, agent.qualifiedName]
-        const below = yield* spawnImmediate(sql, { id: reference, agent, env: rows.transfers, ancestors })
+        const below = yield* spawnImmediate(sql, { ...parent, id: reference, agent, env: rows.transfers, ancestors })
         spawned.push({ reference, parentId: parent.id }, ...below)
       }
     }

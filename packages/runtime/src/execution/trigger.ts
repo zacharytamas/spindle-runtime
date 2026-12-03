@@ -1,8 +1,10 @@
 import { Effect, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { validatedArguments } from "#runtime/execution/assemble.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
 import { type Spawned, spawnImmediate, startImmediate } from "#runtime/execution/immediate.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
@@ -40,14 +42,20 @@ export const createThread = (
       const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
       if (prompt) yield* validatedArguments(prompt, args)
     }
-    // Rules 61 and 63: the immediate tree commits with the root, and starts after the root's own hook.
+    // Rules 61 and 63: the immediate tree commits with the root, and starts after the root's own hook. Its fields redact
+    // what the caller and the registry classify (review finding 6).
+    const known = newSecrets(new Set(secrets))
+    if (agent !== undefined) yield* learnRegistrySecrets(known)
     const spawned: Array<Spawned> = []
     const spawn = (sql: SqlClient, id: string) =>
       agent === undefined
         ? Effect.void
-        : Effect.map(spawnImmediate(sql, { id, agent, env: [], ancestors: [agent.qualifiedName] }), (tree) => {
-            spawned.push(...tree)
-          })
+        : Effect.map(
+            spawnImmediate(sql, { id, agent, env: [], ancestors: [agent.qualifiedName], known: known.values }),
+            (tree) => {
+              spawned.push(...tree)
+            },
+          )
     return yield* Effect.acquireUseRelease(
       store.createThread({ agentId, arguments: args }, spawn),
       (thread) =>
