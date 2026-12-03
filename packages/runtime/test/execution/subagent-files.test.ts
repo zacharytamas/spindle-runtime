@@ -1029,3 +1029,36 @@ it.effect("a close whose result names a valid ref with inline data degrades and 
     yield* parent.resume
   }).pipe(Effect.provide(env.layer))
 })
+
+// Fix round 1, optional R2 item: a child schema that only reorders an object selector's keys keeps the selector.
+it.effect("create keeps an object selector whose keys the child schema only reordered", () => {
+  const refSchema = z.object({
+    type: z.literal("file"),
+    id: z.string(),
+    path: z.string(),
+    name: z.string(),
+    mimeType: z.string(),
+    size: z.number(),
+  })
+  const env = upwardSetup([{ text: "read" }], {
+    setup: { side: { stopOnResponse: true, subagents: [{ agent: "asker", initAttachmentsProperty: "files" }] } },
+  })
+  const prompt = definePrompt({
+    name: "worker",
+    model: "worker",
+    prompt: "Review the files.",
+    toolDescription: "review",
+    tools: ["finish"],
+    requiredSchema: z.object({ files: z.array(refSchema) }),
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const { path, type, name, id: content, size, mimeType } = yield* sourceFile(id, "/review.txt")
+    const files = [{ path, type, name, id: content, size, mimeType }]
+    const result = yield* invoke(id, "subagent_create", { agent: "asker", name: "worker", arguments: { files } })
+    expect(result, result.error).toMatchObject({ status: "success" })
+    const [child] = (yield* stateAtRest(id)).children
+    expect.assert(child)
+    expect(yield* copies(child.reference)).toHaveLength(1)
+  }).pipe(Effect.provide(makeLayer({ ...env.setup, prompts: [prompt] })))
+})
