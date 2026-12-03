@@ -1033,3 +1033,23 @@ it.effect("review finding 5 a second run on the child does not hide its predeces
     yield* Fiber.join(first)
   }).pipe(Effect.provide(env.layer))
 })
+it.effect("review finding 3 a send that recovers a lost child wakes the parent before the quiet wait ends", () => {
+  const env = upwardSetup([{ text: "child paused" }], {
+    setup: { provider: new ScriptedProvider([{ text: "parent read the loss" }]) },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant"),
+      child = yield* childOf(id),
+      sql = yield* SqlClient,
+      supervisor = yield* ThreadSupervisor
+    yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child}`
+    // The child's last run took an entry, and its holder is gone.
+    yield* orphan(child, "dead", "lost")
+    expect((yield* sendMessage(child, "resume")).outcome?.reason).toBe("stop_on_response")
+    yield* supervisor.awaitQuiet(child)
+    expect(yield* pending(id)).toEqual([])
+    expect((yield* storedMessages(id)).messages.filter((m) => m.subagent_id === child)).toMatchObject([
+      { content: lostText(child) },
+    ])
+  }).pipe(Effect.provide(env.layer))
+})
