@@ -251,6 +251,7 @@ const childRow = Effect.fnUntraced(function* (
           ancestors: [child.qualifiedName],
           known: secrets,
           caller: context.execution.callerSecrets,
+          live: context.secrets.values,
           named,
           creatorAgent: context.turn.agent.qualifiedName,
         })

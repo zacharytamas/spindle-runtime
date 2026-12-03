@@ -35,6 +35,34 @@ export interface Secrets {
 }
 
 const initialCallers = new WeakMap<Set<string>, ReadonlySet<string>>()
+const learnedByName = new WeakMap<Set<string>, Map<string, Set<string>>>()
+
+const recordLearned = (set: Set<string>, name: string, value: string): void => {
+  if (set instanceof LinkedSecrets) {
+    set.recordLearned(name, value)
+    return
+  }
+  let byValue = learnedByName.get(set)
+  if (byValue === undefined) {
+    byValue = new Map()
+    learnedByName.set(set, byValue)
+  }
+  let names = byValue.get(value)
+  if (names === undefined) {
+    names = new Set()
+    byValue.set(value, names)
+  }
+  names.add(name)
+}
+
+// Codex P1 on PR #70: whether a secret value was learned into this set from any env row whose name differs from exempt.
+export const hasLearnedOutside = (set: Set<string>, exempt: string, value: string): boolean => {
+  if (set instanceof LinkedSecrets) return set.hasLearnedOutside(exempt, value)
+  const names = learnedByName.get(set)?.get(value)
+  if (names === undefined) return false
+  for (const name of names) if (name !== exempt) return true
+  return false
+}
 
 // Captures the values a caller supplied in a secret set before Spindle learns registry or thread rows into it.
 export const callerSecretsOf = (set: Set<string>): ReadonlySet<string> => {
@@ -65,6 +93,14 @@ export class LinkedSecrets extends Set<string> {
     const union = new Set<string>()
     for (const set of this.#sets) for (const value of callerSecretsOf(set)) union.add(value)
     return union
+  }
+
+  recordLearned(name: string, value: string): void {
+    for (const set of this.#sets) recordLearned(set, name, value)
+  }
+
+  hasLearnedOutside(exempt: string, value: string): boolean {
+    return someIndex(this.#sets, (set) => hasLearnedOutside(set, exempt, value))
   }
 
   static {
@@ -159,8 +195,12 @@ export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value)
   if (row.transfer) secrets.transferred.add(row.name)
   if ((type === "secret" || row.transfer) && !exempted(secrets, row.name, row.value)) {
     secrets.values.add(row.value)
+    recordLearned(secrets.values, row.name, row.value)
     // User code can still echo its original string after SQLite normalizes a lone surrogate.
-    if (original !== row.value && !exempted(secrets, row.name, original)) secrets.values.add(original)
+    if (original !== row.value && !exempted(secrets, row.name, original)) {
+      secrets.values.add(original)
+      recordLearned(secrets.values, row.name, original)
+    }
   }
   return type
 }

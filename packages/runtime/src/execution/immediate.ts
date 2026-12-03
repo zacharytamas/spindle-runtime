@@ -5,6 +5,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import {
   type EnvScope,
   flagEnabled,
+  hasLearnedOutside,
   learnRow,
   lookupEnv,
   newSecrets,
@@ -59,8 +60,10 @@ interface Parent {
   readonly env: ReadonlyArray<Transfer>
   readonly ancestors: ReadonlyArray<string>
   readonly known: ReadonlySet<string>
-  // Recheck 2 F6: independent caller secrets, the manual creator's classified rows, and its agent when transferred.
+  // Recheck 2 F6 and Codex P1: independent caller secrets, the manual creator's live set and classified rows, and its
+  // agent when transferred.
   readonly caller?: ReadonlySet<string>
+  readonly live?: Set<string>
   readonly named?: ReadonlyArray<Transfer>
   readonly creatorAgent?: string
 }
@@ -121,12 +124,13 @@ const immediateAgent = Effect.fnUntraced(function* (
   return agent
 })
 
-// Decision D4 and recheck 2 F6: a promoted value shows itself, but not a value that any independent source classifies
-// (caller secrets, rows or transfers of another name or value, or any definition outside the transfer path).
+// Decision D4, recheck 2 F6, and Codex P1: a promoted value shows itself, but not a value that any independent source
+// classifies (caller secrets, historical/rotated run secrets, rows or transfers of another name or value, or any
+// definition outside the transfer path).
 const independentOf = Effect.fnUntraced(function* (
   parent: Parent,
   variable: string,
-  found: { readonly value: string; readonly fromInstance: boolean },
+  found: { readonly value: string; readonly secret: boolean; readonly fromInstance: boolean },
   transfers: ReadonlyArray<Transfer>,
 ) {
   const rows = [...(parent.named ?? []), ...parent.env, ...transfers]
@@ -138,7 +142,13 @@ const independentOf = Effect.fnUntraced(function* (
   )
     exemptAgents.add(parent.creatorAgent)
   const other = rows.flatMap((row) => (row.name === variable && row.value === found.value ? [] : [row.value]))
-  const independent = newSecrets(new Set([...(parent.caller ?? []), ...other]), exempt)
+  const historical = [...parent.known].filter(
+    (value) =>
+      value !== found.value ||
+      !found.secret ||
+      (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value)),
+  )
+  const independent = newSecrets(new Set([...(parent.caller ?? []), ...historical, ...other]), exempt)
   yield* learnRegistrySecrets(independent, exemptAgents)
   return (yield* parentSecrets({ ...parent, known: independent.values }, exempt)).secrets.values
 })

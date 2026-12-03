@@ -4,6 +4,7 @@ import {
   defineHandler,
   defineHook,
   definePrompt,
+  defineTool,
   type SubagentRelationship,
   type ThreadState,
 } from "@standardagents/spec"
@@ -856,3 +857,62 @@ for (const source of ["same-name equality", "same-name substring", "manual run o
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
     }),
   )
+
+// Codex P1 on PR #70: a secret row rotated away earlier in the same execution stays in the run's secret set and must
+// still redact an immediate child's promoted nameEnv/descriptionEnv even when resolved through a text-declared default.
+it.effect("an immediate promotion redacts a secret that the parent rotated away earlier in the same run", () =>
+  withDatabaseFile((filename) => {
+    const oldLabel = "rotated-label-1234"
+    const oldAbout = "rotated-about-5678"
+    const text = (name: string) => ({ name, type: "text" as const, required: false, description: name })
+    const rotateAndSpawn = defineTool({
+      description: "Set secrets, rotate them, then create holder",
+      execute: async (state) => {
+        await state.setEnv("API_KEY", oldLabel, { type: "secret" })
+        await state.setEnv("API_KEY", "replacement-key-9999", { type: "secret" })
+        await state.setEnv("API_DESC", oldAbout, { type: "secret" })
+        await state.setEnv("API_DESC", "replacement-desc-8888", { type: "secret" })
+        return state.invokeTool("subagent_create", { agent: "holder", name: "holder" })
+      },
+    })
+    const holderPage = definePrompt({
+      name: "holder_page",
+      model: "scripted",
+      prompt: "Hold.",
+      toolDescription: "holder_page",
+      variables: [text("LABEL"), text("ABOUT")],
+      env: { LABEL: oldLabel, ABOUT: oldAbout },
+    })
+    const memberPage = definePrompt({ name: "member_page", model: "scripted", prompt: "Hold.", toolDescription: "m" })
+    const holder = defineAgent({
+      name: "holder",
+      sideA: {
+        prompt: "holder_page",
+        stopOnResponse: true,
+        subagents: [{ agent: "member", immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" } }],
+      },
+      sideB: { human: true },
+    })
+    const member = defineAgent({
+      name: "member",
+      sideA: { prompt: "member_page", stopOnResponse: true },
+      sideB: { human: true },
+    })
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([
+        { toolCalls: [{ id: "c1", name: "rotate_and_spawn", arguments: {} }] },
+        { text: "done" },
+      ]),
+      side: { stopOnResponse: true, subagents: [{ agent: "holder" }] },
+      tools: { rotate_and_spawn: rotateAndSpawn },
+      agents: [holder, member],
+      prompts: [holderPage, memberPage],
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* sendMessage(id, "Go")
+      const rows = yield* query(filename, "SELECT thread_name,description FROM subagents WHERE relationship='member'")
+      expect(rows).toEqual([{ thread_name: "[redacted]", description: "[redacted]" }])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
+)
