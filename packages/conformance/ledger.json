@@ -775,13 +775,14 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:1a18a5ea": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 38 a nonblocking handler child delivers the result of stopSession",
-			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 42 implicit stopSession commits the label and ordered parent entries with the close"
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 42 implicit stopSession commits the label and ordered parent entries with the close",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > blocking stopSession returns its payload and writes the implicit notification policy"
 		],
-		"reason": "stopSession's non-blocking handling is covered. The blocking caller's answer arrives with M3b-3."
+		"reason": ""
 	},
 	"infrastructure:runtime:34b9e0d8": {
 		"status": "covered",
@@ -2499,9 +2500,13 @@
 		"reason": ""
 	},
 	"specification:subagents:2adf940e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-blocking.test.ts > two concurrent handler invocations bind separate entries and receive the session that took each one",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a validated continuation preserves current and creation arguments and rejects invalid input without an admission",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > two handler continuations admitted while a singleton is paused survive a direct close of its old session"
+		],
 		"reason": ""
 	},
 	"specification:subagents:f90a913f": {
@@ -2804,9 +2809,11 @@
 		"reason": ""
 	},
 	"specification:threads:e674679a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/tree-ownership.test.ts > terminate commits a subtree at one timestamp, settles its runs and updates fresh parent registries"
+		],
 		"reason": ""
 	},
 	"specification:threads:fd9152b3": {
@@ -5039,9 +5046,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:3a060edd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/tree-ownership.test.ts > terminate commits a subtree at one timestamp, settles its runs and updates fresh parent registries",
+			"packages/runtime/test/execution/tree-ownership.test.ts > repeat terminate checks authority and reaches a live grandchild behind historical terminated ancestors"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:432ac56a": {
@@ -5674,9 +5684,13 @@
 		"reason": ""
 	},
 	"specification:agents:f990f511": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a prompt approval gate holds at awaiting_human and resumes the same session on the human answer",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a handler approval gate holds at awaiting_human and resumes the same session on the human answer",
+			"packages/runtime/test/cli/run-human.test.ts > the terminal answers successive children in side A and side B perspectives before parent settlement"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:853d2427": {
@@ -7661,6 +7675,47 @@
 		"tests": [
 			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 40 rejects invalid child notifications and accepts root strings without a write",
 			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 setStatus is visible through a fresh parent handle before the child returns"
+		],
+		"reason": ""
+	},
+	"specification:subagents:0f8091c2": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-blocking.test.ts > blocking stopSession returns its payload and writes the implicit notification policy",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a limit returns the full limit diagnostic with the closing prompt's last reply",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a model caller commits the result and its wait acknowledgement together"
+		],
+		"reason": ""
+	},
+	"specification:subagents:e633b82b": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/tree-ownership.test.ts > terminate commits a subtree at one timestamp, settles its runs and updates fresh parent registries",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a validated continuation preserves current and creation arguments and rejects invalid input without an admission",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a non-blocking child's closed session leaves it live and reachable"
+		],
+		"reason": ""
+	},
+	"specification:subagents:b0cfe474": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a validated continuation preserves current and creation arguments and rejects invalid input without an admission",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > two handler continuations admitted while a singleton is paused survive a direct close of its old session",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a non-blocking child's closed session leaves it live and reachable",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a blocking child's closed session leaves it live and reachable"
+		],
+		"reason": ""
+	},
+	"specification:subagents:bad932ac": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/tree-ownership.test.ts > terminate commits a subtree at one timestamp, settles its runs and updates fresh parent registries",
+			"packages/runtime/test/execution/tree-ownership.test.ts > local descendant cancellations observe the committed cascade before the next poll",
+			"packages/runtime/test/execution/subagent-blocking.test.ts > a terminated child refuses new messages and starts no run"
 		],
 		"reason": ""
 	}

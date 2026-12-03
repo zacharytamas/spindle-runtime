@@ -155,6 +155,7 @@ export class Execution {
   #completedTurns = 0
   #stopSession: { side: Side; reason: SessionReason; upward: SessionUpward } | undefined
   #delivered: string | undefined
+  readonly #served: Array<{ readonly threadId: string; readonly flowId: string }> = []
   // Fix round 2: the names a direct run's prepared definitions declare secret. A turn-driven run reads its agent scope's.
   #declared: ReadonlySet<string> | undefined
   // Review finding 6: the sequence and text of the last reply that side A's own prompt wrote in this run.
@@ -202,6 +203,10 @@ export class Execution {
   // Review R5: the parent this run's committed settlement enqueued an upward entry for, read after the settlement.
   get delivered() {
     return this.#delivered
+  }
+  // Ownership decision 2 and review R8: the child runs that served only this run's deleted waits, read after the commit.
+  get served(): ReadonlyArray<{ readonly threadId: string; readonly flowId: string }> {
+    return this.#served
   }
   recordTaken(seq: number) {
     this.#tookEntry = true
@@ -359,6 +364,9 @@ export class Execution {
   }
 
   #settle(store: RunStore["Service"], threadId: string, end: End | FlowEnded, stepCap: number) {
+    // Ownership decision 2 and review R8: the served child runs publish only once the settlement has committed, so a
+    // rolled-back settlement cancels none.
+    const served: Array<{ readonly threadId: string; readonly flowId: string }> = []
     const settle =
       end instanceof FlowEnded
         ? Effect.succeed(end.why)
@@ -381,11 +389,15 @@ export class Execution {
               atCap: this.steps >= stepCap,
               closing: end.status === "failed" ? CLOSING.failed : CLOSING.aborted,
               ...this.#sessionFacts(end),
+              served: (threadId, flowId) => {
+                served.push({ threadId, flowId })
+              },
             },
           )
     // A poll must not observe the released claim between SQLite commit and this local transition.
     return settle.pipe(
       Effect.map((settlement) => {
+        this.#served.push(...served)
         if (settlement === "terminated" || settlement === "superseded") this.displaced = settlement
         return { settlement, phase: this.#phase }
       }),

@@ -9271,5 +9271,45 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "If a child has no parent thread, `notifyParent()` does not queue anything externally; `setStatus()` similarly becomes a no-op when there is no parent registry entry."
+	},
+	{
+		"id": "specification:subagents:0f8091c2",
+		"page": "specification:subagents",
+		"line": 108,
+		"section": "3.3 Blocking and Create-or-Continue",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`blocking: true` makes `subagent_create` await the child session's close and return its result payload."
+	},
+	{
+		"id": "specification:subagents:e633b82b",
+		"page": "specification:subagents",
+		"line": 121,
+		"section": "4.1 Persistence Is Universal",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Only explicit termination destroys an instance: `state.terminate()`, operator action, or a parent teardown policy."
+	},
+	{
+		"id": "specification:subagents:b0cfe474",
+		"page": "specification:subagents",
+		"line": 122,
+		"section": "4.1 Persistence Is Universal",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`blocking` is purely a *waiting style* — whether the creating call awaits the session — and is orthogonal to persistence."
+	},
+	{
+		"id": "specification:subagents:bad932ac",
+		"page": "specification:subagents",
+		"line": 244,
+		"section": "8. Queue and Termination",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`terminate()` is the *only* soft-destruction path: it aborts in-flight execution, rejects new execution and queued-message entry, and updates parent registry status to `terminated`."
 	}
 ]

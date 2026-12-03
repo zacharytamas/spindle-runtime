@@ -1,7 +1,8 @@
 import type { Message } from "@standardagents/spec"
 import { Console, Duration, Effect, Option, Queue } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { Interrupts } from "#platform"
+import { Interrupts, openChatTerminal } from "#platform"
+import { humanAnswers } from "#runtime/cli/human-answer.ts"
 import {
   deliveryFlags,
   fail,
@@ -9,13 +10,13 @@ import {
   note,
   plural,
   printsEvent,
-  quietTree,
   requestText,
   toolCallLine,
   withOutput,
   withProject,
 } from "#runtime/cli/shared.ts"
 import { toolCallsOf } from "#runtime/execution/assemble.ts"
+import { localWaits } from "#runtime/execution/blocking.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { type Delivery, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -87,8 +88,57 @@ interface DeliveryArgs {
   readonly hookTimeout: Option.Option<number>
 }
 
-export const deliver = (args: DeliveryArgs, target: { readonly agent: string } | { readonly thread: string }) =>
-  withOutput(({ secrets, clean, identify, printMessage }) => {
+type Target = { readonly agent: string } | { readonly thread: string }
+type Output = Parameters<Parameters<typeof withOutput>[0]>[0]
+type Settle = Effect.Success<ReturnType<typeof humanAnswers>>["settle"]
+
+// The thread is created or named, the message is sent, and the subtree's quiet wait and its human asks follow.
+const deliverTo = (
+  args: DeliveryArgs,
+  target: Target,
+  { secrets, clean, identify }: Output,
+  filename: string,
+  settle: Settle,
+) =>
+  Effect.gen(function* () {
+    const reportId = (id: string) => (filename === ":memory:" ? Effect.void : identify(`thread ${id}`))
+    const supervisor = yield* ThreadSupervisor
+    let named = "thread" in target ? target.thread : undefined
+    let stopped = false
+    const send = (threadId: string) =>
+      supervisor.send(threadId, args.message, {
+        onHold: (operation) => identify(holdNote(threadId, operation, clean, "abort and exit")),
+        onWaiting: (holder) =>
+          holder.kind === "remote"
+            ? identify(`thread ${threadId} is running in process ${holder.pid}, so the message waits in its queue`)
+            : Effect.void,
+        interruptedWhileQueued: note(stillQueued),
+      })
+
+    // One listener and one press count span the creation, the delivery and the quiet wait, so a press after the
+    // addressed thread settles counts after the presses before it. Fix round 1, finding 9: a creation hook can wait on
+    // a child, so the listener is there before it. A stop while the thread is created sends nothing after it.
+    const delivered = Effect.gen(function* () {
+      const threadId = "agent" in target ? (yield* createThread(target.agent, secrets, reportId)).id : target.thread
+      named = threadId
+      if ("thread" in target) yield* reportId(threadId)
+      const reported = stopped
+        ? yield* Effect.exit(
+            identify(`the message was not sent, because Ctrl-C stopped thread ${threadId} as it was created`),
+          )
+        : yield* Effect.exit(reportDelivery(yield* send(threadId), threadId, identify, clean))
+      yield* settle(threadId)
+      return reported
+    })
+    const label = () => (named === undefined ? "the new thread" : `thread ${named}`)
+    const onStop = () => {
+      stopped = true
+    }
+    return yield* yield* Effect.raceFirst(answerInterrupts(supervisor, label, identify, onStop), delivered)
+  })
+
+export const deliver = (args: DeliveryArgs, target: Target) =>
+  withOutput((output) => {
     if (Option.isSome(args.hookTimeout) && !(args.hookTimeout.value > 0))
       return fail("--hook-timeout takes a number of seconds above 0")
     const run = withProject(
@@ -98,32 +148,15 @@ export const deliver = (args: DeliveryArgs, target: { readonly agent: string } |
       args.script,
       args.toolTimeout,
       args.loadTimeout,
-      secrets,
+      output.secrets,
       (_, filename) =>
         Effect.gen(function* () {
-          const reportId = (id: string) => (filename === ":memory:" ? Effect.void : identify(`thread ${id}`))
-          const threadId = "agent" in target ? (yield* createThread(target.agent, secrets, reportId)).id : target.thread
-          if ("thread" in target) yield* reportId(threadId)
-          const supervisor = yield* ThreadSupervisor
-          const send = supervisor.send(threadId, args.message, {
-            onHold: (operation) => identify(holdNote(threadId, operation, clean, "abort and exit")),
-            onWaiting: (holder) =>
-              holder.kind === "remote"
-                ? identify(`thread ${threadId} is running in process ${holder.pid}, so the message waits in its queue`)
-                : Effect.void,
-            interruptedWhileQueued: note(stillQueued),
-          })
-
-          // One listener and one press count span the delivery and the quiet wait, so a press after the addressed
-          // thread settles counts after the presses before it.
-          const delivered = Effect.gen(function* () {
-            const reported = yield* Effect.exit(reportDelivery(yield* send, threadId, identify, clean))
-            yield* quietTree(supervisor, threadId)
-            return reported
-          })
-          return yield* yield* Effect.raceFirst(answerInterrupts(supervisor, threadId, identify), delivered)
+          // Ownership decision 5 and review R1: the human ask runs from before the thread exists, because a creation
+          // hook can wait on a child that awaits a human.
+          const human = yield* humanAnswers(filename, output.identify, yield* openChatTerminal)
+          return yield* Effect.raceFirst(human.holding, deliverTo(args, target, output, filename, human.settle))
         }),
-      (role) => printer(role, args, printMessage, clean),
+      (role) => printer(role, args, output.printMessage, output.clean),
     )
     return Option.isSome(args.hookTimeout)
       ? run.pipe(Effect.provideService(HookTimeout, Duration.millis(args.hookTimeout.value * 1000)))
@@ -132,16 +165,27 @@ export const deliver = (args: DeliveryArgs, target: { readonly agent: string } |
 
 // The first Ctrl-C asks every live execution to stop after its current operation, and starts no run for a start
 // obligation after it. The second interrupts each, and its run settles idle while the thread stays open. A Ctrl-C after
-// that ends the process.
-const answerInterrupts = (supervisor: ThreadSupervisor["Service"], threadId: string, identify: typeof note) =>
+// that ends the process. Fix round 1, finding 9: a blocking call of this process, a creation hook's included, is an
+// operation the first Ctrl-C lets finish.
+const answerInterrupts = (
+  supervisor: ThreadSupervisor["Service"],
+  label: () => string,
+  identify: typeof note,
+  onStop: () => void,
+) =>
   Effect.gen(function* () {
     const take = Queue.take(yield* (yield* Interrupts).listen)
     yield* take
-    if (!(yield* supervisor.stopAll)) return yield* Effect.interrupt
-    yield* identify(`stopping thread ${threadId} after its current operation. Press Ctrl-C again to abort it.`)
+    if (!(yield* supervisor.stopAll) && localWaits().size === 0) return yield* Effect.interrupt
+    onStop()
+    yield* identify(`stopping ${label()} after its current operation. Press Ctrl-C again to abort it.`)
     yield* take
     if (!(yield* supervisor.abortAll(true))) return yield* Effect.interrupt
-  }).pipe(Effect.scoped, Effect.andThen(identify(`aborting thread ${threadId}`)), Effect.andThen(Effect.never))
+  }).pipe(
+    Effect.scoped,
+    Effect.andThen(Effect.suspend(() => identify(`aborting ${label()}`))),
+    Effect.andThen(Effect.never),
+  )
 
 export const runCommand = Command.make(
   "run",

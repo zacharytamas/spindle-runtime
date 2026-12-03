@@ -306,7 +306,8 @@ it.effect("rule 39 the same close commits for live and terminated parents and de
       other = yield* childOf(live.id)
     const { id } = yield* createThread("assistant"),
       child = yield* childOf(id)
-    yield* RunStore.use((s) => s.terminate(id, external))
+    // A database written before cascade termination can still contain this live child.
+    yield* SqlClient.use((sql) => sql`UPDATE threads SET terminated_at=1 WHERE id=${id}`)
     yield* sendMessage(child, "finish")
     expect(yield* row(child)).toMatchObject({ session_id: null, run_reason: "session_stop" })
     expect(yield* pending(id)).toEqual([])

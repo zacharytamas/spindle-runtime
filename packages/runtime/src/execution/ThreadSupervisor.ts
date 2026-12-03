@@ -4,6 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
+import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
@@ -12,7 +13,7 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
-import { projectAttachment } from "#runtime/execution/tools.ts"
+import { projectAttachment, QueueRefused } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { unyielding } from "#runtime/store/database.ts"
@@ -25,7 +26,7 @@ import {
   ThreadTerminated,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { RunStore } from "#runtime/store/RunStore.ts"
+import { type Admitted, RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
@@ -51,6 +52,8 @@ interface SendOptions extends ExecutionOptions {
   readonly interruptedWhileQueued?: Effect.Effect<void>
   readonly onAdmitted?: (seq: number) => void
   readonly onWaiting?: (holder: WaitingHolder) => Effect.Effect<void>
+  // Review R10: read in the admission's transaction. False refuses the send with QueueRefused and admits nothing.
+  readonly admitIf?: Effect.Effect<boolean, SqlError>
 }
 
 export class ThreadSupervisor extends Context.Service<
@@ -96,7 +99,7 @@ const checkOptions = (options: ExecutionOptions) => {
   return undefined
 }
 
-const sendOnly = ["interruptedWhileQueued", "onAdmitted", "onWaiting"] as const
+const sendOnly = ["interruptedWhileQueued", "onAdmitted", "onWaiting", "admitIf"] as const
 
 // Admission and startup spread the options, so attachments leaves them first. Object rest syntax would not do, because
 // V8 reads an excluded getter too. Send reads its own options by name, so one on a prototype still counts. A callback
@@ -254,23 +257,33 @@ const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, de
   // obligation reads it under the write lock (startClaim), so a stop that arrives before the claim commits keeps the
   // obligation for the next command. The read in wake only skips a claim that would be withdrawn.
   let startsStopped = false
+  // Recheck blocker 2: after the first Ctrl-C, a child that a live local blocking wait observes may still start, because
+  // the waiting call is part of the operation the stop lets finish. After the second, nothing starts.
+  let startsAborted = false
+  const withheld = (threadId: string) => startsStopped && (startsAborted || !localWaits().has(threadId))
+  // Fix round 3, item 2: the claim starts it only while one of those waits has no answer, read under the write lock.
+  const withdrawn = (threadId: string) =>
+    !startsStopped || withheld(threadId)
+      ? Effect.succeed(startsStopped)
+      : Effect.map(awaitedStart(threadId), (awaited) => !awaited)
   // The threads this process opened, whose trees the control poll scans.
   const opened = new Set<string>()
   const settings = treeSettings(runStore, defaults)
   const wake = (threadId: string) =>
-    Effect.suspend(() => (isClosing() || startsStopped ? Effect.void : Effect.asVoid(claimStart(threadId))))
+    Effect.suspend(() => (isClosing() || withheld(threadId) ? Effect.void : Effect.asVoid(claimStart(threadId))))
   const running = () => runs().find((run) => !run.settlement.isDone())
   return {
     wake,
     rootOf: settings.rootOf,
     selector: settings.selector,
-    startsStopped: () => startsStopped,
+    withdrawn,
     open: (threadId: string) => opened.add(threadId),
     // Rule C3: an admitted human send installs its settings as its tree's entry at its commit, and starts the tree's
     // work again after a Ctrl-C stopped it.
     install: (root: string, entry: ExecutionOptions, seq: number) => {
       settings.install(root, entry, seq)
       startsStopped = false
+      startsAborted = false
     },
     // Every poll, after recoverLost, claims each obligation of every opened tree that no live run holds, so work whose
     // holder died after an earlier poll still starts.
@@ -290,6 +303,7 @@ const treeMethods = ({ runStore, flows, poll, isClosing, claimStart, ambient, de
     abortAll: (exiting: boolean) =>
       Effect.sync(() => {
         startsStopped = true
+        startsAborted = true
         const active = runs().filter((run) => !run.ended)
         for (const run of active) run.cancel(exiting ? "exit" : "hold")
         return active.length > 0
@@ -337,7 +351,32 @@ const controlPoll = (deps: {
     yield* runStore.pruneHolders()
     for (const [threadId, run] of running)
       if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
-  }).pipe(deps.poll.withPermits(1))
+    // Rule 34: each tick wakes the observers after its poll, so they read what it and other processes committed.
+  }).pipe(deps.poll.withPermits(1), Effect.ensuring(Effect.sync(wakeWaits)))
+
+// Ownership decision 2 and review R8: after a local run's settlement commits, it cancels each child run that served only
+// its deleted waits, while that run still holds its flow. Rule 34: it wakes the observers, upward entry or not (R5).
+const afterSettlement = (live: ReadonlyMap<string, Execution>, run: Execution) => {
+  for (const served of run.served) {
+    const local = live.get(served.threadId)
+    if (local?.flowId === served.flowId) local.cancel("hold")
+  }
+  wakeWaits()
+}
+
+// Runtime section 10 and ownership decision 3: the subtree is marked and its runs settled in one transaction. The
+// executions that ran them here are interrupted after the commit, all before any is awaited, and one in another process
+// stops at its next write or its next control poll.
+const terminateTree =
+  (runStore: RunStore["Service"], live: ReadonlyMap<string, Execution>) => (threadId: string, origin: WriteOrigin) =>
+    Effect.gen(function* () {
+      const settled = new Set([threadId])
+      const time = yield* runStore.terminate(threadId, origin, (id) => settled.add(id))
+      const cancelled = [...settled].flatMap((id) => live.get(id)?.cancel("displace") ?? [])
+      wakeWaits()
+      for (const settlement of cancelled) yield* Effect.exit(settlement.await)
+      return time
+    })
 
 // Review finding 9: a relayed handle's control. The target, the fence, and the secret set all come from the authority,
 // bound once, and an admission wakes the target.
@@ -365,6 +404,16 @@ const relayedControl = (
     status: statusOf(target),
   }
 }
+
+// Review R10: the admission's transaction runs a send's check before its policy, so a refused send commits nothing.
+const guarded =
+  <E>(policy: () => Effect.Effect<Admitted, E>, check: SendOptions["admitIf"]) =>
+  (): Effect.Effect<Admitted, E | SqlError | QueueRefused> =>
+    Effect.gen(function* () {
+      if (check !== undefined && !(yield* check))
+        return yield* new QueueRefused({ message: "The thread moved on, so Spindle did not send the message." })
+      return yield* policy()
+    })
 
 // Rule C3: a send's onAdmitted runs after its run is attached. A throw is logged and changes nothing, because the entry
 // and the claim are durable and the run is attached. Review finding 9: the text is redacted with the send's printing set.
@@ -424,7 +473,11 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           claimWith(threadId, (flowId) => orFalse(runStore.claimStart(threadId, startClaim(flowId)))),
       })
       // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, or a wake entry's admission.
-      const startClaim = (flowId: string): Claim => ({ holder: holder.id, flowId, withdrawn: tree.startsStopped })
+      const startClaim = (flowId: string): Claim => ({
+        holder: holder.id,
+        flowId,
+        withdrawn: (threadId) => Effect.provideContext(tree.withdrawn(threadId), stores),
+      })
       const recover = recoverWaking(runStore, tree.wake)
 
       const statusOf = (threadId: string) =>
@@ -490,6 +543,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               () => {
                 flows.delete(flowId)
                 if (live.get(threadId) === run) live.delete(threadId)
+                afterSettlement(live, run)
               },
               settings.onHold,
               Effect.andThen(tree.wake(threadId), wakeDelivered),
@@ -524,7 +578,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         wake = false,
       ) =>
         Effect.gen(function* () {
-          const policy = yield* admissionPolicy(admission, secrets)
+          const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf)
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
@@ -549,15 +603,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           return { seq, started }
         })
 
-      // Runtime section 10: the thread is marked and its run settled in one transaction. The execution that ran it
-      // here is interrupted, and one in another process stops at its next write or its next control poll.
-      const terminate = (threadId: string, origin: WriteOrigin) =>
-        Effect.gen(function* () {
-          const time = yield* runStore.terminate(threadId, origin)
-          const local = live.get(threadId)
-          if (local) yield* Effect.exit(local.cancel("displace").await)
-          return time
-        })
+      const terminate = terminateTree(runStore, live)
 
       const control = (threadId: string): ThreadControl => {
         tree.open(threadId)

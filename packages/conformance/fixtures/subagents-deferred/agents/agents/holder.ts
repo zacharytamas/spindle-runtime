@@ -8,7 +8,6 @@ export default defineAgent({
     stopOnResponse: true,
     subagents: [
       { agent: "worker" },
-      { agent: "worker", as: "block", blocking: true },
       { agent: "worker", as: "transfer", scopedEnv: ["X"] },
       { agent: "worker", as: "files", initAttachmentsProperty: "paths" },
     ],

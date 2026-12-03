@@ -1,8 +1,8 @@
 import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
-import type { SqlClient } from "effect/sql/SqlClient"
+import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { type Database, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import {
   stored,
@@ -13,6 +13,7 @@ import {
   threadEnvColumns,
   toThreadEnv,
 } from "#runtime/store/schema.ts"
+import { type WaitOrigin, waits } from "#runtime/store/waits.ts"
 
 export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances")<{
   readonly relationship: string
@@ -168,53 +169,84 @@ export const projected = (sql: SqlClient) =>
     })
   })
 
-// Design note rules 15 and 17: the cap count and every row of the child commit in one transaction fenced on the
-// parent's origin, checked first and again last. The child may be a policy, which runs after the fence with no yield
-// before the commit, so the rows store what it decides with the live values it reads then (recheck finding 11).
-const createChild = ({ sql, selectRun, fence }: Database) =>
+// Rule 17: the rows of a new child and its first queue entry, which returns the entry's sequence.
+const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: number) =>
+  Effect.gen(function* () {
+    const reference = crypto.randomUUID()
+    const args = yield* json("the subagent arguments", child.creationArguments)
+    yield* sql`INSERT INTO threads ${sql.insert({
+      id: reference,
+      agent_id: stored(child.agentId),
+      parent_id: parentId,
+      arguments: args,
+      creation_arguments: args,
+      created_at: now,
+    })}`
+    yield* sql`INSERT INTO subagents ${sql.insert({
+      reference,
+      side: child.side,
+      relationship: stored(child.relationship),
+      agent: stored(child.agentId),
+      title: stored(child.title),
+      description: stored(child.description),
+      blocking: child.blocking,
+      thread_name: stored(child.threadName),
+      parent_communication: child.parentCommunication,
+    })}`
+    const payload = yield* json("the queue entry", child.firstMessage)
+    const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
+      ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })} RETURNING seq`
+    return { reference, seq: entry?.seq ?? 0 }
+  })
+
+// Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton.
+const continuation = (child: NewChild) => ({ kind: "message" as const, message: child.firstMessage })
+
+// The wait a blocking call inserts with the entry it admits (rule 31), with the names its parent declares secret then.
+export interface NewWait {
+  readonly waitId: string
+  readonly origin: WaitOrigin
+  readonly secretNames: ReadonlySet<string>
+}
+
+// Design note rules 15 to 17 and 31, and review R7: the cap count and every row of the child commit in one transaction
+// fenced on the parent's origin, checked first and again last. continues names a blocking singleton relationship: when
+// it has a live instance, the same transaction admits the message to it instead, with a wake. The child may be a policy,
+// which runs after the fence and the singleton's selection with no yield before the commit, so the rows store what it
+// decides with the live values it reads then, and a continuation's policy can classify its target first (rule C5).
+const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
   Effect.fn("SubagentStore.create")(
-    function* <E = never>(parentId: string, given: NewChild | (() => Effect.Effect<NewChild, E>), origin: WriteOrigin) {
-      const parent = yield* selectRun(parentId)
-      const refusal = yield* fence(parentId, parent, origin)
+    function* <E = never, R = never>(
+      parentId: string,
+      given: NewChild | ((singleton: string | undefined) => Effect.Effect<NewChild, E, R>),
+      origin: WriteOrigin,
+      wait?: NewWait,
+      continues?: string,
+    ) {
+      const refusal = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (refusal) return yield* refusal
-      const child = typeof given === "function" ? yield* given() : given
-      const live = yield* sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
+      const liveOf = (relationship: string) => sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
           JOIN subagents s ON s.reference = t.id
-          WHERE t.parent_id = ${parentId} AND s.relationship = ${child.relationship} AND t.terminated_at IS NULL
+          WHERE t.parent_id = ${parentId} AND s.relationship = ${relationship} AND t.terminated_at IS NULL
           ORDER BY s.rowid`
-      if (live.length >= child.maxInstances)
+      const singleton = wait && continues !== undefined ? (yield* liveOf(continues))[0]?.reference : undefined
+      const child = typeof given === "function" ? yield* given(singleton) : given
+      const live = singleton === undefined ? yield* liveOf(child.relationship) : []
+      if (singleton === undefined && live.length >= child.maxInstances)
         return yield* new SubagentMaxInstances({
           relationship: child.relationship,
           maxInstances: child.maxInstances,
           references: live.map((row) => row.reference),
         })
-      const reference = crypto.randomUUID()
-      const args = yield* json("the subagent arguments", child.creationArguments)
       const now = yield* nowMicros
-      yield* sql`INSERT INTO threads ${sql.insert({
-        id: reference,
-        agent_id: stored(child.agentId),
-        parent_id: parentId,
-        arguments: args,
-        creation_arguments: args,
-        created_at: now,
-      })}`
-      yield* sql`INSERT INTO subagents ${sql.insert({
-        reference,
-        side: child.side,
-        relationship: stored(child.relationship),
-        agent: stored(child.agentId),
-        title: stored(child.title),
-        description: stored(child.description),
-        blocking: child.blocking,
-        thread_name: stored(child.threadName),
-        parent_communication: child.parentCommunication,
-      })}`
-      const payload = yield* json("the queue entry", child.firstMessage)
-      yield* sql`INSERT INTO queue ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })}`
+      const { reference, seq } =
+        singleton === undefined
+          ? yield* insertChild(sql, parentId, child, now)
+          : { reference: singleton, seq: (yield* enqueue(singleton, continuation(child), true, now)).seq }
+      if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
       const late = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (late) return yield* late
-      return { reference }
+      return singleton === undefined ? { reference } : { reference, continued: true as const }
     },
     sql.withTransaction,
     unyielding,
@@ -259,6 +291,49 @@ const setStatusText = ({ sql, selectRun, fence }: Database) =>
     unyielding,
   )
 
+// Rule 34 and review R6: an observer's one snapshot of its wait, read without the write lock.
+const waitSnapshot = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.waitSnapshot")(
+    (waitId: string, child: string) => waits(sql).snapshot(waitId, child),
+    sql.withTransaction,
+    Effect.provideService(BeginTransaction, "BEGIN"),
+    unyielding,
+  )
+
+// Review R3: a call with no stored result deletes its own wait before user code sees the answer, fenced on its flow.
+// False means the flow no longer holds the parent, so its settlement or recovery owns the row.
+const acknowledgeWait = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.acknowledgeWait")(
+    (waitId: string, parentId: string, flowId: string) =>
+      Effect.map(waits(sql).acknowledge(waitId, flowId, parentId), (deleted) => deleted.length > 0),
+    sql.withTransaction,
+    unyielding,
+  )
+
+// Ownership decision 5 and review R1: the threads awaiting a human in the subtrees of roots, roots included, with the
+// relationship, session, due side, and message position a prompt shows (review R10). held keeps only those under a root
+// whose subtree runs nothing and holds no start obligation, so a human's answer is the only work left there.
+const parkedHumans = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.parkedHumans")(
+    (roots: ReadonlyArray<string>, held: boolean) =>
+      Effect.map(
+        sql<{ id: string; relationship: Text | null; due: "a" | "b"; session: string; position: number }>`
+          WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM threads WHERE ${sql.in("id", [...roots])}
+            UNION SELECT tree.root, t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+          SELECT t.id, ${sql.literal(textColumn("s.relationship", "relationship"))}, t.session_due AS due,
+            t.session_id AS session, (SELECT coalesce(max(seq), 0) FROM messages WHERE thread_id = t.id) AS position
+          FROM tree JOIN threads t ON t.id = tree.id LEFT JOIN subagents s ON s.reference = t.id
+          WHERE t.terminated_at IS NULL AND t.session_id IS NOT NULL AND t.session_due IS NOT NULL
+            AND t.run_state <> 'running' AND (${held ? 0 : 1} OR NOT EXISTS (SELECT 1 FROM tree o
+              JOIN threads b ON b.id = o.id WHERE o.root = tree.root AND b.terminated_at IS NULL
+              AND (b.run_state = 'running' OR ${sql.literal(startObligation("b"))})))
+          ORDER BY t.rowid`,
+        // A thread under two roots is one ask.
+        (rows) => [...new Map(rows.map((row) => [row.id, { ...row, relationship: text(row.relationship) }])).values()],
+      ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
+    unyielding,
+  )
+
 export const makeSubagentStore = (db: Database) => {
   const { sql } = db
   const list = (parentId: string) => registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`]))
@@ -269,6 +344,9 @@ export const makeSubagentStore = (db: Database) => {
     )
   return {
     create: createChild(db),
+    waitSnapshot: waitSnapshot(db),
+    acknowledgeWait: acknowledgeWait(db),
+    parkedHumans: parkedHumans(db),
     setStatusText: setStatusText(db),
     list: Effect.fn("SubagentStore.list")(list, unyielding),
     get: Effect.fn("SubagentStore.get")(get, unyielding),

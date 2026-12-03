@@ -1,11 +1,13 @@
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { codeMessage } from "#runtime/execution/admission.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
 import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
 import { stored, text, textColumn } from "#runtime/store/schema.ts"
+import { waits } from "#runtime/store/waits.ts"
 
 // Finding 10: a lost run left no live set behind, so its text is this constant, picked from the cause alone.
 const LOST = "Spindle lost the child's run before it settled, so it does not know the outcome."
@@ -36,6 +38,29 @@ const closeText = (ref: string, cause: string, facts: UpwardFacts | undefined, r
   if (cause === "session_fail") return `${header} failed:${body(facts?.result)}${note(facts?.attachments)}`
   return `${header} failed:${body(facts?.error)}`
 }
+
+// Rule 38 and review R5: what a close answers its waits with. A limit answers with its implicit text, and a lost run with
+// the fixed loss diagnostic.
+const answerText = (cause: string, facts: UpwardFacts | undefined, closing: string) =>
+  cause === "max_session_turns"
+    ? closing
+    : cause === "execution_lost"
+      ? LOST
+      : cause === "step_error" || cause === "fatal_error"
+        ? (facts?.error ?? "")
+        : `${facts?.result ?? ""}${note(facts?.attachments)}`
+
+// Rules 33 and 38 and review R5: the waits' answers, redacted with what the child classifies when the close commits.
+const answerWaits =
+  (sql: SqlClient) =>
+  (childId: string, released: Released, facts: UpwardFacts | undefined, text: string, secrets: ReadonlySet<string>) => {
+    const wait = waits(sql)
+    const redact = (value: string) => redactor(secrets)(stored(value))
+    if (released.session.kind !== "close") return wait.answerPending(childId, redact(text))
+    if (released.sessionId === null) return Effect.void
+    const { cause, outcome } = released.session
+    return wait.answerSession(childId, released.sessionId, { outcome, result: redact(answerText(cause, facts, text)) })
+  }
 
 // No row is a root, or a thread seeded with a parent and no registry row. Nothing goes up from either.
 const linkOf = (sql: SqlClient) => (childId: string) =>
@@ -87,6 +112,7 @@ export const upward = (db: Database) => {
   const link = linkOf(sql)
   const entry = entryOf(db.enqueue)
   const message = textOf(sql)
+  const answer = answerWaits(sql)
 
   // Rule 5 and brief section 4: what a settlement writes upward, in its own transaction, in this order.
   const settled = (
@@ -100,6 +126,8 @@ export const upward = (db: Database) => {
       const parent = yield* link(childId)
       if (parent === undefined) return
       const secrets = yield* classifiedAt(sql, childId, facts?.secrets ?? { values: new Set(), names: new Set() })
+      const text = yield* message(childId, released, facts)
+      yield* answer(childId, released, facts, text, secrets)
       // Rule 42: only stopSession records a label and a notification, and only its own close writes them.
       const own =
         released.session.kind === "close" && released.session.cause === "state_stop_session" ? facts : undefined
@@ -112,7 +140,7 @@ export const upward = (db: Database) => {
         delivered = true
       }
       if (parent.parent_communication === "implicit") {
-        yield* entry(parent, childId, yield* message(childId, released, facts), secrets, now)
+        yield* entry(parent, childId, text, secrets, now)
         delivered = true
       }
       if (delivered) woke?.(parent.parent_id)

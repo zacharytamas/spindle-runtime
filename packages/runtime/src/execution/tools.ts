@@ -64,6 +64,9 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   // Review N3: called when the tool is entered, past its validation and the stop check. Nothing else reads it.
   readonly onEnter?: () => void
   readonly callerMessage?: Message | undefined
+  // Review R2: the stored call this context dispatches, its caller message's sequence and its wire id. A nested
+  // invokeTool builds its context from the run's, so it never inherits one.
+  readonly storedCall?: { readonly seq: number; readonly id: string } | undefined
   readonly promptPath?: readonly string[] | undefined
   readonly runPrompt?: (
     prompt: Loaded<PromptDefinition>,

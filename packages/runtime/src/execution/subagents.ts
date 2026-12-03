@@ -3,7 +3,8 @@ import { Duration, Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
+import { type CrossingSource, classify, cross } from "#runtime/execution/authority.ts"
+import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
@@ -221,7 +222,7 @@ const childRow = Effect.fnUntraced(function* (
     agentId: child.qualifiedName,
     title: typeof child.value.title === "string" ? redact(child.value.title) : null,
     description: redact(descriptionOf(declared, child)),
-    blocking: 0,
+    blocking: declared.blocking === true ? 1 : 0,
     threadName: redact(typeof label === "string" && label !== "" ? label : name),
     parentCommunication: declared.parentCommunication ?? "implicit",
     maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
@@ -232,6 +233,8 @@ const childRow = Effect.fnUntraced(function* (
 
 // Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
 // redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
+// Rules 16 and 31 and review R7: a blocking call's transaction also inserts its wait, and may continue the live
+// singleton instead of creating one. A blocking create returns its wait's answer.
 const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: LifecycleCall["view"][number],
@@ -241,14 +244,37 @@ const commitChild = Effect.fnUntraced(function* (
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
-  const created = yield* Effect.result(
-    subagents.create(context.thread.id, () => childRow(call, relationship, child, name, given), origin),
-  )
+  const { declared } = relationship
+  const wait = declared.blocking === true ? newWait(context) : undefined
+  const continues = declared.blocking === true && declared.maxInstances === 1 ? relationship.name : undefined
+  // Rule C5: a continuation's message redacts what subagent_message's crossing would, so the target's classification
+  // joins the caller's live set before the message is built.
+  const row = (singleton: string | undefined) =>
+    Effect.andThen(
+      singleton === undefined
+        ? Effect.void
+        : Effect.flatMap(
+            ThreadStore.use((store) => store.getThread(singleton)),
+            (target) => classify(target, context.secrets.values),
+          ).pipe(Effect.orDie),
+      childRow(call, relationship, child, name, given),
+    )
+  const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
-  yield* context.control.of(reference).wake
-  yield* afterCreated(call, reference)
-  return success({ reference, relationship: relationship.name, status: "running" })
+  const started = Effect.andThen(
+    context.control.of(reference).wake,
+    "continued" in created.success ? Effect.void : afterCreated(call, reference),
+  )
+  if (wait === undefined) {
+    yield* started
+    return success({ reference, relationship: relationship.name, status: "running" })
+  }
+  // Review R3: an expired call's HandleExpired reaches the code that started it, so nothing is delivered to it.
+  const answer = awaitAnswer(context, wait, reference).pipe(
+    Effect.catchTags({ FlowEnded: (error) => refused(context, error), SqlError: (error) => refused(context, error) }),
+  )
+  return yield* watching(wait, reference, Effect.andThen(started, answer))
 })
 
 const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {

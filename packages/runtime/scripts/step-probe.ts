@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -44,6 +44,11 @@ and the run is ok only when the first request holds every earlier message and th
 run --parent-seed <n> times a child's closing step instead: the subagents fixture's finisher, seeded on side A of a new
 lead that holds n messages with implicit communication, calls finish once. The time covers the step, its settlement,
 and the delivery it commits to the lead. The run is ok when the lead then holds exactly one message from the child.
+
+blocking [--remote] [--children <n>] [--rounds <n>] times a blocking subagent_create of the subagents fixture's reviewer,
+whose child calls finish once, from the stored call to its stored result, on a new file database each round, and prints
+the median of 5 rounds by default. --remote leaves the child to a second process (blocking-child) that opened the lead's
+tree, so the answer crosses processes through the 250 ms control poll. --children seeds n earlier children of the lead.
 
 Each child runs with --conditions=spindle-source, so the probe times the source and needs no build.`
 
@@ -328,7 +333,135 @@ const quietRace = async () => {
   }
 }
 
+// M3b-3's perf box: a lead's blocking subagent_create of reviewer, whose child calls finish once. The round trip runs from
+// the stored call to its stored result. With --remote, this process never starts the child, and a second process that
+// opened the lead's tree takes it over at its control poll.
+const blockingScript = JSON.stringify({
+  responses: [{ text: "lead done" }],
+  repeat: true,
+  byModel: {
+    lead: {
+      responses: [
+        {
+          toolCalls: [
+            { name: "subagent_create", arguments: { agent: "reviewer", name: "r", arguments: { topic: "t" } } },
+          ],
+        },
+        { text: "lead done" },
+      ],
+    },
+    reviewer: { responses: [{ toolCalls: [{ name: "finish", arguments: { result: "done" } }] }] },
+  },
+})
+const subagentsProject = path.join(import.meta.dirname, "../../conformance/fixtures/subagents")
+const blockingProvider = () => scriptedProvider(Effect.runSync(decodeScript(blockingScript)))
+const fileLayer = (filename: string, remote: boolean) => {
+  const stores = Layer.provideMerge(layer, SqliteLive({ filename }))
+  // A start claim carries withdrawn, so refusing those leaves the child to the second process.
+  const starts = Layer.effect(
+    RunStore,
+    RunStore.use((store) =>
+      Effect.succeed({
+        ...store,
+        claimStart: (id: string, claim: Parameters<typeof store.claimStart>[1]) =>
+          claim.withdrawn ? Effect.succeed(false) : store.claimStart(id, claim),
+      }),
+    ),
+  ).pipe(Layer.provideMerge(stores))
+  const supervisor = supervisorLayer({ provider: blockingProvider() })
+  // The supervisor takes over a tree's obligations only when it was built with a registry.
+  const services = Layer.merge(remote ? starts : stores, Registry.layer(subagentsProject))
+  return Layer.provideMerge(supervisor, services).pipe(Layer.provide(PlatformLive))
+}
+
+// The second process: it opens the lead's tree, takes over the child at a control poll, and exits once it has closed.
+const blockingChild = async () => {
+  const lead = option("--thread", "")
+  const closed = SqlClient.use(
+    (sql) => sql`SELECT 1 FROM threads WHERE parent_id = ${lead} AND run_reason = 'session_stop'`,
+  )
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      ;(yield* ThreadSupervisor).control(lead)
+      console.log("ready")
+      while ((yield* closed).length === 0) yield* Effect.sleep("10 millis")
+    }).pipe(Effect.timeout("30 seconds"), Effect.provide(fileLayer(option("--db", ""), false))),
+  )
+}
+
+// Starts the second process. ready resolves once it has opened the tree, and exited once it ends.
+const startBlockingChild = (db: string, lead: string) => {
+  const flags = ["--conditions=spindle-source", import.meta.filename, "blocking-child", "--db", db, "--thread", lead]
+  const child = spawn(process.execPath, flags, { stdio: ["ignore", "pipe", "inherit"] })
+  const exited = new Promise<void>((done) => child.on("exit", () => done()))
+  const ready = new Promise<void>((done, failed) => {
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (chunk.includes("ready")) done()
+    })
+    child.on("exit", () => failed(new Error("blocking-child exited before it opened the tree")))
+  })
+  return { ready, exited }
+}
+
+const blockingRound = async (remote: boolean) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-blocking-probe-"))
+  const filename = path.join(dir, "probe.db")
+  const marks: { call?: number; result?: number } = {}
+  const observe = (event: ExecutionEvent) =>
+    Effect.sync(() => {
+      if (event.type !== "message") return
+      if (event.message.role === "tool" && event.message.name === "subagent_create") marks.result = performance.now()
+      else if (event.message.tool_calls?.includes("subagent_create")) marks.call = performance.now()
+    })
+  try {
+    return await Effect.runPromise(
+      Effect.gen(function* () {
+        const lead = yield* createThread("lead")
+        yield* seedChildren(lead.id, children, "reviewer")
+        const helper = remote ? startBlockingChild(filename, lead.id) : undefined
+        if (helper) yield* Effect.promise(() => helper.ready)
+        yield* (yield* ThreadSupervisor).send(lead.id, "go", { observe })
+        if (helper) yield* Effect.promise(() => helper.exited)
+        const [answer] = yield* SqlClient.use(
+          (sql) =>
+            sql<{ content: string }>`SELECT content FROM messages WHERE thread_id = ${lead.id} AND role = 'tool'`,
+        )
+        const ok = answer?.content === "done" && marks.call !== undefined && marks.result !== undefined
+        return { ok, roundTripMs: roundMs((marks.result ?? 0) - (marks.call ?? 0)) }
+      }).pipe(Effect.provide(fileLayer(filename, remote))),
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const blocking = async () => {
+  const remote = args.includes("--remote")
+  const rounds = Number(option("--rounds", "5"))
+  const times: Array<number> = []
+  let failures = 0
+  for (let round = 1; round <= rounds; round++) {
+    const result = await blockingRound(remote)
+    console.log(JSON.stringify({ runtime: platformName, round, remote, children, ...result }))
+    if (result.ok) times.push(result.roundTripMs)
+    else failures += 1
+  }
+  console.log(
+    JSON.stringify({
+      runtime: platformName,
+      remote,
+      children,
+      rounds,
+      failures,
+      medianRoundTripMs: roundMs(median(times)),
+    }),
+  )
+  if (failures > 0) process.exitCode = 1
+}
+
 if (command === "run") await (parentSeed === undefined ? run() : closingRun(parentSeed))
+else if (command === "blocking") await blocking()
+else if (command === "blocking-child") await blockingChild()
 else if (command === "interleaved") interleaved()
 else if (command === "quiet-race") await quietRace()
 else console.log(USAGE)
