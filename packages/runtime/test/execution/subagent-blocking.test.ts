@@ -558,6 +558,37 @@ it.effect(
   },
 )
 
+it.effect("a continuation redacts a value only its target classifies, as subagent_message does (rule C5)", () => {
+  const token = "continuation-target-canary"
+  const layer = concurrent(async (s) => {
+    await s.invokeTool("subagent_create", create("first").arguments)
+    await s.invokeTool("subagent_create", create(token).arguments)
+  })
+  return Effect.gen(function* () {
+    const { child, id, run } = yield* admitted
+    const c = yield* begin(child)
+    yield* take(child, c)
+    const target = yield* stateAtRest(child)
+    yield* Effect.promise(() => target.setEnv("TARGET_ONLY", token, { type: "secret" }))
+    yield* close(child, c, "done")
+    yield* advance
+    yield* pendingCount(run, child, 1)
+    const continued = (yield* pending(child))[0]?.payload.content
+    const again = yield* begin(child)
+    yield* take(child, again)
+    yield* close(child, again, "done again")
+    yield* advance
+    yield* Fiber.join(run)
+    const parent = yield* stateAtRest(id)
+    yield* Effect.promise(() =>
+      parent.invokeTool("subagent_message", { reference: child, agent: "asker", content: token }),
+    )
+    const messaged = (yield* pending(child))[0]?.payload.content
+    expect(messaged).toBe("[redacted]")
+    expect(continued).toBe(messaged)
+  }).pipe(Effect.provide(layer))
+})
+
 it.effect("a failed start answers both pending handler waits and a later admission cannot revive either", () => {
   const answers: unknown[] = []
   const layer = concurrent(async (s) => {
