@@ -612,3 +612,18 @@ for (const file of [true, false]) {
     }),
   )
 }
+
+// Recheck blocker 4: chat prints the child's question while the thread's creation owns the terminal, as run does.
+scenario("chat prints a creation hook child's question before its prompt", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([])
+    const root = yield* project(s, bootstrap)
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+    })
+    yield* shown(session, promptFor("clerk"))
+    expect(output(session)).toMatch(/(?:^|\n)\[plan\] Approve\?\n(?:spindle: )?child \S+ \(clerk\) awaits a human:/)
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+  }),
+)
