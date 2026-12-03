@@ -20,6 +20,7 @@ import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigg
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { type Claim, external, ValueNotJson } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
 import { setupWithPrefix, spindle } from "#runtime/test/cli/processes.ts"
 import { createCall, results, row, seedChild } from "#runtime/test/execution/tree-fixtures.ts"
@@ -1205,6 +1206,59 @@ it.effect("a hook observes its wait already acknowledged when invokeTool returns
     expect(observed).toMatchObject([{ status: "success", result: "hook answer" }, []])
     expect(yield* results(id)).toEqual([])
   }).pipe(Effect.provide(layer))
+})
+
+it.effect("a hook that expires during its wait's acknowledgement gets the expiry error and no answer", () => {
+  const acknowledging = gate(),
+    release = gate()
+  const observed: unknown[] = []
+  const hook = defineHook({
+    id: "ask",
+    hook: "before_create_message",
+    execute: async (s, m) => {
+      if (m.content === "ask from hook") {
+        await s.invokeTool("subagent_create", create().arguments).then(
+          (result) => observed.push(result),
+          () => observed.push("rejected"),
+        )
+      }
+      return m
+    },
+  })
+  const delayed = Layer.effect(
+    SubagentStore,
+    SubagentStore.use((store) =>
+      Effect.succeed({
+        ...store,
+        acknowledgeWait: (...args: Parameters<typeof store.acknowledgeWait>) =>
+          Effect.andThen(
+            Effect.sync(() => acknowledging.release()),
+            Effect.andThen(
+              Effect.promise(() => release.opened),
+              store.acknowledgeWait(...args),
+            ),
+          ),
+      }),
+    ),
+  ).pipe(Layer.provideMerge(inMemory))
+  const layer = setup([calls("finish", { result: "hook answer" })], {
+    hooks: [hook],
+    setup: { agent: { hooks: ["ask"] }, provider: new ScriptedProvider([{ text: "root done" }]) },
+    layer: { stores: delayed },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const run = yield* Effect.forkScoped(sendMessage(id, "ask from hook"))
+    yield* Effect.promise(() => acknowledging.opened)
+    yield* TestClock.adjust("101 millis")
+    release.release()
+    yield* Fiber.join(run)
+    expect(observed).toEqual(["rejected"])
+  }).pipe(
+    Effect.ensuring(Effect.sync(release.release)),
+    Effect.provide(layer),
+    Effect.provideService(HookTimeout, Duration.millis(100)),
+  )
 })
 
 it.effect("limit settlement redacts the eligible last reply before storing the wait answer", () =>
