@@ -17,6 +17,7 @@ import {
   withProject,
 } from "#runtime/cli/shared.ts"
 import { toolCallsOf } from "#runtime/execution/assemble.ts"
+import { localWaits } from "#runtime/execution/blocking.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import { learnRow, type Secrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
@@ -170,14 +171,19 @@ interface Conversation {
 
 type Terminal = Effect.Success<typeof openChatTerminal>
 
-type Human = Effect.Success<ReturnType<typeof humanAnswers>>
+// What the thread's creation and the conversation after it share (ownership decision 5, fix round 1, finding 9).
+interface Controls {
+  readonly terminal: Terminal
+  readonly human: Effect.Success<ReturnType<typeof humanAnswers>>
+  readonly interrupts: Queue.Dequeue<void>
+}
 
-const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, terminal: Terminal, human: Human) =>
+const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, controls: Controls) =>
   Effect.gen(function* () {
+    const { terminal, human, interrupts } = controls
     const messageStore = yield* MessageStore
     const threadStore = yield* ThreadStore
     const supervisor = yield* ThreadSupervisor
-    const interrupts = yield* (yield* Interrupts).listen
     const offer = (event: Event) => Queue.offer(events, event)
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Queue.take(interrupts), offer({ kind: "interrupt" }))))
     yield* Effect.forkScoped(Effect.andThen(terminal.outputClosed, offer({ kind: "closed" })))
@@ -362,19 +368,37 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     }
   })
 
-// Ownership decision 5: one terminal and one human-answer observer serve the conversation. Fix round 1, finding 6:
-// with no terminal, the observer follows the non-terminal rules beside it, so no child's answer is read from the input.
+// Fix round 1, finding 9: Ctrl-C keeps its steps while a creation hook waits on a child. The first asks for a stop, the
+// second aborts what runs, and the next ends the chat. With nothing to stop, the first ends it.
+const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts: Queue.Dequeue<void>) =>
+  Effect.gen(function* () {
+    yield* Queue.take(interrupts)
+    if (!(yield* supervisor.stopAll) && localWaits().size === 0) return yield* Effect.interrupt
+    yield* note("stopping after the current operation. Press Ctrl-C again to abort.")
+    yield* Queue.take(interrupts)
+    yield* note("aborting the run")
+    yield* supervisor.abortAll(false)
+    yield* Queue.take(interrupts)
+    return yield* Effect.interrupt
+  })
+
+// Ownership decision 5: one terminal, one Ctrl-C listener and one human-answer observer serve the thread's creation and
+// the conversation after it, because a creation hook can wait on a child (fix round 1, finding 9). With no terminal, the
+// observer follows the non-terminal rules beside the conversation, so no child's answer is read from the input (finding 6).
 const chatting = <A, E, R, B, E2, R2>(
   filename: string,
   identify: typeof note,
   open: Effect.Effect<A, E, R>,
-  talk: (thread: A, terminal: Terminal, human: Human) => Effect.Effect<B, E2, R2>,
+  talk: (thread: A, controls: Controls) => Effect.Effect<B, E2, R2>,
 ) =>
   Effect.gen(function* () {
     const terminal = yield* openChatTerminal
+    const interrupts = yield* (yield* Interrupts).listen
     const human = yield* humanAnswers(filename, identify, terminal)
-    const thread = yield* open
-    return yield* Effect.raceFirst(talk(thread, terminal, human), terminal.isTerminal ? Effect.never : human.holding)
+    const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts))
+    const thread = yield* Effect.raceFirst(open, watch)
+    const unattended = terminal.isTerminal ? Effect.never : human.holding
+    return yield* Effect.raceFirst(talk(thread, { terminal, human, interrupts }), unattended)
   }).pipe(Effect.scoped)
 
 export const chatCommand = Command.make(
@@ -423,8 +447,8 @@ export const chatCommand = Command.make(
                 const own = new Set<number>()
                 const conversation = yield* Effect.exit(
                   restore(
-                    chatting(filename, identify, open, (thread, terminal, human) =>
-                      converse({ ...args, ...thread, role, identify, clean, known }, events, own, terminal, human),
+                    chatting(filename, identify, open, (thread, controls) =>
+                      converse({ ...args, ...thread, role, identify, clean, known }, events, own, controls),
                     ),
                   ),
                 )

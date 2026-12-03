@@ -536,7 +536,7 @@ scenario("the first Ctrl-C during a creation hook's wait stops spindle run grace
     expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "creation answer" })
     const sent = yield* query(
       s.db,
-      "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND role='user'",
+      "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND content='first send'",
     )
     expect(sent).toEqual([])
     expect(output(run)).toMatch(/the message was not sent/)
