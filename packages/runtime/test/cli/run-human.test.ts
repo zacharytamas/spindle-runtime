@@ -279,9 +279,13 @@ scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat
         "chat to return to its prompt",
         Effect.sync(() => session.out().endsWith("> ")),
       )
-      expect(yield* query(s.db, "SELECT run_state,run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual([
-        { run_state: "idle", run_reason: "aborted_by_user" },
-      ])
+      // The child settles when its tool callback returns, which can be after chat's prompt returns.
+      const child = query(s.db, "SELECT run_state,run_reason FROM threads WHERE parent_id IS NOT NULL")
+      yield* until(
+        "the aborted child to settle",
+        Effect.map(child, (rows) => rows[0]?.run_state === "idle"),
+      )
+      expect(yield* child).toEqual([{ run_state: "idle", run_reason: "aborted_by_user" }])
       expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
       yield* session.signal("SIGINT")
       expect(yield* session.exit, output(session)).toBe(0)
