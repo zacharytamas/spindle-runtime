@@ -6,6 +6,7 @@ import { codeMessage } from "#runtime/execution/admission.ts"
 import { type CrossingSource, classify, cross } from "#runtime/execution/authority.ts"
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
+import { createSelector } from "#runtime/execution/crossing-files.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -17,7 +18,6 @@ import {
   hasImmediate,
   immediateRefusal,
   modelView,
-  notAvailable,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
 import { relayFrom } from "#runtime/execution/thread-state.ts"
@@ -199,13 +199,15 @@ const afterCreated = Effect.fnUntraced(
 )
 
 // Rule 17: what a create writes, every value derived from the validated arguments and the definitions redacted with
-// the parent's live set, so none reaches the child or its registry entry in plain text (review finding 11).
+// the parent's live set, so none reaches the child or its registry entry in plain text (review finding 11). Rule 50:
+// the files its caller named cross from the caller's tree in the create's transaction.
 const childRow = Effect.fnUntraced(function* (
   call: LifecycleCall,
   { name: relationship, declared }: LifecycleCall["view"][number],
   child: Loaded<AgentDefinition>,
   name: string,
   given: Record<string, unknown>,
+  files: ReadonlyArray<unknown>,
 ) {
   const { context } = call
   const redact = redactor(context.secrets.values)
@@ -228,6 +230,7 @@ const childRow = Effect.fnUntraced(function* (
     maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
     creationArguments: args,
     firstMessage: admitted.entry.message,
+    crossing: { source: context.thread.id, items: files, secrets: context.secrets },
   } as const
 }, Effect.orDie)
 
@@ -241,6 +244,7 @@ const commitChild = Effect.fnUntraced(function* (
   child: Loaded<AgentDefinition>,
   name: string,
   given: Record<string, unknown>,
+  files: ReadonlyArray<unknown>,
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
@@ -257,7 +261,7 @@ const commitChild = Effect.fnUntraced(function* (
             ThreadStore.use((store) => store.getThread(singleton)),
             (target) => classify(target, context.secrets.values),
           ).pipe(Effect.orDie),
-      childRow(call, relationship, child, name, given),
+      childRow(call, relationship, child, name, given, files),
     )
   const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
@@ -289,7 +293,8 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   if (yield* hasImmediate(child, newSecrets())) return toolFailure(immediateRefusal)
   // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set.
   const redact = redactor(call.context.secrets.values)
-  const args = mapStrings(parsed.success.arguments ?? {}, redact, redact)
+  const raw = parsed.success.arguments ?? {}
+  const args = mapStrings(raw, redact, redact)
   const validated = yield* checkArguments(call.context, child, relationship.success.name, args)
   if (Result.isFailure(validated)) return validated.failure
   // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
@@ -297,7 +302,11 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
     return toolFailure(
       `The arguments for relationship ${relationship.success.name} gained a secret while they were validated, so Spindle created nothing. Call subagent_create again.`,
     )
-  return yield* commitChild(call, relationship.success, child, parsed.success.name, validated.success)
+  // R2: the files come from the caller's own arguments, never from a redacted spelling.
+  const property = relationship.success.declared.initAttachmentsProperty
+  const files = createSelector(property, raw, args, validated.success)
+  if (Result.isFailure(files)) return toolFailure(files.failure)
+  return yield* commitChild(call, relationship.success, child, parsed.success.name, validated.success, files.success)
 })
 
 // Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
@@ -307,18 +316,21 @@ const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: un
   if (Result.isFailure(parsed)) return parsed.failure
   const relationship = inView(call, parsed.success.agent)
   if (Result.isFailure(relationship)) return relationship.failure
-  if ((parsed.success.attachments ?? []).length > 0)
-    return toolFailure(notAvailable("subagent_message with attachments", "M3b-4"))
-  const { reference, content } = parsed.success
+  const { reference, content, attachments } = parsed.success
   const registry = yield* SubagentStore
   const row = yield* registry.get(context.thread.id, reference)
   if (row?.relationship !== relationship.success.name)
     return toolFailure(
       `No child of this thread with reference ${reference} was created under relationship ${relationship.success.name}.`,
     )
-  // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12).
+  // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12). Rule 50:
+  // the admission copies its paths from the caller's tree (decision D5).
   const authority = yield* cross(lifecycleSource(call), yield* (yield* ThreadStore).getThread(reference))
-  const message = { role: "user" as const, content }
+  const message = {
+    role: "user" as const,
+    content,
+    ...(attachments !== undefined && attachments.length > 0 && { attachments }),
+  }
   const admitted = yield* Effect.result(
     context.control.relayed(authority).queueMessage(message, { forwarded_from: context.thread.id }),
   )

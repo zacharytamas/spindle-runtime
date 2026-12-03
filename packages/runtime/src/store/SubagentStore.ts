@@ -1,6 +1,7 @@
 import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
+import { type Crossing, crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
@@ -33,6 +34,8 @@ export interface NewChild {
   readonly maxInstances: number
   readonly creationArguments: Readonly<Record<string, unknown>>
   readonly firstMessage: QueueMessageInput
+  // Rule 50: the files that initAttachmentsProperty names, copied into the child before its first entry is written.
+  readonly crossing?: Crossing | undefined
 }
 
 type Text = string | Uint8Array
@@ -193,14 +196,22 @@ const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: num
       thread_name: stored(child.threadName),
       parent_communication: child.parentCommunication,
     })}`
-    const payload = yield* json("the queue entry", child.firstMessage)
+    const payload = yield* json(
+      "the queue entry",
+      yield* crossedMessage(sql, child.firstMessage, child.crossing, reference),
+    )
     const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
       ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })} RETURNING seq`
     return { reference, seq: entry?.seq ?? 0 }
   })
 
-// Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton.
-const continuation = (child: NewChild) => ({ kind: "message" as const, message: child.firstMessage })
+// Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton with its
+// copies (rule 50).
+const continuation = (sql: SqlClient, child: NewChild, singleton: string) =>
+  Effect.map(crossedMessage(sql, child.firstMessage, child.crossing, singleton), (message) => ({
+    kind: "message" as const,
+    message,
+  }))
 
 // The wait a blocking call inserts with the entry it admits (rule 31), with the names its parent declares secret then.
 export interface NewWait {
@@ -242,7 +253,10 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
       const { reference, seq } =
         singleton === undefined
           ? yield* insertChild(sql, parentId, child, now)
-          : { reference: singleton, seq: (yield* enqueue(singleton, continuation(child), true, now)).seq }
+          : {
+              reference: singleton,
+              seq: (yield* enqueue(singleton, yield* continuation(sql, child, singleton), true, now)).seq,
+            }
       if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
       const late = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (late) return yield* late

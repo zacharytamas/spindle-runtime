@@ -3,6 +3,7 @@ import { Context, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
+import { type Crossing, crossedEntry } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import {
@@ -220,6 +221,8 @@ const cascade = <E>(
 export interface Admitted {
   readonly entry: QueueEntry
   readonly files: ReadonlyArray<PendingFile>
+  // Rule 50: the attachments of a message that crosses from another thread, copied in the admission's transaction.
+  readonly crossing?: Crossing | undefined
 }
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
@@ -256,7 +259,8 @@ const admissions = (db: Database) => {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      const { entry, files } = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
+      const policy = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
+      const { entry, files } = yield* crossedEntry(sql, policy, threadId)
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       const admitted =
         entry.kind === "message" && files.length > 0

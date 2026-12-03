@@ -40,6 +40,8 @@ export type Admission =
       readonly author: "code"
       readonly input: unknown
       readonly provenance?: Provenance | undefined
+      // Rule 50: the writer whose tree supplies the attachments of a message that crosses to another thread.
+      readonly crossing?: string | undefined
     }
   | {
       readonly kind: "tool"
@@ -106,8 +108,14 @@ const queueRefused = (problem: string) => new QueueRefused({ message: `queueMess
 
 // Messages section 4: a message from code is user code's text. Each field is read once into inert data here, and the
 // returned policy redacts that data with the live set when the queue's transaction runs it (rule C9, review finding 1).
-// A create's first entry, which commits in the create's own transaction, applies it too (rule 17).
-export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, provenance: Provenance = {}) =>
+// A create's first entry, which commits in the create's own transaction, applies it too (rule 17). A crossing's attachments
+// stay as the writer named them, and the queue's transaction copies them from its tree (rule 50).
+export const codeMessage = (
+  input: unknown,
+  secrets: ReadonlySet<string>,
+  provenance: Provenance = {},
+  crossing?: string,
+) =>
   Effect.gen(function* () {
     if (!Predicate.isObject(input)) return yield* queueRefused("takes an object with a role and content")
     const { role, content, silent, metadata, attachments = [] } = input as Record<string, unknown>
@@ -120,7 +128,7 @@ export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, proven
     if (Result.isFailure(plain)) return yield* notJson("queued metadata", plain.failure, secrets)
     const items = Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
     const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success as CodeSnapshot["metadata"] }
-    return () => codePolicy(snapshot, items, secrets, provenance)
+    return () => codePolicy(snapshot, items, secrets, provenance, crossing)
   })
 
 interface CodeSnapshot {
@@ -135,10 +143,11 @@ const codePolicy = (
   attachments: ReadonlyArray<unknown>,
   secrets: ReadonlySet<string>,
   provenance: Provenance,
+  source: string | undefined,
 ): Effect.Effect<Admitted & { readonly entry: Extract<QueueEntry, { kind: "message" }> }, QueueRefused> => {
   const { role, content, silent, metadata } = snapshot
   const redact = redactor(secrets)
-  const files = attachmentsOf(attachments, redact)
+  const files = source === undefined ? attachmentsOf(attachments, redact) : { refs: [], pending: [] }
   if (typeof files === "string") return Effect.fail(queueRefused(files))
   // Review R6: a caller's key that the provenance names is dropped, the rest is redacted, and the provenance is written
   // after, so a live set that holds a key or the reference cannot redact it.
@@ -156,7 +165,11 @@ const codePolicy = (
     ...(files.refs.length === 0 ? {} : { attachments: files.refs }),
     ...(provenance.subagent_id === undefined ? {} : { subagent_id: provenance.subagent_id }),
   }
-  return Effect.succeed({ entry: { kind: "message", message }, files: files.pending })
+  const crossing =
+    source === undefined || attachments.length === 0
+      ? undefined
+      : { source, items: attachments, secrets: { values: secrets, names: new Set<string>() } }
+  return Effect.succeed({ entry: { kind: "message", message }, files: files.pending, crossing })
 }
 
 // Ownership decision 10 of the M1-6 round: queued tool arguments are data the tool acts on, so a secret refuses them.
@@ -185,7 +198,7 @@ export const admissionPolicy = (
 ): Effect.Effect<Policy, QueueRefused | ValueNotJson> => {
   if (admission.kind === "tool") return toolEntry(admission, secrets)
   if (admission.kind === "message" && admission.author === "code")
-    return codeMessage(admission.input, secrets, admission.provenance)
+    return codeMessage(admission.input, secrets, admission.provenance, admission.crossing)
   const entry: QueueEntry =
     admission.kind === "agent"
       ? { kind: "agent", agentName: admission.agentName }
