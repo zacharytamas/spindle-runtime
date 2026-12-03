@@ -645,8 +645,7 @@
 		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
-			"packages/runtime/test/execution/subagent-delivery.test.ts > rule 38 explicit closes, recovery and start failure leave the parent untouched except for an explicit notification",
-			"packages/runtime/test/execution/subagent-delivery.test.ts > decision 6 only a close which enqueues a delivery wakes a parent with pre-existing work"
+			"packages/runtime/test/execution/subagent-delivery.test.ts > infrastructure:runtime:7e19608c a created child keeps its relationship's mode, and only an implicit close wakes the parent"
 		],
 		"reason": ""
 	},
