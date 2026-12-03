@@ -331,8 +331,14 @@ const sessionCall = (
   const origin = { kind: "flow", flowId: thread.run.flowId } as const
   const label = (text: string) =>
     SubagentStore.use((store) => store.setStatusText(thread.thread.id, text, origin, thread.secrets))
-  return Effect.tap(runToolCall({ ...context, onEnter }, call), () =>
+  const write = Effect.suspend(() =>
     entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void,
+  )
+  // Review finding 4: an abort interrupts an entered call, whose label still commits before the result is synthesized.
+  // A label refused there is dropped, because its flow ended.
+  return runToolCall({ ...context, onEnter }, call).pipe(
+    Effect.tap(() => write),
+    Effect.onInterrupt(() => Effect.ignore(write)),
   )
 }
 
