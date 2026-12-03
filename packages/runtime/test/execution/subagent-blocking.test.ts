@@ -1239,9 +1239,7 @@ for (const blocking of [false, true]) {
       )
       expect(reached).toMatchObject({ status: "success" })
       expect((yield* row(ref.id))?.terminated_at).toBeNull()
-    }).pipe(
-      Effect.provide(setup([], { setup: { side: { subagents: [{ ...relationship, blocking }] } } }, true)),
-    ),
+    }).pipe(Effect.provide(setup([], { setup: { side: { subagents: [{ ...relationship, blocking }] } } }, true))),
   )
 }
 
