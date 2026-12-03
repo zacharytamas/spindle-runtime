@@ -2,7 +2,7 @@ import type { Message, ThreadStatus } from "@standardagents/spec"
 import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Option, Queue, Scheduler } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Interrupts, openChatTerminal } from "#platform"
-import { chatAsks, humanAnswers, type Parked } from "#runtime/cli/human-answer.ts"
+import { chatAsks, humanAnswers, type Parked, type Show } from "#runtime/cli/human-answer.ts"
 import {
   CommandFailed,
   deliveryFlags,
@@ -18,6 +18,7 @@ import {
 } from "#runtime/cli/shared.ts"
 import { toolCallsOf } from "#runtime/execution/assemble.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
+import { outputLabel } from "#runtime/execution/child-start.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import { learnRow, type Secrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
@@ -127,15 +128,42 @@ const openThread = (
     return { id, cursor: opened.cursor }
   })
 
+// A reply's lines, which a child's output and a creation ask's question print.
+const replyLines = (message: Message, chat: Printing, write: (text: string) => Effect.Effect<void>) =>
+  Effect.forEach(formatLines(message, chat, true), (line) => write(`${line}\n`), { concurrency: 1, discard: true })
+
 // A child's output reaches the chat as an event of another thread, labelled with the child's name. The chat prints it
-// whenever spindle run would (printsEvent), and like the chat's own messages, never when it is silent.
-const childOutput = (chat: Printing, event: ExecutionEvent, write: (text: string) => Effect.Effect<void>) =>
+// whenever spindle run would (printsEvent), and like the chat's own messages, never when it is silent. printed collects
+// the id of each message it writes.
+const childOutput = (
+  chat: Printing,
+  event: ExecutionEvent,
+  write: (text: string) => Effect.Effect<void>,
+  printed?: Set<string>,
+) =>
   event.type !== "message" || event.message.silent || !printsEvent(event, chat.role)
     ? Effect.void
-    : Effect.forEach(formatLines(event.message, chat, true), (line) => write(`${line}\n`), {
-        concurrency: 1,
-        discard: true,
-      })
+    : Effect.ensuring(
+        replyLines(event.message, chat, write),
+        Effect.sync(() => printed?.add(event.message.id)),
+      )
+
+// Fix round 3, item 4: a creation ask shows the child's question from the store, the message at the prompt's position
+// when it comes from the side the human answers. The store holds a human side A's incoming message and another
+// process's revision, which creation's printer never wrote. A message that printer wrote shows once, and the question
+// is labelled as that printer labels a child's output.
+const question =
+  (chat: Printing, printed: Set<string>, write: (text: string) => Effect.Effect<void>): Show =>
+  (row) =>
+    Effect.gen(function* () {
+      const message = yield* MessageStore.use((store) => store.messageAt(row.id, row.position))
+      if (message === null || message.silent || message.role !== (row.due === "a" ? "user" : "assistant")) return
+      if (printed.has(message.id)) return
+      printed.add(message.id)
+      const lines = (event: ExecutionEvent) =>
+        event.type === "message" ? replyLines(event.message, chat, write) : Effect.void
+      yield* (yield* outputLabel(row.id))({ observe: lines }).observe({ type: "message", message })
+    })
 
 const childLines = (
   chat: Conversation,
@@ -403,6 +431,7 @@ const chatting = <A, E, R, E2, R2>(
   identify: typeof note,
   open: Effect.Effect<A, E, R>,
   serve: (terminal: Terminal | undefined) => void,
+  show: (terminal: Terminal) => Show,
   talk: (thread: A, controls: Controls) => Effect.Effect<Ending, E2, R2>,
 ) =>
   Effect.gen(function* () {
@@ -414,6 +443,7 @@ const chatting = <A, E, R, E2, R2>(
       identify,
       terminal,
       Effect.andThen(Deferred.succeed(ended, undefined), Effect.never),
+      show(terminal),
     )
     const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts))
     serve(terminal)
@@ -466,9 +496,12 @@ export const chatCommand = Command.make(
             }
             const open = openThread(args.agent, filename, args.thread, reportId, secrets, identify, clean)
             const printing = { known, clean, fullResults: args.fullResults, role }
+            // The ids of the messages creation's printer wrote.
+            const printed = new Set<string>()
             const serve = (terminal: Terminal | undefined) => {
-              creation = terminal && ((event) => childOutput(printing, event, terminal.write))
+              creation = terminal && ((event) => childOutput(printing, event, terminal.write, printed))
             }
+            const show = (terminal: Terminal) => question(printing, printed, terminal.write)
             return yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 // A transcript acknowledgement must not give pending OS signals an extra event-loop turn.
@@ -478,7 +511,7 @@ export const chatCommand = Command.make(
                 const own = new Set<number>()
                 const conversation = yield* Effect.exit(
                   restore(
-                    chatting(filename, identify, open, serve, (thread, controls) =>
+                    chatting(filename, identify, open, serve, show, (thread, controls) =>
                       converse({ ...args, ...thread, role, identify, clean, known }, events, own, controls),
                     ),
                   ),

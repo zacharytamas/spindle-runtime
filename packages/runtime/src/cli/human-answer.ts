@@ -1,14 +1,19 @@
 import { Deferred, Effect, Fiber } from "effect"
+import type { SqlError } from "effect/sql/SqlError"
 import { fail, type note, quietTree } from "#runtime/cli/shared.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
 // Ownership decision 5: a command asks for the answer of a descendant that awaits a human, because the default
 // database is :memory: and no other terminal can reach it. The lines below are the decision's exact text.
 
 export type Parked = Effect.Success<ReturnType<SubagentStore["Service"]["parkedHumans"]>>[number]
+
+// Fix round 3, item 4: what a command shows before each prompt of an ask, for the child as the prompt shows it.
+export type Show = (row: Parked) => Effect.Effect<void, SqlError, Stores>
 
 const POLL = "250 millis"
 
@@ -78,10 +83,11 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
   })
 
 // The prompt shows again, for the child as it is now, until a typed line is admitted or the child no longer waits.
-const answer = (terminal: Terminal, identify: typeof note, row: Parked, options: SendOptions) =>
+const answer = (terminal: Terminal, identify: typeof note, row: Parked, options: SendOptions, show?: Show) =>
   Effect.gen(function* () {
     let shown: Parked | undefined = row
     while (shown !== undefined) {
+      if (show) yield* show(shown)
       yield* identify(promptLine(shown))
       const line = yield* terminal.readLine
       if (line === null) return "closed" as const
@@ -104,12 +110,14 @@ const parkedBelow = (threadId: string) =>
 // What every command shares: holding asks beside delivery from the moment the thread exists (review R1), and settle
 // asks for each parked descendant of the quiet subtree before the command returns. Fix round 1, finding 10: the end of
 // input closes the terminal for every later ask, and those follow the rules for a command with no terminal. Recheck
-// blocker 3: a command that ends at the end of input passes closed, which a holding ask runs in their place.
+// blocker 3: a command that ends at the end of input passes closed, which a holding ask runs in their place. Fix round
+// 3, item 4: a command passes show to show something before each prompt of its own asks.
 export const humanAnswers = Effect.fnUntraced(function* (
   db: string,
   identify: typeof note,
   terminal: Terminal,
   closed?: Effect.Effect<never>,
+  show?: Show,
 ) {
   const supervisor = yield* ThreadSupervisor
   const memory = db === ":memory:"
@@ -129,7 +137,7 @@ export const humanAnswers = Effect.fnUntraced(function* (
       : once(row, instruction(row, db))
   // With no terminal, the tree is quiet: each child's line prints once.
   const ending = (row: Parked) => once(row, memory ? memoryEnd(row) : instruction(row, db))
-  const direct = (row: Parked) => answer(terminal, identify, row, undefined)
+  const direct = (row: Parked) => answer(terminal, identify, row, undefined, show)
   const held = (row: Parked) =>
     Effect.gen(function* () {
       if (interactive) {
