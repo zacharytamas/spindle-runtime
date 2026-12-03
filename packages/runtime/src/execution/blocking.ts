@@ -102,7 +102,10 @@ export const awaitAnswer = (context: ToolContext, wait: NewWait, child: string) 
         }),
     )
     const { flowId, call } = wait.origin
-    if (call === undefined && !(yield* (yield* SubagentStore).acknowledgeWait(wait.waitId, context.thread.id, flowId)))
+    if (call !== undefined) return resultOf(answer)
+    if (!(yield* (yield* SubagentStore).acknowledgeWait(wait.waitId, context.thread.id, flowId)))
       return yield* new FlowEnded({ threadId: context.thread.id, flowId, why: "superseded" })
+    // Review R3: a deadline can pass while the acknowledgement waits for the write lock, and expired code gets nothing.
+    if (expired(context)) return yield* new HandleExpired()
     return resultOf(answer)
   })
