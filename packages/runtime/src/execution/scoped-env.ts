@@ -145,7 +145,7 @@ const transferredNames = (declared: SubagentRelationship) => {
 
 // R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
 // instance environment, and the names that resolve to nothing.
-export const lookupTransfers = Effect.fnUntraced(function* (
+const lookupTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
