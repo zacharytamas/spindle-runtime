@@ -123,6 +123,10 @@ export interface DeclaredPrompt {
   readonly env?: PromptDefinition["env"]
 }
 
+export interface DeclaredModel {
+  readonly provider: ModelDefinition["provider"]
+}
+
 export type DeclaredTool =
   | Loaded<FunctionTool, "tool">
   | Loaded<DeclaredPrompt, "prompt">
@@ -135,7 +139,7 @@ export interface DeclaredTurn {
   readonly agent: Loaded<DeclaredAgent>
   readonly entryEnv?: PromptToolConfig["env"]
   readonly prompt: Loaded<DeclaredPrompt>
-  readonly model: Loaded<ModelDefinition> | undefined
+  readonly model: Loaded<DeclaredModel> | undefined
   readonly tools: ReadonlyMap<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>
 }
 
@@ -198,11 +202,17 @@ const isValueOf: { readonly [K in Kind]: Predicate.Refinement<unknown, Values[K]
 const hasValue = <K extends Kind>(definition: Definition<K>): definition is Loaded<unknown, K> =>
   Object.hasOwn(definition, "value")
 
-export const isDeclaredAgent = (definition: Definition<"agent">): definition is Loaded<DeclaredAgent, "agent"> =>
-  hasValue(definition) && Predicate.isObject(definition.value)
+export const isDeclaredAgent = (definition: Definition): definition is Loaded<DeclaredAgent, "agent"> =>
+  definition.kind === "agent" && hasValue(definition) && Predicate.isObject(definition.value)
 
-export const isDeclaredPrompt = (definition: Definition<"prompt">): definition is Loaded<DeclaredPrompt, "prompt"> =>
-  hasValue(definition) && Predicate.isObject(definition.value)
+export const isDeclaredPrompt = (definition: Definition): definition is Loaded<DeclaredPrompt, "prompt"> =>
+  definition.kind === "prompt" && hasValue(definition) && Predicate.isObject(definition.value)
+
+export const isDeclaredModel = (definition: Definition): definition is Loaded<DeclaredModel, "model"> =>
+  definition.kind === "model" &&
+  hasValue(definition) &&
+  Predicate.isObject(definition.value) &&
+  Predicate.isFunction(definition.value.provider)
 
 export const isLoaded = <K extends Kind>(definition: Definition<K>, kind: K): definition is Loaded<Values[K], K> =>
   hasValue(definition) && isValueOf[kind](definition.value)

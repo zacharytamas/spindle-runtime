@@ -17,11 +17,13 @@ import {
   type DeclaredTool,
   type DeclaredTurn,
   isDeclaredAgent,
+  isDeclaredModel,
   isDeclaredPrompt,
   isFunctionTool,
   type Loaded,
   lookup,
   lookupAssignedRaw,
+  lookupCallable,
   lookupRaw,
   type PromptSideValue,
   preparePrompt,
@@ -116,13 +118,31 @@ export const learnSideSecrets = Effect.fnUntraced(function* (
   yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
 })
 
-const lookupDeclaredCallable = Effect.fnUntraced(function* (name: string, from: Loaded<DeclaredPrompt, "prompt">) {
+const lookupDeclaredCallable = Effect.fnUntraced(function* (name: string, from: Loaded<DeclaredPrompt>) {
   const tool = yield* lookup("tool", name, from)
   if (isFunctionTool(tool)) return tool
   const prompt = yield* lookupRaw("prompt", name, from)
   if (prompt !== undefined && isDeclaredPrompt(prompt)) return prompt
   const agent = yield* lookupRaw("agent", name, from)
   return agent !== undefined && isDeclaredAgent(agent) ? agent : undefined
+})
+
+export const declaredPromptTurn = Effect.fnUntraced(function* (
+  agent: Loaded<DeclaredAgent>,
+  prompt: Loaded<DeclaredPrompt>,
+  entryEnv?: PromptSideValue["entryEnv"],
+) {
+  const named: unknown = prompt.value.model
+  const rawModel = typeof named === "string" ? yield* lookupRaw("model", named, prompt) : undefined
+  const model = rawModel !== undefined && isDeclaredModel(rawModel) ? rawModel : undefined
+  const tools = new Map<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>()
+  for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
+    const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
+    const tool = typeof name === "string" ? yield* lookupDeclaredCallable(name, prompt) : undefined
+    if (tool && !tools.has(tool.name))
+      tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })
+  }
+  return { kind: "prompt", agent, ...(entryEnv && { entryEnv }), prompt, model, tools } satisfies DeclaredTurn
 })
 
 // Design note rule C4 and review finding 3: the prompt sides an agent declares, read from its definitions as loaded
@@ -137,16 +157,7 @@ export const declaredSides = Effect.fnUntraced(function* (
     if (!Predicate.isObject(config) || typeof config.prompt !== "string") continue
     const prompt = yield* lookupRaw("prompt", config.prompt, agent)
     if (prompt === undefined || !isDeclaredPrompt(prompt)) continue
-    const named: unknown = prompt.value.model
-    const model = typeof named === "string" ? yield* lookup("model", named, prompt) : undefined
-    const tools = new Map<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>()
-    for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
-      const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
-      const tool = typeof name === "string" ? yield* lookupDeclaredCallable(name, prompt) : undefined
-      if (tool && !tools.has(tool.name))
-        tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })
-    }
-    turns.push({ kind: "prompt", agent, ...(entryEnv && { entryEnv }), prompt, model, tools })
+    turns.push(yield* declaredPromptTurn(agent, prompt, entryEnv))
   }
   return turns
 })
@@ -181,8 +192,7 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
     (candidate): candidate is string | ToolEntry =>
       candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),
   )
-  const target =
-    prompt !== undefined && entry !== undefined ? yield* lookupDeclaredCallable(reference.tool, prompt) : undefined
+  const target = prompt !== undefined && entry !== undefined ? yield* lookupCallable(reference.tool, prompt) : undefined
   if (target?.kind !== "agent" || target.qualifiedName !== thread.agentId)
     return yield* new SetupError({
       message: `Thread ${thread.id} was handed off by ${reference.prompt}'s entry for ${reference.tool}, which no longer exists`,

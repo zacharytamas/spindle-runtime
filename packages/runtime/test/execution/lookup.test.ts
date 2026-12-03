@@ -2,7 +2,9 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { classify } from "#runtime/execution/authority.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
 import { handoffEntryEnv } from "#runtime/execution/prepare-sides.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import {
   assignedAgent,
   isAgentTool,
@@ -234,36 +236,86 @@ describe("lookup", () => {
     }),
   )
 
-  it.effect("handoffEntryEnv recovers entry env even if the originating prompt lost execution fields", () =>
-    Effect.gen(function* () {
-      const targetAgent = def(
-        "agent",
-        "billing",
-        defineAgent({
-          name: "billing",
-          exposeAsTool: true,
-          toolDescription: "Transfer to billing",
-          sideA: { prompt: "worker" },
-          sideB: { human: true },
-        }),
-      )
-      const originatingPrompt = def("prompt", "router", {
-        name: "router",
-        tools: [{ name: "billing", env: { QUEUE: "billing-public" } }],
-      })
-
-      yield* Effect.gen(function* () {
-        const env = yield* handoffEntryEnv(
-          { id: "t1", agentId: "billing", handoffEntry: { prompt: "router", tool: "billing" } },
+  it.effect(
+    "handoffEntryEnv recovers entry env even if the originating prompt lost execution fields or collides with a malformed prompt",
+    () =>
+      Effect.gen(function* () {
+        const targetAgent = def(
+          "agent",
           "billing",
+          defineAgent({
+            name: "billing",
+            exposeAsTool: true,
+            toolDescription: "Transfer to billing",
+            sideA: { prompt: "worker" },
+            sideB: { human: true },
+          }),
         )
-        expect(env).toEqual({ QUEUE: "billing-public" })
-      }).pipe(Effect.provide(registryLayer([targetAgent, originatingPrompt])))
-    }),
+        const collidingMalformedPrompt = def("prompt", "billing", { name: "billing" })
+        const originatingPrompt = def("prompt", "router", {
+          name: "router",
+          tools: [{ name: "billing", env: { QUEUE: "billing-public" } }],
+        })
+
+        yield* Effect.gen(function* () {
+          const env = yield* handoffEntryEnv(
+            { id: "t1", agentId: "billing", handoffEntry: { prompt: "router", tool: "billing" } },
+            "billing",
+          )
+          expect(env).toEqual({ QUEUE: "billing-public" })
+        }).pipe(Effect.provide(registryLayer([targetAgent, collidingMalformedPrompt, originatingPrompt])))
+      }),
   )
 
-  it.effect("classify preserves secret declarations on malformed agents and prompts", () =>
+  it.effect(
+    "learnRegistrySecrets still learns secret defaults from malformed standalone prompts and one-sided agents",
+    () =>
+      Effect.gen(function* () {
+        const validPrompt = def(
+          "prompt",
+          "valid_prompt",
+          definePrompt({ name: "valid_prompt", toolDescription: "Valid", model: "m", prompt: "Hi." }),
+        )
+        const validModel = def("model", "m", defineModel({ name: "m", model: "m1", provider: dummyProvider }))
+        const validAgent = def(
+          "agent",
+          "valid_agent",
+          defineAgent({ name: "valid_agent", sideA: { prompt: "valid_prompt" }, sideB: { human: true } }),
+        )
+        const malformedStandalonePrompt = def("prompt", "broken_prompt", {
+          name: "broken_prompt",
+          model: "m",
+          env: { PROMPT_ONLY_SECRET: "standalone-prompt-secret" },
+        })
+        const oneSidedAgent = def("agent", "half_agent", {
+          name: "half_agent",
+          sideA: { prompt: "valid_prompt" },
+          env: { HALF_AGENT_SECRET: "half-agent-secret" },
+        })
+
+        const learned = newSecrets()
+        yield* learnRegistrySecrets(learned).pipe(
+          Effect.provide(
+            registryLayer([validAgent, validPrompt, validModel, malformedStandalonePrompt, oneSidedAgent]),
+          ),
+        )
+        expect(learned.values.has("standalone-prompt-secret")).toBe(true)
+        expect(learned.values.has("half-agent-secret")).toBe(true)
+      }),
+  )
+
+  it.effect("classify preserves secret declarations on malformed agents, prompts, and models", () =>
     Effect.gen(function* () {
+      const providerWithSecretSlot = Object.assign(
+        () => {
+          throw new Error("unused")
+        },
+        {
+          configSlots: {
+            apiKey: { type: "secret", defaultEnv: "PROVIDER_SLOT_SECRET", required: false },
+          },
+        },
+      )
       const oneSidedAgent = def("agent", "half_agent", {
         name: "half_agent",
         sideA: { prompt: "missing_model_prompt" },
@@ -271,9 +323,13 @@ describe("lookup", () => {
       })
       const missingModelPrompt = def("prompt", "missing_model_prompt", {
         name: "missing_model_prompt",
-        prompt: "Hi.",
+        model: "missing_id_model",
         tools: ["nested_missing_model"],
         variables: [{ name: "TARGET_SECRET", type: "secret", required: false, description: "Secret" }],
+      })
+      const missingIdModel = def("model", "missing_id_model", {
+        name: "missing_id_model",
+        provider: providerWithSecretSlot,
       })
       const nestedMissingModel = def("prompt", "nested_missing_model", {
         name: "nested_missing_model",
@@ -281,18 +337,24 @@ describe("lookup", () => {
         variables: [{ name: "NESTED_SECRET", type: "secret", required: false, description: "Nested secret" }],
       })
 
-      const layer = Layer.merge(registryLayer([oneSidedAgent, missingModelPrompt, nestedMissingModel]), inMemory)
+      const layer = Layer.merge(
+        registryLayer([oneSidedAgent, missingModelPrompt, missingIdModel, nestedMissingModel]),
+        inMemory,
+      )
 
       yield* Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "half_agent" })
         yield* store.setEnv(thread.id, "TARGET_SECRET", "target-secret-canary", "text", external)
         yield* store.setEnv(thread.id, "NESTED_SECRET", "nested-secret-canary", "text", external)
+        yield* store.setEnv(thread.id, "PROVIDER_SLOT_SECRET", "provider-slot-canary", "text", external)
 
         const classified = yield* classify(thread, new Set())
         expect(classified.secrets.names.has("TARGET_SECRET")).toBe(true)
+        expect(classified.secrets.names.has("PROVIDER_SLOT_SECRET")).toBe(true)
         expect(classified.secrets.values.has("target-secret-canary")).toBe(true)
         expect(classified.secrets.values.has("nested-secret-canary")).toBe(true)
+        expect(classified.secrets.values.has("provider-slot-canary")).toBe(true)
         expect(classified.secrets.values.has("agent-default-canary")).toBe(true)
         expect(classified.env).toEqual({ AGENT_DEFAULT_SECRET: "agent-default-canary" })
       }).pipe(Effect.provide(layer))
