@@ -78,11 +78,13 @@ const option = (name: string): string | undefined => {
 }
 const required = (name: string): string => option(name) ?? fail(`--${name} is required`)
 const has = (name: string) => args.includes(`--${name}`)
-// Review finding 7: a lane refuses a round count that is not a positive integer, so it never passes with no rounds.
+// Review finding 7: a lane refuses a round count that is not a positive integer, so it never passes with no rounds. Fix
+// round 2: a supplied flag needs a value, and the value must be a safe integer.
 const roundsOption = (fallback: number) => {
+  if (!has("rounds")) return fallback
   const given = option("rounds")
-  if (given === undefined) return fallback
-  return /^[1-9]\d*$/.test(given) ? Number(given) : fail("--rounds takes a positive integer")
+  const rounds = given !== undefined && /^[1-9]\d*$/.test(given) ? Number(given) : Number.NaN
+  return Number.isSafeInteger(rounds) ? rounds : fail("--rounds takes a positive integer")
 }
 const fail = (message: string): never => {
   console.error(`store-probe ${command}: ${message}`)
