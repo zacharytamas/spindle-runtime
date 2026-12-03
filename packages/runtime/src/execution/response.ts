@@ -25,7 +25,7 @@ export const argumentsOf = (call: ToolCall) => call.stored ?? serialized(call)
 // A bound call's arguments, as the response stored them.
 const storedArguments = (call: ToolCall) => {
   const parsed = parseJson(argumentsOf(call))
-  return Predicate.isObject(parsed) ? (parsed as Record<string, unknown>) : undefined
+  return Predicate.isObject(parsed) ? parsed : undefined
 }
 
 // A call is run only when the provider named it and finished its arguments as one JSON object. Its arguments are
@@ -113,7 +113,9 @@ export function observedMessage(message: Message, redact: (text: string) => stri
     const { tool_call_extra, reasoning_source, ...metadata } = message.metadata
     copy.metadata = redactMetadata(metadata, redact, message.tool_status != null)
     if (tool_call_extra !== undefined) {
-      const ids = new Set(Array.isArray(calls) ? calls.map((call) => call?.id) : [])
+      const ids = new Set(
+        Array.isArray(calls) ? calls.map((call) => (Predicate.isObject(call) ? call.id : undefined)) : [],
+      )
       copy.metadata.tool_call_extra = Predicate.isObject(tool_call_extra)
         ? Object.fromEntries(
             Object.entries(tool_call_extra).map(([id, extra]) => [
@@ -138,9 +140,11 @@ export function observedMessage(message: Message, redact: (text: string) => stri
     copy.tool_calls = Array.isArray(calls)
       ? JSON.stringify(
           calls.map((call) =>
-            typeof call?.id === "string" &&
+            Predicate.isObject(call) &&
+            typeof call.id === "string" &&
             call.type === "function" &&
-            typeof call.function?.name === "string" &&
+            Predicate.isObject(call.function) &&
+            typeof call.function.name === "string" &&
             typeof call.function.arguments === "string"
               ? {
                   id: call.id,
@@ -200,8 +204,8 @@ export const stopToolOutcome = (
   const value =
     property === undefined
       ? (result.result ?? null)
-      : typeof parsed === "object" && parsed !== null && Object.hasOwn(parsed, property)
-        ? (parsed as Record<string, unknown>)[property]
+      : Predicate.isObject(parsed) && Object.hasOwn(parsed, property)
+        ? parsed[property]
         : null
   return {
     tool: call.name,

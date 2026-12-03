@@ -57,17 +57,20 @@ export interface Relationship {
   readonly declared: SubagentRelationship
 }
 
+const isDeclaredRelationship = (entry: unknown): entry is SubagentRelationship =>
+  Predicate.isObject(entry) && typeof entry.agent === "string"
+
 // Design note rule 6: a relationship is named by its as, or by the unqualified part of its agent. A definition is user
 // data, so a hole or a malformed entry declares nothing.
 export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): ReadonlyArray<Relationship> => {
   const declared: ReadonlyArray<unknown> =
     config === undefined || config.human ? [] : Array.from(config.subagents ?? [])
   return declared.flatMap((entry) =>
-    Predicate.isObject(entry) && typeof entry.agent === "string"
+    isDeclaredRelationship(entry)
       ? [
           {
             name: typeof entry.as === "string" ? entry.as : parseQualifiedName(entry.agent)[1],
-            declared: entry as unknown as SubagentRelationship,
+            declared: entry,
           },
         ]
       : [],
