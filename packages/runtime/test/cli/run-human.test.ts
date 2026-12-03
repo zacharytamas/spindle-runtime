@@ -53,6 +53,8 @@ const settledRoot = "root settled"
 const uid = "[0-9a-f-]{36}"
 const instruction = (id: string, rel: string, db: string) =>
   `child ${id} (${rel}) awaits a human. Answer with: spindle send --db ${db} ${id} -m '<answer>'`
+const memoryAbortLine = (id: string) =>
+  `child ${id} awaits a human, and an in-memory thread cannot be answered from another process. Run with --db <file>.`
 const promptFor = (rel: string) => new RegExp(`child (${uid}) \\(${rel}\\) awaits a human:`)
 const terminalRun = (gate: string, args: string[]) =>
   shell(gate, 'exec python3 "$SPINDLE_TEST_TERMINAL" "$@"', args, { SPINDLE_TEST_TERMINAL: terminal })
@@ -376,5 +378,48 @@ for (const command of ["run", "chat"] as const) {
       expect(yield* session.exit, output(session)).toBe(0)
       expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
     }),
+  )
+}
+
+for (const file of [true, false]) {
+  scenario(
+    `end of input at a held child's prompt follows the ${file ? "file-backed" : "in-memory"} non-terminal rule`,
+    () =>
+      Effect.gen(function* () {
+        const s = yield* setup(["approver"], { approver: [{ text: "Approve?" }, finish("accepted")] })
+        const db = file ? s.db : ":memory:"
+        const run = yield* terminalRun(s.gate, s.args(db))
+        const id = yield* shown(run, promptFor("approver"))
+        yield* run.type("\x04")
+        if (!file) {
+          expect(yield* run.exit, output(run)).toBe(1)
+          expect(output(run).split(memoryAbortLine(id))).toHaveLength(2)
+        } else {
+          const line = instruction(id, "approver", db)
+          yield* until(
+            "the send instruction",
+            Effect.sync(() => output(run).includes(line)),
+          )
+          const response = s.at("answer.json")
+          yield* write(response, { approver: [finish("accepted")] })
+          const other = yield* spindleWith(s.gate, [
+            "send",
+            id,
+            "-m",
+            "yes",
+            "--db",
+            db,
+            "--dir",
+            dir,
+            "--script",
+            response,
+          ])
+          expect(yield* other.exit, output(other)).toBe(0)
+          expect(yield* run.exit, output(run)).toBe(0)
+          expect(output(run).split(line)).toHaveLength(2)
+          expect(yield* storedResult(db, "accepted")).toHaveLength(1)
+        }
+        expect(output(run).split(`child ${id} (approver) awaits a human:`)).toHaveLength(2)
+      }),
   )
 }
