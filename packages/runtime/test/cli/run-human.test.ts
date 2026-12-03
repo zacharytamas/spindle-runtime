@@ -682,3 +682,42 @@ scenario("chat shows the revised question after another process makes a creation
     expect(yield* session.exit, output(session)).toBe(0)
   }),
 )
+
+// Fix round 3, item 5: a root reply that creation's printer wrote does not print again on the first transcript flush.
+// The hook holds until the reply is stored, so the reply arrives while creation owns the terminal.
+const queuesRootNote = {
+  "agents/bootstrap.ts": `export default {name:"bootstrap",
+    sideA:{prompt:"lead",stopOnResponse:true},sideB:{human:true},hooks:["queue_note"]}`,
+  "hooks/queue_note.ts": `import { existsSync } from "node:fs"
+    export default {id:"queue_note",hook:"after_thread_created",execute:async state=>{
+      await state.queueMessage({role:"user",content:"Read the opening note."})
+      while (!existsSync(process.env.SPINDLE_TEST_ALLOW)) await new Promise((resolve) => setTimeout(resolve, 10))
+    }}`,
+}
+
+scenario("chat prints a root reply stored during its creation once", () =>
+  Effect.gen(function* () {
+    const reply = "Root model replied once."
+    const s = yield* setup([], { lead: [{ text: reply }] })
+    const root = yield* project(s, queuesRootNote)
+    const env = { SPINDLE_TEST_ALLOW: s.at("allow") }
+    const session = yield* chat(s.gate, ["bootstrap", "--dir", root, "--script", s.script, "--db", s.db], {
+      view: "terminal",
+      env,
+    })
+    yield* until(
+      "the stored root reply",
+      // The database has no tables until the command migrates it.
+      Effect.map(
+        Effect.orElseSucceed(query(s.db, "SELECT 1 FROM messages WHERE content=?", [reply]), () => []),
+        (rows) => rows.length === 1,
+      ),
+    )
+    yield* touch(env.SPINDLE_TEST_ALLOW)
+    yield* shown(session, /(?:^|\n)> /, "\0")
+    yield* session.type("\x04")
+    expect(yield* session.exit, output(session)).toBe(0)
+    expect(output(session)).toContain("[elsewhere] Read the opening note.")
+    expect(output(session).split(reply)).toHaveLength(2)
+  }),
+)
