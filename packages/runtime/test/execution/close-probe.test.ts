@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive } from "#platform"
-import { setupWithPrefix, spawn } from "#runtime/test/cli/processes.ts"
+import { query, setupWithPrefix, spawn } from "#runtime/test/cli/processes.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const probe = new URL("../../scripts/store-probe.ts", import.meta.url).pathname
@@ -69,4 +69,19 @@ it.live("fix round 2 item 5 the kill-mid-close lane refuses a missing or unsafe 
       expect(yield* fs.exists(db), "the lane opened no database").toBe(false)
     }
   }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+)
+
+it.live(
+  "fix round 2 item 6 the kill-mid-close lane resolves a relative --db against its caller's directory",
+  () =>
+    Effect.gen(function* () {
+      const { gate: dir, at } = yield* setupWithPrefix("spindle-close-relative-")
+      const lane = yield* spawn(dir, probe, ["subagent-kill-mid-close", "--rounds", "1", "--db", "state.db"], {
+        cwd: dir,
+      })
+      expect(yield* lane.exit, lane.err.join("\n")).toBe(0)
+      // The round's lead and finisher are in the caller's database, not in a copy under the round's directory.
+      expect(yield* query(at("state.db"), "SELECT count(*) AS threads FROM threads")).toEqual([{ threads: 2 }])
+    }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+  65000,
 )
