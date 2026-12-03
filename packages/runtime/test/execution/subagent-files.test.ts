@@ -1139,6 +1139,8 @@ for (const continuation of [false, true]) {
       const result = yield* Effect.promise(() => parent.state.invokeTool("subagent_create", lateCall))
       expect(result.status).toBe("error")
       expect(JSON.stringify(result)).not.toContain(lateValue)
+      // Recheck 2: the refusal is fixed text, so a relationship name that holds a secret is not echoed.
+      expect(result.error).not.toContain("asker")
       expect(yield* effects).toEqual(before)
       yield* parent.resume
     }).pipe(Effect.provide(env.layer))
@@ -1183,6 +1185,46 @@ for (const when of ["before the call", "during validation"] as const) {
       expect(result.status).toBe("error")
       expect(result.error).not.toContain(selectorName)
       expect(result.error).toMatch(/files|attachment/i)
+      expect(yield* effects).toEqual(before)
+      yield* parent.resume
+    }).pipe(Effect.provide(layer))
+  })
+}
+
+// Recheck 2 of M3b-4a: a schema's diagnostic is redacted with what the caller classifies when it returns, so a key or a
+// value classified before the call or while the child's schema ran is not echoed to the caller.
+for (const failure of ["a missing key", "a validator exception"] as const) {
+  it.effect(`a create's schema diagnostic names no value the caller classified, for ${failure}`, () => {
+    let peer: ThreadState | undefined
+    const classifyValue = () => peer?.setEnv("FIELD", lateValue, { type: "text" }) ?? Promise.resolve()
+    const env = upwardSetup([], {
+      tools: { declared: declaredField },
+      setup: { side: { stopOnResponse: true, subagents: [{ agent: "asker" }] } },
+    })
+    const requiredSchema =
+      failure === "a missing key"
+        ? z.object({ [lateValue]: z.string() })
+        : z
+            .object({ topic: z.string() })
+            .loose()
+            .refine(async () => {
+              await classifyValue()
+              throw new Error(`Could not parse ${lateValue}`)
+            })
+    const prompt = { name: "worker", model: "worker", prompt: "Review the files.", toolDescription: "review" }
+    const layer = makeLayer({ ...env.setup, prompts: [definePrompt({ ...prompt, tools: ["finish"], requiredSchema })] })
+    return Effect.gen(function* () {
+      const parent = yield* env.park
+      peer = yield* stateAtRest(parent.id)
+      if (failure === "a missing key") yield* Effect.promise(classifyValue)
+      const before = yield* effects
+      const args = failure === "a missing key" ? { [lateValue]: "public" } : { topic: "public" }
+      const result = yield* Effect.promise(() =>
+        parent.state.invokeTool("subagent_create", { agent: "asker", name: "worker", arguments: args }),
+      )
+      expect(yield* Effect.promise(() => (peer as ThreadState).envType("FIELD"))).toBe("secret")
+      expect(result.status).toBe("error")
+      expect(JSON.stringify(result)).not.toContain(lateValue)
       expect(yield* effects).toEqual(before)
       yield* parent.resume
     }).pipe(Effect.provide(layer))
