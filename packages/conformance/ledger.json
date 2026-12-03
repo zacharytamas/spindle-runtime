@@ -747,22 +747,32 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:128dcfef": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > create copies the raw selector while the schema and child see the redacted argument",
+			"packages/runtime/test/execution/subagent-files.test.ts > subagent_message advertises paths and admits one child-local file for the model call"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:ad46a01d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > singleton continuation copies the raw selector while the schema and child see the redacted argument",
+			"packages/runtime/test/execution/subagent-files.test.ts > subagent_message advertises paths and admits one child-local file for the model call",
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay down reads the writer's version, redacts live display fields and records the last hop"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:927e781c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid implicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_stop in explicit mode"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:ec175c0b": {
 		"status": "covered",
@@ -1256,10 +1266,14 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:65371315": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > subagent_message advertises paths and admits one child-local file for the model call",
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid implicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/store/copies.test.ts > chunk lifetime follows the last copy after replacement and unlink of its source"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:0ddeb438": {
 		"status": "planned",
@@ -2603,10 +2617,13 @@
 		"reason": ""
 	},
 	"specification:subagents:33a03ae5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > create copies the raw selector while the schema and child see the redacted argument",
+			"packages/runtime/test/execution/subagent-files.test.ts > subagent_message advertises paths and admits one child-local file for the model call"
+		],
+		"reason": ""
 	},
 	"specification:subagents:ce7cb361": {
 		"status": "covered",
@@ -2654,22 +2671,33 @@
 		"reason": ""
 	},
 	"specification:subagents:f3d43096": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > create copies the raw selector while the schema and child see the redacted argument",
+			"packages/runtime/test/execution/subagent-files.test.ts > subagent_message advertises paths and admits one child-local file for the model call",
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay down reads the writer's version, redacts live display fields and records the last hop"
+		],
+		"reason": ""
 	},
 	"specification:subagents:332f8028": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid implicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_fail in explicit mode"
+		],
+		"reason": ""
 	},
 	"specification:subagents:99c0788e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay down reads the writer's version, redacts live display fields and records the last hop",
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay up reads the writer's version, redacts live display fields and records the last hop",
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid implicit close copies once per input and shares those refs with every recipient"
+		],
+		"reason": ""
 	},
 	"specification:threads:6a7a34b7": {
 		"status": "covered",
@@ -2827,22 +2855,31 @@
 		"reason": ""
 	},
 	"specification:threads:d5168724": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > singleton continuation copies the raw selector while the schema and child see the redacted argument",
+			"packages/runtime/test/execution/subagent-files.test.ts > subagent_message advertises paths and admits one child-local file for the model call"
+		],
+		"reason": ""
 	},
 	"specification:threads:d5d4f874": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid explicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_fail in explicit mode"
+		],
+		"reason": ""
 	},
 	"specification:threads:9e3d249c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay up reads the writer's version, redacts live display fields and records the last hop",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_stop in explicit mode"
+		],
+		"reason": ""
 	},
 	"specification:threads:6a8e34ca": {
 		"status": "covered",
@@ -4349,22 +4386,32 @@
 		"reason": "Spindle stores thread environment values in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md."
 	},
 	"specification:tools:f50277e6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > singleton continuation copies the raw selector while the schema and child see the redacted argument",
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay down reads the writer's version, redacts live display fields and records the last hop"
+		],
+		"reason": ""
 	},
 	"specification:tools:70b6bb88": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid explicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_stop in explicit mode"
+		],
+		"reason": ""
 	},
 	"specification:tools:1bd04cf2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay up reads the writer's version, redacts live display fields and records the last hop",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_stop in explicit mode",
+			"packages/runtime/test/store/copies.test.ts > chunk lifetime follows the last copy after replacement and unlink of its source"
+		],
+		"reason": ""
 	},
 	"specification:tools:31e58fe6": {
 		"status": "covered",
@@ -4966,9 +5013,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:df77dcf4": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > create copies the raw selector while the schema and child see the redacted argument",
+			"packages/runtime/test/execution/subagent-tools.test.ts > rules 17, 21 and 23 persist the initial user text or JSON, thread name and parent provenance, and start the child"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:f89eb38a": {
@@ -5601,10 +5651,14 @@
 		"reason": ""
 	},
 	"specification:agents:38b9d170": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": "The statement describes files that cross between a parent thread and a child thread. M3b brings child threads, so no test can show it before then (docs/design/thread-files.md section 7, operator decision 1)."
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid implicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid explicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_fail in explicit mode"
+		],
+		"reason": ""
 	},
 	"specification:agents:3df00a7e": {
 		"status": "covered",
@@ -7580,7 +7634,7 @@
 			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 19: a two-MiB attachment becomes a reference to the exact decoded bytes",
 			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 25: moving, deleting or replacing the file leaves the stored reference unchanged"
 		],
-		"reason": "A new file from a tool, a hook, or queueMessage is stored as a file before its reference, and initAttachmentsProperty resolves its paths through the file store. A plain reference that a tool, a hook, or queueMessage supplies is stored without a check that its path names a file. M3b owes that check with specification:tools:1bd04cf2, which requires returned references to be valid for the receiving thread's file system. A reference stays after its file is moved or deleted, as Runtime section 4 keeps stored attachments."
+		"reason": "A new file from a tool, a hook, or queueMessage is stored as a file before its reference, initAttachmentsProperty resolves its paths through the file store, and a reference that crosses to another thread is resolved and copied in the writer's tree, so the receiving thread stores a reference to its own file (M3b-4a). A plain reference that a tool, a hook, or a same-thread queueMessage supplies is still stored without a check that its path names a file. A reference stays after its file is moved or deleted, as Runtime section 4 keeps stored attachments."
 	},
 	"specification:models:b15c4c3a": {
 		"status": "covered",
@@ -7716,6 +7770,25 @@
 			"packages/runtime/test/execution/tree-ownership.test.ts > terminate commits a subtree at one timestamp, settles its runs and updates fresh parent registries",
 			"packages/runtime/test/execution/tree-ownership.test.ts > local descendant cancellations observe the committed cascade before the next poll",
 			"packages/runtime/test/execution/subagent-blocking.test.ts > a terminated child refuses new messages and starts no run"
+		],
+		"reason": ""
+	},
+	"infrastructure:runtime:5cc0a59a": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay down reads the writer's version, redacts live display fields and records the last hop",
+			"packages/runtime/test/execution/subagent-files.test.ts > two-hop relay up reads the writer's version, redacts live display fields and records the last hop"
+		],
+		"reason": ""
+	},
+	"specification:subagents:8071f25f": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-files.test.ts > a valid implicit close copies once per input and shares those refs with every recipient",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_stop in explicit mode",
+			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_fail in explicit mode"
 		],
 		"reason": ""
 	}

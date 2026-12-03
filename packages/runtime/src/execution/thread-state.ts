@@ -26,6 +26,7 @@ import {
   sourceOf,
 } from "#runtime/execution/authority.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
+import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import {
   type EnvScope,
@@ -49,7 +50,7 @@ import { injectMessage, updateMessage, type WriteContext } from "#runtime/execut
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
-import { agentDeclares, callerSide, declaresRelationships, notAvailable } from "#runtime/execution/relationships.ts"
+import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import {
@@ -102,7 +103,14 @@ interface ExecutionRecord {
 // The members of ThreadState that reach past one execution: the queue, the run status, and termination. An execution
 // that one of them starts runs with the services of the caller.
 type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired
-export type AdmissionError = WriteError | ValueNotJson | InvalidOption | FileRefused | QueueRefused | SecretInArguments
+export type AdmissionError =
+  | WriteError
+  | ValueNotJson
+  | InvalidOption
+  | FileRefused
+  | QueueRefused
+  | SecretInArguments
+  | AttachmentRefused
 
 export interface DirectCall {
   readonly deadlineNanos?: bigint | undefined
@@ -540,15 +548,7 @@ function messageMethods(
     queueMessage: (input) => {
       const { authority } = state
       if (!relayed || authority === undefined) return run(state.control.queueMessage(input, state.secrets, origin))
-      if (!Predicate.isObject(input)) return run(relayed.queueMessage(input))
-      const fields = plainFields(input, ["role", "content", "silent", "metadata", "attachments"], authority.secrets)
-      if (Result.isFailure(fields)) return Promise.reject(fields.failure)
-      const { role, content, silent, metadata, attachments } = fields.success
-      if (Array.isArray(attachments) && attachments.length > 0) return relayedAttachments("queueMessage")
-      const tags = provenance(metadata)
-      if (Result.isFailure(tags)) return Promise.reject(tags.failure)
-      const { provenance: given, ...tagged } = tags.success
-      return run(relayed.queueMessage({ role, content, ...(silent !== undefined && { silent }), ...tagged }, given))
+      return run(relayedMessage(input, authority, relayed, provenance))
     },
   }
 }
@@ -573,11 +573,6 @@ const relayProvenance =
       provenance: state.thread.parentId === source ? { forwarded_from: source } : { subagent_id: source },
     }))
   }
-
-const relayedAttachments = (member: string) =>
-  Promise.reject(
-    new InvalidArguments({ message: notAvailable(`${member} with attachments through a relayed handle`, "M3b-4") }),
-  )
 
 function definitions(state: StateContext, { run, check }: Bridge) {
   const registry = Context.get(state.services, Registry)
@@ -878,6 +873,7 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   origin: bridge.ownOrigin,
   chain: state.chain,
   secrets: state.secrets.values,
+  names: state.secrets.names,
   caller: state.caller,
   authority: state.authority,
 })

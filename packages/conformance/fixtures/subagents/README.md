@@ -68,3 +68,11 @@ follow_up() {
 | `lead.turn_limited` | Blocking alias of `drafter`. Its first completed turn reaches the session limit. |
 | `lead.broken_wait` | Blocking alias of `broken`, whose creation hook fails before dequeue. |
 | `lead.pauser` | Script `pauser` with one text response, then `finish`. A continuation wakes the singleton. |
+
+## M3b-4a
+
+| Relationship | Files |
+| --- | --- |
+| `lead.researcher` | Pass paths from the lead in `arguments.files` alongside `topic`. The researcher's first message carries the copies. |
+| `lead.reviewer` | Close the blocking call with `finish({ result, files })` to return the reviewer's files. |
+| `lead.keeper` | The creation hook writes `/report-keeper-token-5d2f9e81.txt` with the child's token in the name, MIME type and metadata. Pass this path in `finish.files` to inspect display redaction in the parent. |

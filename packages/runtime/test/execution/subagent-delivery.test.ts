@@ -392,23 +392,6 @@ it.effect("rule 38 a nonblocking handler child delivers the result of stopSessio
     yield* verifyDelivery(parent, [delivery(child, resultText(child, "handled request"))])
   }).pipe(Effect.provide(env.layer))
 })
-it.effect("rule 39 the attachment note names the child file without copying it to the parent", () => {
-  const env = upwardSetup([calls("finish", { files: ["/a.txt"] })])
-  return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id),
-      sql = yield* SqlClient
-    yield* sendMessage(child, "return the file")
-    expect(yield* sql`SELECT * FROM files WHERE thread_id=${parent.id}`).toEqual([])
-    yield* verifyDelivery(parent, [
-      delivery(
-        child,
-        resultText(child) +
-          "\n\nSpindle did not copy /a.txt, because this version does not copy files between threads.",
-      ),
-    ])
-  }).pipe(Effect.provide(env.layer))
-})
 it.effect("rule 1 a direct tool can report a result from an idle child with no session", () => {
   const env = upwardSetup([])
   return Effect.gen(function* () {

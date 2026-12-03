@@ -1,10 +1,13 @@
-import type { ThreadStatus } from "@standardagents/spec"
+import type { AttachmentRef, Message, ThreadStatus } from "@standardagents/spec"
 import { Context, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
+import { crossedEntry, type MessageCrossing } from "#runtime/execution/crossing-files.ts"
+import { withoutSecretPaths } from "#runtime/execution/messages.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
+import { projectAttachment } from "#runtime/execution/tools.ts"
 import {
   authorize,
   type Database,
@@ -102,8 +105,9 @@ export interface UpwardFacts {
   readonly secrets: ChildSecrets
   // session_stop and session_fail: the bound call's messageProperty. state_stop_session: options.result.
   readonly result?: string | undefined
-  // session_stop and session_fail: the bound call's attachmentsProperty paths.
-  readonly attachments?: ReadonlyArray<string> | undefined
+  // session_stop and session_fail: the bound call's attachmentsProperty items, paths, references and invalid items
+  // alike, which the close's settlement resolves whole (R1).
+  readonly attachments?: ReadonlyArray<unknown> | undefined
   // The sequence and text of the last reply that the closing run's side A prompt wrote, which a limit message quotes.
   readonly reply?: { readonly seq: number; readonly text: string } | undefined
   // The End's error.message, for step_error, fatal_error, and a start failure.
@@ -111,6 +115,15 @@ export interface UpwardFacts {
   // state_stop_session: options.notifyParent and options.status, already validated.
   readonly notify?: string | undefined
   readonly status?: string | undefined
+}
+
+// R1: a repaired call's parent-local references get the protections that a live insert gives them.
+const repairRefs = (
+  repair: { readonly attachments?: ReadonlyArray<AttachmentRef> | undefined },
+  secrets: ReadonlySet<string>,
+) => {
+  const refs = repair.attachments?.flatMap((ref) => projectAttachment(ref, redactor(secrets)) ?? [])
+  return refs?.length ? refs : undefined
 }
 
 // The session facts a settlement carries from the run. due is the human-backed side whose turn is next.
@@ -220,6 +233,8 @@ const cascade = <E>(
 export interface Admitted {
   readonly entry: QueueEntry
   readonly files: ReadonlyArray<PendingFile>
+  // Rule 50: the attachments of a message that crosses from another thread, copied in the admission's transaction.
+  readonly crossing?: MessageCrossing | undefined
 }
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
@@ -256,7 +271,8 @@ const admissions = (db: Database) => {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      const { entry, files } = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
+      const policy = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
+      const { entry, files } = yield* crossedEntry(sql, policy, threadId)
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       const admitted =
         entry.kind === "message" && files.length > 0
@@ -315,7 +331,12 @@ export const makeRunStore = (db: Database) => {
       const repair = yield* wait.repair(flowId, seq, callId, cascade)
       if (repair?.content == null) return repair
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
-      return { ...repair, content: redactor(secrets)(stored(repair.content)) }
+      const redact = redactor(secrets)
+      const message: Pick<Message, "content" | "attachments"> = {
+        content: redact(stored(repair.content)),
+        attachments: repairRefs(repair, secrets) ?? null,
+      }
+      return { ...repair, ...withoutSecretPaths(message, redact) }
     })
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
@@ -348,7 +369,7 @@ export const makeRunStore = (db: Database) => {
                 parent_id: text(caller.parent_id),
                 depth: caller.depth,
               },
-              { attachments: null, metadata: "{}" },
+              { attachments: repair?.attachments ? JSON.stringify(repair.attachments) : null, metadata: "{}" },
             ),
           })}`
         }

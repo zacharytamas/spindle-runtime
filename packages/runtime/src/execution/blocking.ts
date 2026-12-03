@@ -103,10 +103,13 @@ const observe = (context: ToolContext, wait: NewWait, child: string) =>
     }
   })
 
-const resultOf = ({ outcome, result }: Answer): ToolOutcome =>
-  outcome === "success"
-    ? { originalStatus: "success", result: { status: "success", result } }
-    : { originalStatus: "error", result: { status: "error", error: result } }
+// R1: the answer's parent-local references reach the call's result, which stores them as any tool's references.
+const resultOf = ({ outcome, result, attachments = [] }: Answer): ToolOutcome => {
+  const files = attachments.length === 0 ? {} : { attachments: [...attachments] }
+  return outcome === "success"
+    ? { originalStatus: "success", result: { status: "success", result, ...files } }
+    : { originalStatus: "error", result: { status: "error", error: result, ...files } }
+}
 
 // Rules 34 to 37 and ownership decision 5: the call is pending in its run from here, so a settlement waits for it, and
 // no tool time limit applies. An abort interrupts the observer and leaves the row for the settlement (review R8). A call

@@ -14,6 +14,8 @@ export interface CrossingSource {
   readonly chain?: Chain | undefined
   // The source's live secret set, never a copy.
   readonly secrets: Set<string>
+  // The names the source's definitions declare secret, which classify a text row of its thread (rule 43).
+  readonly names: ReadonlySet<string>
   readonly caller?: Loaded<FunctionTool> | undefined
   // Set when the source is itself a relayed handle.
   readonly authority?: Authority | undefined
@@ -46,13 +48,22 @@ export class Authority {
   readonly #chain: Chain
   // The outermost source's live secret set.
   readonly #secrets: Set<string>
+  // The names the outermost source's definitions declare secret.
+  readonly #names: ReadonlySet<string>
   // The tool whose state took the outermost handle. Only queueTool reads it (rule C15).
   readonly #caller: Loaded<FunctionTool> | undefined
 
-  private constructor(target: Thread, chain: Chain, secrets: Set<string>, caller: Loaded<FunctionTool> | undefined) {
+  private constructor(
+    target: Thread,
+    chain: Chain,
+    secrets: Set<string>,
+    names: ReadonlySet<string>,
+    caller: Loaded<FunctionTool> | undefined,
+  ) {
     this.#target = target
     this.#chain = chain
     this.#secrets = secrets
+    this.#names = names
     this.#caller = caller
   }
 
@@ -68,6 +79,10 @@ export class Authority {
     return this.#secrets
   }
 
+  get names() {
+    return this.#names
+  }
+
   get caller() {
     return this.#caller
   }
@@ -80,7 +95,7 @@ export class Authority {
     const chain: Chain = outer
       ? [...outer.chain, { threadId: source.threadId, origin: held }]
       : [...(source.chain ?? []), { threadId: source.threadId, origin: source.origin }]
-    return new Authority(target, chain, secrets, outer ? outer.caller : source.caller)
+    return new Authority(target, chain, secrets, outer?.names ?? source.names, outer ? outer.caller : source.caller)
   })
 }
 

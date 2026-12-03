@@ -552,8 +552,7 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
     yield* verifyDelivery(parent, [
       delivery(
         child,
-        resultText(child, "original") +
-          "\n\nSpindle did not copy /original, because this version does not copy files between threads.",
+        resultText(child, "original") + "\n\nSpindle did not copy /original, because /original does not exist.",
       ),
     ])
   }).pipe(Effect.provide(env.layer))

@@ -54,7 +54,7 @@ it.effect("finding 1 rule C9 a relayed admission applies the source's live set a
     const secrets = new Set<string>()
     const relayed = supervisor
       .control(child.id)
-      .relayed(yield* cross({ threadId: root.id, origin: external, secrets }, child))
+      .relayed(yield* cross({ threadId: root.id, origin: external, secrets, names: new Set<string>() }, child))
     // A stop withdraws the wake claim, so the entry stays in the queue for the test to read.
     yield* supervisor.stopAll
     yield* relayed.queueMessage({ role: "user", content: `holds ${secret}` }).pipe(learnAtRecovery(secrets, secret))
@@ -414,6 +414,7 @@ it.effect("finding 6 rule C16 a repeat terminate through a relayed control check
             threadId: id,
             origin: { kind: "handle", flowId: null, terminated: null, expired: () => expired },
             secrets: new Set(),
+            names: new Set(),
           },
           target,
         ),

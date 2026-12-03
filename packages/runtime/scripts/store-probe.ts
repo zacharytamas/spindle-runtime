@@ -8,11 +8,12 @@ import path from "node:path"
 import process from "node:process"
 import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
-import type { Message } from "@standardagents/spec"
+import type { Message, QueueMessageInput } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
+import { crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { sendMessage, createThread as startThread } from "#runtime/execution/trigger.ts"
@@ -78,7 +79,15 @@ Subagents (M3b-3, lane 10):
   subagent-kill-mid-wait --rounds <n> [--cut <waiting | answered>] SIGKILL the lead at the cut, which cycles when
                        --cut is absent, then run spindle send on the lead, answer a parked approver with a second send,
                        and check that the call holds the unknown-outcome error for waiting and the child's answer for
-                       answered, that no wait is left, and that the lead holds exactly one entry from the child`
+                       answered, that no wait is left, and that the lead holds exactly one entry from the child
+
+Subagents (M3b-4a, lane 10 and perf):
+  copy-hold --cut copy [--mib <n>] write a file of 100 MiB by default in a new lead, create researcher with it as an
+                       attachment, and hold the create's transaction after its copy and before its first entry
+  subagent-kill-mid-copy --rounds <n> [--cut copy] [--mib <n>] SIGKILL the create at the cut, then check that no
+                       thread, registry row, or files row was added and that the lead's file reads back with its sha256
+  copy-bench --rounds <n> after one untimed copy, alternate copying a 1 MiB and a 100 MiB attachment into a child, and
+                       report each size's median and the file_chunks count before and after`
 
 const [command = "help", ...args] = process.argv.slice(2)
 const option = (name: string): string | undefined => {
@@ -718,6 +727,116 @@ const killMidWait = async (db: string, round: number, cut: string, gate: string)
   print({ round, cut, holder: holder.pid, lead, send, answer, waitsAtCut: before.waits, ...seen, passed })
   return passed
 }
+
+const copyCuts = ["copy"] as const
+const copySource = "/notes/brief.bin"
+const mibOption = () => {
+  const given = option("mib") ?? "100"
+  return /^[1-9]\d*$/.test(given) ? Number(given) : fail("--mib takes a positive integer")
+}
+
+// Lane 10's cut copy: holds the create's transaction at the statement after its attachment copy, so the copied row is
+// written and nothing of the create has committed.
+const holdCopy = (): Statement.Transformer => {
+  let copied = false
+  return (statement) => {
+    if (copied) {
+      stayAlive()
+      console.log("held copy")
+      return Effect.never
+    }
+    copied = /^\s*insert\s+into\s+files\b[\s\S]*\bselect\b/i.test(statement.compile()[0])
+    return Effect.succeed(statement)
+  }
+}
+
+// The counts a killed create must leave as they were, and the sha256 of the lead's source file.
+const copyState = (db: string, lead: string) => {
+  const sqlite = new DatabaseSync(db, { readOnly: true })
+  try {
+    const counts = sqlite
+      .prepare(`SELECT (SELECT count(*) FROM threads) AS threads, (SELECT count(*) FROM subagents) AS registry,
+        (SELECT count(*) FROM files) AS files, (SELECT count(*) FROM threads WHERE parent_id = ?) AS children,
+        (SELECT integrity_check FROM pragma_integrity_check) AS integrity`)
+      .get(lead) as { threads: number; registry: number; files: number; children: number; integrity: string }
+    const hash = createHash("sha256")
+    const chunks = sqlite.prepare(`SELECT c.data FROM files AS f JOIN file_chunks AS c ON c.content_id = f.content_id
+      WHERE f.thread_id = ? AND f.path = ? ORDER BY c.idx`)
+    for (const row of chunks.iterate(lead, copySource) as Iterable<{ data: Uint8Array }>) hash.update(row.data)
+    return { ...counts, sha256: hash.digest("hex") }
+  } finally {
+    sqlite.close()
+  }
+}
+
+// One lane 10 round: the holder writes the lead's file, reports what the database holds, and dies inside the copy.
+const killMidCopy = async (db: string, round: number) => {
+  const holder = spawnProbe("copy-hold", ["--db", db, "--cut", "copy", "--mib", String(mibOption())])
+  const baseline = JSON.parse(await holder.waitForLine((line) => line.includes('"thread"')))
+  await holder.waitForLine((line) => line === "held copy")
+  holder.kill("SIGKILL")
+  killedBySignal(await holder.exited)
+  const after = copyState(db, baseline.thread)
+  const passed =
+    after.threads === baseline.threads &&
+    after.registry === baseline.registry &&
+    after.files === baseline.files &&
+    after.children === 0 &&
+    after.sha256 === baseline.sha256 &&
+    after.integrity === "ok"
+  print({ round, cut: "copy", holder: holder.pid, lead: baseline.thread, baseline, after, passed })
+  return passed
+}
+
+// The perf metric: one crossing's whole transaction, from BEGIN IMMEDIATE through COMMIT, through the runtime's copy.
+const copyBench = (rounds: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const files = yield* FileStore
+    const threads = yield* ThreadStore
+    const parent = (yield* threads.createThread({ agentId: "copy-bench" })).id
+    const child = (yield* threads.createThread({ agentId: "copy-bench", parentId: parent })).id
+    const sizes = [1, 100] as const
+    const hashes = new Map<number, string>()
+    for (const mib of sizes) {
+      const bytes = new Uint8Array(randomBytes(mib * MiB))
+      yield* files.writeFile(
+        parent,
+        parseFilePath(`/bench/${mib}.bin`),
+        bytes,
+        "application/octet-stream",
+        undefined,
+        external,
+      )
+      hashes.set(mib, sha256(bytes))
+    }
+    const secrets = { values: new Set<string>(), names: new Set<string>() }
+    const message: QueueMessageInput = { role: "user", content: "bench" }
+    const copy = (mib: number) =>
+      sql.withTransaction(
+        crossedMessage(sql, message, { source: parent, items: [`/bench/${mib}.bin`], secrets }, child),
+      )
+    const chunks = Effect.map(sql<{ n: number }>`SELECT count(*) AS n FROM file_chunks`, ([row]) => row?.n ?? 0)
+    yield* copy(1)
+    const before = yield* chunks
+    const measured = new Map<number, Array<number>>(sizes.map((mib) => [mib, []]))
+    const copies: Array<{ readonly mib: number; readonly path: string | undefined }> = []
+    for (let n = 0; n < rounds; n++)
+      for (const mib of sizes) {
+        const start = performance.now()
+        const crossed = yield* copy(mib)
+        measured.get(mib)?.push(performance.now() - start)
+        const copied = crossed.attachments?.[0]
+        copies.push({ mib, path: copied && "path" in copied ? copied.path : undefined })
+      }
+    // Read back after the timed rounds, so a 100 MiB read does not run between two timed copies.
+    const sameBytes = new Map<number, boolean>()
+    for (const { mib, path } of copies) {
+      const bytes = path === undefined ? null : yield* files.readFile(child, parseFilePath(path), external)
+      sameBytes.set(mib, (sameBytes.get(mib) ?? true) && bytes !== null && sha256(bytes) === hashes.get(mib))
+    }
+    return { measured, before, after: yield* chunks, sameBytes }
+  })
 
 const commands: Record<string, () => Promise<void>> = {
   read: async () => {
@@ -1539,6 +1658,77 @@ const commands: Record<string, () => Promise<void>> = {
     })
   },
 
+  "copy-hold": async () => {
+    if (required("cut") !== "copy") fail(`--cut takes ${copyCuts.join(", ")}`)
+    const mib = mibOption()
+    const script = JSON.stringify({
+      responses: [{ text: "Lead settled." }],
+      repeat: true,
+      byModel: {
+        lead: {
+          responses: [
+            {
+              toolCalls: [
+                {
+                  name: "subagent_create",
+                  arguments: { agent: "researcher", name: "copy", arguments: { topic: "copy", files: [copySource] } },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    })
+    const db = required("db")
+    const stores = Layer.provide(layer, SqliteLive({ filename: db }))
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const lead = (yield* startThread("lead")).id
+        const bytes = new Uint8Array(randomBytes(mib * MiB))
+        yield* FileStore.use((store) =>
+          store.writeFile(lead, parseFilePath(copySource), bytes, "application/octet-stream", undefined, external),
+        )
+        print({ runtime: platformName, pid: process.pid, thread: lead, ...copyState(db, lead) })
+        yield* sendMessage(lead, "copy", { provider: scriptedProvider(yield* decodeScript(script)) }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, holdCopy()),
+        )
+        fail("the create finished without reaching the copy cut")
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
+            Layer.provide(PlatformLive),
+          ),
+        ),
+      ),
+    )
+  },
+  "subagent-kill-mid-copy": async () => {
+    const db = required("db")
+    const rounds = roundsOption(1)
+    const fixed = option("cut")
+    if (fixed !== undefined && !copyCuts.some((cut) => cut === fixed)) fail(`--cut takes ${copyCuts.join(", ")}`)
+    const results = []
+    for (let round = 1; round <= rounds; round++) results.push(await killMidCopy(db, round))
+    print({ rounds, everyRoundPassed: results.every(Boolean) })
+    if (!results.every(Boolean)) process.exitCode = 1
+  },
+  "copy-bench": async () => {
+    const rounds = roundsOption(5)
+    const { measured, before, after, sameBytes } = await withStore(required("db"), copyBench(rounds))
+    for (const [mib, times] of measured)
+      print({
+        runtime: platformName,
+        runtimeVersion: process.versions.bun ?? process.versions.node,
+        mib,
+        rounds,
+        medianMs: round(median(times)),
+        minMs: round(Math.min(...times)),
+        maxMs: round(Math.max(...times)),
+        sameBytes: sameBytes.get(mib) ?? false,
+      })
+    print({ runtime: platformName, chunksBefore: before, chunksAfter: after, noChunkWritten: before === after })
+    if (before !== after || [...sameBytes.values()].some((same) => !same)) process.exitCode = 1
+  },
   "files-bench": async () => {
     const rounds = roundsOption(3)
     const mib = Number(option("mib") ?? 100)

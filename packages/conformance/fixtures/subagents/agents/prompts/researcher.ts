@@ -20,5 +20,9 @@ export default definePrompt({
     },
   ],
   tools: ["tree", "read_arguments", "pause_step", "hold", "end_session"],
-  requiredSchema: z.object({ topic: z.string(), label: z.string().optional() }),
+  requiredSchema: z.object({
+    topic: z.string(),
+    label: z.string().optional(),
+    files: z.union([z.string(), z.array(z.string())]).optional(),
+  }),
 })

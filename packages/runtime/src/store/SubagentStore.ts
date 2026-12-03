@@ -1,6 +1,8 @@
 import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
+import type { SqlError } from "effect/sql/SqlError"
+import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
@@ -33,7 +35,15 @@ export interface NewChild {
   readonly maxInstances: number
   readonly creationArguments: Readonly<Record<string, unknown>>
   readonly firstMessage: QueueMessageInput
+  // Rule 50: a policy that copies the files initAttachmentsProperty names into the target, in the create's transaction,
+  // and returns the first message naming the copies.
+  readonly withCopies?:
+    | ((sql: SqlClient, target: string) => Effect.Effect<QueueMessageInput, AttachmentRefused | SqlError>)
+    | undefined
 }
+
+const firstMessage = (sql: SqlClient, child: NewChild, target: string) =>
+  child.withCopies?.(sql, target) ?? Effect.succeed(child.firstMessage)
 
 type Text = string | Uint8Array
 
@@ -193,14 +203,19 @@ const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: num
       thread_name: stored(child.threadName),
       parent_communication: child.parentCommunication,
     })}`
-    const payload = yield* json("the queue entry", child.firstMessage)
+    const payload = yield* json("the queue entry", yield* firstMessage(sql, child, reference))
     const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
       ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })} RETURNING seq`
     return { reference, seq: entry?.seq ?? 0 }
   })
 
-// Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton.
-const continuation = (child: NewChild) => ({ kind: "message" as const, message: child.firstMessage })
+// Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton with its
+// copies (rule 50).
+const continuation = (sql: SqlClient, child: NewChild, singleton: string) =>
+  Effect.map(firstMessage(sql, child, singleton), (message) => ({
+    kind: "message" as const,
+    message,
+  }))
 
 // The wait a blocking call inserts with the entry it admits (rule 31), with the names its parent declares secret then.
 export interface NewWait {
@@ -213,12 +228,13 @@ export interface NewWait {
 // fenced on the parent's origin, checked first and again last. continues names a blocking singleton relationship: when
 // it has a live instance, the same transaction admits the message to it instead, with a wake. The child may be a policy,
 // which runs after the fence and the singleton's selection with no yield before the commit, so the rows store what it
-// decides with the live values it reads then, and a continuation's policy can classify its target first (rule C5).
+// decides with the values it reads then through the transaction's client, and a continuation's policy can classify its
+// target first (rule C5).
 const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
   Effect.fn("SubagentStore.create")(
     function* <E = never, R = never>(
       parentId: string,
-      given: NewChild | ((singleton: string | undefined) => Effect.Effect<NewChild, E, R>),
+      given: NewChild | ((singleton: string | undefined, sql: SqlClient) => Effect.Effect<NewChild, E, R>),
       origin: WriteOrigin,
       wait?: NewWait,
       continues?: string,
@@ -230,7 +246,7 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
           WHERE t.parent_id = ${parentId} AND s.relationship = ${relationship} AND t.terminated_at IS NULL
           ORDER BY s.rowid`
       const singleton = wait && continues !== undefined ? (yield* liveOf(continues))[0]?.reference : undefined
-      const child = typeof given === "function" ? yield* given(singleton) : given
+      const child = typeof given === "function" ? yield* given(singleton, sql) : given
       const live = singleton === undefined ? yield* liveOf(child.relationship) : []
       if (singleton === undefined && live.length >= child.maxInstances)
         return yield* new SubagentMaxInstances({
@@ -242,7 +258,10 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
       const { reference, seq } =
         singleton === undefined
           ? yield* insertChild(sql, parentId, child, now)
-          : { reference: singleton, seq: (yield* enqueue(singleton, continuation(child), true, now)).seq }
+          : {
+              reference: singleton,
+              seq: (yield* enqueue(singleton, yield* continuation(sql, child, singleton), true, now)).seq,
+            }
       if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
       const late = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (late) return yield* late

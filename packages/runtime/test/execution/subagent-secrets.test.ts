@@ -83,7 +83,7 @@ it.effect(
             delivery(
               ref,
               resultText(ref, "[redacted]") +
-                "\n\nSpindle did not copy /[redacted], because this version does not copy files between threads.",
+                "\n\nSpindle did not copy /[redacted], because /[redacted] does not exist.",
             ),
           )
         if (kind === "error") {

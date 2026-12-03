@@ -32,6 +32,13 @@ const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: Rea
 // Rules 23 and 44: the runtime's own account of where a message from code came from. It never comes from input.
 export type Provenance = { readonly subagent_id?: string; readonly forwarded_from?: string }
 
+// Rule 50 and decision D2: the writer of a message that crosses to another thread. Its tree supplies the attachments,
+// and its live set with the rows it classifies at commit, by type or by these declared names, redacts the message.
+export interface Writer {
+  readonly source: string
+  readonly names: ReadonlySet<string>
+}
+
 // What a caller asks the queue to hold. Who wrote a message is the caller's trusted fact, never read from the payload.
 export type Admission =
   | { readonly kind: "message"; readonly author: "human"; readonly message: QueueMessageInput }
@@ -40,6 +47,7 @@ export type Admission =
       readonly author: "code"
       readonly input: unknown
       readonly provenance?: Provenance | undefined
+      readonly crossing?: Writer | undefined
     }
   | {
       readonly kind: "tool"
@@ -106,8 +114,14 @@ const queueRefused = (problem: string) => new QueueRefused({ message: `queueMess
 
 // Messages section 4: a message from code is user code's text. Each field is read once into inert data here, and the
 // returned policy redacts that data with the live set when the queue's transaction runs it (rule C9, review finding 1).
-// A create's first entry, which commits in the create's own transaction, applies it too (rule 17).
-export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, provenance: Provenance = {}) =>
+// A create's first entry, which commits in the create's own transaction, applies it too (rule 17). A crossing's attachments
+// stay as the writer named them, and the queue's transaction copies them from its tree (rule 50).
+export const codeMessage = (
+  input: unknown,
+  secrets: ReadonlySet<string>,
+  provenance: Provenance = {},
+  crossing?: Writer,
+) =>
   Effect.gen(function* () {
     if (!Predicate.isObject(input)) return yield* queueRefused("takes an object with a role and content")
     const { role, content, silent, metadata, attachments = [] } = input as Record<string, unknown>
@@ -120,7 +134,7 @@ export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, proven
     if (Result.isFailure(plain)) return yield* notJson("queued metadata", plain.failure, secrets)
     const items = Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
     const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success as CodeSnapshot["metadata"] }
-    return () => codePolicy(snapshot, items, secrets, provenance)
+    return () => codePolicy(snapshot, items, secrets, provenance, crossing)
   })
 
 interface CodeSnapshot {
@@ -130,33 +144,48 @@ interface CodeSnapshot {
   readonly metadata: Record<string, unknown> | undefined
 }
 
+// Review R6: a caller's key that the provenance names is dropped, the rest is redacted, and the provenance is written
+// after, so a live set that holds a key or the reference cannot redact it.
+const messageOf =
+  ({ role, content, silent, metadata }: CodeSnapshot, provenance: Provenance) =>
+  (redact: (text: string) => string, refs: ReadonlyArray<AttachmentRef> = []): QueuedMessage => {
+    const trusted = Object.entries(provenance).filter(
+      (field): field is [string, string] => typeof field[1] === "string",
+    )
+    const kept = metadata && Object.entries(metadata).filter(([key]) => !Object.hasOwn(provenance, key))
+    const merged =
+      kept === undefined && trusted.length === 0
+        ? undefined
+        : { ...redactMetadata(Object.fromEntries(kept ?? []), redact), ...Object.fromEntries(trusted) }
+    return {
+      role,
+      content: redact(content),
+      ...(silent === undefined ? {} : { silent }),
+      ...(merged === undefined ? {} : { metadata: merged }),
+      ...(refs.length === 0 ? {} : { attachments: [...refs] }),
+      ...(provenance.subagent_id === undefined ? {} : { subagent_id: provenance.subagent_id }),
+    }
+  }
+
+// A crossing's message is built again with the set its copies are sanitized with when the queue's transaction commits
+// (fix round 1, blocker 1), so the entry here only holds the live set's version.
 const codePolicy = (
   snapshot: CodeSnapshot,
   attachments: ReadonlyArray<unknown>,
   secrets: ReadonlySet<string>,
   provenance: Provenance,
+  writer: Writer | undefined,
 ): Effect.Effect<Admitted & { readonly entry: Extract<QueueEntry, { kind: "message" }> }, QueueRefused> => {
-  const { role, content, silent, metadata } = snapshot
   const redact = redactor(secrets)
+  const message = messageOf(snapshot, provenance)
+  if (writer !== undefined) {
+    const { source, names } = writer
+    const crossing = { source, items: attachments, secrets: { values: secrets, names }, message }
+    return Effect.succeed({ entry: { kind: "message", message: message(redact) }, files: [], crossing })
+  }
   const files = attachmentsOf(attachments, redact)
   if (typeof files === "string") return Effect.fail(queueRefused(files))
-  // Review R6: a caller's key that the provenance names is dropped, the rest is redacted, and the provenance is written
-  // after, so a live set that holds a key or the reference cannot redact it.
-  const trusted = Object.entries(provenance).filter((field): field is [string, string] => typeof field[1] === "string")
-  const kept = metadata && Object.entries(metadata).filter(([key]) => !Object.hasOwn(provenance, key))
-  const merged =
-    kept === undefined && trusted.length === 0
-      ? undefined
-      : { ...redactMetadata(Object.fromEntries(kept ?? []), redact), ...Object.fromEntries(trusted) }
-  const message: QueuedMessage = {
-    role,
-    content: redact(content),
-    ...(silent === undefined ? {} : { silent }),
-    ...(merged === undefined ? {} : { metadata: merged }),
-    ...(files.refs.length === 0 ? {} : { attachments: files.refs }),
-    ...(provenance.subagent_id === undefined ? {} : { subagent_id: provenance.subagent_id }),
-  }
-  return Effect.succeed({ entry: { kind: "message", message }, files: files.pending })
+  return Effect.succeed({ entry: { kind: "message", message: message(redact, files.refs) }, files: files.pending })
 }
 
 // Ownership decision 10 of the M1-6 round: queued tool arguments are data the tool acts on, so a secret refuses them.
@@ -185,7 +214,7 @@ export const admissionPolicy = (
 ): Effect.Effect<Policy, QueueRefused | ValueNotJson> => {
   if (admission.kind === "tool") return toolEntry(admission, secrets)
   if (admission.kind === "message" && admission.author === "code")
-    return codeMessage(admission.input, secrets, admission.provenance)
+    return codeMessage(admission.input, secrets, admission.provenance, admission.crossing)
   const entry: QueueEntry =
     admission.kind === "agent"
       ? { kind: "agent", agentName: admission.agentName }

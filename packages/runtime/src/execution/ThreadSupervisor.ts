@@ -6,6 +6,7 @@ import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
+import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { LinkedSecrets } from "#runtime/execution/env.ts"
@@ -398,7 +399,9 @@ const relayedControl = (
   const admitted = (admission: Admission) =>
     Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
   return {
-    queueMessage: (input, provenance) => admitted({ kind: "message", author: "code", input, provenance }),
+    // Rule 50: every message through a relayed handle crosses, so its attachments come from the writer's tree.
+    queueMessage: (input, provenance) =>
+      admitted({ kind: "message", author: "code", input, provenance, crossing: writerOf(authority) }),
     queueTool: (tool, args) => admitted({ kind: "tool", target: tool, args, side: null }),
     terminate: terminate(target, origin),
     status: statusOf(target),
