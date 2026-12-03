@@ -147,6 +147,7 @@ const lifecycleSource = (call: LifecycleCall): CrossingSource => {
     origin: own,
     chain: origin.kind === "handle" ? origin.chain : undefined,
     secrets: call.context.secrets.values,
+    names: call.context.secrets.names,
   }
 }
 

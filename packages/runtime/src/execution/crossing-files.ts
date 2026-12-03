@@ -2,7 +2,7 @@ import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
 import { Data, Effect, Predicate, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { type Provenance, plainFields } from "#runtime/execution/admission.ts"
+import { type Provenance, plainFields, type Writer } from "#runtime/execution/admission.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { AdmissionError, RelayedControl } from "#runtime/execution/thread-state.ts"
@@ -11,7 +11,7 @@ import type { Registry } from "#runtime/registry/Registry.ts"
 import { copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import { type FilePath, toFilePath } from "#runtime/store/file-path.ts"
-import type { ValueNotJson } from "#runtime/store/model.ts"
+import type { QueuedMessage, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
 import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts"
 import { type FileRow, isAttachmentRef, text, toFileRecord } from "#runtime/store/schema.ts"
@@ -26,6 +26,11 @@ export interface Crossing {
   readonly source: string
   readonly items: ReadonlyArray<unknown>
   readonly secrets: ChildSecrets
+}
+
+// An admission's crossing builds its message with the set its copies are sanitized with (fix round 1, blocker 1).
+export interface MessageCrossing extends Crossing {
+  readonly message: (redact: (text: string) => string, refs?: ReadonlyArray<AttachmentRef>) => QueuedMessage
 }
 
 // Rule 53 and decision D1: outside a close, an item that cannot be copied fails the write, which copies nothing.
@@ -111,11 +116,14 @@ const refOf = (named: Resolved, copied: FileRow, redact: (text: string) => strin
   } satisfies AttachmentRef
 }
 
-// The one copy step. Decision D2: display text is redacted with the writer's live set and every value it classifies when
-// the write commits, which covers a child's secret going up (rule 43). Nothing is written until every item resolves.
-const crossFiles = (sql: SqlClient, { source, items, secrets }: Crossing, target: string) =>
+// Decision D2: a crossing redacts with the writer's live set and every value it classifies when the write commits, by
+// type or by a declared name, which covers a child's secret going up (rule 43).
+const committed = (sql: SqlClient, { source, secrets }: Crossing) =>
+  Effect.map(classifiedAt(sql, source, secrets), redactor)
+
+// The one copy step. Nothing is written until every item resolves.
+const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string, redact: (text: string) => string) =>
   Effect.gen(function* () {
-    const redact = redactor(yield* classifiedAt(sql, source, secrets))
     const labels = items.map((item) => redact(labelOf(item)))
     const refused = (problem: Problem): Crossed =>
       Result.fail({ labels, problem: `${redact(problem.label)} ${problem.reason}` })
@@ -146,8 +154,17 @@ const crossFiles = (sql: SqlClient, { source, items, secrets }: Crossing, target
 export const itemsOf = (value: unknown): ReadonlyArray<unknown> =>
   value == null ? [] : Array.isArray(value) ? value : [value]
 
-// A create's first entry, a continuation, subagent_message and a relayed queueMessage: the message names the copies,
-// or the write fails (rule 53).
+// The copies a crossing's message names, or a refusal of the whole write (rule 53).
+const copiedRefs = (sql: SqlClient, crossing: Crossing, target: string, redact: (text: string) => string) =>
+  Effect.flatMap(
+    crossFiles(sql, crossing, target, redact),
+    Result.match({
+      onFailure: (refusal) => Effect.fail(new AttachmentRefused({ problem: refusal.problem })),
+      onSuccess: Effect.succeed,
+    }),
+  )
+
+// A create's first entry and a continuation: the message names the copies, or the write fails.
 export const crossedMessage = <M extends QueueMessageInput>(
   sql: SqlClient,
   message: M,
@@ -156,22 +173,20 @@ export const crossedMessage = <M extends QueueMessageInput>(
 ): Effect.Effect<M, AttachmentRefused | SqlError> =>
   crossing === undefined || crossing.items.length === 0
     ? Effect.succeed(message)
-    : Effect.flatMap(
-        crossFiles(sql, crossing, target),
-        Result.match({
-          onFailure: (refusal) => Effect.fail(new AttachmentRefused({ problem: refusal.problem })),
-          onSuccess: (refs) => Effect.succeed({ ...message, attachments: refs }),
-        }),
+    : Effect.flatMap(committed(sql, crossing), (redact) =>
+        Effect.map(copiedRefs(sql, crossing, target, redact), (refs) => ({ ...message, attachments: refs })),
       )
 
-// Rule 50: an admission whose message crosses from another thread names the copies its transaction makes.
+// Rule 50: subagent_message and a relayed queueMessage. The message and its copies are sanitized with one set, read when
+// the admission's transaction commits.
 export const crossedEntry = (sql: SqlClient, { entry, files, crossing }: Admitted, target: string) =>
-  entry.kind === "message"
-    ? Effect.map(crossedMessage(sql, entry.message, crossing, target), (message) => ({
-        entry: { ...entry, message },
-        files,
-      }))
-    : Effect.succeed({ entry, files })
+  entry.kind !== "message" || crossing === undefined
+    ? Effect.succeed({ entry, files })
+    : Effect.gen(function* () {
+        const redact = yield* committed(sql, crossing)
+        const refs = crossing.items.length === 0 ? [] : yield* copiedRefs(sql, crossing, target, redact)
+        return { entry: { ...entry, message: crossing.message(redact, refs) }, files }
+      })
 
 // Rule 39 and R1: inside a close a refusal degrades. Nothing is copied, and the close's text names every attachment.
 export interface CloseFiles {
@@ -181,7 +196,7 @@ export interface CloseFiles {
 export const noFiles: CloseFiles = { refs: [], note: "" }
 export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =>
   Effect.map(
-    crossFiles(sql, crossing, target),
+    Effect.flatMap(committed(sql, crossing), (redact) => crossFiles(sql, crossing, target, redact)),
     Result.match({
       onFailure: (refusal): CloseFiles => ({
         refs: [],
@@ -192,7 +207,10 @@ export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =
   )
 
 // Decision D3: the writer is the head of the authority chain, the code that makes the write. cross always adds a link.
-export const writerOf = (authority: Authority) => authority.chain[0]?.threadId ?? authority.target.id
+export const writerOf = (authority: Authority): Writer => ({
+  source: authority.chain[0]?.threadId ?? authority.target.id,
+  names: authority.names,
+})
 
 // R2: a create copies the files its caller named, apart from the redacted arguments that the child's schema and the
 // child see. The schema's output must keep the selector as the schema saw it, or the create is refused.

@@ -538,7 +538,7 @@ it.effect("finding 9 rule C4 a relayed control is bound to its authority's targe
     yield* settled(second)
     const supervisor = yield* ThreadSupervisor
     const target = yield* ThreadStore.use((store) => store.getThread(first))
-    const source = { threadId: id, origin: external, secrets: new Set([secret]) }
+    const source = { threadId: id, origin: external, secrets: new Set([secret]), names: new Set<string>() }
     const authority = yield* cross(source, target)
     // The control of another thread gives a control bound to the authority, which takes no origin and no secret set.
     const relayed = supervisor.control(second).relayed(authority)

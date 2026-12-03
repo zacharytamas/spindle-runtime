@@ -873,6 +873,7 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   origin: bridge.ownOrigin,
   chain: state.chain,
   secrets: state.secrets.values,
+  names: state.secrets.names,
   caller: state.caller,
   authority: state.authority,
 })

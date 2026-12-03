@@ -3,7 +3,7 @@ import { Context, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
-import { type Crossing, crossedEntry } from "#runtime/execution/crossing-files.ts"
+import { crossedEntry, type MessageCrossing } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
@@ -233,7 +233,7 @@ export interface Admitted {
   readonly entry: QueueEntry
   readonly files: ReadonlyArray<PendingFile>
   // Rule 50: the attachments of a message that crosses from another thread, copied in the admission's transaction.
-  readonly crossing?: Crossing | undefined
+  readonly crossing?: MessageCrossing | undefined
 }
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
