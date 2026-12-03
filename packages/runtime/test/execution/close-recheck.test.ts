@@ -36,21 +36,21 @@ it.effect(
     })
     const wrapper = Layer.effect(
       RunStore,
-      RunStore.use((store) =>
-        Effect.succeed({
-          ...store,
-          settle: (...args: Parameters<typeof store.settle>) => {
-            const facts = args[3].upward
-            if (!args[3].direct || args[3].sessionAction !== "state_stop_session" || facts === undefined)
-              return store.settle(...args)
-            observed = Array.from(facts.secrets.names)
-            return Effect.gen(function* () {
-              activeClassified = (yield* classifiedAt(yield* SqlClient, args[0], facts.secrets)).has(fresh)
-              return yield* store.settle(...args)
-            })
-          },
-        }),
-      ),
+      Effect.gen(function* () {
+        const store = yield* RunStore
+        const sql = yield* SqlClient
+        const settle: typeof store.settle = (...args) => {
+          const facts = args[3].upward
+          if (!args[3].direct || args[3].sessionAction !== "state_stop_session" || facts === undefined)
+            return store.settle(...args)
+          observed = Array.from(facts.secrets.names)
+          return Effect.flatMap(classifiedAt(sql, args[0], facts.secrets), (set) => {
+            activeClassified = set.has(fresh)
+            return store.settle(...args)
+          })
+        }
+        return RunStore.of({ ...store, settle })
+      }),
     )
     const declared = defineTool({
       description: "Tool with a declared name",
