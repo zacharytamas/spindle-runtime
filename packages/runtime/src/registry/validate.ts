@@ -125,6 +125,14 @@ export const validate = Effect.map(Registry, (registry): Validation => {
           ? `Prompt ${names[0]} includes itself`
           : `Prompts ${listed(names)} include each other (${[...names, names[0]].join(" -> ")})`,
       )
+    else if (definition.kind === "agent")
+      at.report(
+        "subagent_immediate_cycle",
+        path,
+        cycle.length === 1
+          ? `Agent ${names[0]} spawns itself as an immediate child, so its creation does not end`
+          : `Agents ${listed(names)} spawn each other as immediate children (${[...names, names[0]].join(" -> ")}), so their creation does not end`,
+      )
     else if (cycle.length > 1)
       at.report(
         "model_fallback_circular",

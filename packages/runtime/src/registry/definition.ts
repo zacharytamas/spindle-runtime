@@ -17,6 +17,7 @@ type IssueCode =
   | "agent_handler_undefined"
   | "subagent_agent_undefined"
   | "subagent_relationship_tool_collision"
+  | "subagent_immediate_cycle"
   | "hook_undefined"
   | "hook_reference_is_handler"
   | "prompt_name_missing"
