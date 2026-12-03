@@ -348,7 +348,8 @@ const sessionCall = (
 
 // Review finding 6: the run records its side A reply as it stores it, so a limit message never infers who wrote a reply.
 const persisted = (side: SideScope, thread: ThreadScope, assistant: Message, seq: number, calls: number) => {
-  if (side.turn.side === "a" && !thread.promptCallback && assistant.content) thread.run.recordReply(seq)
+  if (side.turn.side === "a" && !thread.promptCallback && assistant.content)
+    thread.run.recordReply({ seq, text: assistant.content })
   return thread.record("persist-response", `${assistant.id}, ${calls} tool calls`)
 }
 

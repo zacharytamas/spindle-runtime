@@ -157,8 +157,8 @@ export class Execution {
   #delivered: string | undefined
   // Fix round 2: the names a direct run's prepared definitions declare secret. A turn-driven run reads its agent scope's.
   #declared: ReadonlySet<string> | undefined
-  // Review finding 6: the sequence of the last reply that side A's own prompt wrote in this run.
-  #reply: number | undefined
+  // Review finding 6: the sequence and text of the last reply that side A's own prompt wrote in this run.
+  #reply: { readonly seq: number; readonly text: string } | undefined
   #sessionEnd: End | undefined
   #promptFailure: PromptError | undefined
 
@@ -196,8 +196,8 @@ export class Execution {
   declare(names: ReadonlySet<string>) {
     this.#declared = names
   }
-  recordReply(seq: number) {
-    this.#reply = seq
+  recordReply(reply: { readonly seq: number; readonly text: string }) {
+    this.#reply = reply
   }
   // Review R5: the parent this run's committed settlement enqueued an upward entry for, read after the settlement.
   get delivered() {

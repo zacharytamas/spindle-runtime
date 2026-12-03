@@ -60,12 +60,13 @@ const entryOf =
 
 // Review R1, N5 and finding 6: the reply the closing run recorded as its side A prompt's, when it is still stored in this
 // session with text. Who wrote it is the run's record, never inferred from the row's role, flow or depth.
-const lastReply = (sql: SqlClient, childId: string, seq: number) =>
+// Fix round 2: the row must still hold the text that side A wrote, so a reply that another side edited is not quoted.
+const lastReply = (sql: SqlClient, childId: string, reply: NonNullable<UpwardFacts["reply"]>) =>
   Effect.map(
     sql<{ content: Uint8Array | string }>`SELECT ${sql.literal(textColumn("content"))} FROM messages
-      WHERE thread_id = ${childId} AND seq = ${seq} AND seq >= (SELECT session_seq FROM threads WHERE id = ${childId})
-        AND content IS NOT NULL AND content <> ''`,
-    (rows) => (rows[0] === undefined ? undefined : text(rows[0].content)),
+      WHERE thread_id = ${childId} AND seq = ${reply.seq}
+        AND seq >= (SELECT session_seq FROM threads WHERE id = ${childId})`,
+    (rows) => (rows[0] !== undefined && text(rows[0].content) === reply.text ? reply.text : undefined),
   )
 
 // A settlement with no facts never quotes a reply, because it has no live set to redact one with.
@@ -74,8 +75,8 @@ const textOf = (sql: SqlClient) => (childId: string, released: Released, facts: 
     if (released.session.kind !== "close")
       return `Subagent (reference: ${childId}) failed to start:${body(facts?.error)}`
     const { cause } = released.session
-    const seq = cause === "max_session_turns" ? facts?.reply : undefined
-    const reply = seq === undefined ? undefined : yield* lastReply(sql, childId, seq)
+    const recorded = cause === "max_session_turns" ? facts?.reply : undefined
+    const reply = recorded === undefined ? undefined : yield* lastReply(sql, childId, recorded)
     return closeText(childId, cause, facts, reply)
   })
 

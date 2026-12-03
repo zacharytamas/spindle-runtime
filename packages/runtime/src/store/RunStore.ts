@@ -100,8 +100,8 @@ export interface UpwardFacts {
   readonly result?: string | undefined
   // session_stop and session_fail: the bound call's attachmentsProperty paths.
   readonly attachments?: ReadonlyArray<string> | undefined
-  // The sequence of the last reply that the closing run's side A prompt wrote, which a limit message quotes.
-  readonly reply?: number | undefined
+  // The sequence and text of the last reply that the closing run's side A prompt wrote, which a limit message quotes.
+  readonly reply?: { readonly seq: number; readonly text: string } | undefined
   // The End's error.message, for step_error, fatal_error, and a start failure.
   readonly error?: string | undefined
   // state_stop_session: options.notifyParent and options.status, already validated.
