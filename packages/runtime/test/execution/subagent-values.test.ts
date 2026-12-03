@@ -399,6 +399,145 @@ it.effect("a blocking singleton continues at rest without the value its launcher
   }),
 )
 
+it.effect("a blocking singleton continues with an argument equal to the parent's rotated scoped value", () =>
+  withDatabaseFile((filename) => {
+    const finish = defineTool({
+      description: "Finish",
+      execute: async (s) => {
+        await s.stopSession({ result: "done" })
+        return ok("done")
+      },
+    })
+    const provider = new ScriptedProvider([calls("finish"), calls("finish")])
+    const setup: ExtendedSetup = {
+      provider,
+      tools: { finish },
+      agents: [plain("worker", "page")],
+      prompts: [
+        prompt("page", {
+          requiredSchema: z.object({ topic: z.enum(["first", "storybook"]) }),
+          variables: [textVariable("COLOR", true)],
+          tools: ["finish"],
+        }),
+      ],
+      side: {
+        stopOnResponse: true,
+        subagents: [
+          { agent: "worker", scopedEnv: ["COLOR"], maxInstances: 1, blocking: true, parentCommunication: "explicit" },
+        ],
+      },
+    }
+    const create = (topic: string) => ({ agent: "worker", name: "chart", arguments: { topic } })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const root = yield* stateAtRest(id)
+      const [first, second] = yield* Effect.promise(async () => {
+        await root.setEnv("COLOR", "blue", { type: "text" })
+        const first = await root.invokeTool("subagent_create", create("first"))
+        await root.setEnv("COLOR", "storybook", { type: "text" })
+        return [first, await root.invokeTool("subagent_create", create("storybook"))]
+      })
+      expect(first, first?.error).toMatchObject({ status: "success" })
+      expect(second, second?.error).toMatchObject({ status: "success" })
+      expect(provider.requests).toHaveLength(2)
+      const [worker] = yield* query(filename, "SELECT reference FROM subagents")
+      expect(yield* query(filename, "SELECT reference FROM subagents")).toHaveLength(1)
+      expect(yield* storedRows(filename, String(worker?.reference))).toEqual([
+        { name: "COLOR", value: "blue", type: "text", transfer: 1 },
+      ])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
+)
+
+it.effect("a create whose transfers hid an argument refuses a singleton another call made while it validated", () =>
+  withDatabaseFile((filename) => {
+    const finish = defineTool({
+      description: "Finish",
+      execute: async (s) => {
+        await s.stopSession({ result: "done" })
+        return ok("done")
+      },
+    })
+    let paused = false,
+      reached = () => {},
+      resume = () => {}
+    const validating = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const schema = z.object({ topic: z.string() }).superRefine(async () => {
+      if (paused) return
+      paused = true
+      reached()
+      await released
+    })
+    const create = (topic: string) => ({ agent: "worker", name: "chart", arguments: { topic } })
+    let hidden: ToolResult | undefined, made: ToolResult | undefined
+    // Two creates of one execution: the second makes the singleton while the first is validated for a fresh child.
+    const launch = defineTool({
+      description: "Create two workers",
+      uses: ["subagent_create"],
+      execute: async (s) => {
+        const first = s.invokeTool("subagent_create", create("storybook"))
+        await validating
+        made = await s.invokeTool("subagent_create", create("first"))
+        resume()
+        hidden = await first
+        return ok("launched")
+      },
+    })
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([calls("launch"), calls("finish"), { text: "done" }]),
+      tools: { finish, launch },
+      agents: [plain("worker", "page")],
+      prompt: { tools: ["launch"] },
+      prompts: [prompt("page", { requiredSchema: schema, tools: ["finish"] })],
+      side: {
+        stopOnResponse: true,
+        subagents: [
+          { agent: "worker", scopedEnv: ["COLOR"], maxInstances: 1, blocking: true, parentCommunication: "explicit" },
+        ],
+      },
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const caller = yield* stateAtRest(id)
+      yield* Effect.promise(() => caller.setEnv("COLOR", "storybook", { type: "text" }))
+      yield* sendMessage(id, "start")
+      expect(made, made?.error).toMatchObject({ status: "success" })
+      expect(hidden).toMatchObject({ status: "error", error: expect.stringContaining("Call subagent_create again") })
+      const [worker] = yield* query(filename, "SELECT reference FROM subagents")
+      expect(yield* query(filename, "SELECT reference FROM subagents")).toHaveLength(1)
+      expect(yield* query(filename, "SELECT payload FROM queue WHERE thread_id=?", [worker?.reference])).toEqual([])
+      expect(
+        yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [worker?.reference]),
+      ).toEqual([{ content: JSON.stringify({ topic: "first" }) }])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
+)
+
+it.effect("a fresh create missing scoped values and a required argument names every missing value", () =>
+  withDatabaseFile((filename) =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const result = yield* invoke(id, "subagent_create", { agent: "worker", name: "chart", arguments: {} })
+      expect(result).toMatchObject({
+        status: "error",
+        error_code: "subagent_env_required",
+        error_data: { missing: ["COLOR", "REGION"] },
+      })
+      expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
+      for (const table of ["subagents", "queue"]) expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+    }).pipe(
+      Effect.provide(
+        makeLayer(pageSetup(z.object({ topic: z.string() }), { scopedEnv: ["COLOR", "REGION"] }), { filename }),
+      ),
+    ),
+  ),
+)
+
 const interpolation: Partial<PromptDefinition> = {
   variables: [textVariable("WORK_ID")],
   prompt: [{ type: "env", property: "WORK_ID" }],

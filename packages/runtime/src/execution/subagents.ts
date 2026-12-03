@@ -19,7 +19,7 @@ import {
   modelView,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
-import { lookupTransfers, resolveTransfers, SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
+import { resolveTransfers, SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
 import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
@@ -268,6 +268,15 @@ const transfersAt = Effect.fnUntraced(function* (
   return yield* resolveTransfers(name, declared, call.scope, secrets)
 })
 
+// Rule 16: the live instance that a blocking singleton's create would continue, which its transaction selects again.
+const liveSingleton = (call: LifecycleCall, { name, declared }: LifecycleCall["view"][number]) =>
+  declared.blocking === true && declared.maxInstances === 1
+    ? Effect.map(
+        SubagentStore.use((store) => store.list(call.context.thread.id)),
+        (rows) => rows.find((row) => row.relationship === name && row.terminated_at === null),
+      )
+    : Effect.undefined
+
 // Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
 // redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
 // Rules 16 and 31 and review R7: a blocking call's transaction also inserts its wait, and may continue the live
@@ -279,6 +288,7 @@ const commitChild = Effect.fnUntraced(function* (
   name: string,
   given: Record<string, unknown>,
   files: ReadonlyArray<unknown>,
+  hidden: boolean,
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
@@ -298,8 +308,9 @@ const commitChild = Effect.fnUntraced(function* (
       // validated arguments as they are too.
       const transfers = singleton === undefined ? yield* transfersAt(sql, call, relationship) : []
       const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
-      if (JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given))
-        return yield* new ArgumentsClassified()
+      const changed = JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given)
+      // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
+      if (changed || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
       if (singleton !== undefined)
         yield* Effect.flatMap(
           ThreadStore.use((store) => store.getThread(singleton)),
@@ -334,21 +345,24 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   if (Result.isFailure(parsed)) return parsed.failure
   const relationship = inView(call, parsed.success.agent)
   if (Result.isFailure(relationship)) return relationship.failure
-  const child = yield* lookup("agent", relationship.success.declared.agent, call.context.turn.agent)
-  if (child === undefined) return toolFailure(`No agent named ${relationship.success.declared.agent} is defined`)
+  const { name, declared } = relationship.success
+  const child = yield* lookup("agent", declared.agent, call.context.turn.agent)
+  if (child === undefined) return toolFailure(`No agent named ${declared.agent} is defined`)
   // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set. Fix
   // round 2: the live set first learns every row of the caller classified now, by type or by a declared name, which
   // another handle may have written after the set was made.
   yield* loadThreadSecrets(call.context.thread.id, call.context.secrets)
-  // Review findings 3 and 7: the validator also sees every value the create could transfer now. Whether it transfers,
-  // and which values, is settled in its transaction, which may continue a live singleton instead.
-  const looked = yield* Effect.result(lookupTransfers(relationship.success.declared, call.scope, call.context.secrets))
+  // Review findings 3 and 7, recheck 1 R1 and R2: a continuation transfers nothing, so only a fresh child requires its
+  // transfers and hides them from the validator. The transaction settles the branch again.
+  const fresh = (yield* liveSingleton(call, relationship.success)) === undefined
+  const looked = fresh
+    ? yield* Effect.result(resolveTransfers(name, declared, call.scope, call.context.secrets))
+    : Result.succeed([])
   if (Result.isFailure(looked)) return yield* refused(call.context, looked.failure)
-  const hidden = looked.success.transfers.map((row) => row.value)
-  const seen = redactor(new Set([...call.context.secrets.values, ...hidden]))
+  const seen = redactor(new Set([...call.context.secrets.values, ...looked.success.map((row) => row.value)]))
   const raw = parsed.success.arguments ?? {}
   const args = mapStrings(raw, seen, seen)
-  const validated = yield* checkArguments(call.context, child, relationship.success.name, args)
+  const validated = yield* checkArguments(call.context, child, name, args)
   if (Result.isFailure(validated)) {
     // Recheck 2: a schema's diagnostic can quote a key or value the caller classified before or while it ran.
     yield* loadThreadSecrets(call.context.thread.id, call.context.secrets)
@@ -359,10 +373,18 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   const redact = redactor(call.context.secrets.values)
   if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args)) return toolFailure(argumentsClassified)
   // R2: the files come from the caller's own arguments, never from a redacted spelling.
-  const property = relationship.success.declared.initAttachmentsProperty
-  const files = createSelector(property, raw, args, validated.success)
+  const files = createSelector(declared.initAttachmentsProperty, raw, args, validated.success)
   if (Result.isFailure(files)) return toolFailure(files.failure)
-  return yield* commitChild(call, relationship.success, child, parsed.success.name, validated.success, files.success)
+  const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, redact, redact))
+  return yield* commitChild(
+    call,
+    relationship.success,
+    child,
+    parsed.success.name,
+    validated.success,
+    files.success,
+    hidden,
+  )
 })
 
 // Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
