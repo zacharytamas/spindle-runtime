@@ -146,7 +146,7 @@ const independentOf = Effect.fnUntraced(function* (
     (value) =>
       value !== found.value ||
       !found.secret ||
-      (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value)),
+      (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value, found.fromInstance)),
   )
   const independent = newSecrets(new Set([...(parent.caller ?? []), ...historical, ...other]), exempt)
   yield* learnRegistrySecrets(independent, exemptAgents)
@@ -206,7 +206,17 @@ export const spawnImmediate = (
         const rows = yield* childRows(relationship, agent, scope, secrets, parent)
         const { reference } = yield* insertChild(sql, parent.id, { ...rows, side, spawnGroupId }, yield* nowMicros)
         const ancestors = [...parent.ancestors, agent.qualifiedName]
-        const below = yield* spawnImmediate(sql, { ...parent, id: reference, agent, env: rows.transfers, ancestors })
+        const known = new Set([...shared.values, ...rows.transfers.map((row) => row.value)])
+        const named = [...(parent.named ?? []), ...parent.env]
+        const below = yield* spawnImmediate(sql, {
+          ...parent,
+          id: reference,
+          agent,
+          env: rows.transfers,
+          ancestors,
+          known,
+          named,
+        })
         spawned.push({ reference, parentId: parent.id }, ...below)
       }
     }

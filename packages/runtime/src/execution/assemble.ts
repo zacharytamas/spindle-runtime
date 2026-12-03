@@ -17,7 +17,7 @@ import type {
 import { Context, Effect, Equal, Predicate, Result, Scheduler } from "effect"
 import { Base64 } from "effect/encoding"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
-import { type EnvScope, loadThreadSecrets, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
+import { type EnvScope, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
 import { countHooks, type HookScope, transformHooks } from "#runtime/execution/hooks.ts"
 import {
@@ -32,7 +32,7 @@ import {
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import { bornImmediate, lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
-import { refuseTransferred } from "#runtime/execution/scoped-env.ts"
+import { refreshTransferred, refuseTransferred } from "#runtime/execution/scoped-env.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import {
   assignedAgent,
@@ -112,6 +112,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   turn: PromptSideValue,
   secrets: Secrets,
   validated: Readonly<Record<string, unknown>> | undefined,
+  used?: Set<string>,
 ) {
   const root = turn.prompt
   const variables = root.value.variables ?? []
@@ -151,7 +152,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
             return yield* new SetupError({
               message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, which a declaration or the provider config marks secret. A system prompt never holds a secret.`,
             })
-          yield* refuseTransferred(root.qualifiedName, part.property, secrets)
+          yield* refuseTransferred(root.qualifiedName, part.property, secrets, used)
           if (validated && Object.hasOwn(validated, part.property)) {
             const value = validated[part.property]
             if (value !== undefined) {
@@ -804,7 +805,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   // Runtime section 4 orders the seven steps of an assembly. Creation arguments render only on a child's side prompts
   // (rule 30). A nested prompt tool, which has a parent message, renders its own call's inputs alone (rule 29).
   const args = yield* renderArguments(turn.prompt, parent ? { ...thread, creationArguments: null } : thread)
-  const rendered = yield* renderSystemPrompt(turn, secrets, args)
+  const used = new Set<string>()
+  const rendered = yield* renderSystemPrompt(turn, secrets, args, used)
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
@@ -835,8 +837,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const request = buildRequest(turn, system, messages, run.signal, lifecycle)
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
-  // Review finding 1: the final check also covers a transferred value that a parent rotated since the run started.
-  yield* loadThreadSecrets(thread.id, secrets)
+  // Review finding 1 and Copilot T1: refresh transferred rows before the final check and recheck interpolated names.
+  yield* refreshTransferred(thread.id, turn.prompt.qualifiedName, used, secrets)
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
   // The observer gets its own messages, so that editing them cannot undo the redaction or the group check. The other

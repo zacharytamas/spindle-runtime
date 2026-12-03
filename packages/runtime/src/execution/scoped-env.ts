@@ -1,6 +1,13 @@
 import type { AgentDefinition, EnvValueType, SubagentRelationship } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
-import { type EnvScope, learnRow, lookupEnv, type Secrets, variablesOf } from "#runtime/execution/env.ts"
+import {
+  type EnvScope,
+  learnRow,
+  loadThreadSecrets,
+  lookupEnv,
+  type Secrets,
+  variablesOf,
+} from "#runtime/execution/env.ts"
 import {
   isAgentTool,
   isFunctionTool,
@@ -112,7 +119,13 @@ export const setEnvInherited = Effect.fnUntraced(function* (
 
 // Rule 47 and decision D6: interpolation refuses a transferred name at any length, before any argument of the same name
 // is used. A fresh read also catches a mark that another connection wrote after the execution learned its rows.
-export const refuseTransferred = Effect.fnUntraced(function* (prompt: string, name: string, secrets: Secrets) {
+export const refuseTransferred = Effect.fnUntraced(function* (
+  prompt: string,
+  name: string,
+  secrets: Secrets,
+  used?: Set<string>,
+) {
+  used?.add(name)
   if (!secrets.transferred.has(name)) {
     const row = yield* secrets.threadEnv(name)
     if (row === undefined || !row.transfer) return
@@ -121,6 +134,18 @@ export const refuseTransferred = Effect.fnUntraced(function* (prompt: string, na
   return yield* new SetupError({
     message: `Prompt ${prompt} interpolates variable ${name}, which a parent thread transferred. A transferred value never reaches a model.`,
   })
+})
+
+// Review finding 1 and Copilot T1: refresh stored rows before the final request check, and refuse dispatch if any
+// variable interpolated during renderSystemPrompt gained a transfer mark during a request hook.
+export const refreshTransferred = Effect.fnUntraced(function* (
+  threadId: string,
+  prompt: string,
+  used: ReadonlySet<string>,
+  secrets: Secrets,
+) {
+  yield* loadThreadSecrets(threadId, secrets)
+  for (const name of used) if (secrets.transferred.has(name)) yield* refuseTransferred(prompt, name, secrets)
 })
 
 // Rule 46 and section 16 item 5: a transfer whose names do not resolve on the parent creates nothing, and names every

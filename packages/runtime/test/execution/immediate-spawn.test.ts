@@ -916,3 +916,112 @@ it.effect("an immediate promotion redacts a secret that the parent rotated away 
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   }),
 )
+
+// Copilot Thread 3 on PR #70: undeclared instanceEnv() reads and env() reads of secret rows later rotated away must keep
+// their provenance so they still redact a secret-typed immediate nameEnv/descriptionEnv default with the same value.
+it.effect("an immediate promotion redacts an undeclared instanceEnv credential read earlier in the run", () =>
+  withDatabaseFile((filename) => {
+    const labelCred = "undeclared-label-42"
+    const aboutCred = "undeclared-about-99"
+    const readAndSpawn = defineTool({
+      description: "Read undeclared instance credential then create holder",
+      execute: async (state) => {
+        await state.instanceEnv?.("UNDECLARED_LABEL")
+        await state.instanceEnv?.("UNDECLARED_ABOUT")
+        return state.invokeTool("subagent_create", { agent: "holder", name: "holder" })
+      },
+    })
+    const holderPage = definePrompt({
+      name: "holder_page",
+      model: "scripted",
+      prompt: "Hold.",
+      toolDescription: "holder_page",
+      env: { LABEL: labelCred, ABOUT: aboutCred },
+    })
+    const memberPage = definePrompt({ name: "member_page", model: "scripted", prompt: "Hold.", toolDescription: "m" })
+    const holder = defineAgent({
+      name: "holder",
+      sideA: {
+        prompt: "holder_page",
+        stopOnResponse: true,
+        subagents: [{ agent: "member", immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" } }],
+      },
+      sideB: { human: true },
+    })
+    const member = defineAgent({
+      name: "member",
+      sideA: { prompt: "member_page", stopOnResponse: true },
+      sideB: { human: true },
+    })
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([
+        { toolCalls: [{ id: "c1", name: "read_and_spawn", arguments: {} }] },
+        { text: "done" },
+      ]),
+      side: { stopOnResponse: true, subagents: [{ agent: "holder" }] },
+      tools: { read_and_spawn: readAndSpawn },
+      agents: [holder, member],
+      prompts: [holderPage, memberPage],
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* sendMessage(id, "Go")
+      const rows = yield* query(filename, "SELECT thread_name,description FROM subagents WHERE relationship='member'")
+      expect(rows).toEqual([{ thread_name: "[redacted]", description: "[redacted]" }])
+    }).pipe(
+      Effect.provide(
+        makeLayer(setup, {
+          filename,
+          instanceEnv: { UNDECLARED_LABEL: labelCred, UNDECLARED_ABOUT: aboutCred },
+        }),
+      ),
+    )
+  }),
+)
+
+// Copilot Thread 4 on PR #70: in a root -> A -> B -> C immediate chain, a text-declared value transferred only into A
+// must still be carried through B so C's display fields (title/description/thread_name) redact it.
+it.effect("a deeper immediate descendant redacts a text value transferred only to an earlier ancestor", () =>
+  withDatabaseFile((filename) => {
+    const color = "cobalt-horizon-77"
+    const text = (name: string) => ({ name, type: "text" as const, required: false, description: name })
+    const page = (name: string, extra: object = {}) =>
+      definePrompt({ name, model: "scripted", prompt: "Hold.", toolDescription: name, ...extra })
+    const a = defineAgent({
+      name: "node_a",
+      sideA: { prompt: "p_a", stopOnResponse: true, subagents: [{ agent: "node_b", immediate: true }] },
+      sideB: { human: true },
+    })
+    const b = defineAgent({
+      name: "node_b",
+      title: `B ${color}`,
+      sideA: { prompt: "p_b", stopOnResponse: true, subagents: [{ agent: "node_c", immediate: true }] },
+      sideB: { human: true },
+    })
+    const c = defineAgent({
+      name: "node_c",
+      title: `C ${color}`,
+      sideA: { prompt: "p_c", stopOnResponse: true },
+      sideB: { human: true },
+    })
+    const setup: ExtendedSetup = {
+      provider: new ScriptedProvider([]),
+      agent: { env: { COLOR: color } },
+      prompt: { variables: [text("COLOR")] },
+      side: { subagents: [{ agent: "node_a", immediate: true, scopedEnv: ["COLOR"] }] },
+      agents: [a, b, c],
+      prompts: [page("p_a"), page("p_b"), page("p_c")],
+    }
+    return Effect.gen(function* () {
+      yield* createThread("assistant")
+      const rows = yield* query(
+        filename,
+        "SELECT relationship,title FROM subagents WHERE relationship IN ('node_b','node_c') ORDER BY rowid",
+      )
+      expect(rows).toEqual([
+        { relationship: "node_b", title: "B [redacted]" },
+        { relationship: "node_c", title: "C [redacted]" },
+      ])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
+)

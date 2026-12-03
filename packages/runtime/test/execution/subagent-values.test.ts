@@ -1315,3 +1315,63 @@ it.effect("reopening the same tree with a different registry uses its current sc
     })
   }),
 )
+
+// Copilot Thread 1 on PR #70: a short variable rendered in renderSystemPrompt that becomes transfer=1 during a request
+// hook must still fail before dispatch, even though its value is below the 8-code-point substring redaction floor.
+it.effect("refuses dispatch when an interpolated short variable becomes transferred during a request hook", () => {
+  let propagate: (() => Promise<void>) | undefined
+  const provider = new ScriptedProvider([{ text: "leaked" }])
+  const lateMark = defineHook({
+    id: "late_mark",
+    hook: "prefilter_llm_history",
+    execute: async (_s, messages) => {
+      await propagate?.()
+      return messages
+    },
+  })
+  const leafPrompt = definePrompt({
+    name: "leaf_prompt",
+    model: "scripted",
+    toolDescription: "leaf",
+    variables: [{ name: "COLOR", type: "text", required: false, description: "Color" }],
+    env: { COLOR: "us" },
+    prompt: [
+      { type: "text", content: "Region=" },
+      { type: "env", property: "COLOR" },
+    ],
+  })
+  const leaf = defineAgent({
+    name: "leaf",
+    sideA: { prompt: "leaf_prompt", stopOnResponse: true },
+    sideB: { human: true },
+    hooks: ["late_mark"],
+  })
+  const mid = defineAgent({
+    name: "mid",
+    sideA: { prompt: "assistant", stopOnResponse: true, subagents: [{ agent: "leaf", immediate: true }] },
+    sideB: { human: true },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const root = yield* stateAtRest(id)
+    const midId = String(root.children[0]?.reference)
+    const midState = yield* stateAtRest(midId)
+    const leafId = String(midState.children[0]?.reference)
+    yield* ThreadSupervisor.use((s) => s.awaitQuiet(id))
+    propagate = () => midState.setEnv("COLOR", "us", { type: "text" })
+    const run = yield* sendMessage(leafId, "go")
+    expect(provider.requests).toHaveLength(0)
+    expect(run.outcome).toMatchObject({ status: "failed", error: { message: expect.stringContaining("COLOR") } })
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        provider,
+        hooks: [lateMark],
+        prompts: [leafPrompt],
+        agents: [mid, leaf],
+        agent: { env: { COLOR: "us" } },
+        side: { subagents: [{ agent: "mid", immediate: true, scopedEnv: ["COLOR"] }] },
+      }),
+    ),
+  )
+})

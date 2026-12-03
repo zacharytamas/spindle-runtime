@@ -35,6 +35,7 @@ import {
   loadThreadSecrets,
   lookupEnv,
   newSecrets,
+  recordSecret,
   type Secrets,
 } from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
@@ -617,7 +618,8 @@ function environment(
       const found = await run(
         Effect.flatMap(classified, (known) =>
           Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (found) => {
-            if (found?.secret) known.secrets.values.add(found.value)
+            if (found?.secret)
+              recordSecret(known.secrets.values, found.fromInstance ? `instance:${name}` : name, found.value)
             return found
           }),
         ),
@@ -628,7 +630,7 @@ function environment(
     instanceEnv: async (name) => {
       if (typeof name !== "string") return invalid("instanceEnv takes a string name")
       const value = await run(instanceEnv(name))
-      if (value !== undefined) secrets.values.add(value)
+      if (value !== undefined) recordSecret(secrets.values, `instance:${name}`, value)
       return value
     },
     envType: async (name) => {

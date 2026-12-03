@@ -55,12 +55,22 @@ const recordLearned = (set: Set<string>, name: string, value: string): void => {
   names.add(name)
 }
 
-// Codex P1 on PR #70: whether a secret value was learned into this set from any env row whose name differs from exempt.
-export const hasLearnedOutside = (set: Set<string>, exempt: string, value: string): boolean => {
-  if (set instanceof LinkedSecrets) return set.hasLearnedOutside(exempt, value)
+export const recordSecret = (set: Set<string>, name: string, value: string): void => {
+  set.add(value)
+  recordLearned(set, name, value)
+}
+
+// Codex P1 & Copilot T3 on PR #70: whether a secret value was learned into this set from any env/instance source other
+// than exempt.
+export const hasLearnedOutside = (set: Set<string>, exempt: string, value: string, fromInstance = false): boolean => {
+  if (set instanceof LinkedSecrets) return set.hasLearnedOutside(exempt, value, fromInstance)
   const names = learnedByName.get(set)?.get(value)
   if (names === undefined) return false
-  for (const name of names) if (name !== exempt) return true
+  for (const name of names) {
+    if (name === exempt) continue
+    if (fromInstance && name === `instance:${exempt}`) continue
+    return true
+  }
   return false
 }
 
@@ -99,8 +109,8 @@ export class LinkedSecrets extends Set<string> {
     for (const set of this.#sets) recordLearned(set, name, value)
   }
 
-  hasLearnedOutside(exempt: string, value: string): boolean {
-    return someIndex(this.#sets, (set) => hasLearnedOutside(set, exempt, value))
+  hasLearnedOutside(exempt: string, value: string, fromInstance = false): boolean {
+    return someIndex(this.#sets, (set) => hasLearnedOutside(set, exempt, value, fromInstance))
   }
 
   static {
