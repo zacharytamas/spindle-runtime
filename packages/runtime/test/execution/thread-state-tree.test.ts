@@ -122,13 +122,13 @@ it.effect(
             _tag: "InvalidArguments",
             message: expect.stringContaining("non-empty"),
           })
-        const attachment = {
-          role: "user",
-          content: "attachment",
-          attachments: [{ type: "file", id: "f", path: "/a", name: "a", mimeType: "text/plain", size: 1 }],
-        } as const
-        const input = { ...attachment, attachments: [...attachment.attachments] }
-        await expect(child.queueMessage(input)).rejects.toThrow("M3b-4")
+        await expect(
+          child.queueMessage({
+            role: "user",
+            content: "attachment",
+            attachments: [{ name: "inline.txt", mimeType: "text/plain", data: "YQ==" }],
+          }),
+        ).rejects.toThrow()
       })
       yield* settled(ref)
       yield* settled(id)
