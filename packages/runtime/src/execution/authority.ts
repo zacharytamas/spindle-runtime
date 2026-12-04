@@ -27,7 +27,7 @@ export interface CrossingSource {
 }
 
 // Design note rule C20: the code that holds the handle. Its definition resolves runAgent (rule C21), its tool's uses list
-// governs queueTool (rule C15), and its names classify a text row of a thread of the crossing (rule C36).
+// governs queueTool (rule C15), and its names classify a text row of its own thread (rule C36, R1).
 interface HandleWriter {
   readonly threadId: string
   readonly definition: Definition | undefined
@@ -65,12 +65,21 @@ export class Authority {
   readonly #secrets: Set<string>
   // The code that took the outermost handle (rule C20).
   readonly #writer: HandleWriter
+  // Fix round 1, R1: each thread of the crossing, with the names its own definitions declare secret.
+  readonly #names: ReadonlyMap<string, ReadonlySet<string>>
 
-  private constructor(target: Thread, chain: Chain, secrets: Set<string>, writer: HandleWriter) {
+  private constructor(
+    target: Thread,
+    chain: Chain,
+    secrets: Set<string>,
+    writer: HandleWriter,
+    names: ReadonlyMap<string, ReadonlySet<string>>,
+  ) {
     this.#target = target
     this.#chain = chain
     this.#secrets = secrets
     this.#writer = writer
+    this.#names = names
   }
 
   get target() {
@@ -89,11 +98,17 @@ export class Authority {
     return this.#writer
   }
 
+  get names() {
+    return this.#names
+  }
+
   // Rule C4, the one builder. The new chain is the source's chain followed by the source's own link.
   static readonly cross = Effect.fnUntraced(function* (source: CrossingSource, target: Thread) {
     const outer = source.authority
     const secrets = outer?.secrets ?? source.secrets
-    yield* classify(target, secrets)
+    const classified = yield* classify(target, secrets)
+    const names = new Map(outer?.names ?? [[source.threadId, source.names]])
+    names.set(target.id, classified.secrets.names)
     const chain: Chain = outer
       ? [...outer.chain, { threadId: source.threadId, origin: held }]
       : [...(source.chain ?? []), { threadId: source.threadId, origin: source.origin }]
@@ -103,7 +118,7 @@ export class Authority {
       tool: source.caller,
       names: source.names,
     }
-    return new Authority(target, chain, secrets, writer)
+    return new Authority(target, chain, secrets, writer, names)
   })
 }
 
@@ -113,13 +128,15 @@ export const chainExpired = (chain: Chain) =>
   someIndex(chain, (link) => link.origin.kind === "handle" && link.origin.expired())
 
 // Rule C36: the full set of a crossing, the live set joined with what every thread of it classifies in the caller's
-// transaction. Its threads are every link of the chain, the writer's among them, and the target.
+// transaction. Its threads are every link of the chain, the writer's among them, and the target. R1: each thread's text
+// rows are classified by its own declared names. A link whose names no crossing learned classifies by type alone.
 const fullSet = (authority: Authority) => {
   const threads = [...new Set([...authority.chain.map((link) => link.threadId), authority.target.id])]
-  const known = { values: authority.secrets, names: authority.writer.names }
+  const none: ReadonlySet<string> = new Set()
+  const known = (threadId: string) => ({ values: authority.secrets, names: authority.names.get(threadId) ?? none })
   return (sql: SqlClient) =>
     Effect.map(
-      Effect.forEach(threads, (threadId) => classifiedAt(sql, threadId, known), { concurrency: 1 }),
+      Effect.forEach(threads, (threadId) => classifiedAt(sql, threadId, known(threadId)), { concurrency: 1 }),
       (sets) => new Set(sets.flatMap((set) => [...set])),
     )
 }
