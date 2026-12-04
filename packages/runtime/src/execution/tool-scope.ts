@@ -7,6 +7,7 @@ import type { ExecutionOptions, ThreadScope } from "#runtime/execution/step.ts"
 import { subagentTools } from "#runtime/execution/subagents.ts"
 import { makeThreadState } from "#runtime/execution/thread-state.ts"
 import { scopeFor, type ToolContext, type ToolEnvironment } from "#runtime/execution/tools.ts"
+import type { SetupError } from "#runtime/execution/turn.ts"
 import type { Chain } from "#runtime/store/model.ts"
 
 // A direct run at rest carries its caller's chain, and so does every state and hook inside it (design note rule 27).
@@ -23,6 +24,11 @@ type Shared = Pick<
   | "promptCallback"
   | "refused"
 > & { readonly chain?: Chain | undefined }
+
+// Fix rule F1: what a refused composition fails. A nested prompt ends itself (decision D7), and any other scope fails its
+// run.
+const ownerOf = (thread: Shared) => (error: SetupError) =>
+  thread.refused ? Deferred.doneUnsafe(thread.refused, Effect.fail(error)) : thread.run.failPrompt(error)
 
 // A hook and the tools it invokes share their environment and flow, but each callback owns its own lifetime.
 export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironment>(
@@ -49,9 +55,7 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
           }).pipe(Effect.delay(Duration.nanos(remaining)), Effect.forkIn(executionScope, { startImmediately: true }))
         }),
     }),
-    // Fix rule F1: a nested prompt ends itself (decision D7), and any other scope fails its run.
-    refuse: (error) =>
-      thread.refused ? Deferred.doneUnsafe(thread.refused, Effect.fail(error)) : thread.run.failPrompt(error),
+    refuse: ownerOf(thread),
     set,
     stateFor: (hook, call, chain) =>
       makeThreadState({
