@@ -261,5 +261,5 @@ export const relayedMessage = (
     ...tagged,
     ...(taken !== undefined && { attachments: taken }),
   }
-  return relayed.queueMessage(message, given)
+  return relayed.queueMessage(message, given, true)
 }

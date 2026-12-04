@@ -4,6 +4,7 @@ import { redactMetadata } from "#runtime/execution/messages.ts"
 import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, QueueRefused, REF_FIELDS } from "#runtime/execution/tools.ts"
 import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
+import { toFilePath } from "#runtime/store/file-path.ts"
 import { type NotJson, toPlain } from "#runtime/store/json.ts"
 import { type QueuedMessage, type QueueEntry, SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
@@ -23,6 +24,9 @@ export type Provenance = { readonly subagent_id?: string; readonly forwarded_fro
 export interface Writer {
   readonly source: string
   readonly names: ReadonlySet<string>
+  // Rule C36 and R2: a relayed member's attachment selectors are identifiers, which its transaction refuses when one holds
+  // a value of the full set. A lifecycle call's selectors stay labels, redacted as rule 50 says.
+  readonly identifiers?: boolean | undefined
 }
 
 // What a caller asks the queue to hold. Who wrote a message is the caller's trusted fact, never read from the payload.
@@ -103,14 +107,8 @@ const queueRefused = (problem: string) => new QueueRefused({ message: `queueMess
 // Messages section 4: a message from code is user code's text. Each field is read once into inert data here, and the
 // returned policy redacts that data with the live set when the queue's transaction runs it (rule C9, review finding 1), or
 // with the full set that the transaction read for a crossing (rule C36).
-// A create's first entry, which commits in the create's own transaction, applies it too (rule 17). A crossing's attachments
-// stay as the writer named them, and the queue's transaction copies them from its tree (rule 50).
-export const codeMessage = (
-  input: unknown,
-  secrets: ReadonlySet<string>,
-  provenance: Provenance = {},
-  crossing?: Writer,
-) =>
+// A create's first entry, which commits in the create's own transaction, applies it too (rule 17).
+const codeSnapshot = (input: unknown, secrets: ReadonlySet<string>) =>
   Effect.gen(function* () {
     if (!Predicate.isObject(input)) return yield* queueRefused("takes an object with a role and content")
     const { role, content, silent, metadata, attachments = [] } = input as Record<string, unknown>
@@ -123,7 +121,43 @@ export const codeMessage = (
     if (Result.isFailure(plain)) return yield* notJson("queued metadata", plain.failure, secrets)
     const items = Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
     const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success as CodeSnapshot["metadata"] }
-    return (full?: ReadonlySet<string>) => codePolicy(snapshot, items, full ?? secrets, provenance, crossing)
+    return { snapshot, items }
+  })
+
+export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, provenance: Provenance = {}) =>
+  Effect.map(
+    codeSnapshot(input, secrets),
+    ({ snapshot, items }) =>
+      (full?: ReadonlySet<string>) =>
+        codePolicy(snapshot, items, full ?? secrets, provenance, undefined),
+  )
+
+// A crossing's attachments stay as the writer named them, and the queue's transaction copies them from its tree (rule
+// 50). Rule C36 and R2: a relayed member's selectors are identifiers, refused there before any is resolved.
+const crossingMessage = (
+  input: unknown,
+  secrets: ReadonlySet<string>,
+  provenance: Provenance = {},
+  crossing?: Writer,
+) =>
+  Effect.map(
+    codeSnapshot(input, secrets),
+    ({ snapshot, items }) =>
+      (full?: ReadonlySet<string>) =>
+        full !== undefined && crossing?.identifiers === true && holdsSecret(full, undefined, ...selectors(items))
+          ? Effect.fail(new SecretInValue())
+          : codePolicy(snapshot, items, full ?? secrets, provenance, crossing),
+  )
+
+// The selectors of a relayed message's attachments in the writer's tree, each path as given and in its canonical form.
+// An item that carries data selects nothing, and the crossing refuses it as inline (decision D1).
+const selectors = (items: ReadonlyArray<unknown>) =>
+  items.flatMap((item) => {
+    const given =
+      typeof item === "string" ? item : Predicate.isObject(item) && item.data === undefined ? item.path : undefined
+    if (typeof given !== "string") return []
+    const canonical = toFilePath(given)
+    return Result.isSuccess(canonical) ? [given, canonical.success] : [given]
   })
 
 interface CodeSnapshot {
@@ -215,7 +249,7 @@ export const admissionPolicy = (
 ): Effect.Effect<Policy, QueueRefused | ValueNotJson> => {
   if (admission.kind === "tool") return toolEntry(admission, secrets)
   if (admission.kind === "message" && admission.author === "code")
-    return codeMessage(admission.input, secrets, admission.provenance, admission.crossing)
+    return crossingMessage(admission.input, secrets, admission.provenance, admission.crossing)
   const entry: QueueEntry =
     admission.kind === "agent"
       ? { kind: "agent", agentName: admission.agentName }

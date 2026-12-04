@@ -400,8 +400,14 @@ const relayedControl = (
     Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
   return {
     // Rule 50: every message through a relayed handle crosses, so its attachments come from the writer's tree.
-    queueMessage: (input, provenance) =>
-      admitted({ kind: "message", author: "code", input, provenance, crossing: writerOf(authority) }),
+    queueMessage: (input, provenance, identifiers) =>
+      admitted({
+        kind: "message",
+        author: "code",
+        input,
+        provenance,
+        crossing: { ...writerOf(authority), identifiers },
+      }),
     queueTool: (tool, args, toolName) => admitted({ kind: "tool", target: tool, args, side: null, toolName }),
     runAgent: (agentName) => admitted({ kind: "agent", agentName }),
     terminate: terminate(target, origin),

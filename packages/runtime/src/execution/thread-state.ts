@@ -162,6 +162,8 @@ export interface RelayedControl {
   readonly queueMessage: (
     input: unknown,
     provenance?: Provenance,
+    // Set by a relayed member, whose attachment selectors are identifiers (rule C36).
+    identifiers?: boolean,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
