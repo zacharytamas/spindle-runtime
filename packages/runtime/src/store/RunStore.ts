@@ -235,6 +235,8 @@ export interface Admitted {
   readonly files: ReadonlyArray<PendingFile>
   // Rule 50: the attachments of a message that crosses from another thread, copied in the admission's transaction.
   readonly crossing?: MessageCrossing | undefined
+  // Rule 19: how the MIME type of a file that a reference names reaches the entry.
+  readonly mimeType?: ((mimeType: string) => string) | undefined
 }
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
@@ -275,7 +277,7 @@ const admissions = (db: Database) => {
       const { entry, files } = yield* crossedEntry(sql, policy, threadId)
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       const admitted =
-        entry.kind === "message" && files.length > 0
+        entry.kind === "message" && entry.message.attachments?.length
           ? {
               ...entry,
               message: {
@@ -284,6 +286,7 @@ const admissions = (db: Database) => {
                   threadId,
                   (entry.message.attachments ?? []).filter(isAttachmentRef),
                   files,
+                  policy,
                 ),
               },
             }

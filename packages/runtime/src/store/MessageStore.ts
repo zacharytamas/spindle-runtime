@@ -1,4 +1,4 @@
-import type { GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
+import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
@@ -58,6 +58,9 @@ export const makeMessageStore = (db: Database) => {
         readonly resultPrompt?: string | undefined
         // Rule 20: the new files of a tool result, written only where a final reference names their path.
         readonly files?: ReadonlyArray<PendingFile> | undefined
+        // Rule 25: references already stored, such as a queued message's, which pass unchecked when carried unchanged.
+        readonly stored?: ReadonlyArray<AttachmentRef> | undefined
+        readonly mimeType?: ((mimeType: string) => string) | undefined
       } = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
@@ -76,10 +79,9 @@ export const makeMessageStore = (db: Database) => {
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
-          const attachments =
-            link.files?.length && message.attachments
-              ? yield* writeFiles(threadId, message.attachments, link.files)
-              : message.attachments
+          const attachments = message.attachments?.length
+            ? yield* writeFiles(threadId, message.attachments, link.files ?? [], link)
+            : message.attachments
           const row = messageRow(threadId, message.id, message.created_at, message, {
             attachments: attachments == null ? null : yield* json("the message attachments", attachments),
             metadata: yield* json("the message metadata", message.metadata ?? {}),

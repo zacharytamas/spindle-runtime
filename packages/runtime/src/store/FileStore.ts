@@ -1,11 +1,22 @@
 import type { AttachmentRef, FileRecord, FileStats, GrepResult, WriteFileOptions } from "@standardagents/spec"
-import { Context, Effect, Option, Predicate, Result } from "effect"
+import { Context, Effect, Equal, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
-import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "#runtime/store/file-path.ts"
+import {
+  ancestors,
+  byteLength,
+  type FilePath,
+  isWithin,
+  limits,
+  name,
+  parent,
+  root,
+  toFilePath,
+} from "#runtime/store/file-path.ts"
 import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
 import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 const MiB = 1024 * 1024
 const chunkBytes = MiB
@@ -228,11 +239,44 @@ const pendingWriter =
       return { record: toFileRecord(written), contentId }
     })
 
-// Rule 20, in the caller's transaction: only a pending file that a final reference names is written, and each
-// reference to it takes the facts of its bytes. The hook's name and description stay. Other references stay as written.
+// What the writer adds to the check of its references: those it carries from a row already stored (rule 25), and how
+// a file's MIME type reaches the message, because code may write a file whose MIME type holds a secret (rule 19).
+interface StoredRefs {
+  readonly stored?: ReadonlyArray<AttachmentRef> | undefined
+  readonly mimeType?: ((mimeType: string) => string) | undefined
+}
+
+// Rule 20, in the caller's transaction: only a pending file that a final reference names is written. Every other
+// reference must name a file in the thread's tree, unless it is one already stored that the write carries unchanged
+// (rule 25). Each reference takes the facts of its file, and the writer's name and description stay.
 export const pendingFiles = (db: Database) => {
-  const write = pendingWriter({ sql: db.sql, ...lookups(db) })
-  return (threadId: string, refs: ReadonlyArray<AttachmentRef>, pending: ReadonlyArray<PendingFile>) =>
+  const queries = lookups(db)
+  const write = pendingWriter({ sql: db.sql, ...queries })
+  const existing = (threadId: string, ref: AttachmentRef, safe: (mimeType: string) => string) =>
+    Effect.gen(function* () {
+      const path = toFilePath(ref.path)
+      if (Result.isFailure(path)) return yield* refuse(ref.path, "is not a well-formed file path")
+      const row = yield* queries.entry(threadId, path.success)
+      if (row === undefined) return yield* refuse(ref.path, "does not exist, so a message cannot attach it")
+      if (row.is_directory === 1) return yield* refuse(ref.path, "is a directory, so a message cannot attach it")
+      const { mimeType, size, width, height } = toFileRecord(row)
+      return {
+        type: "file",
+        id: row.content_id ?? "",
+        path: path.success,
+        name: ref.name,
+        mimeType: safe(mimeType),
+        size,
+        ...(width !== undefined && { width }),
+        ...(height !== undefined && { height }),
+      } satisfies AttachmentRef
+    })
+  return (
+    threadId: string,
+    refs: ReadonlyArray<AttachmentRef>,
+    pending: ReadonlyArray<PendingFile>,
+    { stored = [], mimeType = (given) => given }: StoredRefs = {},
+  ) =>
     Effect.gen(function* () {
       const named = new Set<string>(refs.map((ref) => ref.path))
       const kept = pending.filter((file) => named.has(file.path))
@@ -256,12 +300,20 @@ export const pendingFiles = (db: Database) => {
         })
         written.set(file.path, { ...pendingRef(file), mimeType: record.mimeType, id: contentId })
       }
-      return refs.map((ref) => {
-        const facts = written.get(ref.path)
-        return facts === undefined
-          ? ref
-          : { ...facts, name: ref.name, ...(ref.description !== undefined && { description: ref.description }) }
-      })
+      const checked: AttachmentRef[] = []
+      for (const ref of refs) {
+        if (someIndex(stored, (prior) => Equal.equals(prior, ref))) {
+          checked.push(ref)
+          continue
+        }
+        const facts = written.get(ref.path) ?? (yield* existing(threadId, ref, mimeType))
+        checked.push({
+          ...facts,
+          name: ref.name,
+          ...(ref.description !== undefined && { description: ref.description }),
+        })
+      }
+      return checked
     })
 }
 
