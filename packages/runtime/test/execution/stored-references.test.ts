@@ -260,4 +260,120 @@ describe("Stored attachment references", () => {
       { instanceEnv: { MARK: secret } },
     )
   })
+
+  // F2: what the store keeps is what the secret checks read, on every path that stores a reference.
+  const secretDir = "/private-archive"
+  const secretNote = "because a stored path may not hold a secret value"
+  const heldRun = () => {
+    const entered = gate()
+    const release = gate()
+    const provider = new ScriptedProvider([
+      async () => {
+        entered.release()
+        await release.opened
+        return { text: "first" }
+      },
+      { text: "second" },
+    ])
+    return { entered, release, provider }
+  }
+
+  it("F2: a tool's relative path is checked for a secret in the canonical form the store keeps", async () => {
+    const report = defineTool({
+      description: "Write and return a report",
+      variables: [{ name: "MARK", type: "secret", required: true, description: "A secret" }],
+      execute: async (state: ThreadState) => {
+        const dir = await state.env("MARK")
+        expect.assert(dir)
+        await state.writeFile(`${dir}/report.txt`, "x", "text/plain")
+        return { ...ok("Report ready"), attachments: [{ ...missing, path: `${dir.slice(1)}/report.txt` }] }
+      },
+    })
+    const provider = new ScriptedProvider([callReport, { text: "done" }])
+    await using(
+      spindleDriver,
+      { provider, tools: { report } },
+      async (session, thread) => {
+        const result = await storedResult(session, thread)
+        expect(result.tool_status).toBe("success")
+        expect(result.attachments ?? []).toEqual([])
+        expect(result.content).toContain(secretNote)
+        expect(holding([await session.messages(thread), provider.requests], secretDir)).toEqual([])
+      },
+      { instanceEnv: { MARK: secretDir } },
+    )
+  })
+
+  it("F2: queueMessage checks a relative path in the canonical form before the queue row stores it", async () => {
+    const { entered, release, provider } = heldRun()
+    await using(spindleDriver, { provider }, async (session, thread) => {
+      const state = await session.state(thread)
+      await state.setEnv("MARK", secretDir, { type: "secret" })
+      await state.writeFile(`${secretDir}/report.txt`, "x", "text/plain")
+      const sending = session.send(thread, "go")
+      try {
+        await raceGate(entered.opened, sending, "queueing before delivery")
+        const relative = { ...missing, path: "private-archive/report.txt" }
+        await state.queueMessage({ role: "user", content: "read it", attachments: [relative] })
+        const [queued] = (await session.inspect(thread)).queue
+        expect.assert(queued)
+        expect(queued.payload).not.toContain(secretDir)
+        expect(JSON.parse(queued.payload).content).toContain(secretNote)
+      } finally {
+        release.release()
+        await sending
+      }
+    })
+  })
+
+  it("F2: a human send stores the MIME type of the file it names redacted with the live set", async () => {
+    const { entered, release, provider } = heldRun()
+    const admitted = gate()
+    const secret = "mime-secret-4417"
+    await using(spindleDriver, { provider }, async (session, thread) => {
+      const state = await session.state(thread)
+      await state.writeFile(missing.path, "x", `text/${secret}`)
+      const busy = session.send(thread, "go")
+      await raceGate(entered.opened, busy, "sending while the run is busy")
+      const options = {
+        retries: 0,
+        attachments: [missing],
+        secrets: new Set([secret]),
+        onAdmitted: () => admitted.release(),
+      }
+      const queued = session.send(thread, "read it", options)
+      try {
+        await Promise.race([admitted.opened, queued])
+        const [entry] = (await session.inspect(thread)).queue
+        expect.assert(entry)
+        expect(entry.payload).not.toContain(secret)
+        expect(JSON.parse(entry.payload).attachments).toMatchObject([{ mimeType: "application/octet-stream" }])
+      } finally {
+        release.release()
+        await Promise.all([queued, busy])
+      }
+    })
+  })
+
+  it("F2: delivery checks a queued reference's path with the set it has learned since", async () => {
+    const { entered, release, provider } = heldRun()
+    await using(spindleDriver, { provider }, async (session, thread) => {
+      const state = await session.state(thread)
+      const archived = { ...missing, path: `${secretDir}/report.txt` }
+      await state.writeFile(archived.path, "x", "text/plain")
+      const sending = session.send(thread, "go")
+      try {
+        await raceGate(entered.opened, sending, "queueing before delivery")
+        await state.queueMessage({ role: "user", content: "read it", attachments: [archived] })
+        await state.setEnv("MARK", secretDir, { type: "secret" })
+      } finally {
+        release.release()
+      }
+      expect(await sending).toMatchObject({ status: "idle" })
+      const delivered = (await session.messages(thread)).find((message) => message.content?.startsWith("read it"))
+      expect.assert(delivered, "expected the queued message to be delivered")
+      expect(delivered.attachments ?? []).toEqual([])
+      expect(delivered.content).toContain(secretNote)
+    })
+  })
 })
