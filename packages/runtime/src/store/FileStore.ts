@@ -109,6 +109,10 @@ const chunkCount = (size: number) => Math.max(1, Math.ceil(size / chunkBytes))
 
 const refuse = (path: string, reason: string) => Effect.fail(new FileRefused({ path, reason }))
 
+// Design note section 1: refused before a transaction takes the write lock, and before a byte is read.
+export const tooLarge = (path: string, size: number) =>
+  refuse(path, `holds ${size} bytes, over the 256 MiB that one transaction may write`)
+
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 // Decision D12: a crossing's bytes are checked as UTF-8 text. A secret is valid UTF-8, so it survives the decoding.
 const lenient = new TextDecoder()
@@ -425,9 +429,7 @@ const fileWrites = (q: FileQueries) => {
       origin: WriteOrigin,
       supplied: ReadonlyArray<string> = [],
     ) {
-      // Refused before the transaction takes the write lock.
-      if (bytes.length > transactionBytes)
-        return yield* refuse(path, `holds ${bytes.length} bytes, over the 256 MiB that one transaction may write`)
+      if (bytes.length > transactionBytes) return yield* tooLarge(path, bytes.length)
       const { record } = yield* fenced(
         threadId,
         origin,

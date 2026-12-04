@@ -1,7 +1,7 @@
 import type { FileChunk, ThreadState, WriteFileOptions } from "@standardagents/spec"
 import { Context, Effect, Predicate, Result } from "effect"
 import { isPlain } from "#runtime/execution/redact.ts"
-import { FileStore, transactionBytes } from "#runtime/store/FileStore.ts"
+import { FileStore, tooLarge, transactionBytes } from "#runtime/store/FileStore.ts"
 import {
   child,
   type FilePath,
@@ -12,7 +12,7 @@ import {
   toFilePath,
 } from "#runtime/store/file-path.ts"
 import { toPlain } from "#runtime/store/json.ts"
-import { invalid, type WriteOrigin } from "#runtime/store/model.ts"
+import { invalid, ValueNotJson, type WriteOrigin } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -101,18 +101,21 @@ const bufferParts = (data: unknown): { buffer: unknown; byteOffset: number; byte
   return undefined
 }
 
+// The store refuses more than 256 MiB before it reads a byte, so an oversized buffer is never copied and only its size
+// is taken.
 const copyBytes = (data: unknown) => {
   if (typeof data === "string") return utf8.encode(data)
   const parts = bufferParts(data)
   if (parts === undefined || !isArrayBuffer(parts.buffer))
     return "writeFile takes a string, an ArrayBuffer or an ArrayBuffer view"
-  const view = new Uint8Array(parts.buffer, parts.byteOffset, parts.byteLength)
-  // The store refuses more than 256 MiB before it reads a byte, so an oversized buffer is never copied.
-  return parts.byteLength > transactionBytes ? view : new Uint8Array(view)
+  if (parts.byteLength > transactionBytes) return parts.byteLength
+  return new Uint8Array(new Uint8Array(parts.buffer, parts.byteOffset, parts.byteLength))
 }
 
 // Rule 1: the bytes are copied before writeFile returns its promise, so a caller that reuses its buffer changes
 // nothing that is stored. Rule 5 checks the options, each read once, and the store gets the values that were checked.
+// Design note rule C36 and R3: the metadata is taken with the bytes, and a failure to encode or size them is taken too,
+// so the write refuses what the call saw whatever the caller does to its objects afterward.
 const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
   if (typeof mimeType !== "string" || mimeType === "") return "writeFile takes a nonempty string mimeType"
   if (options !== undefined && !Predicate.isObject(options)) return "writeFile takes an options object"
@@ -122,10 +125,12 @@ const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
   if (!isDimension(width) || !isDimension(height)) return "writeFile width and height must be positive integers"
   const bytes = copyBytes(data)
   if (typeof bytes === "string") return bytes
-  // Design note rule C36: the metadata is taken with the bytes. A value JSON cannot hold stays for the store to refuse.
-  const taken = metadata === undefined ? undefined : Result.getOrElse(toPlain(metadata), () => metadata)
+  if (typeof bytes === "number") return { refused: (path: FilePath) => tooLarge(path, bytes) }
+  const taken = metadata === undefined ? undefined : toPlain(metadata)
+  if (taken !== undefined && Result.isFailure(taken))
+    return { refused: () => Effect.fail(new ValueNotJson({ field: "the file metadata", ...taken.failure })) }
   const checked: WriteFileOptions = {
-    ...(taken !== undefined && { metadata: taken as Record<string, unknown> }),
+    ...(taken !== undefined && { metadata: taken.success as Record<string, unknown> }),
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
   }
@@ -145,7 +150,11 @@ function fileWrites(
         "writeFile",
         input,
         (path, supplied) =>
-          run(files.writeFile(threadId, path, checked.bytes, mimeType, checked.options, origin, [supplied])),
+          run(
+            "refused" in checked
+              ? checked.refused(path)
+              : files.writeFile(threadId, path, checked.bytes, mimeType, checked.options, origin, [supplied]),
+          ),
         true,
       )
     },
