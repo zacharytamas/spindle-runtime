@@ -195,3 +195,20 @@ it.effect("C36: setEnv takes the requested storage type before waiting for the g
     expect(yield* sql`SELECT name FROM thread_env WHERE thread_id=${ref} AND name='REFUSED'`).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+// Fix round 1, R2: the full set is read before the write changes a row it depends on.
+it.effect("C36: setEnv checks the full set before it replaces the only secret row of a value", () =>
+  Effect.gen(function* () {
+    const { ref, live, own } = yield* family
+    yield* Effect.promise(() => own.setEnv("CHILD_TOKEN", "child-only-secret", { type: "secret" }))
+    const outcomes = yield* Effect.promise(async () => [
+      await attempt(() => live.setEnv("CHILD_TOKEN", "child-only-secret", { type: "text" })),
+      await attempt(() => live.setEnv("CHILD_TOKEN", "public-value", { type: "text" })),
+    ])
+    expect(outcomes).toEqual(["SecretInValue", "done"])
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT value,type FROM thread_env WHERE thread_id=${ref} AND name='CHILD_TOKEN'`).toEqual([
+      { value: "public-value", type: "text" },
+    ])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
