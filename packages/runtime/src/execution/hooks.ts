@@ -14,7 +14,7 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { isToolResult, readResult } from "#runtime/execution/tools.ts"
 import { type Loaded, lookup, type PromptSideValue, SetupError } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import { parseJson, toJson } from "#runtime/store/json.ts"
+import { type JsonValue, parseJson, toJson } from "#runtime/store/json.ts"
 import type { Chain } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
@@ -68,7 +68,7 @@ interface Transform<V> {
 
 // A hook's return is user data. Reading it once into plain JSON data runs every getter here, so a getter that throws
 // fails that hook, no later read can throw, and the store can hold what is left.
-const plain = (value: unknown): unknown => {
+const plain = (value: unknown): JsonValue | typeof INVALID => {
   const text = toJson(value)
   return typeof text === "string" ? JSON.parse(text) : INVALID
 }

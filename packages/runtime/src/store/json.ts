@@ -5,7 +5,7 @@ export type JsonPrimitive = string | number | boolean | null
 export type JsonValue = JsonPrimitive | ReadonlyArray<JsonValue> | JsonObject
 export type JsonObject = { readonly [key: string]: JsonValue }
 
-export const parseJson = (text: string | undefined): unknown => {
+export const parseJson = (text: string | undefined): JsonValue | undefined => {
   try {
     return text === undefined ? undefined : JSON.parse(text)
   } catch {

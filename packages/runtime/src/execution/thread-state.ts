@@ -52,6 +52,7 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
+import { gateFirst, refusedMethods } from "#runtime/execution/relayed-gate.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
@@ -179,16 +180,6 @@ class ExecutionEnded extends Data.TaggedError("ExecutionEnded")<{ readonly flowI
   }
 }
 
-// Design note rule C13: the one error of every method that rule C1 refuses on a handle to another thread.
-class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
-  readonly method: string
-}> {
-  readonly code = "relayed_handle_unsupported"
-  override get message() {
-    return `ThreadState.${this.method} is not available on a handle to another thread in this version of Spindle.`
-  }
-}
-
 // Rule C14 and brief answer 1: the package declares children a property, so a read that would wait for the connection
 // throws this instead of returning an empty or stale array.
 class StoreBusy extends Data.TaggedError("StoreBusy")<{ readonly member: string }> {
@@ -211,58 +202,6 @@ const readNow = <A, E>(
   if (!Cause.isAsyncFiberError(failure)) throw failure
   failure.fiber.interruptUnsafe()
   throw new StoreBusy({ member })
-}
-
-// Rule C1: each of these starts a run on the target in the caller's call, runs a target hook, or changes what the
-// target's later runs read with no policy for the source's secrets.
-const refusedOnRelayed = [
-  "invokeTool",
-  "injectMessage",
-  "updateMessage",
-  "deleteMessage",
-  "setEnv",
-  "writeFile",
-  "unlinkFile",
-  "mkdirFile",
-  "rmdirFile",
-  "moveFile",
-  "renameFile",
-  "runAgent",
-] as const
-
-// Rule C13: the refusal comes before the arguments and the chain check, and registers nothing.
-const refusedMethods = () =>
-  Object.fromEntries(
-    refusedOnRelayed.map((method) => [
-      method,
-      (..._args: ReadonlyArray<unknown>) => Promise.reject(new RelayedHandleUnsupported({ method })),
-    ]),
-  ) as unknown as Pick<ThreadState, (typeof refusedOnRelayed)[number]>
-
-// The members a relayed handle refuses or does not offer, which answer before any gate (rules C13 and 28), and the
-// members the package declares synchronous, which throw a refusal instead of rejecting with it.
-const ungated = new Set<string>([...refusedOnRelayed, "stopSession", "notifyParent", "setStatus"])
-const synchronous = new Set(["queueTool", "emit", "getAgentNames", "getModelNames", "getPromptNames", "runCode"])
-
-// Rule C14 and review finding 6: every allowed method of a relayed handle passes the store gate before it reads any
-// argument, so no getter of an argument runs for a handle whose chain has ended. Recheck regression 1: a method that
-// returns a Promise awaits the gate, so it waits for a connection another transaction holds.
-const gateFirst = (handle: ThreadState, { gateNow, awaitGate }: Pick<Bridge, "gateNow" | "awaitGate">) => {
-  for (const key of Object.keys(handle)) {
-    const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
-    const method: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined
-    if (typeof method !== "function" || ungated.has(key)) continue
-    const value = synchronous.has(key)
-      ? (...args: ReadonlyArray<unknown>) => {
-          gateNow()
-          return Reflect.apply(method, handle, args)
-        }
-      : async (...args: ReadonlyArray<unknown>) => {
-          await awaitGate()
-          return Reflect.apply(method, handle, args)
-        }
-    Reflect.defineProperty(handle, key, { ...descriptor, value })
-  }
 }
 
 const isRecord = (value: unknown) => Predicate.isObject(value) && isPlain(value)
