@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import {
   defineHandler,
   defineHook,
+  defineModel,
   defineTool,
   type HookExecutionSource,
   type SubagentRelationship,
@@ -780,6 +781,105 @@ it.effect("releases a blocking caller once when its committed child fails before
     }),
   ),
 )
+
+for (const source of ["relationship", "entry handoff"] as const) {
+  it.effect(`refuses a target with a broken ${source} before changing owner or arguments`, () => {
+    const provider = new ScriptedProvider([calls("target", { value: "new" }), { text: "still here" }])
+    const target = child("target", [], {
+      sideA: {
+        prompt: "worker",
+        stopOnResponse: true,
+        ...(source === "relationship" && { subagents: [{ agent: "broken", as: "delegate" }] }),
+      },
+    })
+    const broken = child("broken", [need("missing")])
+    const layer = setup({
+      provider,
+      agents: [target, broken],
+      prompt: { tools: ["target"] },
+      prompts: [page("worker", { tools: source === "entry handoff" ? ["broken"] : [] })],
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant", { arguments: { value: "original" } })
+      yield* sendMessage(id, "go")
+      const [tool] = yield* results(id)
+      expect(tool).toMatchObject({ tool_status: "error", content: expect.stringContaining("missing") })
+      expect(tool?.content).toContain(source === "relationship" ? "delegate" : "broken")
+      const owner = yield* row(id)
+      expect(owner?.agent_id).toBe("assistant")
+      expect(JSON.parse(String(owner?.arguments))).toEqual({ value: "original" })
+    }).pipe(Effect.provide(layer))
+  })
+}
+
+it.effect("drops the source composition before the handoff target's initialization write", () => {
+  const trace: string[] = []
+  const hook = traceMessages(trace)
+  const target = child("target", [before(hook.id)], {
+    sideA: { prompt: "worker", stopOnResponse: true, subagents: [{ agent: "new" }] },
+  })
+  const layer = setup({
+    provider: new ScriptedProvider([calls("target", { note: "target init" }), { text: "target reply" }]),
+    side: { stopOnResponse: true, subagents: [{ agent: "old" }] },
+    agents: [child("old", [before(hook.id)]), target, child("new", [need(hook.id)])],
+    prompt: { tools: [{ name: "target", initUserMessageProperty: "note" }] },
+    hooks: [hook],
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    yield* sendMessage(id, "go")
+    expect((yield* row(id))?.agent_id).toBe("target")
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toContain("target init")
+    expect(trace.filter((x) => x.startsWith("target init:"))).toEqual(["target init:new"])
+    expect(trace.filter((x) => x.startsWith("target reply:"))).toEqual(["target reply:new"])
+  }).pipe(Effect.provide(layer))
+})
+
+it.effect("returns a nested composition failure to the outer prompt without running the nested prompt", () => {
+  const outer = new ScriptedProvider([calls("nested"), { text: "outer recovered" }])
+  const nested = new ScriptedProvider([{ text: "should not run" }])
+  const layer = setup({
+    provider: outer,
+    prompt: { tools: ["nested"] },
+    agents: [child("broken", [need("missing")])],
+    prompts: [page("worker"), page("nested", { model: "nested", tools: ["broken"] })],
+    models: [defineModel({ name: "nested", model: "nested", provider: nested.factory })],
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    const { outcome } = yield* sendMessage(id, "go")
+    expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+    expect((yield* results(id))[0]).toMatchObject({
+      tool_status: "error",
+      content: expect.stringContaining("missing"),
+    })
+    expect(nested.requests).toEqual([])
+    expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("outer recovered")
+  }).pipe(Effect.provide(layer))
+})
+
+it.effect("uses the active runAgent relationship while the persisted owner stays the same", () => {
+  const trace: string[] = []
+  const hook = traceMessages(trace)
+  const layer = setup({
+    agents: [
+      child("alternate", [], { sideA: { prompt: "worker", stopOnResponse: true, subagents: [{ agent: "new" }] } }),
+      child("old", [before(hook.id)]),
+      child("new", [need(hook.id)]),
+    ],
+    hooks: [hook],
+    side: { subagents: [{ agent: "old" }] },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    const s = yield* stateAtRest(id)
+    yield* Effect.promise(() => s.runAgent("alternate"))
+    yield* settled(id)
+    expect((yield* row(id))?.agent_id).toBe("assistant")
+    expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("done")
+    expect(trace.filter((x) => x.startsWith("done:"))).toEqual(["done:new"])
+  }).pipe(Effect.provide(layer))
+})
 
 const treeCounts = SqlClient.use(
   (sql) => sql`SELECT
