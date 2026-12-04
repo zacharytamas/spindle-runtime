@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { definePrompt } from "@standardagents/spec"
+import { definePrompt, type VariableDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt } from "#conformance/scenarios/harness.ts"
@@ -16,20 +16,15 @@ import { settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
-const scoped = (prompt: string, key: string) => {
+const declaring = (prompt: string, variable: VariableDefinition) => {
   const { setup } = treeSetup()
   return makeLayer({
     ...setup,
-    prompts: (setup.prompts ?? []).map((p) =>
-      p.name === prompt
-        ? definePrompt({
-            ...p,
-            variables: [{ name: key, type: "text", required: false, scoped: true, description: key }],
-          })
-        : p,
-    ),
+    prompts: (setup.prompts ?? []).map((p) => (p.name === prompt ? definePrompt({ ...p, variables: [variable] }) : p)),
   })
 }
+const scoped = (prompt: string, key: string) =>
+  declaring(prompt, { name: key, type: "text", required: false, scoped: true, description: key })
 
 it.effect("C22: setEnv walks the child's live descendants and prunes scoped and terminated branches", () =>
   Effect.gen(function* () {
@@ -98,6 +93,25 @@ it.effect("C22: a secret setEnv writes the child and teaches the writer's live s
     const sql = yield* SqlClient
     expect(yield* sql`SELECT value FROM thread_env WHERE thread_id=${id} AND name='NEW'`).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+// Fix round 2, R6 (Codex r4805014144): a text row whose name only the target declares secret is classified once it is
+// stored, so its value joins the writer's live set as rule C18 learns a target secret, and the writer's output redacts it.
+it.effect("C18: a relayed setEnv of a name only the target declares secret teaches the writer's live set", () =>
+  Effect.gen(function* () {
+    const { root, id, own, live } = yield* family
+    yield* Effect.promise(async () => {
+      await live.setEnv("TARGET_ONLY", "fresh-target-text", { type: "text" })
+      await root.queueMessage({ role: "user", content: "echo fresh-target-text" })
+    })
+    yield* settled(id)
+    expect(yield* Effect.promise(() => own.envType("TARGET_ONLY"))).toBe("secret")
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toContain("echo [redacted]")
+  }).pipe(
+    Effect.provide(
+      declaring("asker", { name: "TARGET_ONLY", type: "secret", required: false, description: "TARGET_ONLY" }),
+    ),
+  ),
 )
 
 it.effect("C36: setEnv refuses classified names for both text and secret rows", () =>
