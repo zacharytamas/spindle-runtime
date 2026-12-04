@@ -999,10 +999,7 @@ export const atRest = (
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
     const agent = yield* assignedAgent(thread.agentId)
-    const set: HookSet =
-      agent === undefined
-        ? { source: { kind: "agent", agentName: thread.agentId }, byPosition: new Map() }
-        : yield* agentHooks(agent)
+    const set: HookSet = agent === undefined ? { byPosition: new Map() } : yield* agentHooks(agent)
     const known = newSecrets(options.secrets)
     const learn = options.learn || set.byPosition.size > 0
     if (learn) yield* learnRegistrySecrets(known)
@@ -1043,7 +1040,7 @@ const relayedState = (authority: Authority, control: ThreadControl) =>
     const target = authority.target
     const agent = yield* assignedAgent(target.agentId)
     const hooks: HookScope = {
-      set: { source: { kind: "agent", agentName: target.agentId }, byPosition: new Map() },
+      set: { byPosition: new Map() },
       stateFor: () => Effect.runSync(Effect.die(new Error("A handle on another thread runs no hook of its target"))),
     }
     return makeThreadState({

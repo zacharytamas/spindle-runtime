@@ -275,7 +275,7 @@ describe("the history an execution keeps", () => {
       const history = makeHistory(thread.id)
       expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first"])
       const hooks: HookScope = {
-        set: { source: { kind: "agent", agentName: "assistant" }, byPosition: new Map() },
+        set: { byPosition: new Map() },
         stateFor: () => {
           throw new Error("no hook is selected")
         },

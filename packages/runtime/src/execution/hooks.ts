@@ -255,10 +255,10 @@ interface SelectedHook {
   readonly id: string
   readonly definition: Definition
   readonly execute: (...args: ReadonlyArray<unknown>) => unknown
+  readonly source: HookExecutionSource
 }
 
 export interface HookSet {
-  readonly source: HookExecutionSource
   readonly byPosition: ReadonlyMap<string, ReadonlyArray<SelectedHook>>
 }
 
@@ -307,10 +307,10 @@ const selectHooks = Effect.fn("selectHooks")(function* (
     seen.add(found)
     byPosition.set(found.value.hook, [
       ...(byPosition.get(found.value.hook) ?? []),
-      { id: found.value.id, definition: found, execute: found.value.execute },
+      { id: found.value.id, definition: found, execute: found.value.execute, source },
     ])
   }
-  return { source, byPosition } satisfies HookSet
+  return { byPosition } satisfies HookSet
 })
 
 // Prompts section 8: a non-empty prompt list is the whole set, whatever types it holds. Otherwise the agent's list is.
@@ -360,6 +360,10 @@ const timeoutProblem = (call: HookCall, scope: HookScope, timeout: Duration.Dura
     ? "did not settle within its inherited deadline"
     : `did not settle within ${Duration.format(timeout)}`
 
+// Rule 56: each invocation gets its own copy, so a callback that edits its source cannot change the next one's.
+const copySource = (source: HookExecutionSource): HookExecutionSource =>
+  source.kind === "child" && source.package ? { ...source, package: { ...source.package } } : { ...source }
+
 const invoke = Effect.fnUntraced(function* (
   scope: HookScope,
   hook: SelectedHook,
@@ -371,7 +375,7 @@ const invoke = Effect.fnUntraced(function* (
   const execute = () => {
     onInvoke?.()
     const state = scope.stateFor(hook, call)
-    return hook.execute(state, ...args(state), { source: { ...scope.set.source } })
+    return hook.execute(state, ...args(state), { source: copySource(hook.source) })
   }
   const work = Effect.tryPromise({
     try: () => (scope.execution ? scope.execution.call(call, `hook ${hook.id}`, execute) : call.invoke(execute)),
