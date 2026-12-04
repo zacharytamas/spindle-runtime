@@ -307,7 +307,7 @@ C24. **`invokeTool` through a relayed handle starts a direct run on the target, 
   - its secret set, linked over the authority's (rule C28).
 
   An abort of a flow in its chain aborts it (rule C29).
-- **Initialization.** A target that still owes its initialization (ownership decision 7) is initialized by the run before its tool, as any claim of it would be. Initialization is the target's own obligation, so `after_thread_created` keeps its own `HookTimeout`, and the caller's deadline does not shorten it. An abort from the chain during initialization ends the run as an abort. That is not a start failure, so the next claim runs the hook again.
+- **Initialization.** A target that still owes its initialization (ownership decision 7) is initialized by the run before its tool, as any claim of it would be. Initialization borrows nothing from the call (rule C35). It writes under the run's own flow and keeps its own `HookTimeout`. So a caller's expiry cannot become the target's start failure, and an abort from the chain ends it as an abort, which leaves the start obligation for the next claim. The call's chain, deadline, and depth start to apply once `initialized_at` commits. So a call can return after the caller's deadline by up to initialization's own limit.
 - **What returns.** The run's `ToolResult` reaches the caller as the tool produced it. Every value the run learned is already in the caller's live set (rule C28), so the caller's code redacts it wherever it writes it. A result's attachments name paths in the target's tree. They reach the caller's thread only when its code writes them, under that thread's checks (`docs/design/thread-files.md` rule 20).
 - **Settlement** is a direct run's.
   - The run settles `idle` with `direct_tool` and releases its claim.
@@ -330,7 +330,7 @@ Every boundary of target code that a crossing runs takes the earlier of that dea
 - each target hook of a message write;
 - in a direct run, the tool's lookup, its required variables, its argument validation, the tool itself, and every hook and nested tool it starts.
 
-A boundary whose deadline has passed is not entered. Initialization keeps its own limit (rule C24). Admission ends the deadline (rule C12). No local boundary changes (finding 15, third recheck finding 5).
+A boundary whose deadline has passed is not entered. Initialization keeps its own limit (rule C35). Admission ends the deadline (rule C12). No local boundary changes (finding 15, third recheck finding 5).
 
 C27. **The hook write depth crosses.** `cross` takes the write depth from one of these sources:
 - the write call of the source code;
@@ -377,6 +377,17 @@ The check is exact in the case that looks conservative. A flow that holds the ch
 
 The design review of `32f65aeb` found the cycle that a check at the claim alone misses (its problem 1). A persistent child's handler awaits `parent.invokeTool("subagent_create", …)`. The direct run on the idle parent continues the same child, and waits for a session that the child can open only after its handler returns. The child's flow is a waiter of that call, so rule C34 refuses the wait. A cycle can also pass through another blocking wait. For example, the child's flow waits on a grandchild, and the grandchild's flow is the waiter of the parent's direct run. The relation follows the stored waiters of every unanswered row, so it finds that cycle too, in any process.
 
+C35. **Initialization belongs to the child, whatever claimed it.** A run that claims a child that still owes its initialization (ownership decision 7) initializes it first. That is `after_thread_created`, the announcement of the child's immediate children, and the write of `initialized_at`. The work runs under the run's own authority:
+- its writes, the marker included, are fenced on the run's own flow;
+- its hooks take their own `HookTimeout`, at write depth 0;
+- it redacts with the run's one set (rule C6).
+
+A claim can lend its run the chain of a direct run, the caller's deadline (rule C26), and the caller's depth (rule C27). None of them applies until `initialized_at` has committed. This holds for every claim: the child's own wake, the control poll, a local direct run at rest, and a direct run on another thread.
+
+So a start failure, which ownership decision 7 defines as a failure before the run takes an entry, is always the child's own. Its hook throws, fails to load, or times out on its own limit, or setup refuses its agent. A caller's expiry, the end of a link, or another process's takeover of a caller's flow cannot fail initialization, because initialization writes under no authority of the caller. An abort of the run is not a failure, whether it comes from its own supervisor or from a flow of its chain (rule C29). A displacement or a loss is not a failure either. Each of them leaves `initialized_at` and `start_failed_at` as they were. So the start obligation still holds, and the next claim runs the hook again, at least once, as ownership decision 7 says.
+
+This changes one local fact. In M3b-1, a local direct run at rest initialized under the call's chain. So a hook that returned without awaiting its `invokeTool` made the fenced marker fail with `HandleExpired`. That turned the child's healthy start into a durable start failure, which the design review of `32f65aeb` reproduced (its problem 2). A caller's deadline already did not shorten initialization (decision D8 of the brief). Now the caller's chain does not bound it either.
+
 ### What ends the work a crossing started
 
 | Event | An admission or a data write | A message write (target hooks in the call) | A direct run on the target |
@@ -409,7 +420,7 @@ The design review of `32f65aeb` found the cycle that a check at the claim alone 
 - Ownership decisions 2 to 4. Abort and recovery are runtime transitions under rule C7. A `terminate` that user code asked for is fenced on its chain (rule C16). An abort of a flow aborts every direct run whose chain holds it (rule C29).
 - Ownership decision 5. A command waits for every run this supervisor started, whatever settings it reports with. A caller's flow waits for a direct run that it started on another thread (rule C24). The stop flag of a first Ctrl-C clears only on an admitted send (rule C3).
 - Ownership decision 6. A claim for a start obligation reads its tree's settings (rule C2), and so does a direct run on another thread.
-- Ownership decision 7. Initialization shares its run's one secret set (rule C6). A direct run on another thread may initialize its target, with initialization's own limit (rule C24).
+- Ownership decision 7. Initialization shares its run's one secret set (rule C6). Whatever claims the child, initialization runs under the run's own flow and limit, and borrows nothing from the claim (rule C35). So only the child's own failure is a start failure.
 - Ownership decision 9. Rule C19 carries the termination snapshot through a handle.
 - `docs/design/sides-and-turns.md` sections 2.2 and 2.3. A relayed handle is a handle at rest on its target, so `invokeTool` and `runAgent` follow those rules, with rules C21 and C24.
 
@@ -675,6 +686,7 @@ Each row names what the model, the network, user code, or the process can do wro
 | A child stalls without closing its session | Blocking wait | The wait ends with an error result once the child's subtree is not live (rule 36). |
 | A child is answered and then terminated before the parent reads the answer | Blocking wait | The committed answer wins (rule 36). |
 | A setup error or a setup refusal stops a run before it takes its entry | Start | `start_failed_at` is set, the entry stops waking the thread, waits on it end, and an `implicit` parent hears once (ownership decision 7, rule 38). |
+| The caller of a direct run expires, is taken over, or is aborted while the run initializes its target | Start | Initialization writes under the run's own flow, so it completes or ends as an abort. The start obligation holds, and `start_failed_at` stays null (rule C35). |
 | A child hits its turn limit | Close | The parent hears that the limit was reached without a result, with the last reply labelled, and a blocking call gets an error result (rules 5 and 38). |
 | A child awaits a human who never answers | Blocking wait | The wait holds. Abort, terminate, or answer the child. |
 | A result attachment was deleted or replaced before the close | Close | The delivery degrades to text with a note, and the close commits (rule 39). |
