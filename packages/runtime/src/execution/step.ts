@@ -1,5 +1,5 @@
 import type { LLMProviderInterface, Message, ProviderRequest } from "@standardagents/spec"
-import { type Console, type Context, Effect, Fiber, type Logger } from "effect"
+import { type Console, type Context, type Deferred, Effect, Fiber, type Logger } from "effect"
 import type { HistoryView } from "#runtime/execution/assemble.ts"
 import type { CallContext, ModelCall } from "#runtime/execution/call.ts"
 import { drainQueue, queueRecipient } from "#runtime/execution/drain.ts"
@@ -58,6 +58,8 @@ export interface SideScope extends ToolScope<PromptSideValue> {
 
 export interface ThreadScope {
   readonly promptCallback?: import("#runtime/execution/callback.ts").Callback
+  // Decision D7 and fix rule F1: the composition refusal that ends this nested prompt, wherever it surfaced.
+  readonly refused?: Deferred.Deferred<never, SetupError>
   readonly durableHistory?: History
   readonly promptPath?: readonly string[]
   readonly deadlineNanos?: bigint | undefined

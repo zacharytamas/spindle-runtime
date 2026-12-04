@@ -34,13 +34,8 @@ export const callStarted = (
   progress?: string,
 ) => observeHooks(hooks, "tool_call_started", [hookCall(call, call.argumentsText), progress])
 
-// Decision D3: a stream cannot fail on a hook, so a refused composition fails the run, as a tool's storage failure does.
-const failRun = (hooks: HookScope, effect: Effect.Effect<void, SetupError>) =>
-  Effect.catchTag(effect, "SetupError", (error) =>
-    Effect.sync(() => {
-      hooks.execution?.failPrompt(error)
-    }),
-  )
+// Decision D3 and fix rule F1: a stream cannot fail on a hook. The refusal has already failed its position's owner.
+const refused = (effect: Effect.Effect<void, SetupError>) => Effect.catchTag(effect, "SetupError", () => Effect.void)
 
 // Hooks section 5. A call that started in a response the loop then discarded is done too, and never ran.
 export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): StreamedCalls | undefined =>
@@ -50,10 +45,9 @@ export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): Streamed
           const tool = turn.tools.get(name)?.tool
           return isFunctionTool(tool) ? tool.value.progressArgument : undefined
         },
-        started: (call, progress) => failRun(hooks, callStarted(hooks, call, progress)),
+        started: (call, progress) => refused(callStarted(hooks, call, progress)),
         abandoned: (calls) =>
-          failRun(
-            hooks,
+          refused(
             Effect.forEach(
               calls,
               (call) =>

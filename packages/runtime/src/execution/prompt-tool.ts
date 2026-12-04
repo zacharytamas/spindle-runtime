@@ -1,5 +1,5 @@
 import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
-import { Context, Duration, Effect, Predicate, Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Predicate, Scope } from "effect"
 import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
 import { callModel, type ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
@@ -134,31 +134,35 @@ function serialize(messages: readonly Message[], redact: (text: string) => strin
   return redact(parts.join("\n"))
 }
 
-const runNestedSteps = Effect.fnUntraced(function* (
-  side: SideScope,
-  thread: ThreadScope,
-  options: ExecutionOptions,
-  entry: SubpromptConfig | undefined,
-  initialize: ReturnType<typeof initMessage> | undefined,
-) {
-  while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
-    thread.counter.step++
-    const step = yield* promptStep(side, thread, options, initialize)
-    initialize = undefined
-    if (step === "max_total_steps") return toolFailure("Execution reached its shared step limit")
-    if (!step?.calls.length) break
-  }
-  if (thread.run.stopAtBoundary() || thread.run.signal.aborted)
-    return toolFailure(thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} was stopped before it finished.`))
-  const { rows } = yield* thread.history.since(thread.executionStartSeq)
-  const messages = rows
-    .filter((row) => row.message.parent_id === thread.delivery.parent?.parent_id)
-    .map((row) => row.message)
-  return {
-    originalStatus: "success" as const,
-    result: { status: "success" as const, result: serialize(messages, thread.redact, entry) },
-  }
-})
+const runNestedSteps = Effect.fnUntraced(
+  function* (
+    side: SideScope,
+    thread: ThreadScope,
+    options: ExecutionOptions,
+    entry: SubpromptConfig | undefined,
+    initialize: ReturnType<typeof initMessage> | undefined,
+  ) {
+    while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
+      thread.counter.step++
+      const step = yield* promptStep(side, thread, options, initialize)
+      initialize = undefined
+      if (step === "max_total_steps") return toolFailure("Execution reached its shared step limit")
+      if (!step?.calls.length) break
+    }
+    if (thread.run.stopAtBoundary() || thread.run.signal.aborted)
+      return toolFailure(thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} was stopped before it finished.`))
+    const { rows } = yield* thread.history.since(thread.executionStartSeq)
+    const messages = rows
+      .filter((row) => row.message.parent_id === thread.delivery.parent?.parent_id)
+      .map((row) => row.message)
+    return {
+      originalStatus: "success" as const,
+      result: { status: "success" as const, result: serialize(messages, thread.redact, entry) },
+    }
+  },
+  // Decision D7 and fix rule F1: a composition refusal anywhere in the nested prompt ends it with that refusal.
+  (steps, _side, thread) => (thread.refused ? Effect.raceFirst(steps, Deferred.await(thread.refused)) : steps),
+)
 
 export function promptRunner(
   outer: ThreadScope,
@@ -183,18 +187,18 @@ export function promptRunner(
         const parentRow = rows.find((row) => row.message.id === caller.id)
         if (!parentRow) return toolFailure("The prompt tool caller is no longer stored")
         const history = invocationHistory(outer, turn, parentRow, rows, depth)
-        const parent = { parent_id: caller.id, depth }
         const thread: ThreadScope = {
           ...outer,
           durableHistory: outer.durableHistory ?? outer.history,
           promptCallback: callback,
+          refused: Deferred.makeUnsafe(),
           thread: { ...outer.thread, arguments: args },
           secrets,
           history,
           promptPath: path,
           deadlineNanos: callback.deadlineNanos,
           executionStartSeq: (rows.at(-1)?.seq ?? parentRow.seq) + 1,
-          delivery: { ...outer.delivery, history, secrets, parent },
+          delivery: { ...outer.delivery, history, secrets, parent: { parent_id: caller.id, depth } },
         }
         const side = yield* prepareSide(thread, turn, options)
         const initialize = initMessage(side, thread, entry, parsed ?? args, attachments)

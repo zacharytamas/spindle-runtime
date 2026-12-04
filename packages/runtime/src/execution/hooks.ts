@@ -289,6 +289,8 @@ export interface HookScope {
   // An operation at rest has no execution, so its warnings redact with the set its state learned (rule 47).
   readonly secrets?: ReadonlySet<string> | undefined
   readonly onInterrupt?: (call: Callback) => Effect.Effect<void>
+  // Fix rule F1: fails the run or the nested prompt that owns this scope's positions. A scope at rest has no owner.
+  readonly refuse?: (error: SetupError) => void
   readonly set: HookSet
   // A chain extends the state's own, for a hook that a lifecycle call runs (design note rule 19).
   readonly stateFor: (hook: SelectedHook, call: HookCall, chain?: Chain) => ThreadState
@@ -433,6 +435,16 @@ function accept<V>(row: Transform<V>, returned: unknown, current: V): V | typeof
   }
 }
 
+// Fix rule F1: a composition that cannot resolve fails the owner of its position, even when the code whose write reached
+// the position catches the rejection.
+const selectPosition = (scope: HookScope, position: Position) => {
+  const { byPosition, compose } = scope.set
+  const base = byPosition.get(position) ?? []
+  return compose
+    ? Effect.tapError(compose.at(position, base), (error) => Effect.sync(() => scope.refuse?.(error)))
+    : Effect.succeed(base)
+}
+
 // Design note rule 47: a warning can quote a value the run treats as secret, a transferred one included.
 const warn = (scope: HookScope, text: string) =>
   Effect.logWarning(redactor(scope.execution?.secrets ?? scope.secrets ?? new Set())(text))
@@ -447,9 +459,7 @@ const pipeline = <V, E = never>(
   refuse?: (error: HookFailed) => Effect.Effect<never, E>,
 ) =>
   Effect.gen(function* () {
-    const { byPosition, compose } = scope.set
-    const hooks = compose ? yield* compose.at(position, byPosition.get(position) ?? []) : byPosition.get(position)
-    if (!hooks) return initial
+    const hooks = yield* selectPosition(scope, position)
     const timeout = yield* HookTimeout
     const transform = typeof contract === "string" ? undefined : contract
     let current = initial
