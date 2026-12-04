@@ -795,9 +795,10 @@ const sessionOptions = (state: StateContext, options: unknown) => {
   }
 }
 
-const ownSession = (bridge: Bridge, member: string) => async () => {
+// Rule C1: stopSession acts on the caller's own execution, which a relayed handle does not have (rule 28).
+const ownSession = (bridge: Bridge) => async () => {
   bridge.check()
-  return invalid(`${member} acts on the caller's own session, so a handle on another thread cannot call it`)
+  return invalid("stopSession acts on the caller's own session, so a handle on another thread cannot call it")
 }
 
 // Rules 25 to 28 and brief answer 9: the registry snapshot, the relayed handles, and the members a child or a relayed
@@ -844,13 +845,9 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
           ),
     getParentThread: () =>
       bridge.run(parentId === null ? Effect.succeed(null) : Effect.flatMap(threads.getThread(parentId), relay)),
-    ...(state.authority === undefined
-      ? parentSignals(state, bridge)
-      : {
-          stopSession: ownSession(bridge, "stopSession"),
-          notifyParent: ownSession(bridge, "notifyParent"),
-          setStatus: ownSession(bridge, "setStatus"),
-        }),
+    // Rule C25: through a relayed handle they act as the target toward its own parent.
+    ...parentSignals(state, bridge),
+    ...(state.authority !== undefined && { stopSession: ownSession(bridge) }),
   }
 }
 

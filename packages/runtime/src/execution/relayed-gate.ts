@@ -40,12 +40,14 @@ const takingMethods = [
   "renameFile",
   "deleteMessage",
   "runAgent",
+  "notifyParent",
+  "setStatus",
 ] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
   [K in keyof ThreadState]-?: NonNullable<ThreadState[K]> extends (...args: never[]) => unknown ? K : never
 }[keyof ThreadState]
-type UngatedMethod = RefusedMethod | (typeof takingMethods)[number] | "stopSession" | "notifyParent" | "setStatus"
+type UngatedMethod = RefusedMethod | (typeof takingMethods)[number] | "stopSession"
 type GatedMethod = Exclude<ThreadStateMethodKey, UngatedMethod>
 type SyncGatedMethod = {
   [K in GatedMethod]: NonNullable<ThreadState[K]> extends (...args: never[]) => Promise<unknown> ? never : K
@@ -92,12 +94,7 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   decide: "async",
 }
 
-const ungated: ReadonlySet<string> = new Set([
-  ...Object.keys(refusedMethods()),
-  "stopSession",
-  "notifyParent",
-  "setStatus",
-])
+const ungated: ReadonlySet<string> = new Set([...Object.keys(refusedMethods()), "stopSession"])
 
 export interface StoreGate {
   readonly check: () => void

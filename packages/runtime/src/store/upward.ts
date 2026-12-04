@@ -4,7 +4,7 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import { codeMessage } from "#runtime/execution/admission.ts"
 import { type CloseFiles, closeFiles, noFiles } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { type Database, fullSetOf, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
 import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
@@ -192,7 +192,9 @@ export const upward = (db: Database) => {
       if (refusal) return yield* refusal
       const parent = yield* link(childId)
       const live = parent !== undefined && parent.terminated_at === null
-      if (live) yield* entry(parent, childId, content, yield* classifiedAt(sql, childId, known), yield* nowMicros)
+      // Rule C25: through a relayed handle, the full set of the crossing (rule C36).
+      const secrets = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, childId, known))
+      if (live) yield* entry(parent, childId, content, secrets, yield* nowMicros)
       const late = yield* fence(childId, row, origin)
       if (late) return yield* late
       return live ? parent.parent_id : undefined
