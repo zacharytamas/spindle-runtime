@@ -1,0 +1,163 @@
+import { expect, it } from "@effect/vitest"
+import { definePrompt } from "@standardagents/spec"
+import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { attempt } from "#conformance/scenarios/harness.ts"
+import { stateAtRest } from "#runtime/execution/trigger.ts"
+import {
+  classify,
+  family,
+  holdingConnection,
+  recordAdmissions,
+  secret,
+} from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+
+// A child classifies after lookup. setEnv cannot propagate up to the target or mutate the independently built writer.
+const upward = Effect.gen(function* () {
+  const tree = yield* family
+  const parent = yield* Effect.promise(() => tree.own.getParentThread())
+  expect.assert(parent)
+  const writer = yield* stateAtRest(tree.ref)
+  yield* Effect.promise(() => classify(writer))
+  return { ...tree, parent, writer }
+})
+
+it.effect("C36: queueMessage redacts new writer and target classifications in the committed payload", () =>
+  Effect.gen(function* () {
+    const { id, ref, live, own } = yield* family
+    const otherWriter = yield* stateAtRest(id)
+    const targetOnly = "target-only-5914"
+    yield* Effect.promise(async () => {
+      await classify(otherWriter)
+      await own.setEnv("CHILD_TOKEN", targetOnly, { type: "secret" })
+    })
+    const admissions = yield* recordAdmissions
+    yield* Effect.promise(() =>
+      live.queueMessage({
+        role: "user",
+        content: `notice ${secret} and ${targetOnly}`,
+        metadata: { control: "plain", extra: [secret, targetOnly] },
+      }),
+    )
+    const entries = (yield* admissions(ref)).map((r) => JSON.parse(r.payload))
+    expect(entries).toMatchObject([
+      {
+        content: "notice [redacted] and [redacted]",
+        metadata: { control: "plain", extra: ["[redacted]", "[redacted]"], forwarded_from: id },
+      },
+    ])
+    yield* settled(ref)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("C36: queueTool refuses newly classified arguments and tool names before admission", () =>
+  Effect.gen(function* () {
+    const { id, parent, writer } = yield* upward
+    const admissions = yield* recordAdmissions
+    const accepted = yield* Effect.promise(() => attempt(() => parent.queueTool("subagents", {})))
+    yield* settled(id)
+    const rejectedArgs = yield* Effect.promise(() => attempt(() => parent.queueTool("subagents", { note: secret })))
+    yield* settled(id)
+    yield* Effect.promise(() => writer.setEnv("TOOL_NAME", "subagents", { type: "secret" }))
+    const [rejectedName, missingName] = yield* Effect.promise(async () => [
+      await attempt(() => parent.queueTool("subagents", {})),
+      await attempt(() => parent.queueTool("subagents_not_registered", {})),
+    ])
+    yield* settled(id)
+    expect([accepted, rejectedArgs, rejectedName, missingName]).toEqual([
+      "done",
+      "SecretInArguments",
+      "SecretInValue",
+      "SecretInValue",
+    ])
+    expect((yield* admissions(id)).filter((r) => r.kind === "tool")).toHaveLength(1)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("C36: setValue refuses newly classified values and keys without changing stored data", () =>
+  Effect.gen(function* () {
+    const { parent, root } = yield* upward
+    const results = yield* Effect.promise(async () => [
+      await attempt(() => parent.setValue("answer", { note: "plain" })),
+      await attempt(() => parent.setValue("answer", { note: secret })),
+      await attempt(() => parent.setValue(`key-${secret}`, true)),
+    ])
+    expect(results).toEqual(["done", "SecretInValue", "SecretInValue"])
+    expect(
+      yield* Effect.promise(async () => [await root.getValue("answer"), await root.getValue(`key-${secret}`)]),
+    ).toEqual([{ note: "plain" }, null])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("C36: queueMessage and setValue take mutable arguments before the gate", () =>
+  Effect.gen(function* () {
+    const { live, ref, own } = yield* family
+    const admissions = yield* recordAdmissions
+    const { queued, stored } = yield* holdingConnection(
+      Effect.sync(() => {
+        const input = { role: "user" as const, content: "first", metadata: { note: "original" } }
+        const value = { list: ["first"] }
+        const queued = attempt(() => live.queueMessage(input))
+        const stored = attempt(() => live.setValue("copy", value))
+        input.content = "later"
+        input.metadata.note = "reused"
+        value.list[0] = "later"
+        return { queued, stored }
+      }),
+    )
+    expect(yield* Effect.promise(() => Promise.all([queued, stored]))).toEqual(["done", "done"])
+    expect({
+      admitted: (yield* admissions(ref)).map((r) => JSON.parse(r.payload)),
+      stored: yield* Effect.promise(() => own.getValue("copy")),
+    }).toMatchObject({
+      admitted: [{ content: "first", metadata: { note: "original" } }],
+      stored: { list: ["first"] },
+    })
+    yield* settled(ref)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("C36: setValue includes late classifications on an intermediate link and the target", () => {
+  const { setup } = treeSetup()
+  const prompts = (setup.prompts ?? []).map((p) =>
+    p.name === "asker"
+      ? definePrompt({
+          ...p,
+          variables: [
+            { name: "LINK_TOKEN", type: "text", required: false, scoped: true, description: "Keep this row local" },
+            { name: "TARGET_TOKEN", type: "text", required: false, scoped: true, description: "Keep this row local" },
+          ],
+        })
+      : p,
+  )
+  return Effect.gen(function* () {
+    const { ref, id, own, root } = yield* family
+    const leaf = yield* seedChild(ref)
+    const writer = yield* stateAtRest(leaf.id)
+    const top = yield* Effect.promise(async () => {
+      const mid = await writer.getParentThread()
+      expect.assert(mid)
+      const top = await mid.getParentThread()
+      expect.assert(top)
+      return top
+    })
+    yield* Effect.promise(async () => {
+      await own.setEnv("LINK_TOKEN", secret, { type: "secret" })
+      await root.setEnv("TARGET_TOKEN", "root-only-value", { type: "secret" })
+    })
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT thread_id,name FROM thread_env ORDER BY name`).toEqual([
+      { thread_id: ref, name: "LINK_TOKEN" },
+      { thread_id: id, name: "TARGET_TOKEN" },
+    ])
+    const outcomes = yield* Effect.promise(async () => [
+      await attempt(() => top.setValue("safe", "public")),
+      await attempt(() => top.setValue("from-link", secret)),
+      await attempt(() => top.setValue("from-target", "root-only-value")),
+    ])
+    expect(outcomes).toEqual(["done", "SecretInValue", "SecretInValue"])
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id=${id}`).toEqual([{ key: "safe" }])
+  }).pipe(Effect.provide(makeLayer({ ...setup, prompts })))
+})
