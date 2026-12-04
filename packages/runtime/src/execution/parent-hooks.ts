@@ -111,10 +111,11 @@ const relationshipSources = Effect.fnUntraced(function* (agent: Loaded<AgentDefi
   for (const { config, scope } of sides)
     for (const { name, declared } of relationshipsOf(config)) {
       const flag = typeof declared.optional === "string" ? declared.optional : undefined
-      // An agent no definition names requires nothing, and the definition check refuses it. One that failed to load may.
+      // Fix rule F3: an agent that no definition and no package names requires nothing, and the definition check refuses
+      // it. One that failed to load, or that a package declares but did not load, is unloadable.
       const found = registry.resolve("agent", declared.agent, namespaceOf(agent))
-      if (found._tag !== "Found") continue
-      const child = isLoaded(found.definition, "agent") ? found.definition : undefined
+      if (found._tag !== "Found" && !registry.declaredEntries.has(declared.agent)) continue
+      const child = found._tag === "Found" && isLoaded(found.definition, "agent") ? found.definition : undefined
       const source = yield* childSource("Relationship", name, child, declared.agent, flag, scope)
       if (source) sources.push(source)
     }

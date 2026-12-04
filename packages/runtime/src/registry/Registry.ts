@@ -49,7 +49,7 @@ export class Registry extends Context.Service<
           definitions,
           issues,
           packages: packed.packages,
-          ...definitionIndex(definitions, packed.packages, issues),
+          ...definitionIndex(definitions, packed.packages, issues, packed.declared),
         }
       }),
     )

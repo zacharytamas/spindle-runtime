@@ -26,6 +26,13 @@ const metaProblem = (meta: unknown): string | undefined => {
   return undefined
 }
 
+// Fix rule F3: the qualified names of the entry agents a package.json declares, which name a package's agents even when
+// its module does not load. Only package.json is left to name a package whose module failed, so its name stands in.
+const declaredEntries = (name: string, manifest: Record<string, unknown>) => {
+  const listed = Predicate.isObject(manifest.standardagent) ? manifest.standardagent.entryAgents : undefined
+  return isStringArray(listed) ? listed.map((agent) => `${name}/${agent}`) : []
+}
+
 const checkEntryAgents = (pkg: Package, issues: Array<Issue>) => {
   const manifest = pkg.manifest.standardagent
   if (!Predicate.isObject(manifest) || !isStringArray(manifest.entryAgents)) return
@@ -145,6 +152,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
   const definitions: Array<Discovered> = []
   const packages: Array<Package> = []
   const issues: Array<Issue> = []
+  const declared: Array<string> = []
   const report = (code: Issue["code"], file: string, message: string, severity: Issue["severity"] = "error") =>
     issues.push({ code, severity, message, file, path: "" })
 
@@ -200,6 +208,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
     const info = yield* readManifest(dir, source)
     if (!info) return
     const { manifest, name, relativeManifest } = info
+    declared.push(...declaredEntries(name, manifest))
     const located = yield* Effect.result(packageEntry(dir, manifest))
     if (Result.isFailure(located)) {
       report("package_invalid", relativeManifest, `${name} ${located.failure}`)
@@ -258,5 +267,5 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
   const local = yield* packageDirs(root, "local")
   issues.push(...local.issues)
   for (const dir of local.directories) yield* inspect(dir, "local")
-  return { definitions, packages, issues }
+  return { definitions, packages, issues, declared }
 })

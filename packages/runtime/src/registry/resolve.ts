@@ -23,6 +23,8 @@ export const definitionIndex = (
   definitions: ReadonlyArray<Definition>,
   packages: ReadonlyArray<Package>,
   issues: Array<Issue>,
+  // Fix rule F3: the entry agents that package.json files declare, loaded or not.
+  declared: ReadonlyArray<string> = [],
 ) => {
   const agents = new Map(packages.map((pkg) => [pkg, new Map<string, Definition<"agent">>()]))
   for (const definition of definitions) {
@@ -52,5 +54,6 @@ export const definitionIndex = (
       ? { _tag: "Found", definition }
       : { _tag: "Hidden", definition }
   }
-  return { resolve, entryAgent }
+  const declaredEntries: ReadonlySet<string> = new Set(declared)
+  return { resolve, entryAgent, declaredEntries }
 }

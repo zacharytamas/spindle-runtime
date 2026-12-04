@@ -12,7 +12,7 @@ import {
   type SecretExemption,
   type Secrets,
 } from "#runtime/execution/env.ts"
-import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
+import { agentHooks, countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { requireParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { declaredSides, learnSideSecrets, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
@@ -198,6 +198,8 @@ export const spawnImmediate = (
     const { secrets: shared, sides } = yield* parentSecrets(parent)
     const spawnGroupId = crypto.randomUUID()
     const spawned: Array<Spawned> = []
+    // Fix rule F3: the thread's own hooks are part of its birth set, so they resolve in this transaction too.
+    yield* agentHooks(parent.agent)
     for (const side of ["a", "b"] as const) {
       const config = side === "a" ? parent.agent.value.sideA : parent.agent.value.sideB
       const { scope, secrets } = yield* sideScope(parent.agent, config, sides, shared)
