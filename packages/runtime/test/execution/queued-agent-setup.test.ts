@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { defineModel } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -16,6 +17,22 @@ const fixture = () => {
   const broken = { provider: owner, agents: [helper.agent], models: [helper.model] }
   const repaired = { ...broken, prompts: [helper.prompt] }
   return { owner, target, broken, repaired }
+}
+
+// F1: the target's prompt loads, but its provider needs a key that has no value until the test restores it.
+const providerFixture = () => {
+  const owner = new ScriptedProvider([{ text: "owner reply" }])
+  const target = new ScriptedProvider([{ text: "helper reply" }])
+  const helper = promptAgent("helper", target)
+  const apiKey: { type: "secret"; required: true; defaultEnv: string; default?: string } = {
+    type: "secret",
+    required: true,
+    defaultEnv: "HELPER_API_KEY",
+  }
+  const provider = Object.assign(target.factory, { configSlots: { apiKey } })
+  const model = defineModel({ name: "helper_model", model: "scripted-helper", provider })
+  const setup = { provider: owner, agents: [helper.agent], models: [model], prompts: [helper.prompt] }
+  return { owner, target, apiKey, setup }
 }
 
 const failedSwitch = Effect.gen(function* () {
@@ -68,4 +85,20 @@ describe("Queued agent setup", () => {
       })
     }),
   )
+
+  it.effect("F1: a provider setup failure leaves the agent queued for the next admission", () => {
+    const { owner, target, apiKey, setup } = providerFixture()
+    return Effect.gen(function* () {
+      const id = yield* failedSwitch
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT kind, disposition FROM queue WHERE thread_id = ${id}`).toEqual([
+        { kind: "agent", disposition: "pending" },
+      ])
+      apiKey.default = "restored"
+      const { outcome } = yield* sendMessage(id, "next admission")
+      expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+      expect(target.requests).toHaveLength(1)
+      expect(owner.requests).toHaveLength(0)
+    }).pipe(Effect.provide(makeLayer(setup)))
+  })
 })
