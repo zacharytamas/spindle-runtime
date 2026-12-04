@@ -11,7 +11,7 @@ import {
   recordAdmissions,
   secret,
 } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { childHandle, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 // A child classifies after lookup. setEnv cannot propagate up to the target or mutate the independently built writer.
@@ -161,3 +161,50 @@ it.effect("C36: setValue includes late classifications on an intermediate link a
     expect(yield* sql`SELECT key FROM kv WHERE thread_id=${id}`).toEqual([{ key: "safe" }])
   }).pipe(Effect.provide(makeLayer({ ...setup, prompts })))
 })
+
+// Fix round 1, R1: each thread of a crossing is classified with the names its own definitions declare secret.
+const askerDeclares = (name: string) => {
+  const { setup } = treeSetup()
+  const variables = [{ name, type: "secret", required: false, scoped: true, description: name }] as const
+  return makeLayer({
+    ...setup,
+    prompts: (setup.prompts ?? []).map((p) =>
+      p.name === "asker" ? definePrompt({ ...p, variables: [...variables] }) : p,
+    ),
+  })
+}
+
+it.effect("C36: a name only the writer declares leaves the target's public text row usable", () =>
+  Effect.gen(function* () {
+    const { root, own } = yield* family
+    const parent = yield* Effect.promise(() => own.getParentThread())
+    expect.assert(parent)
+    const outcome = yield* Effect.promise(async () => {
+      await root.setEnv("WORKSPACE_LABEL", "public-quarterly-plan", { type: "text" })
+      return [
+        await root.envType("WORKSPACE_LABEL"),
+        await attempt(() => parent.setValue("title", "public-quarterly-plan")),
+      ]
+    })
+    expect(outcome).toEqual(["text", "done"])
+    expect(yield* Effect.promise(() => root.getValue("title"))).toBe("public-quarterly-plan")
+  }).pipe(Effect.provide(askerDeclares("WORKSPACE_LABEL"))),
+)
+
+it.effect("C36: a name only the target declares classifies its text row after a second handle changes it", () =>
+  Effect.gen(function* () {
+    const { root, ref, own } = yield* family
+    const outcome = yield* Effect.promise(async () => {
+      await own.setEnv("TARGET_LABEL", "first-target-label", { type: "text" })
+      const handle = await childHandle(root, ref)
+      await own.setEnv("TARGET_LABEL", "changed-target-label", { type: "text" })
+      return [
+        await own.envType("TARGET_LABEL"),
+        await attempt(() => handle.setValue("copy", "changed-target-label")),
+        await attempt(() => handle.setValue("copy", "public")),
+      ]
+    })
+    expect(outcome).toEqual(["secret", "SecretInValue", "done"])
+    expect(yield* Effect.promise(() => own.getValue("copy"))).toBe("public")
+  }).pipe(Effect.provide(askerDeclares("TARGET_LABEL"))),
+)
