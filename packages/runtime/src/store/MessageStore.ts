@@ -2,7 +2,7 @@ import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from 
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
-import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { noteSecretPaths, type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
   type IdentifiedMessage,
@@ -60,7 +60,8 @@ export const makeMessageStore = (db: Database) => {
         readonly files?: ReadonlyArray<PendingFile> | undefined
         // Rule 25: references already stored, such as a queued message's, which pass unchecked when carried unchanged.
         readonly stored?: ReadonlyArray<AttachmentRef> | undefined
-        readonly mimeType?: ((mimeType: string) => string) | undefined
+        // Fix rule F2: the writer's live set. A store caller that holds none redacts nothing.
+        readonly redact?: ((text: string) => string) | undefined
       } = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
@@ -79,10 +80,22 @@ export const makeMessageStore = (db: Database) => {
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
-          const attachments = message.attachments?.length
-            ? yield* writeFiles(threadId, message.attachments, link.files ?? [], link)
-            : message.attachments
-          const row = messageRow(threadId, message.id, message.created_at, message, {
+          let kept = message
+          if (message.attachments?.length) {
+            const redact = link.redact ?? ((text: string) => text)
+            const { stored } = link
+            const { refs, dropped } = yield* writeFiles(threadId, message.attachments, link.files ?? [], {
+              stored,
+              redact,
+            })
+            kept = {
+              ...message,
+              attachments: refs.length === 0 ? null : refs,
+              ...(dropped.length > 0 && { content: noteSecretPaths(message.content ?? null, dropped, redact) }),
+            }
+          }
+          const { attachments } = kept
+          const row = messageRow(threadId, message.id, message.created_at, kept, {
             attachments: attachments == null ? null : yield* json("the message attachments", attachments),
             metadata: yield* json("the message metadata", message.metadata ?? {}),
           })

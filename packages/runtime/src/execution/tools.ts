@@ -33,7 +33,7 @@ import {
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
+import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
 import { toJson } from "#runtime/store/json.ts"
 import type { Chain, KeyNotWellFormed, NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
@@ -419,10 +419,6 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
 })
 
 export const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
-
-// A MIME type that holds a secret is replaced whole, because readers parse it as a media type and "[redacted]" is not one.
-export const safeMimeType = (mimeType: string, redact: (text: string) => string) =>
-  redact(mimeType) === mimeType ? mimeType : "application/octet-stream"
 
 export function projectAttachment(value: unknown, redact: (text: string) => string): AttachmentRef | undefined {
   if (!Predicate.isObject(value)) return undefined

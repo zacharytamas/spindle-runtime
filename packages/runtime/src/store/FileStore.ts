@@ -239,33 +239,50 @@ const pendingWriter =
       return { record: toFileRecord(written), contentId }
     })
 
-// What the writer adds to the check of its references: those it carries from a row already stored (rule 25), and how
-// a file's MIME type reaches the message, because code may write a file whose MIME type holds a secret (rule 19).
-interface StoredRefs {
-  readonly stored?: ReadonlyArray<AttachmentRef> | undefined
-  readonly mimeType?: ((mimeType: string) => string) | undefined
+// A MIME type that holds a secret is replaced whole, because readers parse it as a media type and "[redacted]" is not one.
+export const safeMimeType = (mimeType: string, redact: (text: string) => string) =>
+  redact(mimeType) === mimeType ? mimeType : "application/octet-stream"
+
+// Rule 19: a path is never redacted, so the store keeps no reference whose path holds a secret, and the text says so. A
+// secret can span the content and the note, or the joined names, so the joined text is redacted as a whole.
+export const noteSecretPaths = (
+  content: string | null,
+  names: ReadonlyArray<string>,
+  redact: (text: string) => string,
+) => {
+  if (names.length === 0) return content
+  const note = `Spindle did not store the ${names.length === 1 ? "attachment" : "attachments"} ${names.join(", ")}, because a stored path may not hold a secret value.`
+  return redact([content ?? "", note].filter((part) => part !== "").join("\n\n"))
 }
 
-// Rule 20, in the caller's transaction: only a pending file that a final reference names is written. Every other
-// reference must name a file in the thread's tree, unless it is one already stored that the write carries unchanged
-// (rule 25). Each reference takes the facts of its file, and the writer's name and description stay.
+// What the writer brings to the check of its references.
+export interface RefWriter {
+  // F2: the writer's live secret set. It checks every path the store keeps and redacts every fact taken from a row.
+  readonly redact: (text: string) => string
+  // Rule 25: references already stored on the row that the write carries, such as a queued message's.
+  readonly stored?: ReadonlyArray<AttachmentRef> | undefined
+}
+
+// Rules 19, 20 and 25 and fix rule F2, in the caller's transaction. This is the one place that decides what a reference
+// stores. A reference the write carries unchanged keeps its stored form. Every other reference takes its canonical
+// path. A reference whose kept path, or written path, holds a secret is dropped, and its name is returned. Only a
+// pending file that a kept reference names is written. Every other new reference must name a file in the thread's
+// tree. Each new reference takes the facts of its file, redacted, and the writer's name and description stay.
 export const pendingFiles = (db: Database) => {
   const queries = lookups(db)
   const write = pendingWriter({ sql: db.sql, ...queries })
-  const existing = (threadId: string, ref: AttachmentRef, safe: (mimeType: string) => string) =>
+  const existing = (threadId: string, ref: AttachmentRef, path: FilePath, redact: (text: string) => string) =>
     Effect.gen(function* () {
-      const path = toFilePath(ref.path)
-      if (Result.isFailure(path)) return yield* refuse(ref.path, "is not a well-formed file path")
-      const row = yield* queries.entry(threadId, path.success)
+      const row = yield* queries.entry(threadId, path)
       if (row === undefined) return yield* refuse(ref.path, "does not exist, so a message cannot attach it")
       if (row.is_directory === 1) return yield* refuse(ref.path, "is a directory, so a message cannot attach it")
       const { mimeType, size, width, height } = toFileRecord(row)
       return {
         type: "file",
         id: row.content_id ?? "",
-        path: path.success,
+        path,
         name: ref.name,
-        mimeType: safe(mimeType),
+        mimeType: safeMimeType(mimeType, redact),
         size,
         ...(width !== undefined && { width }),
         ...(height !== undefined && { height }),
@@ -275,10 +292,20 @@ export const pendingFiles = (db: Database) => {
     threadId: string,
     refs: ReadonlyArray<AttachmentRef>,
     pending: ReadonlyArray<PendingFile>,
-    { stored = [], mimeType = (given) => given }: StoredRefs = {},
+    { stored = [], redact }: RefWriter,
   ) =>
     Effect.gen(function* () {
-      const named = new Set<string>(refs.map((ref) => ref.path))
+      const holdsSecret = (path: string) => redact(path) !== path
+      // A carried reference has no canonical path to take, and a new one whose path is malformed is refused below.
+      const planned: { readonly ref: AttachmentRef; readonly carried: boolean; readonly path?: FilePath }[] = []
+      const dropped: string[] = []
+      for (const ref of refs) {
+        const carried = someIndex(stored, (prior) => Equal.equals(prior, ref))
+        const path = carried ? undefined : Result.getOrUndefined(toFilePath(ref.path))
+        if (holdsSecret(ref.path) || (path !== undefined && holdsSecret(path))) dropped.push(ref.name)
+        else planned.push({ ref, carried, ...(path !== undefined && { path }) })
+      }
+      const named = new Set<string>(planned.map(({ ref, path }) => path ?? ref.path))
       const kept = pending.filter((file) => named.has(file.path))
       const total = kept.reduce((sum, file) => sum + file.bytes.length, 0)
       if (total > transactionBytes)
@@ -298,22 +325,23 @@ export const pendingFiles = (db: Database) => {
           mimeType: file.mimeType,
           options,
         })
-        written.set(file.path, { ...pendingRef(file), mimeType: record.mimeType, id: contentId })
+        written.set(file.path, { ...pendingRef(file), mimeType: safeMimeType(record.mimeType, redact), id: contentId })
       }
       const checked: AttachmentRef[] = []
-      for (const ref of refs) {
-        if (someIndex(stored, (prior) => Equal.equals(prior, ref))) {
+      for (const { ref, carried, path } of planned) {
+        if (carried) {
           checked.push(ref)
           continue
         }
-        const facts = written.get(ref.path) ?? (yield* existing(threadId, ref, mimeType))
+        if (path === undefined) return yield* refuse(ref.path, "is not a well-formed file path")
+        const facts = written.get(path) ?? (yield* existing(threadId, ref, path, redact))
         checked.push({
           ...facts,
           name: ref.name,
           ...(ref.description !== undefined && { description: ref.description }),
         })
       }
-      return checked
+      return { refs: checked, dropped }
     })
 }
 

@@ -20,7 +20,7 @@ import {
   startObligation,
   unyielding,
 } from "#runtime/store/database.ts"
-import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { noteSecretPaths, type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   type Claim,
   external,
@@ -235,8 +235,8 @@ export interface Admitted {
   readonly files: ReadonlyArray<PendingFile>
   // Rule 50: the attachments of a message that crosses from another thread, copied in the admission's transaction.
   readonly crossing?: MessageCrossing | undefined
-  // Rule 19: how the MIME type of a file that a reference names reaches the entry.
-  readonly mimeType?: ((mimeType: string) => string) | undefined
+  // Fix rule F2: the writer's live set, with which the store checks and redacts each reference it keeps.
+  readonly redact: (text: string) => string
 }
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
@@ -273,24 +273,21 @@ const admissions = (db: Database) => {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      const policy = typeof admission === "function" ? yield* admission() : { entry: admission, files: given }
-      const { entry, files } = yield* crossedEntry(sql, policy, threadId)
+      // An entry given whole comes from a store caller that holds no secret set, so it redacts nothing.
+      const policy =
+        typeof admission === "function"
+          ? yield* admission()
+          : { entry: admission, files: given, redact: (text: string) => text }
+      const { entry, files, redact } = yield* crossedEntry(sql, policy, threadId)
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
-      const admitted =
-        entry.kind === "message" && entry.message.attachments?.length
-          ? {
-              ...entry,
-              message: {
-                ...entry.message,
-                attachments: yield* writeFiles(
-                  threadId,
-                  (entry.message.attachments ?? []).filter(isAttachmentRef),
-                  files,
-                  policy,
-                ),
-              },
-            }
-          : entry
+      let admitted = entry
+      if (entry.kind === "message" && entry.message.attachments?.length) {
+        const own = entry.message.attachments.filter(isAttachmentRef)
+        const { refs, dropped } = yield* writeFiles(threadId, own, files, { redact })
+        const { attachments: _given, ...message } = entry.message
+        const content = noteSecretPaths(message.content, dropped, redact) ?? ""
+        admitted = { ...entry, message: { ...message, content, ...(refs.length > 0 && { attachments: refs }) } }
+      }
       const now = yield* nowMicros
       const queued = yield* enqueue(threadId, admitted, wake, now)
       if (waitForDelivery && claim)

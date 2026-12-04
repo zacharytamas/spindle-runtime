@@ -14,9 +14,9 @@ import {
   vetoHooks,
 } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
-import { projectAttachment, safeMimeType, withoutFiles } from "#runtime/execution/tools.ts"
+import { projectAttachment, withoutFiles } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
-import type { PendingFile } from "#runtime/store/FileStore.ts"
+import { noteSecretPaths, type PendingFile, safeMimeType } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
@@ -127,8 +127,8 @@ interface WritePolicy {
 }
 
 // Rule 19: a path is never redacted, so a reference whose path holds a secret is not stored, and the text says so.
-// A secret can span the content and the note, or the joined names, so the joined text is redacted as a whole. Recovery's
-// repair of a tool message applies it too (fix round 1, blocker 2).
+// Recovery's repair of a tool message applies it too (fix round 1, blocker 2). A live write leaves the check to the
+// store, which reads the path it keeps (fix rule F2).
 export const withoutSecretPaths = <M extends Pick<Message, "content" | "attachments">>(
   message: M,
   redact: (text: string) => string,
@@ -137,12 +137,12 @@ export const withoutSecretPaths = <M extends Pick<Message, "content" | "attachme
   const unsafe = refs.filter((ref) => redact(ref.path) !== ref.path)
   if (unsafe.length === 0) return message
   const kept = refs.filter((ref) => !unsafe.includes(ref))
-  const note = `Spindle did not store the ${unsafe.length === 1 ? "attachment" : "attachments"} ${unsafe.map((ref) => ref.name).join(", ")}, because a stored path may not hold a secret value.`
-  return {
-    ...message,
-    content: redact([message.content ?? "", note].filter((part) => part !== "").join("\n\n")),
-    attachments: kept.length === 0 ? null : kept,
-  }
+  const content = noteSecretPaths(
+    message.content,
+    unsafe.map((ref) => ref.name),
+    redact,
+  )
+  return { ...message, content, attachments: kept.length === 0 ? null : kept }
 }
 
 const secretId = "returned an id that holds a secret value"
@@ -184,8 +184,8 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check })
   // Recheck 1 F1: a hook can rotate a transferred value, so the live set that redact reads learns the rows again.
   yield* loadThreadSecrets(write.threadId, write.secrets)
-  // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so the
-  // secret check and a refusal retry read it too. Every other reference stays as the hook wrote it.
+  // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so a
+  // refusal retry reads it too. The store canonicalizes every other reference and checks each path it keeps (F2).
   const pending = new Set<string>(policy.files?.map((file) => file.path))
   const hooked = returned.attachments
     ? {
@@ -201,7 +201,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
   const redacted = { ...hooked, ...replacements }
-  const message = withoutSecretPaths(policy.finish ? policy.finish(redacted) : redacted, redact)
+  const message = policy.finish ? policy.finish(redacted) : redacted
   const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
   const typed = (policy.files ?? []).map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
   const insert = (id: string, stored: Message = message, files: ReadonlyArray<PendingFile> = typed) =>
@@ -212,7 +212,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       resultPrompt: policy.resultPrompt,
       files,
       stored: policy.stored,
-      mimeType: (mimeType) => safeMimeType(mimeType, redact),
+      redact,
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)
