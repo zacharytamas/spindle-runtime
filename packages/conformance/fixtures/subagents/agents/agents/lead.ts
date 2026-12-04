@@ -42,6 +42,8 @@ export default defineAgent({
       {
         agent: "broken",
       },
+      { agent: "standardagent-gate/gate", as: "gate" },
+      { agent: "standardagent-gate/gate", as: "second_gate" },
       { agent: "finisher" },
       { agent: "quitter" },
       { agent: "drafter" },
@@ -64,5 +66,5 @@ export default defineAgent({
     human: true,
   },
   toolDescription: "Runs lead",
-  hooks: ["record_child", "relay_before", "relay_after"],
+  hooks: ["record_message", "record_birth", "record_child", "relay_before", "relay_after"],
 })

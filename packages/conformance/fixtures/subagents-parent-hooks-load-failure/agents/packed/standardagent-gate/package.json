@@ -1,0 +1,28 @@
+{
+  "name": "standardagent-gate",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./index.js",
+  "keywords": [
+    "standardagent"
+  ],
+  "standardagent": {
+    "entryAgents": [
+      "gate",
+      "unavailable"
+    ],
+    "parentHooks": {
+      "gate": [
+        {
+          "hook": "mark",
+          "reason": "Record the hook position on the parent.",
+          "stage": "before_parent"
+        },
+        {
+          "hook": "offline",
+          "reason": "Record the hook position on the parent."
+        }
+      ]
+    }
+  }
+}
