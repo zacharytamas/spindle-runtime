@@ -311,7 +311,7 @@ C24. **`invokeTool` through a relayed handle starts a direct run on the target, 
 - **Settlement** is a direct run's.
   - The run settles `idle` with `direct_tool` and releases its claim.
   - Entries admitted above its watermark start afterward, and a start obligation it left pending is claimed again (ownership decision 6).
-  - It takes part in no session (rule 1), so it pauses none. It closes one only through a session-terminal action its own code asked for (rule C31).
+  - It takes part in no session (rule 1), so it pauses none. It closes one only through a session-terminal action its own code asked for, and only at an owner settlement (rule C31).
 
 C25. **`notifyParent` and `setStatus` through a relayed handle act as the target toward its own parent.** A relayed `notifyParent(content)` queues the silent message of rule 40 on the target's parent, as the target, with `subagent_id` naming the target. A relayed `setStatus(status)` writes the target's `status_text` (rule 41). Each one:
 - is fenced on the chain at commit;
@@ -354,7 +354,23 @@ The run then follows ownership decision 5 and M1c-4 decision 4, as any aborted r
 
 C30. **A link's end is the caller's expiry, never the target's loss.** The fence reports a link whose flow no longer holds its thread, or whose origin has expired, as `HandleExpired`. `FlowEnded` names only the thread a write targets, when the writer's own flow lost that thread. So when a link refuses a direct run's write, the call fails the way an expired handle fails it. The run does not settle as a lost run, does not fail its prompt as lost, and does not skip its release. Recovery and the runtime's transitions read only the target's own flow (finding 2).
 
-C31. **A session action through a crossing is checked when code asks for it.** Code that a direct run runs on the target may call its own state's `stopSession`, `notifyParent`, or `setStatus`, which act on the target's own session. Each checks its handle, the chain included, when it is called, and rejects with `HandleExpired` once a link has ended. A `stopSession` accepted then is recorded on the run, and the run's settlement commits it under rule 1, exactly as for a local direct run. No settlement reads the chain, and no settlement drops or defers a session action. So nothing is left for a later settlement or a recovery to recreate, and a lost direct run closes nothing (rule 1) (finding 3, third recheck finding 4).
+C31. **A session action through a crossing is accepted when code asks for it, and the transaction that settles the run decides whether it commits.** Code that a direct run runs on the target may call its own state's `stopSession`, `notifyParent`, or `setStatus`, which act on the target's own session.
+
+- **Acceptance.** Each call checks its state's chain in the store when it is called, as a relayed member does after its gate (rule C14). So a link whose flow another process has recovered is found before this process polls. A call made after a link ended rejects with `HandleExpired` and records nothing. `notifyParent` and `setStatus` commit then, fenced on the chain (rule C25). An accepted `stopSession` is recorded on the run, once. A later expiry of the caller does not withdraw it, and nothing records it again. A state with no chain keeps today's check in memory.
+- **Two outcomes.** A direct run's end has two outcomes, each with its own rule. The **tool result** is what the caller's call returns. The **session disposition** is what the settling transaction writes to the target's session (rule 1). Neither is derived from the other.
+- **Who settles.** One transaction settles the run, and the disposition is computed from the facts that transaction holds.
+  - In an **owner settlement**, the run's own flow settles itself: it ends normally, it is aborted by its supervisor or by a flow of its chain (rule C29), or the process exits in order. That transaction carries the run's recorded action, so an accepted `stopSession` closes the session.
+  - In a **displacement**, another transaction settles the target first: a terminate, or a recovery after the run's process died or another process took the target's flow. That transaction has no access to the run's memory, so it carries no action. A direct run takes no part in a session (rule 1), so a displacement leaves the session as it was. Termination and recovery keep the dispositions and deliveries that ownership decisions 3 and 4 give them.
+
+| How the run ends | Tool result | Session disposition |
+|---|---|---|
+| The tool returns | The tool's result, crossed back by rule C37 | Owner settlement. An accepted `stopSession` closes the session. Otherwise it is unchanged |
+| The run is aborted by its supervisor, by a flow of its chain, or by an orderly exit | `notRun` before the tool entered, else the aborted error result. Settles `idle` with `aborted_by_user` or `aborted` | Owner settlement. An accepted `stopSession` closes the session |
+| The target is terminated | The terminated error result. Settles `idle` with `aborted` | Displacement. The session is unchanged. The thread reads `terminated` |
+| Another process takes over the target's flow | The lost error result. Settles `failed` with `execution_lost` | Displacement. Recovery closes nothing for a direct run |
+| The process dies | None. The caller ran in the same process and died with it | Displacement by the next recovery, `failed` with `execution_lost`. It closes nothing |
+
+The design review of `32f65aeb` ran both owner settlement and termination on Node and Bun, and found this split in today's code (its problem 10). An abort after an accepted close returned the aborted error result, settled `idle` with `aborted_by_user`, and closed the session. A terminate after the same close returned the terminated error result, settled `idle` with `aborted`, and kept the session. The table makes that the specified behavior. A settlement never reads the chain, so the end of a link changes neither outcome (finding 3, third recheck finding 4).
 
 C32. **A crossing reads its target's agent when each call starts.** A relayed handle is not bound to the target's agent. Each call that runs code reads the target's current agent and runs that agent's code. For a message write that is its hooks (rule C23). For a direct run it is the tool, the scope, and the hooks, which the run's claim fixes (rule C24). The classification learned into the source's set follows the same agent (rule C18). On the source side, a handoff in the run that took the handle ends that link, as today, and the handle ends with it (finding 9).
 
