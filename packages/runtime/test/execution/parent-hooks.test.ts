@@ -9,7 +9,7 @@ import {
   type ThreadHookName,
   type ThreadState,
 } from "@standardagents/spec"
-import { Effect, Fiber, Layer, Result } from "effect"
+import { Duration, Effect, Fiber, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -18,13 +18,14 @@ import { PlatformLive } from "#platform"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
 import { child, need, page, positionHooks, setup, sourceName } from "#runtime/test/execution/parent-hook-fixtures.ts"
 import { createCall, invoke, results, row, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { calls, fnTool } from "#runtime/test/execution/upward-fixtures.ts"
 import { makeLayer, spindleDriver } from "#runtime/test/spindle-driver.ts"
-import { storeAt, storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { inMemory, storeAt, storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const idle = defineHandler({ execute: async () => {} })
 const packedGate = (hooks: ReturnType<typeof need>[]) => child("gate", hooks, { sideA: { handler: "idle" } })
@@ -998,6 +999,99 @@ it.effect("returns a nested streaming refusal as the nested prompt's error and l
       }),
     ),
   )
+})
+
+it.effect("resumes timeout cleanup on the done hooks its position selected after a child disables itself", () => {
+  const entered = gate()
+  const release = gate()
+  const events: string[] = []
+  const childDone = defineHook({
+    id: "child_done",
+    hook: "tool_call_done",
+    execute: async (s, call) => {
+      if (call.id !== "inner") return
+      events.push("child")
+      await s.setEnv("ON", "no", { type: "text" })
+      entered.release()
+      await release.opened
+    },
+  })
+  const baseDone = defineHook({
+    id: "base_done",
+    hook: "tool_call_done",
+    execute: async (_s, call) => {
+      if (call.id === "inner") events.push("base")
+    },
+  })
+  const nested = new ScriptedProvider([{ toolCalls: [{ id: "inner", name: "ok", arguments: {} }] }, { text: "done" }])
+  const project = {
+    provider: new ScriptedProvider([calls("worker"), { text: "finished" }]),
+    side: { stopOnResponse: true, subagents: [{ agent: "gate", optional: "ON" }] },
+    agent: { env: { ON: "yes" } },
+    agents: [child("gate", [before("child_done")])],
+    prompt: { tools: ["worker"] },
+    prompts: [page("worker", { model: "nested", tools: ["ok"], hooks: ["base_done"] })],
+    models: [defineModel({ name: "nested", model: "nested", provider: nested.factory })],
+    hooks: [childDone, baseDone],
+    tools: { ok: fnTool(async () => {}) },
+  }
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    const sent = yield* Effect.forkChild(sendMessage(id, "go"))
+    yield* Effect.promise(() => entered.opened)
+    yield* TestClock.adjust("50 millis")
+    const { outcome } = yield* Fiber.join(sent)
+    expect(outcome?.reason).toBe("stop_on_response")
+    expect(events).toEqual(["child", "base"])
+  }).pipe(
+    Effect.ensuring(Effect.sync(release.release)),
+    Effect.provide(
+      makeLayer(project, { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) }),
+    ),
+  )
+})
+
+it.effect("reads the same history for a disabled filter requirement as for no filter", () => {
+  const projected = (required: boolean) => {
+    const sizes: number[] = []
+    let filtered = 0
+    const filter = defineHook({
+      id: "filter",
+      hook: "filter_messages",
+      execute: async (_s, rows) => {
+        filtered++
+        return rows
+      },
+    })
+    const stores = Layer.effect(
+      MessageStore,
+      MessageStore.use((store) =>
+        Effect.succeed({
+          ...store,
+          project: (rows) => store.project(rows).pipe(Effect.tap(() => Effect.sync(() => sizes.push(rows.length)))),
+        }),
+      ),
+    ).pipe(Layer.provideMerge(inMemory))
+    const project = {
+      provider: new ScriptedProvider([{ text: "done" }]),
+      side: { stopOnResponse: true, subagents: [{ agent: "gate", optional: "ON" }] },
+      prompts: [page("worker")],
+      agents: [child("gate", required ? [need("filter")] : [])],
+      hooks: [filter],
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* root()
+      const s = yield* stateAtRest(id)
+      for (let i = 0; i < 20; i++) yield* Effect.promise(() => s.injectMessage({ role: "user", content: "past" }))
+      sizes.length = 0
+      yield* sendMessage(id, "go")
+      expect(filtered).toBe(0)
+      return sizes
+    }).pipe(Effect.provide(makeLayer(project, { stores })))
+  }
+  return Effect.gen(function* () {
+    expect(yield* projected(true)).toEqual(yield* projected(false))
+  })
 })
 
 const treeCounts = SqlClient.use(
