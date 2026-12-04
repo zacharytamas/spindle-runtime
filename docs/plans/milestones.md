@@ -154,6 +154,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
    - the two races of #73 findings 7 and 17;
    - a root's birth hooks reread flags after commit;
    - declared package entries are indexed by manifest name instead of `__meta.packageId` (#73, Copilot thread).
+6. A child's implicit result entry (`execution/upward.ts`) enters the parent's queue without D1's existence check. Its references get the secret-path check at delivery, but not the check that the file exists (#76, fix round 1).
 
 ## Rules for the next milestones
 
