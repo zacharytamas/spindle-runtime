@@ -372,6 +372,7 @@ it.effect(
       }
       // The gate count each argument getter sees when the method reads it.
       const atRead: Record<string, boolean> = {}
+      let gatedAfterTaking = false
       yield* Effect.promise(async () => {
         let before = gates
         await child.getMessages({
@@ -388,12 +389,15 @@ it.effect(
             return "ordinary text"
           },
         })
+        gatedAfterTaking = gates > before
       })
       yield* settled(ref)
-      expect({ lists, atRead }).toEqual({
+      expect({ lists, atRead, gatedAfterTaking }).toEqual({
         lists: { getAgentNames: true, getModelNames: true, getPromptNames: true, emit: true },
         // Rule C36: queueMessage takes its arguments after the chain check this process knows and before the gate.
         atRead: { getMessages: true, queueMessage: false },
+        // Fix round 1: it then passes the gate, so a member without its gate fails here.
+        gatedAfterTaking: true,
       })
     }).pipe(counted, Effect.provide(treeSetup().layer))
   },
