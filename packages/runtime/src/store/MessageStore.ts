@@ -2,7 +2,7 @@ import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from 
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
-import { noteSecretPaths, type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
   type IdentifiedMessage,
@@ -80,20 +80,18 @@ export const makeMessageStore = (db: Database) => {
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
-          let kept = message
-          if (message.attachments?.length) {
-            const redact = link.redact ?? ((text: string) => text)
-            const { stored } = link
-            const { refs, dropped } = yield* writeFiles(threadId, message.attachments, link.files ?? [], {
-              stored,
-              redact,
-            })
-            kept = {
-              ...message,
-              attachments: refs.length === 0 ? null : refs,
-              ...(dropped.length > 0 && { content: noteSecretPaths(message.content ?? null, dropped, redact) }),
-            }
-          }
+          const writer = { stored: link.stored, redact: link.redact ?? ((text: string) => text) }
+          const kept = message.attachments?.length
+            ? {
+                ...message,
+                ...(yield* writeFiles(
+                  threadId,
+                  { content: message.content ?? null, attachments: message.attachments },
+                  link.files ?? [],
+                  writer,
+                )),
+              }
+            : message
           const { attachments } = kept
           const row = messageRow(threadId, message.id, message.created_at, kept, {
             attachments: attachments == null ? null : yield* json("the message attachments", attachments),

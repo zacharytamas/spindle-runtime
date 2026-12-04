@@ -244,11 +244,7 @@ export const safeMimeType = (mimeType: string, redact: (text: string) => string)
 
 // Rule 19: a path is never redacted, so the store keeps no reference whose path holds a secret, and the text says so. A
 // secret can span the content and the note, or the joined names, so the joined text is redacted as a whole.
-export const noteSecretPaths = (
-  content: string | null,
-  names: ReadonlyArray<string>,
-  redact: (text: string) => string,
-) => {
+const noteSecretPaths = (content: string | null, names: ReadonlyArray<string>, redact: (text: string) => string) => {
   if (names.length === 0) return content
   const note = `Spindle did not store the ${names.length === 1 ? "attachment" : "attachments"} ${names.join(", ")}, because a stored path may not hold a secret value.`
   return redact([content ?? "", note].filter((part) => part !== "").join("\n\n"))
@@ -263,12 +259,12 @@ export interface RefWriter {
   readonly stored?: ReadonlyArray<AttachmentRef> | undefined
 }
 
-// Rules 19, 20 and 25 and fix rule F2, in the caller's transaction. This is the one place that decides what a reference
-// stores. A reference the write carries unchanged keeps its stored form. Every other reference takes its canonical
+// Rules 19, 20 and 25 and fix rules F2 and F3, in the caller's transaction. This is the one place that decides what a
+// message's references store, for a message, a queue entry, and recovery's repair (fix rule F4). A reference the write carries unchanged keeps its stored form. Every other reference takes its canonical
 // path. A reference whose kept path, or written path, holds a secret is dropped, and its name is returned. Only a
 // pending file that a kept reference names is written. Every other new reference must name a file in the thread's
 // tree. Each new reference takes the facts of its file, redacted, and the writer's name and description stay.
-export const pendingFiles = (db: Database) => {
+const checkedRefs = (db: Database) => {
   const queries = lookups(db)
   const write = pendingWriter({ sql: db.sql, ...queries })
   const existing = (threadId: string, ref: AttachmentRef, path: FilePath, redact: (text: string) => string) =>
@@ -347,6 +343,21 @@ export const pendingFiles = (db: Database) => {
       }
       return { refs: checked, dropped }
     })
+}
+
+// The text and references a message keeps: the checked references, and rule 19's note for any that were dropped.
+export const pendingFiles = (db: Database) => {
+  const check = checkedRefs(db)
+  return (
+    threadId: string,
+    message: { readonly content: string | null; readonly attachments: ReadonlyArray<AttachmentRef> },
+    pending: ReadonlyArray<PendingFile>,
+    writer: RefWriter,
+  ) =>
+    Effect.map(check(threadId, message.attachments, pending, writer), ({ refs, dropped }) => ({
+      content: noteSecretPaths(message.content, dropped, writer.redact),
+      attachments: refs.length === 0 ? null : refs,
+    }))
 }
 
 // moveFile: the rows below the source move with it, in the caller's transaction.

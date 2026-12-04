@@ -4,10 +4,9 @@ import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
 import { crossedEntry, type MessageCrossing } from "#runtime/execution/crossing-files.ts"
-import { withoutSecretPaths } from "#runtime/execution/messages.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
-import { projectAttachment } from "#runtime/execution/tools.ts"
+import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
 import {
   authorize,
   type Database,
@@ -20,7 +19,7 @@ import {
   startObligation,
   unyielding,
 } from "#runtime/store/database.ts"
-import { noteSecretPaths, type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   type Claim,
   external,
@@ -116,6 +115,9 @@ export interface UpwardFacts {
   readonly notify?: string | undefined
   readonly status?: string | undefined
 }
+
+// The tool result recovery stores for a call whose wait holds an answer.
+type RepairedResult = Pick<Message, "role" | "tool_status" | "content" | "attachments">
 
 // R1: a repaired call's parent-local references get the protections that a live insert gives them.
 const repairRefs = (
@@ -282,11 +284,18 @@ const admissions = (db: Database) => {
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       let admitted = entry
       if (entry.kind === "message" && entry.message.attachments?.length) {
-        const own = entry.message.attachments.filter(isAttachmentRef)
-        const { refs, dropped } = yield* writeFiles(threadId, own, files, { redact })
-        const { attachments: _given, ...message } = entry.message
-        const content = noteSecretPaths(message.content, dropped, redact) ?? ""
-        admitted = { ...entry, message: { ...message, content, ...(refs.length > 0 && { attachments: refs }) } }
+        const { attachments: listed = [], ...message } = entry.message
+        const kept = yield* writeFiles(
+          threadId,
+          { content: message.content, attachments: listed.filter(isAttachmentRef) },
+          files,
+          { redact },
+        )
+        const content = kept.content ?? ""
+        admitted = {
+          ...entry,
+          message: { ...message, content, ...(kept.attachments && { attachments: kept.attachments }) },
+        }
       }
       const now = yield* nowMicros
       const queued = yield* enqueue(threadId, admitted, wake, now)
@@ -308,6 +317,7 @@ const admissions = (db: Database) => {
 export const makeRunStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const { claimRun, admit } = admissions(db)
+  const writeRefs = pendingFiles(db)
   const toParent = upward(db)
   const wait = waits(sql)
   const project = projected(sql)
@@ -323,6 +333,24 @@ export const makeRunStore = (db: Database) => {
         LIMIT 1`
     return row?.disposition
   }, unyielding)
+  // Fix rule F4: a repaired result is stored as live completion stores it. The wait's references are new on the result,
+  // so the store checks them as it checks a live insert's, and a refusal leaves the result refusedResult gives.
+  const keptRepair = (
+    threadId: string,
+    message: RepairedResult,
+    redact: (text: string) => string,
+  ): Effect.Effect<RepairedResult, SqlError> =>
+    message.attachments?.length
+      ? writeRefs(threadId, { content: message.content, attachments: message.attachments }, [], { redact }).pipe(
+          Effect.map((kept): RepairedResult => ({ ...message, ...kept })),
+          Effect.catchTag("FileRefused", (error) => {
+            const retry = refusedResult(message, [], error, redact)
+            return retry === undefined ? Effect.die(error) : keptRepair(threadId, retry, redact)
+          }),
+          // A repair writes no pending file, so no file metadata can fail to encode.
+          Effect.catchTag("ValueNotJson", Effect.die),
+        )
+      : Effect.succeed(message)
   // Ownership decision 4 and review R9: a wait's answer repairs its call with the text the parent's own classification
   // leaves, as a normal insert redacts with the parent's live set. A settlement without a run reads the thread's rows,
   // classified with the names the parent declared secret when it inserted the wait (recheck blocker 1).
@@ -332,11 +360,14 @@ export const makeRunStore = (db: Database) => {
       if (repair?.content == null) return repair
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
       const redact = redactor(secrets)
-      const message: Pick<Message, "content" | "attachments"> = {
+      const message: RepairedResult = {
+        role: "tool",
+        tool_status: repair.status,
         content: redact(stored(repair.content)),
         attachments: repairRefs(repair, secrets) ?? null,
       }
-      return { ...repair, ...withoutSecretPaths(message, redact) }
+      const kept = yield* keptRepair(threadId, message, redact)
+      return { ...repair, status: kept.tool_status, content: kept.content, attachments: kept.attachments }
     })
   const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
     Effect.gen(function* () {
