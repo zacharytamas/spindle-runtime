@@ -376,4 +376,32 @@ describe("Stored attachment references", () => {
       expect(delivered.content).toContain(secretNote)
     })
   })
+
+  it("F3: a stored reference exempts one identical copy, so a delivery hook's duplicate is checked", async () => {
+    const duplicate = defineHook({
+      id: "duplicate",
+      hook: "before_create_message",
+      execute: async (state, message) => {
+        if (message.content !== "duplicate") return message
+        await state.unlinkFile(missing.path)
+        const refs = message.attachments ?? []
+        return { ...message, attachments: [...refs, ...refs] }
+      },
+    })
+    const setup = {
+      provider: new ScriptedProvider([{ text: "done" }]),
+      agent: { hooks: ["duplicate"] },
+      hooks: [duplicate],
+    }
+    await using(spindleDriver, setup, async (session, thread) => {
+      const state = await session.state(thread)
+      await state.writeFile(missing.path, "x", "text/plain")
+      await state.queueMessage({ role: "user", content: "duplicate", attachments: [missing] })
+      await session.settled(thread)
+      const snapshot = await session.inspect(thread)
+      expect(snapshot.status).toMatchObject({ state: "failed" })
+      expect(snapshot.messages).toEqual([])
+      expect(snapshot.queue).toHaveLength(1)
+    })
+  })
 })
