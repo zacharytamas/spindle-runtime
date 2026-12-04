@@ -491,6 +491,11 @@ export const prepareSteps = Effect.fnUntraced(function* (
     const store = yield* RunStore
     let head = yield* store.nextQueued(threadId, run)
     const entry = head?.kind === "agent" ? head : undefined
+    const name = entry?.agentName ?? run.turns.agentName ?? base.thread.agentId
+    // A queued agent leaves the queue only once its scope is ready, so a setup failure leaves the entry queued.
+    const scope =
+      run.turns.agents.get(name) ??
+      (yield* prepareAgentScope({ ...base, thread: yield* (yield* ThreadStore).getThread(threadId) }, name, options))
     if (entry) {
       yield* store.consumeQueued(threadId, entry.seq, run).pipe(
         Effect.tap(() => Effect.sync(() => run.recordTaken(entry.seq))),
@@ -498,10 +503,6 @@ export const prepareSteps = Effect.fnUntraced(function* (
       )
       head = yield* store.nextQueued(threadId, run)
     }
-    const name = entry?.agentName ?? run.turns.agentName ?? base.thread.agentId
-    const scope =
-      run.turns.agents.get(name) ??
-      (yield* prepareAgentScope({ ...base, thread: yield* (yield* ThreadStore).getThread(threadId) }, name, options))
     run.turns.agentName = name
     run.turns.agents.set(name, scope)
     return yield* advance(scope, options, head, !!entry)
