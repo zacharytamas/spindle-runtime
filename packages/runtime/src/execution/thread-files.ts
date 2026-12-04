@@ -47,13 +47,19 @@ type FileMember =
 
 const utf8 = new TextEncoder()
 
-// Design note section 3 rule 3: the root always exists, so no method may write, remove or move it.
-const at = <A>(method: string, input: unknown, use: (path: FilePath) => Promise<A>, changes = false): Promise<A> => {
+// Design note section 3 rule 3: the root always exists, so no method may write, remove or move it. A write also gets the
+// path as supplied, which a crossing checks as an identifier beside the canonical path (rule C36, R2).
+const at = <A>(
+  method: string,
+  input: unknown,
+  use: (path: FilePath, supplied: string) => Promise<A>,
+  changes = false,
+): Promise<A> => {
   if (typeof input !== "string") return invalid(`${method} takes a string path`)
   const path = toFilePath(input)
   if (Result.isFailure(path)) return invalid(`${method}: ${path.failure}`)
   if (changes && path.success === root) return invalid(`${method} cannot change the root directory`)
-  return use(path.success)
+  return use(path.success, input)
 }
 
 const isDimension = (value: unknown): value is number | undefined =>
@@ -138,19 +144,29 @@ function fileWrites(
       return at(
         "writeFile",
         input,
-        (path) => run(files.writeFile(threadId, path, checked.bytes, mimeType, checked.options, origin)),
+        (path, supplied) =>
+          run(files.writeFile(threadId, path, checked.bytes, mimeType, checked.options, origin, [supplied])),
         true,
       )
     },
     // Rule 6: the root is a directory that already exists, so mkdirFile("/") returns it.
-    mkdirFile: async (input) => at("mkdirFile", input, (path) => run(files.mkdirFile(threadId, path, origin))),
-    unlinkFile: async (input) => at("unlinkFile", input, (path) => run(files.unlinkFile(threadId, path, origin)), true),
-    rmdirFile: async (input) => at("rmdirFile", input, (path) => run(files.rmdirFile(threadId, path, origin)), true),
+    mkdirFile: async (input) =>
+      at("mkdirFile", input, (path, supplied) => run(files.mkdirFile(threadId, path, origin, [supplied]))),
+    unlinkFile: async (input) =>
+      at("unlinkFile", input, (path, supplied) => run(files.unlinkFile(threadId, path, origin, [supplied])), true),
+    rmdirFile: async (input) =>
+      at("rmdirFile", input, (path, supplied) => run(files.rmdirFile(threadId, path, origin, [supplied])), true),
     moveFile: async (source, destination) =>
       at(
         "moveFile",
         source,
-        (from) => at("moveFile", destination, (to) => run(files.moveFile(threadId, from, to, origin)), true),
+        (from, given) =>
+          at(
+            "moveFile",
+            destination,
+            (to, supplied) => run(files.moveFile(threadId, from, to, origin, [given, supplied])),
+            true,
+          ),
         true,
       ),
     renameFile: async (input, newName) => {
@@ -161,7 +177,7 @@ function fileWrites(
       return at(
         "renameFile",
         input,
-        (path) => run(files.moveFile(threadId, path, child(parent(path), newName), origin)),
+        (path, supplied) => run(files.moveFile(threadId, path, child(parent(path), newName), origin, [supplied])),
         true,
       )
     },

@@ -134,6 +134,7 @@ const gates = ({ sql, selectRun, fence }: Database) => {
 
   // Writes check the gate first and again as the last statement before commit, so an expired handle commits nothing.
   // Design note rule C36: after the gate, a crossing's paths and data are refused when one holds a value of the full set.
+  // R2: the paths include each as the caller supplied it, beside its canonical form.
   const fenced = <A, E, R>(
     threadId: string,
     origin: WriteOrigin,
@@ -422,6 +423,7 @@ const fileWrites = (q: FileQueries) => {
       mimeType: string,
       options: WriteFileOptions | undefined,
       origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
     ) {
       // Refused before the transaction takes the write lock.
       if (bytes.length > transactionBytes)
@@ -429,17 +431,22 @@ const fileWrites = (q: FileQueries) => {
       const { record } = yield* fenced(
         threadId,
         origin,
-        () => [path, mimeType, options?.metadata, lenient.decode(bytes)],
+        () => [...supplied, path, mimeType, options?.metadata, lenient.decode(bytes)],
         writePending(threadId, { path, bytes, mimeType, options }),
       )
       return record
     }),
 
-    mkdirFile: Effect.fn("FileStore.mkdirFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {
+    mkdirFile: Effect.fn("FileStore.mkdirFile")(function* (
+      threadId: string,
+      path: FilePath,
+      origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
+    ) {
       return yield* fenced(
         threadId,
         origin,
-        () => [path],
+        () => [...supplied, path],
         Effect.gen(function* () {
           const existing = yield* directory(threadId, path)
           if (existing !== undefined) return toFileRecord(existing)
@@ -458,11 +465,16 @@ const fileRemovals = (q: FileQueries) => {
   const { sql, fenced, entry, directory, dropContent } = q
   const move = mover(q)
   return {
-    unlinkFile: Effect.fn("FileStore.unlinkFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {
+    unlinkFile: Effect.fn("FileStore.unlinkFile")(function* (
+      threadId: string,
+      path: FilePath,
+      origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
+    ) {
       yield* fenced(
         threadId,
         origin,
-        () => [path],
+        () => [...supplied, path],
         Effect.gen(function* () {
           const existing = yield* entry(threadId, path)
           if (existing === undefined) return
@@ -473,11 +485,16 @@ const fileRemovals = (q: FileQueries) => {
       )
     }),
 
-    rmdirFile: Effect.fn("FileStore.rmdirFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {
+    rmdirFile: Effect.fn("FileStore.rmdirFile")(function* (
+      threadId: string,
+      path: FilePath,
+      origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
+    ) {
       yield* fenced(
         threadId,
         origin,
-        () => [path],
+        () => [...supplied, path],
         Effect.gen(function* () {
           // Path rule 3: the root always exists. move refuses the root already, as every destination is at or below it.
           if (path === root) return yield* refuse(path, "is the root directory, which cannot be removed")
@@ -494,6 +511,7 @@ const fileRemovals = (q: FileQueries) => {
       source: FilePath,
       destination: FilePath,
       origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
     ) {
       // Rule C36: each path that the move rewrote below its destination is an identifier too.
       const moved = sql<{ path: string }>`SELECT path FROM files
@@ -501,7 +519,7 @@ const fileRemovals = (q: FileQueries) => {
       return yield* fenced(
         threadId,
         origin,
-        () => [source, destination],
+        () => [...supplied, source, destination],
         Effect.tap(move(threadId, source, destination), () =>
           refuseHeld(
             sql,
