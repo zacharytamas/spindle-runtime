@@ -1,5 +1,7 @@
 # Spindle milestone 1 plan
 
+**Closed.** This plan records how its milestone was run. Its boxes may not be current. `docs/plans/milestones.md` says where the work stands, and `docs/plans/history.md` says what the milestone cost.
+
 Spindle is a self-hosted runtime for Standard Agent Specification 0.2.0, written in TypeScript on Effect v4.
 Milestone 1 ends when `spindle run` and `spindle chat` execute a prompt side against a human side from an `agents/` directory, with every message durable in SQLite.
 The work is for people who want to run Standard Agents outside Standard Agents Hosting, and for the engineers who maintain Spindle after them.

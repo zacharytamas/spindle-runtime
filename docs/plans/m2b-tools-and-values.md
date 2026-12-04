@@ -1,5 +1,7 @@
 # Tools between sides and thread values (M2b)
 
+**Closed.** This plan records how its milestone was run. Its boxes may not be current. `docs/plans/milestones.md` says where the work stands, and `docs/plans/history.md` says what the milestone cost.
+
 Written on 2026-11-27, from `main` at `a98fb70`. The scope comes from `docs/plans/milestones.md`, and the design rules come from `docs/design/secrets.md` and operator decisions 1, 2, 3, 4, and 6.
 
 M2b closes when all 24 M2b ledger statements are settled (`covered`; `deferred` where `docs/design/secrets.md` documents an intentional M2b limit; or `partial` for `specification:threads:4e919532`, whose propagation to descendants M3b owes) and every M1 partial statement that names M2b has been updated to reflect M2b's work.

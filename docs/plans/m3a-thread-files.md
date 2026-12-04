@@ -1,5 +1,7 @@
 # Thread files and attachments (M3a) plan
 
+**Closed.** This plan records how its milestone was run. Its boxes may not be current. `docs/plans/milestones.md` says where the work stands, and `docs/plans/history.md` says what the milestone cost.
+
 M3a gives every Spindle thread a durable file tree, so tools and hooks can write, read, stream, move, and search files through `ThreadState`, and a tool's new file reaches storage instead of being dropped. A model that accepts images receives recent image attachments as image content. Agent authors and anyone who points Spindle at a vision model see the change.
 
 The rule the program enforces is `docs/design/thread-files.md`. A file write joins the transaction of the message or queue entry that names it, and nothing reaches a provider or a path that the note does not allow.

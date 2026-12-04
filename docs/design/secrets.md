@@ -320,5 +320,4 @@ The normative statements below appear in the pinned spec (`f462a673297faed1f849e
 ## 8. Still open for M4
 
 - Design question 5 from `docs/plans/milestones.md` (where trusted in-process access ends, and what public projection endpoints and client streams expose) belongs to the M4 trust-boundary design note.
-- Cross-thread attachment copying for `sessionStop`/`sessionFail` `attachmentsProperty` (`specification:agents:38b9d170`) waits for M3a and M3b.
-- Parent-registry updates, child-to-parent completion delivery, and `parentHooks` activation on handoff targets (`specification:agents:33001fe2`) wait for M3b.
+- M3b built cross-thread attachment copying for `sessionStop`/`sessionFail` `attachmentsProperty` (`specification:agents:38b9d170`), parent-registry updates, child-to-parent completion delivery, and `parentHooks` activation on handoff targets. `specification:agents:33001fe2` stays partial for M5, which owes the disclosure of a child's hooks before a relationship is enabled.
