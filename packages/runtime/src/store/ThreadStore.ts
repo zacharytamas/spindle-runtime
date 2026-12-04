@@ -121,7 +121,9 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
       if (refusal) return yield* refusal
       // Rule C22: a crossing's name is an identifier, and its value is data only when the row is stored as text. R2: the
-      // full set is checked before any row changes, because this write may replace the row that classifies the value.
+      // full set is checked before any row changes, because this write may replace the row that classifies the value. R3:
+      // the value is checked as the store keeps it.
+      const value = stored(input)
       const storedType = Effect.map(
         sql<Pick<Written, "type">>`SELECT type FROM thread_env WHERE thread_id = ${threadId} AND name = ${name}`,
         ([existing]) => type ?? existing?.type ?? "secret",
@@ -129,9 +131,8 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       yield* refuseHeld(
         sql,
         origin,
-        Effect.map(storedType, (stores) => (stores === "text" ? [name, input] : [name])),
+        Effect.map(storedType, (stores) => (stores === "text" ? [name, value] : [name])),
       )
-      const value = stored(input)
       const rows = yield* sql<Pick<Written, "type" | "transfer">>`
         INSERT INTO thread_env (thread_id, name, value, type) VALUES (${threadId}, ${name}, ${value}, ${type ?? "secret"})
         ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = coalesce(${type ?? null}, thread_env.type)

@@ -114,8 +114,9 @@ export const tooLarge = (path: string, size: number) =>
   refuse(path, `holds ${size} bytes, over the 256 MiB that one transaction may write`)
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
-// Decision D12: a crossing's bytes are checked as UTF-8 text. A secret is valid UTF-8, so it survives the decoding.
-const lenient = new TextDecoder()
+// Decision D12: a crossing's bytes are checked as UTF-8 text. A secret is valid UTF-8, so it survives the decoding. R3:
+// the stored bytes keep a leading U+FEFF, so the check keeps it too.
+const lenient = new TextDecoder("utf-8", { ignoreBOM: true })
 
 // Rule 16: lines end at \n and lose a trailing \r. A final \n does not start another line.
 const matchingLines = (text: string, pattern: RegExp) => {
@@ -433,7 +434,7 @@ const fileWrites = (q: FileQueries) => {
       const { record } = yield* fenced(
         threadId,
         origin,
-        () => [...supplied, path, mimeType, options?.metadata, lenient.decode(bytes)],
+        () => [...supplied, path, stored(mimeType), options?.metadata, lenient.decode(bytes)],
         writePending(threadId, { path, bytes, mimeType, options }),
       )
       return record
