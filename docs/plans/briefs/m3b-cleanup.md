@@ -86,3 +86,22 @@ Astra's reading review found five blocking findings. Codex left one P1 thread th
 - **F3 · Rule 25's exemption is counted per occurrence.** Each reference already stored on the message or queue row exempts at most one identical reference. Any other reference is new and is checked. (Finding 4.)
 - **F4 · One commit rule for a child's result.** Live completion and crash recovery store the same message for the same committed wait and the same hook output. Both compare against the committed wait in the same way, and both send added or changed references through D1's check. Recovery never inserts a reference that bypasses that check. (Finding 5.)
   - **Decided in the fix.** D1 exempts only references already stored on the message being written, and a wait's answer is not that message. So every reference of the answer is new on the tool result, and both sides check it. When the parent's hook deletes the copy, both store live completion's outcome: an error that keeps the child's text, drops the reference, and says why under rule 21.
+
+## Fix round 2, the last under rule 4 (after the recheck of `f4651820`)
+
+The recheck confirmed F1, F3 and the deleted-copy case of F4. It also found three cases where a store write checks or redacts with too small a secret set:
+- a retained handle whose set is stale (recheck item 2);
+- a human send whose settings inherit their secrets from the supervisor's defaults (item 3);
+- recovery, which rebuilds its set from thread rows alone and so misses instance values (item 5). Before round 1, recovery kept the safe MIME type, so this one is a regression.
+
+One rule covers all three.
+
+- **F5 · A store write checks and redacts with the full set at commit.** The full set is the union of:
+  - the writer's live set;
+  - every value the thread has classified, read in the commit's transaction, the way crossings already read it with `classifiedAt`;
+  - the instance values;
+  - the secrets of the effective settings, the supervisor's defaults included.
+
+  Human admission, handle and tool `queueMessage`, delivery, message writes and recovery all reach `pendingFiles` with this set. Recovery builds the same set the live path would.
+
+**Declined: recheck item 6.** Two stored references, A and B, name the same file. A hook classifies both labels, deletes the file, and returns `[A, A]`. After redaction this is indistinguishable from returning `[A, B]`, which rule 25 allows. Two references to that file were stored before, and the same two are stored after, with the same redacted labels. No data is wrong, lost or leaked, so this is a note.
