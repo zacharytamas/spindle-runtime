@@ -28,7 +28,7 @@ export interface CrossingSource {
 
 // Design note rule C20: the code that holds the handle. Its definition resolves runAgent (rule C21), its tool's uses list
 // governs queueTool (rule C15), and its names classify a text row of a thread of the crossing (rule C36).
-export interface HandleWriter {
+interface HandleWriter {
   readonly threadId: string
   readonly definition: Definition | undefined
   // A hook, a handler, or code at rest has no tool.

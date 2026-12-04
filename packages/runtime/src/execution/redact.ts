@@ -14,7 +14,7 @@ export const sanitize = (value: string) => {
   return clean
 }
 
-export const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => {
+const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => {
   const patterns = new Set<string>()
   for (const secret of secrets) {
     if (!eligible(secret)) continue
