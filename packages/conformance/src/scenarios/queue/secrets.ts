@@ -184,6 +184,7 @@ export const Q29: Scenario = {
       variables: [{ name: "QUEUE_TOKEN", type: "secret", required: true, description: "A secret" }],
       execute: async (state: ThreadState) => {
         const secret = await state.env("QUEUE_TOKEN")
+        await state.writeFile(ref.path, "four", ref.mimeType)
         await state.queueMessage({
           role: "user",
           content: "see the file",
@@ -217,7 +218,8 @@ export const Q29: Scenario = {
         ).toEqual([])
         const stored = await session.messages(thread)
         expect(stored.find((message) => message.content === "see the file")?.attachments).toEqual([
-          { ...ref, name: "[redacted].txt", description: "about [redacted]" },
+          // The store gives a reference the id of its file's content, which no ThreadState method reports.
+          { ...ref, id: expect.any(String), name: "[redacted].txt", description: "about [redacted]" },
         ])
         expect(holding(stored, token)).toEqual([])
         expect(holding(provider.requests, token)).toEqual([])

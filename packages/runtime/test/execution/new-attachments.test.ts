@@ -172,6 +172,7 @@ describe("New file attachments", () => {
     return Effect.gen(function* () {
       const { id, state, sql } = yield* thread
       yield* Effect.promise(() => state.setEnv("FILE_TYPE", secret))
+      yield* Effect.promise(() => state.writeFile(existing.path, "kept", "application/octet-stream"))
       yield* sendMessage(id, "go")
       const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
       const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
@@ -210,6 +211,7 @@ describe("New file attachments", () => {
     return Effect.gen(function* () {
       const { id, state, sql } = yield* thread
       yield* Effect.promise(() => state.setEnv("FILE_NAME", secret))
+      yield* Effect.promise(() => state.writeFile("/archive/[redacted]", "archived", "text/plain"))
       yield* sendMessage(id, "go")
       const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
       const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
@@ -309,12 +311,20 @@ describe("New file attachments", () => {
       return Effect.gen(function* () {
         for (mode of ["drop", "foreign", "keep", "redirect"] as const) {
           const { id, sql, state } = yield* thread
+          if (mode === "foreign") {
+            yield* Effect.promise(() => state.writeFile(foreign.path, "x".repeat(foreign.size), foreign.mimeType))
+            const [file] = yield* sql<{ content_id: string }>`SELECT content_id FROM files
+              WHERE thread_id = ${id} AND path = ${foreign.path}`
+            foreign.id = file?.content_id ?? ""
+          }
           yield* sendMessage(id, "go")
           const row = yield* toolRow(id)
           expect(row.tool_status, mode).toBe("success")
           if (mode === "drop" || mode === "foreign") {
             expect(row.attachments ?? []).toEqual(mode === "drop" ? [] : [foreign])
-            expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
+            // The foreign file is the one row the test writes.
+            const seeded = mode === "drop" ? 0 : 1
+            expect(yield* counts(sql)).toEqual([{ entries: seeded, chunks: seeded }])
           } else {
             const ref = onlyRef(row)
             const image = mode === "redirect"
@@ -344,7 +354,7 @@ describe("New file attachments", () => {
   )
 
   it.effect("rule 20: dropping the leading slash still stores the referenced file and bytes", () => {
-    // A reference the hook adds is stored as written, an empty id included.
+    // A reference the hook adds names a file the test writes, and is stored with that file's facts.
     const added: AttachmentRef = {
       type: "file",
       id: "",
@@ -365,6 +375,10 @@ describe("New file attachments", () => {
     const fixture = setup(async () => result(sample), { hooks: [relative], prompt: { hooks: ["relative"] } })
     return Effect.gen(function* () {
       const { id, sql, state } = yield* thread
+      yield* Effect.promise(() => state.writeFile(added.path, "", added.mimeType))
+      const [file] = yield* sql<{ content_id: string }>`SELECT content_id FROM files
+        WHERE thread_id = ${id} AND path = ${added.path}`
+      added.id = file?.content_id ?? ""
       yield* sendMessage(id, "go")
       const row = yield* toolRow(id)
       expect(row.attachments).toHaveLength(2)

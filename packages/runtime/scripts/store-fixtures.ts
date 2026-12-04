@@ -39,7 +39,8 @@ export const drainEntries = (threadId: string, flowId: string) =>
     }
   })
 
-export const appendMessages = (threadId: string, drafts: ReadonlyArray<NewMessage>) =>
+// A legacy row keeps its references as given, as history stored before the store checked them (rule 25).
+export const appendMessages = (threadId: string, drafts: ReadonlyArray<NewMessage>, legacy = false) =>
   ThreadStore.use((threads) =>
     threads.transaction(
       Effect.gen(function* () {
@@ -53,6 +54,7 @@ export const appendMessages = (threadId: string, drafts: ReadonlyArray<NewMessag
             threadId,
             { ...draft, id: crypto.randomUUID(), created_at },
             external,
+            legacy ? { stored: draft.attachments ?? [] } : {},
           )
           rows.push(inserted.message)
         }

@@ -398,6 +398,8 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
       return Effect.gen(function* () {
         const thread = yield* createThread("assistant")
         const rest = yield* stateAtRest(thread.id)
+        for (const id of ["injected-at-rest-ref", "injected-in-tool-ref", "tool-ref", "asst-ref", "queued-ref"])
+          yield* Effect.promise(() => rest.writeFile(`/files/${id}.png`, "png", "image/png"))
         const restInjected = yield* Effect.promise(() =>
           rest.injectMessage({ role: "user", content: "injected-at-rest" }),
         )

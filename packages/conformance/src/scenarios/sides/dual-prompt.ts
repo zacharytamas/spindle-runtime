@@ -136,6 +136,7 @@ export const T02: Scenario = {
       async (session, thread) => {
         const callJson = (id: string) =>
           JSON.stringify([{ id, type: "function", function: { name: "work", arguments: "{}" } }])
+        await (await session.state(thread)).writeFile(ref.path, "ten bytes!", ref.mimeType)
         await session.seed(thread, [
           { role: "assistant", content: "", tool_calls: callJson("seed_empty") },
           { role: "tool", content: "seed empty", name: "work", tool_call_id: "seed_empty", tool_status: "success" },

@@ -491,6 +491,9 @@ export const S15: Scenario = {
       { text: "done" },
     ])
     await using(driver, { provider, tools }, async (session, thread) => {
+      const state = await session.state(thread)
+      await state.writeFile(chart.path, new ArrayBuffer(chart.size), chart.mimeType, { width: 640, height: 480 })
+      await state.writeFile(notes.path, new ArrayBuffer(notes.size), notes.mimeType)
       await session.send(thread, "go")
       const results = Object.fromEntries(toolResults(await session.messages(thread)).map((m) => [m.tool_call_id, m]))
       const row = (id: string) => [
@@ -505,7 +508,9 @@ export const S15: Scenario = {
       expect(row("both")).toEqual(["error", "broke\n\npartial", null, {}])
       expect(row("structured")).toEqual(["error", "denied", null, { error_code: "quota", error_data: { limit: 3 } }])
       expect(row("no_attachments")).toEqual(["success", "none", null, {}])
-      expect(row("refs")).toEqual(["success", "two files", [chart, notes], {}])
+      // The store gives a reference the id of its file's content, which no ThreadState method reports.
+      const storedChart = { ...chart, id: expect.any(String) }
+      expect(row("refs")).toEqual(["success", "two files", [storedChart, { ...notes, id: expect.any(String) }], {}])
       const stored = {
         type: "file",
         id: expect.any(String),
@@ -515,7 +520,7 @@ export const S15: Scenario = {
         size: 8,
       }
       expect(row("new_file")).toEqual(["success", "made one", [stored], {}])
-      expect(row("mixed")).toEqual(["success", "mixed", [chart, stored], {}])
+      expect(row("mixed")).toEqual(["success", "mixed", [storedChart, stored], {}])
       for (const id of ["bare_string", "array", "object", "unknown_status"]) {
         expect(results[id]?.tool_status).toBe("error")
         expect(results[id]?.content).toContain("not a ToolResult")

@@ -266,7 +266,7 @@ describe("Images in requests", () => {
         yield* write(target, "/vector.svg", pngBytes(), "image/svg+xml"),
         { ...(yield* write(target, "/text", pngBytes(), "text/plain")), mimeType: "image/png" },
       ]
-      yield* seed(target.id, "fallbacks", refs)
+      yield* appendMessages(target.id, [{ role: "user", content: "fallbacks", attachments: refs }], true)
       yield* send(target.id)
       expect(lastHistory(provider)).toEqual([
         { role: "user", content: caption("fallbacks", ...refs) },
@@ -284,7 +284,7 @@ describe("Images in requests", () => {
       bytes.fill(179, MiB)
       const ref = yield* write(target, "/chunks", bytes.buffer, "image/webp")
       const refs = [ref, { ...ref, name: "second", mimeType: "image/png" }]
-      yield* seed(target.id, "twice", refs)
+      yield* appendMessages(target.id, [{ role: "user", content: "twice", attachments: refs }], true)
       yield* send(target.id)
       const content = lastHistory(provider)[0]?.content
       expect.assert(Array.isArray(content), "expected text and two image parts")
