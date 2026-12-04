@@ -191,3 +191,30 @@ it.effect("C36: writeFile refuses bytes classified by a second writer while the 
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   }),
 )
+
+// Fix round 1, R2: a path as the caller supplied it is an identifier as much as its canonical form. A value that ends in
+// / is held only by the supplied path, which must not select and change its canonical target.
+it.effect("C36: every file mutator refuses a path whose supplied form alone holds a classified value", () =>
+  Effect.gen(function* () {
+    const { root, live, own } = yield* family
+    yield* Effect.promise(() => classify(root, `${secret}/`))
+    for (const method of methods) {
+      const safe = `/plain-${method}`,
+        target = `/${method}-${secret}`
+      yield* Effect.promise(async () => {
+        await prepare(own, method, safe)
+        await prepare(own, method, target)
+      })
+      const before = yield* files
+      const refused = yield* Effect.promise(() => attempt(() => apply(live, method, `${target}/`, `bad-${method}`)))
+      expect(yield* files, method).toEqual(before)
+      const accepted = yield* Effect.promise(() => attempt(() => apply(live, method, safe, `ok-${method}`)))
+      expect.soft([refused, accepted], method).toEqual(["SecretInValue", "done"])
+    }
+    yield* Effect.promise(() => write(own, "/moved"))
+    const before = yield* files
+    const destination = yield* Effect.promise(() => attempt(() => live.moveFile("/moved", `/to-${secret}/`)))
+    expect(yield* files).toEqual(before)
+    expect(destination).toBe("SecretInValue")
+  }).pipe(Effect.provide(treeSetup().layer)),
+)

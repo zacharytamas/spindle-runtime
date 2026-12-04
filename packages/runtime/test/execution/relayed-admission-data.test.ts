@@ -236,3 +236,32 @@ it.effect("C36: queueTool checks its tool name again in the admission's transact
     expect((yield* admissions(id)).filter((r) => r.kind === "tool")).toHaveLength(1)
   }).pipe(late, Effect.provide(treeSetup().layer))
 })
+
+// Fix round 1, R2: a relayed queueMessage's attachment selectors are identifiers in the writer's tree. One that holds a
+// value of the full set is refused before anything is resolved or copied.
+it.effect("C36: queueMessage refuses a classified attachment selector before it copies anything", () =>
+  Effect.gen(function* () {
+    const { ref, root, live } = yield* family
+    const privatePath = `/notes/${secret}.txt`
+    yield* Effect.promise(async () => {
+      await root.writeFile(privatePath, "private", "text/plain")
+      await root.writeFile("/notes/public.txt", "public", "text/plain")
+      await classify(root)
+    })
+    const files = SqlClient.use((sql) => sql`SELECT thread_id,path FROM files ORDER BY thread_id,path`)
+    const before = yield* files
+    const admissions = yield* recordAdmissions
+    const byRef = { type: "file", id: "any", path: privatePath, name: "notes.txt", mimeType: "text/plain", size: 7 }
+    const refused = yield* Effect.promise(async () => [
+      await attempt(() => live.queueMessage({ role: "user", content: "path", attachments: [privatePath] })),
+      await attempt(() => live.queueMessage({ role: "user", content: "ref", attachments: [byRef] })),
+    ])
+    expect(yield* files).toEqual(before)
+    const accepted = yield* Effect.promise(() =>
+      attempt(() => live.queueMessage({ role: "user", content: "public", attachments: ["/notes/public.txt"] })),
+    )
+    expect([...refused, accepted]).toEqual(["SecretInValue", "SecretInValue", "done"])
+    expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toEqual(["public"])
+    yield* settled(ref)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
