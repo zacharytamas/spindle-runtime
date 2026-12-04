@@ -251,15 +251,26 @@ const transforms: { [K in keyof Values]: Transform<Values[K]> } = {
   after_tool_call_failure: branch("after a tool call fails, before its result is stored"),
 }
 
-interface SelectedHook {
+export interface SelectedHook {
   readonly id: string
   readonly definition: Definition
   readonly execute: (...args: ReadonlyArray<unknown>) => unknown
   readonly source: HookExecutionSource
 }
 
+// Design note rule 55: the hooks that run at one position, the base set among its child requirements, resolved when the
+// position runs. count is how many child requirements could run there, for a caller that skips a position with none.
+export interface Composition {
+  readonly at: (
+    position: string,
+    base: ReadonlyArray<SelectedHook>,
+  ) => Effect.Effect<ReadonlyArray<SelectedHook>, SetupError>
+  readonly count: (position: string) => number
+}
+
 export interface HookSet {
   readonly byPosition: ReadonlyMap<string, ReadonlyArray<SelectedHook>>
+  readonly compose?: Composition
 }
 
 // One call of one hook. Its ThreadState refuses every call once the call runs past the hook time limit. A write that
@@ -283,13 +294,17 @@ export interface HookScope {
   readonly stateFor: (hook: SelectedHook, call: HookCall, chain?: Chain) => ThreadState
 }
 
-export const countHooks = (scope: HookScope, position: Position) => scope.set.byPosition.get(position)?.length ?? 0
+export const countHooks = (scope: HookScope, position: Position) =>
+  (scope.set.byPosition.get(position)?.length ?? 0) + (scope.set.compose?.count(position) ?? 0)
 
-const isHook = (value: unknown): value is { hook: string; id: string; execute: SelectedHook["execute"] } =>
+export const isHook = (value: unknown): value is { hook: string; id: string; execute: SelectedHook["execute"] } =>
   Predicate.isObject(value) &&
   typeof value.hook === "string" &&
   typeof value.id === "string" &&
   typeof value.execute === "function"
+
+// Hooks section 1: the positions a thread runs. A user-scoped hook is not one of them.
+export const isThreadHook = (name: string) => Object.hasOwn(observers, name) || Object.hasOwn(transforms, name)
 
 // Hooks section 1.3: one list is the whole set. Each id runs once, in the order the list first names it.
 const selectHooks = Effect.fn("selectHooks")(function* (
@@ -432,7 +447,8 @@ const pipeline = <V, E = never>(
   refuse?: (error: HookFailed) => Effect.Effect<never, E>,
 ) =>
   Effect.gen(function* () {
-    const hooks = scope.set.byPosition.get(position)
+    const { byPosition, compose } = scope.set
+    const hooks = compose ? yield* compose.at(position, byPosition.get(position) ?? []) : byPosition.get(position)
     if (!hooks) return initial
     const timeout = yield* HookTimeout
     const transform = typeof contract === "string" ? undefined : contract

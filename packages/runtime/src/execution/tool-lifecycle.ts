@@ -18,7 +18,7 @@ import {
   type ToolOutcome,
   unstorableResult,
 } from "#runtime/execution/tools.ts"
-import { isFunctionTool, type PromptSideValue } from "#runtime/execution/turn.ts"
+import { isFunctionTool, type PromptSideValue, type SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 
@@ -34,6 +34,14 @@ export const callStarted = (
   progress?: string,
 ) => observeHooks(hooks, "tool_call_started", [hookCall(call, call.argumentsText), progress])
 
+// Decision D3: a stream cannot fail on a hook, so a refused composition fails the run, as a tool's storage failure does.
+const failRun = (hooks: HookScope, effect: Effect.Effect<void, SetupError>) =>
+  Effect.catchTag(effect, "SetupError", (error) =>
+    Effect.sync(() => {
+      hooks.execution?.failPrompt(error)
+    }),
+  )
+
 // Hooks section 5. A call that started in a response the loop then discarded is done too, and never ran.
 export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): StreamedCalls | undefined =>
   countHooks(hooks, "tool_call_started") > 0 || countHooks(hooks, "tool_call_done") > 0
@@ -42,24 +50,27 @@ export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): Streamed
           const tool = turn.tools.get(name)?.tool
           return isFunctionTool(tool) ? tool.value.progressArgument : undefined
         },
-        started: (call, progress) => callStarted(hooks, call, progress),
+        started: (call, progress) => failRun(hooks, callStarted(hooks, call, progress)),
         abandoned: (calls) =>
-          Effect.forEach(
-            calls,
-            (call) =>
-              observeHooks(
-                hooks,
-                "tool_call_done",
-                [
-                  hookCall(call, call.argumentsText),
-                  {
-                    status: "error",
-                    error: "Spindle did not run this call, because the model response that held it failed.",
-                  },
-                ],
-                { cleanup: true },
-              ),
-            { concurrency: 1, discard: true },
+          failRun(
+            hooks,
+            Effect.forEach(
+              calls,
+              (call) =>
+                observeHooks(
+                  hooks,
+                  "tool_call_done",
+                  [
+                    hookCall(call, call.argumentsText),
+                    {
+                      status: "error",
+                      error: "Spindle did not run this call, because the model response that held it failed.",
+                    },
+                  ],
+                  { cleanup: true },
+                ),
+              { concurrency: 1, discard: true },
+            ),
           ),
       }
     : undefined

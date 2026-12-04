@@ -2,8 +2,9 @@ import { Effect } from "effect"
 import type { Execution, ExecutionWork } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
-import { agentHooks, strictHooks } from "#runtime/execution/hooks.ts"
+import { strictHooks } from "#runtime/execution/hooks.ts"
 import { announceImmediate } from "#runtime/execution/immediate.ts"
+import { initialParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { declaredSides, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
@@ -45,7 +46,12 @@ const initialize = Effect.fnUntraced(function* (
   run.declare(secrets.names)
   const services = yield* Effect.context<Registry | Stores>()
   const base = { thread, control, run, services, history: makeHistory(threadId), context: run.context, secrets, chain }
-  const { hooks } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
+  const { hooks } = yield* makeToolScope(
+    base,
+    { kind: "agent", agent },
+    yield* initialParentHooks(agent, secrets),
+    options,
+  )
   yield* strictHooks(hooks, "after_thread_created", []).pipe(
     Effect.mapError((error) => new SetupError({ message: error.message })),
   )

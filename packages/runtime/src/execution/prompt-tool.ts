@@ -5,8 +5,9 @@ import { callModel, type ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { attachmentRefs } from "#runtime/execution/handoff.ts"
 import type { History } from "#runtime/execution/history.ts"
-import { observeHooks, turnHooks } from "#runtime/execution/hooks.ts"
+import { observeHooks } from "#runtime/execution/hooks.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
+import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
 import {
@@ -231,7 +232,7 @@ export const prepareSide = Effect.fnUntraced(function* (
   const { hooks, toolContext } = yield* makeToolScope(
     thread,
     turn,
-    yield* turnHooks(turn),
+    yield* promptParentHooks(thread, turn),
     options,
     {
       runPrompt: promptRunner(thread, turn, options, path, yield* Effect.scope),

@@ -7,8 +7,8 @@ import type { End, Execution } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import { type HandlerCall, HandlerDeliveries, handlerTurn } from "#runtime/execution/handler.ts"
 import { type History, makeHistory } from "#runtime/execution/history.ts"
-import { agentHooks } from "#runtime/execution/hooks.ts"
 import type { WriteContext } from "#runtime/execution/messages.ts"
+import { agentParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { handoffEntryEnv, prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "#runtime/execution/prompt-tool.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -431,7 +431,7 @@ const agentScope = Effect.fnUntraced(function* (
   const { hooks } = yield* makeToolScope(
     scoped,
     { kind: "agent", agent: sides.agent },
-    yield* agentHooks(sides.agent),
+    yield* agentParentHooks(sides, scoped.secrets),
     options,
   )
   const delivery: WriteContext = {
