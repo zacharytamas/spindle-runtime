@@ -631,7 +631,7 @@
 			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
 			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field"
 		],
-		"reason": "Lookup works, and the handle it returns refuses invokeTool, the message writes, setEnv, the file writes, and runAgent with relayed_handle_unsupported, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1)."
+		"reason": "Lookup works, and the handle it returns refuses invokeTool, the message writes, setEnv, the file writes, and runAgent with relayed_handle_unsupported, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1) M3b-6 widens relayed handles to match the spec (operator, 2026-12-04)."
 	},
 	"infrastructure:runtime:b987b6e8": {
 		"status": "covered",
@@ -757,9 +757,9 @@
 	},
 	"infrastructure:runtime:021cec7c": {
 		"status": "deferred",
-		"milestone": "none",
+		"milestone": "M4",
 		"tests": [],
-		"reason": "Spindle stores thread environment values, transferred ones included, in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md. The runtime-only half holds: a transferred value never reaches a model (design note rule 47)."
+		"reason": "Spindle stores thread environment values, transferred ones included, in plain text in local SQLite. M4 adds at-rest encryption, with the key source its design note settles (operator, 2026-12-04). DIVERGENCES.md records the gap until then. The runtime-only half holds: a transferred value never reaches a model (design note rule 47)."
 	},
 	"infrastructure:runtime:aa3bc01f": {
 		"status": "covered",
@@ -2840,9 +2840,9 @@
 	},
 	"specification:threads:274ed7a7": {
 		"status": "deferred",
-		"milestone": "none",
+		"milestone": "M4",
 		"tests": [],
-		"reason": "Spindle stores thread environment values in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md."
+		"reason": "Spindle stores thread environment values in plain text in local SQLite. M4 adds at-rest encryption, with the key source its design note settles (operator, 2026-12-04). DIVERGENCES.md records the gap until then."
 	},
 	"specification:threads:682ba8c5": {
 		"status": "planned",
@@ -4476,9 +4476,9 @@
 	},
 	"specification:tools:462ec47b": {
 		"status": "deferred",
-		"milestone": "none",
+		"milestone": "M4",
 		"tests": [],
-		"reason": "Spindle stores thread environment values in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md."
+		"reason": "Spindle stores thread environment values in plain text in local SQLite. M4 adds at-rest encryption, with the key source its design note settles (operator, 2026-12-04). DIVERGENCES.md records the gap until then."
 	},
 	"specification:tools:f50277e6": {
 		"status": "covered",
@@ -5280,7 +5280,7 @@
 		"tests": [
 			"packages/runtime/test/execution/subagent-tools.test.ts > rule 19 a throwing after_subagent_created sees the committed child with an at-rest handle and leaves the creation intact"
 		],
-		"reason": "The hook can track a child, set its values, and queue its messages and tools, but its handle cannot seed the child's history or files, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1)."
+		"reason": "The hook can track a child, set its values, and queue its messages and tools, but its handle cannot seed the child's history or files, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1) M3b-6 widens relayed handles to match the spec (operator, 2026-12-04)."
 	},
 	"specification:hooks:6fc64bc7": {
 		"status": "covered",
