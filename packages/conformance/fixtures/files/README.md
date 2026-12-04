@@ -69,3 +69,4 @@ Stop the endpoint with SIGINT or SIGTERM after each lane. The endpoint keeps its
 | 10 | `blind_prefilter` | `text.json` | With `FILE_SECRET` set, the request holds the PNG's bytes in the hook's image, and its data URL header shows `[redacted]` where the secret was. |
 
 The perf probe runs `step-probe run --fixture files --agent vision_bench --steps 1 --seed <n>`, with and without `--image`. `vision_bench` is `step-loop`'s `bench` on the `vision` model with `includeChat`, so the seeded rows reach selection, and `scripts/bench.json` is a copy of `step-loop`'s.
+
