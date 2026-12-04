@@ -1,0 +1,37 @@
+{
+  "name": "standardagent-gate",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./index.js",
+  "keywords": [
+    "standardagent"
+  ],
+  "standardagent": {
+    "entryAgents": [
+      "gate"
+    ],
+    "parentHooks": {
+      "gate": [
+        {
+          "hook": "gate_before",
+          "reason": "Record the hook position on the parent.",
+          "stage": "before_parent"
+        },
+        {
+          "hook": "gate_after",
+          "reason": "Record the hook position on the parent.",
+          "stage": "after_parent"
+        },
+        {
+          "hook": "gate_default",
+          "reason": "Record the hook position on the parent."
+        },
+        {
+          "hook": "gate_birth",
+          "reason": "Record the hook position on the parent.",
+          "stage": "before_parent"
+        }
+      ]
+    }
+  }
+}

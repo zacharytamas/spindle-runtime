@@ -1,5 +1,5 @@
 import type { LLMProviderInterface, Message, ProviderRequest } from "@standardagents/spec"
-import { type Console, type Context, Effect, Fiber, type Logger } from "effect"
+import { type Console, type Context, type Deferred, Effect, Fiber, type Logger } from "effect"
 import type { HistoryView } from "#runtime/execution/assemble.ts"
 import type { CallContext, ModelCall } from "#runtime/execution/call.ts"
 import { drainQueue, queueRecipient } from "#runtime/execution/drain.ts"
@@ -7,8 +7,8 @@ import type { End, Execution } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import { type HandlerCall, HandlerDeliveries, handlerTurn } from "#runtime/execution/handler.ts"
 import { type History, makeHistory } from "#runtime/execution/history.ts"
-import { agentHooks } from "#runtime/execution/hooks.ts"
 import type { WriteContext } from "#runtime/execution/messages.ts"
+import { agentParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { handoffEntryEnv, prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "#runtime/execution/prompt-tool.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -58,6 +58,8 @@ export interface SideScope extends ToolScope<PromptSideValue> {
 
 export interface ThreadScope {
   readonly promptCallback?: import("#runtime/execution/callback.ts").Callback
+  // Decision D7 and fix rule F1: the composition refusal that ends this nested prompt, wherever it surfaced.
+  readonly refused?: Deferred.Deferred<never, SetupError>
   readonly durableHistory?: History
   readonly promptPath?: readonly string[]
   readonly deadlineNanos?: bigint | undefined
@@ -431,7 +433,7 @@ const agentScope = Effect.fnUntraced(function* (
   const { hooks } = yield* makeToolScope(
     scoped,
     { kind: "agent", agent: sides.agent },
-    yield* agentHooks(sides.agent),
+    yield* agentParentHooks(sides, scoped.secrets, scoped.thread.id),
     options,
   )
   const delivery: WriteContext = {

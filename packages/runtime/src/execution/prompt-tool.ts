@@ -1,12 +1,13 @@
 import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
-import { Context, Duration, Effect, Predicate, Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Predicate, Scope } from "effect"
 import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
 import { callModel, type ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { attachmentRefs } from "#runtime/execution/handoff.ts"
 import type { History } from "#runtime/execution/history.ts"
-import { observeHooks, turnHooks } from "#runtime/execution/hooks.ts"
+import { observeHooks, type Progress } from "#runtime/execution/hooks.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
+import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
 import {
@@ -133,31 +134,35 @@ function serialize(messages: readonly Message[], redact: (text: string) => strin
   return redact(parts.join("\n"))
 }
 
-const runNestedSteps = Effect.fnUntraced(function* (
-  side: SideScope,
-  thread: ThreadScope,
-  options: ExecutionOptions,
-  entry: SubpromptConfig | undefined,
-  initialize: ReturnType<typeof initMessage> | undefined,
-) {
-  while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
-    thread.counter.step++
-    const step = yield* promptStep(side, thread, options, initialize)
-    initialize = undefined
-    if (step === "max_total_steps") return toolFailure("Execution reached its shared step limit")
-    if (!step?.calls.length) break
-  }
-  if (thread.run.stopAtBoundary() || thread.run.signal.aborted)
-    return toolFailure(thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} was stopped before it finished.`))
-  const { rows } = yield* thread.history.since(thread.executionStartSeq)
-  const messages = rows
-    .filter((row) => row.message.parent_id === thread.delivery.parent?.parent_id)
-    .map((row) => row.message)
-  return {
-    originalStatus: "success" as const,
-    result: { status: "success" as const, result: serialize(messages, thread.redact, entry) },
-  }
-})
+const runNestedSteps = Effect.fnUntraced(
+  function* (
+    side: SideScope,
+    thread: ThreadScope,
+    options: ExecutionOptions,
+    entry: SubpromptConfig | undefined,
+    initialize: ReturnType<typeof initMessage> | undefined,
+  ) {
+    while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
+      thread.counter.step++
+      const step = yield* promptStep(side, thread, options, initialize)
+      initialize = undefined
+      if (step === "max_total_steps") return toolFailure("Execution reached its shared step limit")
+      if (!step?.calls.length) break
+    }
+    if (thread.run.stopAtBoundary() || thread.run.signal.aborted)
+      return toolFailure(thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} was stopped before it finished.`))
+    const { rows } = yield* thread.history.since(thread.executionStartSeq)
+    const messages = rows
+      .filter((row) => row.message.parent_id === thread.delivery.parent?.parent_id)
+      .map((row) => row.message)
+    return {
+      originalStatus: "success" as const,
+      result: { status: "success" as const, result: serialize(messages, thread.redact, entry) },
+    }
+  },
+  // Decision D7 and fix rule F1: a composition refusal anywhere in the nested prompt ends it with that refusal.
+  (steps, _side, thread) => (thread.refused ? Effect.raceFirst(steps, Deferred.await(thread.refused)) : steps),
+)
 
 export function promptRunner(
   outer: ThreadScope,
@@ -182,18 +187,18 @@ export function promptRunner(
         const parentRow = rows.find((row) => row.message.id === caller.id)
         if (!parentRow) return toolFailure("The prompt tool caller is no longer stored")
         const history = invocationHistory(outer, turn, parentRow, rows, depth)
-        const parent = { parent_id: caller.id, depth }
         const thread: ThreadScope = {
           ...outer,
           durableHistory: outer.durableHistory ?? outer.history,
           promptCallback: callback,
+          refused: Deferred.makeUnsafe(),
           thread: { ...outer.thread, arguments: args },
           secrets,
           history,
           promptPath: path,
           deadlineNanos: callback.deadlineNanos,
           executionStartSeq: (rows.at(-1)?.seq ?? parentRow.seq) + 1,
-          delivery: { ...outer.delivery, history, secrets, parent },
+          delivery: { ...outer.delivery, history, secrets, parent: { parent_id: caller.id, depth } },
         }
         const side = yield* prepareSide(thread, turn, options)
         const initialize = initMessage(side, thread, entry, parsed ?? args, attachments)
@@ -231,7 +236,7 @@ export const prepareSide = Effect.fnUntraced(function* (
   const { hooks, toolContext } = yield* makeToolScope(
     thread,
     turn,
-    yield* turnHooks(turn),
+    yield* promptParentHooks(thread, turn),
     options,
     {
       runPrompt: promptRunner(thread, turn, options, path, yield* Effect.scope),
@@ -283,13 +288,14 @@ function historyView(turn: PromptSideValue, turnStartSeq: number) {
 
 // Each accepted response owns its call group, even when concurrent prompt invocations
 // share the same parent message, depth, and provider call IDs. The first pending call
-// may already have invoked some of its tool_call_done hooks, and those never run twice.
+// may already have invoked some of its tool_call_done hooks, and those never run twice:
+// cleanup resumes the list that position selected (fix rule F2).
 const closeTimedOutCalls = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   seq: number,
   pending: readonly ToolCall[],
-  invoked: number,
+  done: Progress,
 ) {
   const { rows } = yield* (thread.durableHistory ?? thread.history).read
   for (const [index, call] of pending.entries()) {
@@ -309,7 +315,7 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
     }
     yield* observeHooks(side.write.hooks, "tool_call_done", [hookCall(call, argumentsOf(call)), resultOf(message)], {
       cleanup: true,
-      skip: index === 0 ? invoked : 0,
+      ...(index === 0 && { progress: done }),
     })
   }
 })
@@ -356,7 +362,7 @@ const persisted = (side: SideScope, thread: ThreadScope, assistant: Message, seq
 const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
   const calls = responseCalls(response)
   let completed = 0
-  let invoked = 0
+  let done: Progress = { invoked: 0 }
   let callerSeq: number | undefined
   const work = Effect.gen(function* () {
     const { toolContext, turn, write } = side
@@ -383,13 +389,9 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       for (const update of updates) if (update.key !== "sessionStatus") run.turns.sessionTerminal = true
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
       const context = { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } }
-      results.push(
-        yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), () => {
-          invoked++
-        }),
-      )
+      results.push(yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), done))
       completed++
-      invoked = 0
+      done = { invoked: 0 }
       if (!run.stopAtBoundary()) for (const update of updates) yield* record("session", update.detail)
     }
     return { calls, results }
@@ -399,7 +401,7 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       callerSeq !== undefined &&
       completed < calls.length &&
       (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
-        ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), invoked).pipe(
+        ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), done).pipe(
             Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
           )
         : Effect.void,

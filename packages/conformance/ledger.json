@@ -34,16 +34,17 @@
 		"reason": ""
 	},
 	"distribution:packaging:e7c13b74": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects packages with missing metadata, dependencies, entry agents, or parent hook copies",
 			"packages/runtime/test/registry/validate.test.ts > validate > valid fixtures > accepts parent hook disclosures whose object keys are in another order",
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects duplicate and undefined required parent hooks",
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a parentHooks array or disclosure copy with a missing element and reads inherited fields",
-			"packages/runtime/test/registry/validate-shapes.test.ts > validate shapes > rejects a parent hook disclosure for no entry agent or for an entry agent without parentHooks"
+			"packages/runtime/test/registry/validate-shapes.test.ts > validate shapes > rejects a parent hook disclosure for no entry agent or for an entry agent without parentHooks",
+			"packages/runtime/test/execution/parent-hooks.test.ts > activates an enabled unspawned child and leaves an unreferenced installed package inert"
 		],
-		"reason": "M1-2 rejects a package whose __meta or package.json copy of an entry agent's parentHooks differs from the agent, read index by index and key by key, so a missing element is a difference. It also rejects a required hook that the package does not define. M3b owes activating the declarations when a host composes the entry agent into an enabled direct child relationship."
+		"reason": ""
 	},
 	"distribution:packaging:dcf81bec": {
 		"status": "covered",
@@ -701,22 +702,39 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:a7507250": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > activates an enabled unspawned child and leaves an unreferenced installed package inert",
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled missing requirement before any hook at the next position"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:54b1505b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled user-scoped requirement before any hook at the next position",
+			"packages/runtime/test/execution/parent-hooks.test.ts > fails an existing lead before delivery when offline cannot load",
+			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side a",
+			"packages/runtime/test/execution/parent-hooks.test.ts > uses both sides' requirements and the agent base for handler delivery and handler writes",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
+			"packages/runtime/test/execution/parent-hooks.test.ts > keeps a root and an announced child after observer throws but fails a child's throwing birth",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:71c24464": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M3b",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order",
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
+			"packages/runtime/test/execution/parent-hooks.test.ts > keeps the last accepted runtime write, vetoes an injected write and continues past a failed observer"
+		],
+		"reason": "Child before_parent hooks run, then the base set, then after_parent hooks, in a stable order at every position. Relationships run in side A then side B declaration order as Hooks section 1.3 says, and only handoffs run in prompt tool order, so prompt tool order does not decide the order of relationships. DIVERGENCES.md records this under Parent hook order."
 	},
 	"infrastructure:runtime:8e8fb06b": {
 		"status": "covered",
@@ -1332,30 +1350,48 @@
 		"reason": ""
 	},
 	"specification:agents:6b09f66f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side a"
+		],
 		"reason": ""
 	},
 	"specification:agents:33001fe2": {
-		"status": "planned",
-		"milestone": "M3b",
-		"tests": [],
-		"reason": ""
+		"status": "partial",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > activates an enabled unspawned child and leaves an unreferenced installed package inert",
+			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order",
+			"packages/runtime/test/execution/parent-hooks.test.ts > drops the source composition before the handoff target's initialization write"
+		],
+		"reason": "Declaring a relationship or offering a handoff activates every parentHooks requirement, and an installed package that nothing composes stays inert. Spindle has no composition UI to disclose the hook ID, reason and stage before a relationship is added, so that clause waits for the client API in M5. DIVERGENCES.md records the scope under Parent hooks have no composition UI."
 	},
 	"specification:agents:fd653f22": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance"
+		],
 		"reason": ""
 	},
 	"specification:agents:0e84ace1": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
-			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects duplicate and undefined required parent hooks"
+			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects duplicate and undefined required parent hooks",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled missing requirement before any hook at the next position",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled user-scoped requirement before any hook at the next position",
+			"packages/runtime/test/execution/parent-hooks.test.ts > fails an existing lead before delivery when offline cannot load",
+			"packages/runtime/test/execution/parent-hooks.test.ts > fails an existing dispatcher before delivery when unavailable cannot load",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rolls back the entire root tree when a transferred flag enables a broken requirement below a sibling",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rolls back the entire manual child tree when a transferred flag enables a broken requirement below a sibling",
+			"packages/runtime/test/execution/parent-hooks.test.ts > releases a blocking caller once when its committed child fails before the first take",
+			"packages/runtime/test/execution/parent-hooks.test.ts > refuses a target with a broken relationship before changing owner or arguments",
+			"packages/runtime/test/execution/parent-hooks.test.ts > refuses a target with a broken entry handoff before changing owner or arguments",
+			"packages/runtime/test/execution/parent-hooks.test.ts > returns a nested composition failure to the outer prompt without running the nested prompt"
 		],
-		"reason": "M1-2 rejects a required parent hook that is missing from the child's namespace at load time. M3b owes failing composition closed when a parent composes the child."
+		"reason": ""
 	},
 	"specification:agents:ccc22c6c": {
 		"status": "covered",
@@ -1642,15 +1678,27 @@
 		"reason": "The statement binds hook authors, and a runtime cannot see what a hook logs. Spindle's own line for a failed hook holds only the hook's id and position, never its arguments or error text, which H15 shows."
 	},
 	"specification:hooks:e1f01e0b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled missing requirement before any hook at the next position",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled user-scoped requirement before any hook at the next position",
+			"packages/runtime/test/execution/parent-hooks.test.ts > fails an existing lead before delivery when offline cannot load",
+			"packages/runtime/test/execution/parent-hooks.test.ts > fails an existing dispatcher before delivery when unavailable cannot load",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id"
+		],
 		"reason": ""
 	},
 	"specification:hooks:44aec096": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id",
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives a second requirement on one relationship a source the first callback could not edit"
+		],
 		"reason": ""
 	},
 	"specification:hooks:29e645c3": {
@@ -5235,17 +5283,24 @@
 		"reason": "The hook can track a child, set its values, and queue its messages and tools, but its handle cannot seed the child's history or files, because M3b-1 narrows relayed handles (subagents design note section 6a, rule C1)."
 	},
 	"specification:hooks:6fc64bc7": {
-		"status": "partial",
-		"milestone": "M1",
+		"status": "covered",
+		"milestone": "M3b",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > hooks > H8 runs the prompt's hook list as the whole set, the agent's list when the prompt lists none, and nothing else"
+			"packages/runtime/test/conformance.test.ts > hooks > H8 runs the prompt's hook list as the whole set, the agent's list when the prompt lists none, and nothing else",
+			"packages/runtime/test/execution/parent-hooks.test.ts > activates an enabled unspawned child and leaves an unreferenced installed package inert",
+			"packages/runtime/test/execution/parent-hooks.test.ts > uses only the agent base for an at-rest injection and a direct tool's message",
+			"packages/runtime/test/execution/parent-hooks.test.ts > drops the source composition before the handoff target's initialization write",
+			"packages/runtime/test/execution/parent-hooks.test.ts > uses the active runAgent relationship while the persisted owner stays the same"
 		],
-		"reason": "H8 shows that only the active prompt's list, or the agent's list when the prompt lists none, selects hooks, and that a defined hook no list names never runs. M3b owes the hooks that a child relationship adds to the parent composition."
+		"reason": ""
 	},
 	"specification:hooks:9633e5d2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
+			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order"
+		],
 		"reason": ""
 	},
 	"specification:hooks:dce1c8bc": {
@@ -5265,9 +5320,12 @@
 		"reason": ""
 	},
 	"specification:hooks:b7d23996": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order",
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step"
+		],
 		"reason": ""
 	},
 	"specification:hooks:f66e7c81": {
@@ -5748,31 +5806,48 @@
 		"reason": ""
 	},
 	"specification:agents:b7f504f1": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit"
+		],
 		"reason": ""
 	},
 	"specification:agents:ad921477": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
+			"packages/runtime/test/execution/parent-hooks.test.ts > sees another connection enable an observer when the child supplies the only streaming hooks"
+		],
 		"reason": ""
 	},
 	"specification:agents:3df5dfaf": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects duplicate and undefined required parent hooks",
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a hook with an unknown type, a bad id, or no execute",
-			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects packages with missing metadata, dependencies, entry agents, or parent hook copies"
+			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects packages with missing metadata, dependencies, entry agents, or parent hook copies",
+			"packages/runtime/test/registry/validate.test.ts > required parent hook definitions > rejects a child contract with an invalid reason, stage and user-scoped hook",
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance",
+			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled user-scoped requirement before any hook at the next position",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id"
 		],
-		"reason": "M1-2 resolves each required hook in the child's own namespace, so a packed child cannot require a hook that only the host defines, and it rejects user-scoped hook types. M3b owes running the hook with the parent's ThreadState."
+		"reason": ""
 	},
 	"specification:agents:695692ce": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
+			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side a",
+			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side b",
+			"packages/runtime/test/execution/parent-hooks.test.ts > uses both sides' requirements and the agent base for handler delivery and handler writes",
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
+			"packages/runtime/test/execution/parent-hooks.test.ts > keeps the last accepted runtime write, vetoes an injected write and continues past a failed observer"
+		],
 		"reason": ""
 	},
 	"specification:agents:c51baf9f": {
@@ -7090,6 +7165,26 @@
 		],
 		"reason": ""
 	},
+	"specification:hooks:28387f08": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > activates an enabled unspawned child and leaves an unreferenced installed package inert",
+			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side a",
+			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side b",
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit"
+		],
+		"reason": "Agents section 6 also composes a handoff that an active prompt offers, which this sentence leaves out. DIVERGENCES.md records it under Parent hook order."
+	},
+	"specification:hooks:aca4ea83": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step"
+		],
+		"reason": ""
+	},
 	"specification:threads/messages:e9cab494": {
 		"status": "covered",
 		"milestone": "M2b",
@@ -7435,6 +7530,12 @@
 			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
 		],
 		"reason": ""
+	},
+	"specification:agents:8294e26f": {
+		"status": "not-testable",
+		"milestone": "M3b",
+		"tests": [],
+		"reason": "The statement tells an author when to define a separate child agent. A runtime loads each definition with the contract it declares, and it cannot tell which features the author meant to make optional."
 	},
 	"specification:threads/filesystem:05db6ead": {
 		"status": "covered",

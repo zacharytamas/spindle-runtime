@@ -87,3 +87,17 @@ follow_up() {
 | `hub.sibling` | Immediately creates a second leaf in the same sibling group. |
 
 Inspect `starts` and `children_at_start` in each hub thread's KV after the tree settles.
+
+## M3b-5
+
+Read the ordered `{ id, position, source }` entries in the owning thread's `parent_hook_trace` KV after creation or a send.
+
+| Source | Observable behavior |
+| --- | --- |
+| `lead.gate`, `lead.second_gate` | Two aliases of the packed gate. Each records a birth hook and three message hooks, with explicit before/after stages and one default stage. |
+| `lead` | Its own message and birth hooks record the base position between child stages. |
+| `lead.helper`, `lead.watcher` | The unpacked helper records while `HELPER_ON` is enabled. The hidden watcher records with its flag-independent relationship. |
+| `lead` prompt tool `route` | The handoff records on the source prompt even before it is invoked. |
+| `watcher.leaf_marker` | The grandchild records on the watcher. |
+| `../subagents-parent-hooks-load-failure` | Resume an existing lead or uninitialized watcher against this directory to exercise a packed requirement whose loader throws. |
+| `../subagents-parent-hooks-package-import` | Create `lead` against this directory. Its `gate` relationship names an entry agent of a package whose module throws on import, so creation is refused. |

@@ -23,7 +23,7 @@ import {
   treeSetup,
 } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
-import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 // GPT-6.2 Astra's design review of 56df693, findings 1 to 9. Each test fails at the commit before its fix.
 
@@ -293,28 +293,36 @@ it.effect("finding 5 rule C4 a child or parent lookup runs no authored schema co
   }).pipe(Effect.provide(treeSetup({}, { tools: { probe } }).layer))
 })
 
-it.effect("finding 5 rule C16 a child whose hook binding is missing can still be looked up and terminated", () => {
-  const base = treeSetup()
-  const layer = makeLayer({
-    ...base.setup,
-    agents: (base.setup.agents ?? []).map((agent) =>
-      agent.name === "asker" ? defineAgent({ ...agent, hooks: ["no_such_hook"] }) : agent,
-    ),
-  })
-  return Effect.gen(function* () {
-    const { id } = yield* createThread("assistant")
-    const ref = yield* createChild(id, "asker")
-    yield* settled(ref)
-    const root = yield* stateAtRest(id)
-    const terminated = yield* Effect.promise(async () => {
-      const child = await childHandle(root, ref)
-      await child.terminate()
-      return child.terminated
+it.effect("finding 5 rule C16 a child whose hook binding is missing can still be looked up and terminated", () =>
+  withDatabaseFile((filename) => {
+    // M3b-5 refuses to create a thread whose hooks do not resolve (rule 58), so the binding goes missing after creation.
+    const base = treeSetup()
+    const missing = {
+      ...base.setup,
+      agents: (base.setup.agents ?? []).map((agent) =>
+        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["no_such_hook"] }) : agent,
+      ),
+    }
+    return Effect.gen(function* () {
+      const { id, ref } = yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const ref = yield* createChild(id, "asker")
+        yield* settled(ref)
+        return { id, ref }
+      }).pipe(Effect.provide(makeLayer(base.setup, { filename })))
+      yield* Effect.gen(function* () {
+        const root = yield* stateAtRest(id)
+        const terminated = yield* Effect.promise(async () => {
+          const child = await childHandle(root, ref)
+          await child.terminate()
+          return child.terminated
+        })
+        expect(terminated).toEqual(expect.any(Number))
+        expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
+      }).pipe(Effect.provide(makeLayer(missing, { filename })))
     })
-    expect(terminated).toEqual(expect.any(Number))
-    expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
-  }).pipe(Effect.provide(layer))
-})
+  }),
+)
 
 it.effect(
   "finding 6 rules C2 and C6 a retained local state's direct run learns into the tree's printing set at once",

@@ -811,3 +811,32 @@ describe("Registry", () => {
     }).pipe(Effect.provide(PlatformLive)),
   )
 })
+
+describe("required parent hook definitions", () => {
+  it.effect("rejects a child contract with an invalid reason, stage and user-scoped hook", () =>
+    Effect.gen(function* () {
+      const { issues } = yield* validateFixture("invalid/parent-hook-contract")
+      expect(located(issues)).toEqual(
+        expect.arrayContaining([
+          error("agent_parent_hooks_invalid", "agents/agents/child.ts:parentHooks[0].reason"),
+          error("agent_parent_hooks_invalid", "agents/agents/child.ts:parentHooks[0].stage"),
+          error("hook_type_invalid", "agents/hooks/user_only.ts:hook"),
+        ]),
+      )
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+
+  it.effect("accepts the live subagent fixture and rejects the installation with unloadable packed definitions", () =>
+    Effect.gen(function* () {
+      expect((yield* validateFixture("subagents")).issues).toEqual([])
+      const { issues } = yield* validateFixture("subagents-parent-hooks-load-failure")
+      const entry = "agents/packed/standardagent-gate/index.js"
+      expect(located(issues)).toEqual(
+        expect.arrayContaining([
+          error("definition_load_failed", `${entry}:hooks.offline`),
+          error("definition_load_failed", `${entry}:agents.unavailable`),
+        ]),
+      )
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+})

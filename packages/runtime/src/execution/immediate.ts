@@ -12,7 +12,8 @@ import {
   type SecretExemption,
   type Secrets,
 } from "#runtime/execution/env.ts"
-import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
+import { agentHooks, countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
+import { requireParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { declaredSides, learnSideSecrets, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
@@ -197,9 +198,12 @@ export const spawnImmediate = (
     const { secrets: shared, sides } = yield* parentSecrets(parent)
     const spawnGroupId = crypto.randomUUID()
     const spawned: Array<Spawned> = []
+    // Fix rule F3: the thread's own hooks are part of its birth set, so they resolve in this transaction too.
+    yield* agentHooks(parent.agent)
     for (const side of ["a", "b"] as const) {
       const config = side === "a" ? parent.agent.value.sideA : parent.agent.value.sideB
       const { scope, secrets } = yield* sideScope(parent.agent, config, sides, shared)
+      yield* requireParentHooks(parent.agent, config, scope, secrets)
       for (const relationship of relationshipsOf(config)) {
         const agent = yield* immediateAgent(parent, relationship, scope, secrets)
         if (agent === undefined) continue
@@ -224,7 +228,8 @@ export const spawnImmediate = (
   })
 
 // Rule 19 and R2: an owner's after_subagent_created hooks see each new child through a handle that ends with the hook.
-// They run after the commit, outside the write lock, and a failure leaves the children as they are.
+// They run after the commit, outside the write lock, and a failure leaves the children as they are. Fix rule F1: a
+// refused composition is the owner's failure, so it propagates, and an initialization that meets one does not finish.
 export const announceChildren = Effect.fnUntraced(
   function* (hooks: HookScope, references: ReadonlyArray<string>) {
     if (countHooks(hooks, "after_subagent_created") === 0) return
@@ -236,7 +241,11 @@ export const announceChildren = Effect.fnUntraced(
       })
     }
   },
-  Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),
+  Effect.catch((error) =>
+    error instanceof SetupError
+      ? Effect.fail(error)
+      : Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`),
+  ),
 )
 
 // R2: a child's initialization announces its own immediate children before it records its start. They are the only
@@ -259,9 +268,10 @@ export const startImmediate = Effect.fnUntraced(function* (
   ownerId: string,
   spawned: ReadonlyArray<Spawned>,
 ) {
+  const wake = Effect.forEach(spawned, ({ reference }) => control.of(reference).wake, { concurrency: 1, discard: true })
+  // Each committed descendant owes its own start, even when the root's announcement is refused (fix rule F1).
   yield* announceChildren(
     hooks,
     spawned.flatMap((child) => (child.parentId === ownerId ? [child.reference] : [])),
-  )
-  for (const { reference } of spawned) yield* control.of(reference).wake
+  ).pipe(Effect.ensuring(wake))
 })

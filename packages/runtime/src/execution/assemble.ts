@@ -19,7 +19,7 @@ import { Base64 } from "effect/encoding"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
 import { type EnvScope, lookupEnv, type Secrets } from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
-import { countHooks, type HookScope, transformHooks } from "#runtime/execution/hooks.ts"
+import { countHooks, type HookScope, selectPosition, transformHooks } from "#runtime/execution/hooks.ts"
 import {
   type AssembledMessage,
   type ErrorParts,
@@ -753,7 +753,9 @@ const sameButId = (stored: Message, returned: Message) => {
 // No fiber may insert between taking the persisted snapshot and starting filter_messages.
 const requestHistory = Effect.fnUntraced(
   function* (history: History, view: HistoryView, hooks: HookScope, nested: boolean) {
-    const hasFilter = countHooks(hooks, "filter_messages") > 0
+    // Fix rule F2: the filters the position will run decide which history it reads.
+    const filters = { selected: yield* selectPosition(hooks, "filter_messages"), invoked: 0 }
+    const hasFilter = filters.selected.length > 0
     const snapshotRows =
       !hasFilter && !view.includeChat && !view.includePastTools
         ? yield* history.since(view.turnStartSeq)
@@ -764,6 +766,7 @@ const requestHistory = Effect.fnUntraced(
     const snapshot = rows.map((row) => row.message)
     const filtered = yield* transformHooks(hooks, "filter_messages", [], snapshot, {
       copyInitial: (messages) => messages.map(copyMessage),
+      progress: filters,
     })
     if (filtered === snapshot) return { rows, total }
     let byId: Map<string, (typeof rows)[number]> | undefined

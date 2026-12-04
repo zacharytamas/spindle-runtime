@@ -251,15 +251,26 @@ const transforms: { [K in keyof Values]: Transform<Values[K]> } = {
   after_tool_call_failure: branch("after a tool call fails, before its result is stored"),
 }
 
-interface SelectedHook {
+export interface SelectedHook {
   readonly id: string
   readonly definition: Definition
   readonly execute: (...args: ReadonlyArray<unknown>) => unknown
+  readonly source: HookExecutionSource
+}
+
+// Design note rule 55: the hooks that run at one position, the base set among its child requirements, resolved when the
+// position runs. count is how many child requirements could run there, for a caller that skips a position with none.
+export interface Composition {
+  readonly at: (
+    position: string,
+    base: ReadonlyArray<SelectedHook>,
+  ) => Effect.Effect<ReadonlyArray<SelectedHook>, SetupError>
+  readonly count: (position: string) => number
 }
 
 export interface HookSet {
-  readonly source: HookExecutionSource
   readonly byPosition: ReadonlyMap<string, ReadonlyArray<SelectedHook>>
+  readonly compose?: Composition
 }
 
 // One call of one hook. Its ThreadState refuses every call once the call runs past the hook time limit. A write that
@@ -278,18 +289,24 @@ export interface HookScope {
   // An operation at rest has no execution, so its warnings redact with the set its state learned (rule 47).
   readonly secrets?: ReadonlySet<string> | undefined
   readonly onInterrupt?: (call: Callback) => Effect.Effect<void>
+  // Fix rule F1: fails the run or the nested prompt that owns this scope's positions. A scope at rest has no owner.
+  readonly refuse?: (error: SetupError) => void
   readonly set: HookSet
   // A chain extends the state's own, for a hook that a lifecycle call runs (design note rule 19).
   readonly stateFor: (hook: SelectedHook, call: HookCall, chain?: Chain) => ThreadState
 }
 
-export const countHooks = (scope: HookScope, position: Position) => scope.set.byPosition.get(position)?.length ?? 0
+export const countHooks = (scope: HookScope, position: Position) =>
+  (scope.set.byPosition.get(position)?.length ?? 0) + (scope.set.compose?.count(position) ?? 0)
 
-const isHook = (value: unknown): value is { hook: string; id: string; execute: SelectedHook["execute"] } =>
+export const isHook = (value: unknown): value is { hook: string; id: string; execute: SelectedHook["execute"] } =>
   Predicate.isObject(value) &&
   typeof value.hook === "string" &&
   typeof value.id === "string" &&
   typeof value.execute === "function"
+
+// Hooks section 1: the positions a thread runs. A user-scoped hook is not one of them.
+export const isThreadHook = (name: string) => Object.hasOwn(observers, name) || Object.hasOwn(transforms, name)
 
 // Hooks section 1.3: one list is the whole set. Each id runs once, in the order the list first names it.
 const selectHooks = Effect.fn("selectHooks")(function* (
@@ -307,10 +324,10 @@ const selectHooks = Effect.fn("selectHooks")(function* (
     seen.add(found)
     byPosition.set(found.value.hook, [
       ...(byPosition.get(found.value.hook) ?? []),
-      { id: found.value.id, definition: found, execute: found.value.execute },
+      { id: found.value.id, definition: found, execute: found.value.execute, source },
     ])
   }
-  return { source, byPosition } satisfies HookSet
+  return { byPosition } satisfies HookSet
 })
 
 // Prompts section 8: a non-empty prompt list is the whole set, whatever types it holds. Otherwise the agent's list is.
@@ -360,18 +377,22 @@ const timeoutProblem = (call: HookCall, scope: HookScope, timeout: Duration.Dura
     ? "did not settle within its inherited deadline"
     : `did not settle within ${Duration.format(timeout)}`
 
+// Rule 56: each invocation gets its own copy, so a callback that edits its source cannot change the next one's.
+const copySource = (source: HookExecutionSource): HookExecutionSource =>
+  source.kind === "child" && source.package ? { ...source, package: { ...source.package } } : { ...source }
+
 const invoke = Effect.fnUntraced(function* (
   scope: HookScope,
   hook: SelectedHook,
   call: HookCall,
   args: (state: ThreadState) => readonly unknown[],
   timeout: Duration.Duration,
-  onInvoke: (() => void) | undefined,
+  progress: Progress | undefined,
 ) {
   const execute = () => {
-    onInvoke?.()
+    if (progress) progress.invoked++
     const state = scope.stateFor(hook, call)
-    return hook.execute(state, ...args(state), { source: { ...scope.set.source } })
+    return hook.execute(state, ...args(state), { source: copySource(hook.source) })
   }
   const work = Effect.tryPromise({
     try: () => (scope.execution ? scope.execution.call(call, `hook ${hook.id}`, execute) : call.invoke(execute)),
@@ -397,13 +418,12 @@ interface HookOptions<V> {
   copyInitial?: (value: V) => V
   depth?: number
   check?: (next: V, current: V, hook: string) => Effect.Effect<string | undefined>
-  // Lets timeout cleanup resume a pipeline after the hooks it already invoked.
-  skip?: number
+  // Lets timeout cleanup resume a pipeline after the hooks it already invoked, and assembly read what it selected.
+  progress?: Progress
   // Passes the arguments as they are, for a ThreadState that a structured clone cannot copy.
   shared?: boolean
   // Builds the arguments for each hook from its own state, for a handle that crosses from that state.
   argsFor?: (state: ThreadState) => readonly unknown[]
-  onInvoke?: () => void
 }
 
 function accept<V>(row: Transform<V>, returned: unknown, current: V): V | typeof INVALID {
@@ -412,6 +432,30 @@ function accept<V>(row: Transform<V>, returned: unknown, current: V): V | typeof
   } catch {
     return INVALID
   }
+}
+
+// Fix rule F2: one run of a position, with the list it selected when it started and how many of those it invoked.
+export interface Progress {
+  selected?: ReadonlyArray<SelectedHook>
+  invoked: number
+}
+
+// Fix rule F2: a position selects its hooks once, and a run that resumes it gets the rest of that list. Fix rule F1: a
+// composition that cannot resolve fails the owner of its position, even when the code whose write reached the position
+// catches the rejection.
+export const selectPosition = (scope: HookScope, position: Position, progress?: Progress) => {
+  if (progress?.selected) return Effect.succeed(progress.selected.slice(progress.invoked))
+  const { byPosition, compose } = scope.set
+  const base = byPosition.get(position) ?? []
+  const selected = compose
+    ? Effect.tapError(compose.at(position, base), (error) => Effect.sync(() => scope.refuse?.(error)))
+    : Effect.succeed(base)
+  if (!progress) return selected
+  return Effect.tap(selected, (hooks) =>
+    Effect.sync(() => {
+      progress.selected = hooks
+    }),
+  )
 }
 
 // Design note rule 47: a warning can quote a value the run treats as secret, a transferred one included.
@@ -428,12 +472,11 @@ const pipeline = <V, E = never>(
   refuse?: (error: HookFailed) => Effect.Effect<never, E>,
 ) =>
   Effect.gen(function* () {
-    const hooks = scope.set.byPosition.get(position)
-    if (!hooks) return initial
+    const hooks = yield* selectPosition(scope, position, options.progress)
     const timeout = yield* HookTimeout
     const transform = typeof contract === "string" ? undefined : contract
     let current = initial
-    for (const hook of options.skip ? hooks.slice(options.skip) : hooks) {
+    for (const hook of hooks) {
       const cleanup =
         options.cleanup === true &&
         scope.deadlineNanos !== undefined &&
@@ -461,7 +504,7 @@ const pipeline = <V, E = never>(
           return args
         },
         timeout,
-        options.onInvoke,
+        options.progress,
       )
       let problem = returned.problem
       if (problem === undefined) {
@@ -492,7 +535,7 @@ export const observeHooks = <K extends keyof ObserverArgs>(
   scope: HookScope,
   position: K,
   args: ObserverArgs[K],
-  options: Pick<HookOptions<void>, "depth" | "cleanup" | "skip" | "onInvoke" | "shared" | "argsFor"> = {},
+  options: Pick<HookOptions<void>, "depth" | "cleanup" | "progress" | "shared" | "argsFor"> = {},
 ) => pipeline(scope, position, observers[position], args, undefined, options)
 
 // Ownership decision 7: a child's after_thread_created fails its start at the first hook that throws or times out.
