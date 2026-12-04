@@ -256,3 +256,26 @@ it.effect("C36: writeFile keeps an oversized buffer's refusal when the caller tr
     expect(yield* Effect.promise(() => own.statFile("/oversized"))).toBeNull()
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+// Fix round 1, R3: a check reads what storage keeps. The bytes keep a leading U+FEFF, and a stored MIME type has U+FFFD
+// in place of each lone surrogate.
+it.effect("C36: writeFile checks the bytes and MIME type in the form the store keeps", () =>
+  Effect.gen(function* () {
+    const { root, live, own } = yield* family
+    const marked = "﻿marked-secret-5521"
+    const replaced = "mime-secret-�-7730"
+    yield* Effect.promise(async () => {
+      await classify(root, marked)
+      await root.setEnv("REPLACED", replaced, { type: "secret" })
+    })
+    const before = yield* files
+    const refused = yield* Effect.promise(async () => [
+      await attempt(() => live.writeFile("/marked", new TextEncoder().encode(marked).buffer, "text/plain")),
+      await attempt(() => live.writeFile("/replaced", "public", "text/x-mime-secret-\uD800-7730")),
+    ])
+    expect(yield* files).toEqual(before)
+    const safe = yield* Effect.promise(() => attempt(() => live.writeFile("/safe", "﻿public", "text/x-\uD800")))
+    expect([...refused, safe]).toEqual(["SecretInValue", "SecretInValue", "done"])
+    expect(yield* Effect.promise(() => own.statFile("/safe"))).toMatchObject({ mimeType: "text/x-�" })
+  }).pipe(Effect.provide(treeSetup().layer)),
+)

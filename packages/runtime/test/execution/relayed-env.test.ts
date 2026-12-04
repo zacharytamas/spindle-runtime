@@ -212,3 +212,20 @@ it.effect("C36: setEnv checks the full set before it replaces the only secret ro
     ])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+// Fix round 1, R3: a text value is checked in the form the store keeps, with U+FFFD in place of each lone surrogate.
+it.effect("C36: setEnv checks a text value in the form the store keeps", () =>
+  Effect.gen(function* () {
+    const { ref, root, live } = yield* family
+    yield* Effect.promise(() => classify(root, "env-secret-�-4410"))
+    const outcomes = yield* Effect.promise(async () => [
+      await attempt(() => live.setEnv("REPLACED", "env-secret-\uD800-4410", { type: "text" })),
+      await attempt(() => live.setEnv("PUBLIC", "public-\uD800", { type: "text" })),
+    ])
+    expect(outcomes).toEqual(["SecretInValue", "done"])
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT name,value FROM thread_env WHERE thread_id=${ref} ORDER BY name`).toEqual([
+      { name: "PUBLIC", value: "public-�" },
+    ])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
