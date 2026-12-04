@@ -6,14 +6,16 @@ import os from "node:os"
 import path from "node:path"
 import process from "node:process"
 import type { ProviderRequest } from "@standardagents/spec"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Predicate } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
+import type { Definition, Kind } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
+import { definitionIndex } from "#runtime/registry/resolve.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
@@ -39,7 +41,8 @@ has bench_hooks, which adds a no-op hook at each of the thirteen hook positions.
 messages in the thread before the run, and --steps <n> stops the run after n steps instead of 200. --image stores a
 small PNG before the timer starts and attaches it to the timed message. The files fixture has vision_bench for it,
 and the run is ok only when the first request holds every earlier message and the new one with the PNG's bytes.
---children <n> stores n children of the thread in the registry before the timer starts.
+--children <n> stores n children of the thread in the registry before the timer starts. --parent-hooks <n> gives the
+agent n hidden relationships to one child that requires a no-op hook at each of the fourteen thread hook positions.
 
 run --parent-seed <n> times a child's closing step instead: the subagents fixture's finisher, seeded on side A of a new
 lead that holds n messages with implicit communication, calls finish once. The time covers the step, its settlement,
@@ -63,6 +66,7 @@ const seed = Number(option("--seed", "0"))
 const cap = Number(option("--steps", "200"))
 const image = args.includes("--image")
 const children = Number(option("--children", "0"))
+const parentHooks = Number(option("--parent-hooks", "0"))
 const project = path.join(import.meta.dirname, "../../conformance/fixtures", fixture)
 const parentSeed = args.includes("--parent-seed") ? Number(option("--parent-seed", "0")) : undefined
 
@@ -104,6 +108,73 @@ const seedChildren = (parentId: string, count: number, agentId: string) =>
       }),
     ),
   )
+
+const THREAD_HOOKS = [
+  "after_thread_created",
+  "after_subagent_created",
+  "after_system_message",
+  "filter_messages",
+  "prefilter_llm_history",
+  "before_create_message",
+  "after_create_message",
+  "before_update_message",
+  "after_update_message",
+  "before_store_tool_result",
+  "tool_call_started",
+  "after_tool_call_success",
+  "after_tool_call_failure",
+  "tool_call_done",
+]
+
+const defined = <K extends Kind>(kind: K, name: string, value: unknown): Definition<K> => ({
+  kind,
+  name,
+  qualifiedName: name,
+  package: undefined,
+  file: "step-probe",
+  path: name,
+  value,
+})
+
+// M3b-5's perf box: the agent's side A declares count hidden relationships to one child, which requires a no-op hook at
+// every position. Each hook returns the value it was given, or nothing for an observer.
+const parentHookRegistry = (count: number) =>
+  Layer.effect(
+    Registry,
+    Effect.gen(function* () {
+      const base = yield* Registry
+      if (count === 0) return base
+      const hooks = THREAD_HOOKS.map((hook) =>
+        defined("hook", `probe_${hook}`, {
+          id: `probe_${hook}`,
+          hook,
+          execute: (_state: unknown, ...args: ReadonlyArray<unknown>) => args.at(-2),
+        }),
+      )
+      const child = defined("agent", "probe_child", {
+        name: "probe_child",
+        exposeAsTool: true,
+        toolDescription: "Require a hook at every position",
+        sideA: { prompt: "bench" },
+        sideB: { human: true },
+        parentHooks: hooks.map((hook) => ({ hook: hook.name, reason: "Time the composition" })),
+      })
+      const subagents = Array.from({ length: count }, (_, index) => ({
+        agent: "probe_child",
+        as: `probe_${index}`,
+        hidden: true,
+      }))
+      const withRelationships = (definition: Definition) =>
+        definition.kind === "agent" &&
+        definition.name === agent &&
+        Predicate.isObject(definition.value) &&
+        Predicate.isObject(definition.value.sideA)
+          ? { ...definition, value: { ...definition.value, sideA: { ...definition.value.sideA, subagents } } }
+          : definition
+      const definitions = [...base.definitions.map(withRelationships), ...hooks, child]
+      return { ...base, definitions, ...definitionIndex(definitions, base.packages, [...base.issues]) }
+    }),
+  ).pipe(Layer.provide(Registry.layer(project)))
 
 // Only the first request is kept, so a long run holds no growing list.
 const firstRequest = () => {
@@ -150,7 +221,7 @@ const run = async () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Registry.layer(project),
+            parentHookRegistry(parentHooks),
             Layer.provideMerge(supervisorLayer(), Layer.provideMerge(layer, SqliteLive({ filename }))),
           ).pipe(Layer.provide(PlatformLive)),
         ),
@@ -168,6 +239,7 @@ const run = async () => {
         agent,
         seed,
         children,
+        parentHooks,
         image,
         ok,
         reason: result.outcome.reason,
