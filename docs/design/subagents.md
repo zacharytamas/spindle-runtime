@@ -70,7 +70,7 @@ Spindle adds a runtime lifecycle tool to `Callable` in `turn.ts`, beside functio
 
 17. One transaction, fenced on the parent's origin, writes the child's `threads` row (`parent_id`, `agent_id`, `creation_arguments`, and `arguments` equal to it), the registry row, the child's transferred values (section 10), the copied attachments (section 11), and the child's first queue entry, with `wake` set. That entry is a `user` message whose content is `arguments[initUserMessageProperty]` when that is a string, else the JSON text of `arguments`. `initAgentNameProperty` names the field whose string becomes `thread_name`, else `name` does (`infrastructure:runtime:8e8fb06b`, `df77dcf4`). The origin is the lifecycle call's own, which carries a chain only when the call runs inside a direct run at rest. The first entry is a message from code under the admission policy of rule C9, so it is redacted with the caller's live set, as every value the create writes to the child is. The transaction applies that redaction to the title, the description, the arguments, the thread name, and the first entry after its fence, so a value the caller learns while the create waits for the connection is redacted too (recheck finding 11).
 18. The child's run starts from its first entry's `wake`, as thread-ownership M3b decision 6 defines. The child's first run calls `after_thread_created` before it takes any entry (decision 7).
-19. `after_subagent_created` runs on the parent after commit, with the parent's state and a relayed handle on the child (section 6). Each hook call gets its own handle, built by `cross` of that call, so it stops working when that hook call ends (rule C5). The handle offers every member (rule C1). The hooks run before this process wakes the child (rule C33), so a hook can seed the child's history and files, and invoke its tools, before its first turn. Its failure is logged and does not undo the create.
+19. `after_subagent_created` runs on the parent after commit, with the parent's state and a relayed handle on the child (section 6). Each hook call gets its own handle, built by `cross` of that call, so it stops working when that hook call ends (rule C5). The handle offers every member (rule C1). The hooks set no order on the child's start, so the child may already run when a hook reaches it (rule C33). Its failure is logged and does not undo the create.
 20. A non-blocking create returns `{ reference, relationship, status }`. A blocking create returns the answer of its wait (section 7). A relationship option or argument that a later pull request builds (`blocking`, `scopedEnv`, `initAttachmentsProperty`, `immediate`, and the `attachments` of `subagent_message` and of a relayed `queueMessage`) is refused by the pull requests before it with an error that names the one that builds it, so no public operation ships ahead of what it needs (recheck finding 15). Until M3b-6b, a method that a relayed handle still refuses names no pull request (rule C13).
 
 ## 5. Perspective and provenance
@@ -359,9 +359,25 @@ C31. **A session action through a crossing is checked when code asks for it.** C
 
 C32. **A crossing reads its target's agent when each call starts.** A relayed handle is not bound to the target's agent. Each call that runs code reads the target's current agent and runs that agent's code. For a message write that is its hooks (rule C23). For a direct run it is the tool, the scope, and the hooks, which the run's claim fixes (rule C24). The classification learned into the source's set follows the same agent (rule C18). On the source side, a handoff in the run that took the handle ends that link, as today, and the handle ends with it (finding 9).
 
-C33. **Every `after_subagent_created` hook runs before its child is woken.** A create wakes its child after the parent's hooks return or fail, as a root already wakes its immediate children after it announces them. A child's run wakes its own immediate children after its initialization announces them, or after the announcement fails. The start obligation is durable, so a later wake loses nothing.
+C33. **`after_subagent_created` sets no order on its child's start.** The child's start obligation is durable from the creation commit (ownership decision 6), and any claim may take it from then on. That includes:
+- the wake that the creating process sends after the commit;
+- the control poll of any supervisor that has the tree open;
+- an admission that claims the idle child;
+- the restart that follows a direct run's settlement.
 
-So the hook's handle meets a child at rest. The hook can seed the child's history with `injectMessage` before its first turn. It can also initialize the child with `invokeTool`, which runs `after_thread_created` first (rule C24). Another process that has the tree open may still claim the child first, at its control poll. Then `invokeTool` rejects with `ThreadBusy`, and `injectMessage` lands as an external write, as on any running thread.
+The hook runs on the parent after the same commit, in the order M3b-1 built. A create wakes its child and then runs the parent's hooks. A root announces its immediate children and then wakes them. Neither order is a guarantee, because the poll can claim the child while the hook runs. So the hook's handle meets the child in whatever state it is in, and each member behaves as on any target (rule C1):
+- a data write or a message write lands whether or not the child runs;
+- `invokeTool` runs when the child is idle, and rejects with `ThreadBusy` when the child runs.
+
+**Initialization orders the child's own runs, not writes from outside them.** No run of the child takes an entry or a turn before `after_thread_created` (ownership decision 7), and a direct run initializes its target first (rule C35). A message write runs the child agent's at-rest hooks outside any run of the child (rule C23). So it can run before `after_thread_created`, as an external injection into an uninitialized child does today. Hooks section 1.1 places `after_thread_created` "before execution", and a message write is not an execution of the child.
+
+**Decision D13 is withdrawn.** It said that the hook runs before its child is woken. The design review of `32f65aeb` showed that the root path, which M3b-1 cited as already meeting it, does not (its problem 3). One control poll tick initialized the child while the root's announcement was still open. Holding the order would need these things:
+- a reservation that every claim path honours: the poll, an admission, the restart after a direct run, and the wake of each recursive child;
+- an exemption for the hook's own direct operation;
+- a rule for a hook that fails or times out, or whose process dies;
+- for a guarantee across processes, that reservation stored in SQLite.
+
+Hooks section 1.1 asks for none of it. The hook runs "on parent after child thread creation" to "track or initialize child relationships". The cost is that a hook cannot count on reaching the child before its first turn. A project that needs state in place before the first turn can pass it in the create's arguments or its `scopedEnv`, which commit with the child (rules 17 and 46).
 
 C34. **No call waits on a thread that already waits on the call.** Two calls wait for a flow on another thread. A direct run's call waits for the run on its target (rule C24). A blocking lifecycle call waits for the session of its child that takes its entry (rule 16 and section 7). Three definitions decide when such a wait may begin.
 
@@ -403,7 +419,7 @@ This changes one local fact. In M3b-1, a local direct run at rest initialized un
 ### How it meets the rest
 
 - Rules 25, 29, and 30 read no fact of a crossing and are unchanged.
-- Rule 19. The hook's child handle is `cross` of each hook call (rule C5), it offers every member (rule C1), and the hook runs before its child is woken (rule C33).
+- Rule 19. The hook's child handle is `cross` of each hook call (rule C5), it offers every member (rule C1), and the hook sets no order on its child's start (rule C33).
 - Rule 26. `getChildThread` and `getParentThread` build their handles with `cross` (rule C5), and the handle offers every member (rule C1).
 - Rule 27 keeps its number as a pointer to rules C1, C7, C12, C14, C24, and C29.
 - Rule 28 is unchanged. The null flow of `originOf` is what makes the handle an external caller. Only `invokeTool` gives the work a flow, and that flow is the direct run's own (rule C24).
@@ -439,7 +455,6 @@ M3b-6b, the members that run code of the target, and everything they need:
 - The fence reports a link's end as `HandleExpired` (rule C30).
 - The relayed message write: it redacts before the hooks, resolves the target's hooks when it is called, and applies the deadline and the depth (rule C23).
 - The direct run on another thread: its linked set, its abort from the flows of its chain, and its pending registration on the caller's flow (rules C24, C28, and C29).
-- The order of hook and wake (rule C33).
 - `RelayedHandleUnsupported` is deleted (rule C13).
 
 Neither part changes a local lifetime, deadline, or generation. Neither part adds a migration.
@@ -482,7 +497,7 @@ GPT-6.2 Astra reviewed this section at `56df693` and found 11 blocking defects a
 
 1. **`uses` compared spelling.** Rule C15, now for `invokeTool` too. A `uses` entry must name the very callable that the target resolved to.
 2. **A local create showed raw arguments to the child's validator.** Rules 13 and 17, unchanged.
-3. **`after_subagent_created` had two handle paths.** Rules 19, C5, and C33. There is one handle path, `cross` of each hook call.
+3. **`after_subagent_created` had two handle paths.** Rules 19 and C5. There is one handle path, `cross` of each hook call. Rule C33 sets no order on the child's start.
 4. **A retained handle kept its first classification.** Rules C18 and C32, for every call that runs target code as well as for `env`.
 5. **A lookup ran authored code.** Rule C4. `cross` still runs no target code. Hooks resolve only when a write that runs them is made (rule C23).
 6. **A retained local state's direct run learned into one set and printed with another.** Rules C6 and C28, for a direct run on another thread as well.
@@ -543,7 +558,7 @@ On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to
 
 It moves two entries to `covered`, each naming an M3b-6b test:
 - `infrastructure:runtime:fc8cb7d6` (Runtime section 7.1, "expose parent/child lookup through `ThreadState`"). Its test is a handle from each lookup on which every member works.
-- `specification:hooks:118d0ec4` (Hooks section 1.1, `after_subagent_created`, "Track or initialize child relationships"). Its test is a hook that seeds the child's history and files and invokes a tool on it before the child's first turn (rule C33).
+- `specification:hooks:118d0ec4` (Hooks section 1.1, `after_subagent_created`, "Track or initialize child relationships"). Its test is a hook that tracks the child on the parent and initializes it through the handle. It writes the child's values, env, and files, and injects a message, while the child's first turn is held. Then it checks that the child's next turn reads them. It does not assert an order between the hook and the child's start (rule C33).
 
 Both keep milestone `M3b`, the milestone that covers them.
 
@@ -560,7 +575,7 @@ M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:t
 - **A `ToolResult` returns to the caller as the tool produced it, and the values the run learned join the caller's live set** (rule C28), as an `env` read does (rule C18). The other choice redacts the result with the target's set at the crossing, so the caller's code would act on `[redacted]`.
 - **A relayed message write on a running target runs the target agent's hooks and joins no flow** (rule C23), as an endpoint's write will in M4. The other choice queues it for the running flow, which is `queueMessage`.
 - **The write depth crosses** (rule C27).
-- **`after_subagent_created` runs before its child is woken** (rule C33).
+- **`after_subagent_created` sets no order on its child's start** (rule C33). The other choice reserves the child for the hook on every claim path, and across processes in SQLite.
 
 ### Questions for the lead, answered on 2026-12-04
 
@@ -593,7 +608,6 @@ M3b-6 changes these allowed sites:
 - `execution/authority.ts:25` to `:114`. Rules C4, C19, C20, C26, and C27. `cross` takes the writer, the deadline, the depth, and the termination snapshot.
 - `execution/crossing-files.ts`, `writerOf`. Rule C20. The writer comes from the authority, not the chain's head.
 - `execution/ThreadSupervisor.ts:406` and the relayed control around it. Rules C21 and C24.
-- `execution/subagents.ts`, `commitChild`'s wakes, and `execution/child-start.ts` and `execution/immediate.ts`, the wakes after an announcement. Rule C33.
 - `store/database.ts`, `fence`. Rule C30.
 
 Every other allowed site keeps the rule that the M3b-1 inventory gave it (`git show 8b865930:docs/design/subagents.md`). The build runs the probe again after M3b-6b and puts its counts in the pull request. The probe's `refused` label then marks nothing, and the build deletes it.
