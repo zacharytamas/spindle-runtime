@@ -216,3 +216,4 @@ Each has a recommendation. None is decided.
 
 - HTTP/WS endpoint auth and stream redaction details in the M4 design note (building on Question 5 above).
 - Whether the official client may be used to test M5, once its license is checked against the clean-room rule.
+
