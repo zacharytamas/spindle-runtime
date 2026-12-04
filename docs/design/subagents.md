@@ -497,7 +497,7 @@ On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to
 
 ### The divergence and the ledger
 
-**M3b-6a** edits the entry "A relayed handle starts no work on the other thread". The handle now refuses only `invokeTool`, `injectMessage`, and `updateMessage`,  The two ledger entries stay `partial`.
+**M3b-6a** edits the entry "A relayed handle starts no work on the other thread". The handle now refuses only `invokeTool`, `injectMessage`, and `updateMessage`. The two ledger entries stay `partial`.
 
 **M3b-6b** makes these changes.
 - It deletes that entry.
