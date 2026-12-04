@@ -14,10 +14,5 @@ export default defineAgent({
     { hook: "record_message", reason: "Record messages on the parent." },
     { hook: "record_birth", reason: "Record parent creation." },
   ],
-  exposeAsTool: true,
-  parentHooks: [
-    { hook: "record_message", reason: "Record messages on the parent." },
-    { hook: "record_birth", reason: "Record parent creation." },
-  ],
   toolDescription: "Runs route",
 })
