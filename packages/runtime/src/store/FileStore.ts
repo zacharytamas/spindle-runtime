@@ -2,6 +2,7 @@ import type { AttachmentRef, FileRecord, FileStats, GrepResult, WriteFileOptions
 import { Context, Effect, Equal, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
+import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import {
   ancestors,
@@ -15,6 +16,7 @@ import {
   toFilePath,
 } from "#runtime/store/file-path.ts"
 import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
+import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
 
 const MiB = 1024 * 1024
@@ -346,6 +348,8 @@ const checkedRefs = (db: Database) => {
 }
 
 // The text and references a message keeps: the checked references, and rule 19's note for any that were dropped.
+// Fix rule F5: the writer's set joins every value the thread classifies when the write commits, so a writer whose set
+// is stale checks and redacts with what another writer classified since.
 export const pendingFiles = (db: Database) => {
   const check = checkedRefs(db)
   return (
@@ -354,10 +358,15 @@ export const pendingFiles = (db: Database) => {
     pending: ReadonlyArray<PendingFile>,
     writer: RefWriter,
   ) =>
-    Effect.map(check(threadId, message.attachments, pending, writer), ({ refs, dropped }) => ({
-      content: noteSecretPaths(message.content, dropped, writer.redact),
-      attachments: refs.length === 0 ? null : refs,
-    }))
+    Effect.gen(function* () {
+      const classified = redactor(yield* classifiedAt(db.sql, threadId, { values: new Set(), names: new Set() }))
+      const redact = (text: string) => classified(writer.redact(text))
+      const { refs, dropped } = yield* check(threadId, message.attachments, pending, { ...writer, redact })
+      return {
+        content: noteSecretPaths(message.content, dropped, redact),
+        attachments: refs.length === 0 ? null : refs,
+      }
+    })
 }
 
 // moveFile: the rows below the source move with it, in the caller's transaction.
