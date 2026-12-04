@@ -307,7 +307,7 @@ C24. **`invokeTool` through a relayed handle starts a direct run on the target, 
 
   An abort of a flow in its chain aborts it (rule C29).
 - **Initialization.** A target that still owes its initialization (ownership decision 7) is initialized by the run before its tool, as any claim of it would be. Initialization borrows nothing from the call (rule C35). It writes under the run's own flow and keeps its own `HookTimeout`. So a caller's expiry cannot become the target's start failure, and an abort from the chain ends it as an abort, which leaves the start obligation for the next claim. The call's chain, deadline, and depth start to apply once `initialized_at` commits. So a call can return after the caller's deadline by up to initialization's own limit.
-- **What returns.** The run's `ToolResult` reaches the caller as the tool produced it. Every value the run learned is already in the caller's live set (rule C28), so the caller's code redacts it wherever it writes it. A result's attachments name paths in the target's tree. They reach the caller's thread only when its code writes them, under that thread's checks (`docs/design/thread-files.md` rule 20).
+- **What returns.** The run's `ToolResult` crosses back under rule C37. Its text is redacted with the full set at return. Its references are copied into the caller's tree, and the caller gets references to the copies. An item that cannot cross is dropped with a note, and the result keeps its status.
 - **Settlement** is a direct run's.
   - The run settles `idle` with `direct_tool` and releases its claim.
   - Entries admitted above its watermark start afterward, and a start obligation it left pending is claimed again (ownership decision 6).
@@ -343,7 +343,7 @@ C28. **Target code redacts with a set linked over the source's live set.** A cro
 - The hooks of a relayed message write take the authority's live set itself, with the target's names, and learn into it. The set already holds the target's classification (rules C4 and C32).
 - A direct run's one set (rule C6) is linked over two sets: the authority's live set, and the printing set of the tree's settings it claimed with. The run's setup learns the target's registry secrets, rows, and declarations into it, as a local direct run at rest links its call's set (`56df693` finding 6).
 
-So a secret the run reads is redacted in what it writes on the target, in what it prints, and in whatever the caller later writes from its result (finding 11). Redaction only widens. No crossing removes a value from any set.
+So a secret the run reads is redacted in what it writes on the target and in what it prints (finding 11). The result is redacted at return (rule C37), so the caller does not depend on its set to protect a value the result holds. Redaction only widens. No crossing removes a value from any set.
 
 C29. **A direct run on another thread lives no longer than the flows of its chain.** An abort of any flow in its chain aborts the run, whatever caused it:
 - the supervisor's abort;
@@ -420,6 +420,19 @@ C36. **Crossed data is taken at the call and checked against the full set wherev
   An identifier is checked at the call, at each disclosure, and at commit, like any crossed string. Whatever the payload's kind, an identifier that holds a value of the full set is refused with `SecretInValue`, and never redacted, because a redacted identifier selects another object. So a classified `updateMessage` id is refused before `before_update_message` sees it, and a classified `setEnv` name is refused before any row is written.
 
 The live set alone missed two things, which the design review of `32f65aeb` found (its problems 6 and 7). It missed a value that another writer classified after the handle was taken. It also missed an identifier, which no policy read. And the async gate came before the copy of a buffer (its problem 8).
+
+C37. **A result crosses back to the code that called.** The `ToolResult` of a direct run on another thread is data that leaves the target. It is a crossing in the other direction, whose receiver is the writer's thread (rule C20). It reaches the caller only after two steps. Both run after the tool returns and before the run settles.
+
+- **Text.** Every string and key of the result except `status` and `attachments` is redacted with the full set at return (rule C36). That full set holds everything the run learned, because the run's set is linked over the authority's (rule C28). So the result holds no value classified on any thread of the crossing. Whichever code later consumes it is protected, whatever state that code writes through and whatever set that state holds. Values the run learned still join the caller's live set (rule C28), for what the caller derives from them.
+- **Files.** The result's `attachments` cross under the rules of section 11, as a close's result attachments do.
+  - An `AttachmentRef` is resolved by its version in the target's tree, copied into the receiver's `/attachments/<uuid>`, and its display fields are sanitized with the full set (rules 50 to 52).
+  - The receiver gets a reference that names its own copy. The copy commits in one transaction fenced on the chain (rule C7).
+  - Inline `ToolAttachment` bytes do not cross, as for every other crossing (`DIVERGENCES.md`, "No inline bytes cross to another thread").
+- **One result after the tool acted.** The tool's effects on the target stand whatever happens to its result. An item that cannot cross is dropped from the result. That is an inline item, a missing path, a changed version, a directory, or an item that is neither a reference nor a file. The result's text gains one note that names each dropped item, as a close's delivery degrades (rule 39). The result keeps its own `status` and is never turned into an error, never retried, and never run again. When the fence refuses the copy because a link of the chain ended, the call rejects with `HandleExpired`, as any write through the handle does. The target's effects stand then too.
+
+A local `invokeTool` still returns its result as the tool produced it. A tool on the caller's own thread discloses nothing the thread does not already hold.
+
+The design review of `32f65aeb` found two problems with D5, which returned the result as the tool produced it (its problems 4 and 5). Its guarantee covered only a consumer that wrote through the very state whose set the run was linked to. A second state of the same parent stored a child's credential verbatim. And a returned path named a file in the child's tree, so the parent could attach a missing file, or another file at the same path. D5 is reversed.
 
 ### What ends the work a crossing started
 
@@ -571,7 +584,7 @@ On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to
 >   - `setValue`, a `setEnv` stored as `text`, and a file write refuse it with `SecretInValue`;
 >   - `invokeTool`'s arguments refuse it with `SecretInArguments`, as `queueTool`'s do on any handle.
 >
->   Each error prints no value. A `setEnv` stored as `secret` is written. Design note section 6a, rules C17, C22, and C24. `<the build names the tests>` show it.
+>   Each error prints no value. A `setEnv` stored as `secret` is written. An identifier that holds such a secret, a key, an env name, a message id, or a path, is refused whatever the member. The result of `invokeTool` returns with every value classified on either thread redacted, and its file references are copied into the caller's tree (Threads section 9.1). A local `invokeTool` returns its result unchanged. Design note section 6a, rules C17, C22, C24, C36, and C37. `<the build names the tests>` show it.
 
 It moves two entries to `covered`, each naming an M3b-6b test:
 - `infrastructure:runtime:fc8cb7d6` (Runtime section 7.1, "expose parent/child lookup through `ThreadState`"). Its test is a handle from each lookup on which every member works.
@@ -589,7 +602,7 @@ M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:t
 - **An agent's name resolves in the writer's namespace** (rule C21), unlike a tool's name. An agent runs from the registry, not from the target's tool list, and code that names an agent means the one its own namespace names, as it does on its own thread.
 - **A running target rejects a relayed `invokeTool` with `ThreadBusy`** (rule C24), as it rejects a handle at rest. The other choice waits for the target, and a wait between two threads' claims can deadlock.
 - **A relayed `invokeTool` refuses arguments that hold a secret of the source** (rule C24). The `08f04af` draft passed them, and its finding 6 showed them persisting through a handoff.
-- **A `ToolResult` returns to the caller as the tool produced it, and the values the run learned join the caller's live set** (rule C28), as an `env` read does (rule C18). The other choice redacts the result with the target's set at the crossing, so the caller's code would act on `[redacted]`.
+- **A `ToolResult` from another thread is redacted at return, and its references are copied into the caller's tree** (rule C37). This reverses D5. The other choice returned it raw and relied on the caller's set. The design review of `32f65aeb` showed that no set reaches every consumer of a result. The cost is that the caller's code acts on `[redacted]` where the tool returned a value classified on the target. `env()` through a handle still returns the raw value (rule C18), because reading a secret is its purpose.
 - **A relayed message write on a running target runs the target agent's hooks and joins no flow** (rule C23), as an endpoint's write will in M4. The other choice queues it for the running flow, which is `queueMessage`.
 - **The write depth crosses** (rule C27).
 - **`after_subagent_created` sets no order on its child's start** (rule C33). The other choice reserves the child for the hook on every claim path, and across processes in SQLite.
@@ -677,10 +690,10 @@ Waits are answered by rule 33 in every row, whatever the mode. A wait answered b
 
 ## 11. Files across threads
 
-50. **One rule for every crossing.** When a write names attachments and its target thread is not the thread the paths belong to, Spindle copies each file into the target's `/attachments/<uuid>` in the write's transaction, and the stored reference names the target-local path. The crossings are `initAttachmentsProperty`, `subagent_message` attachments, `queueMessage` through a relayed handle, and a close's result attachments. `InjectMessageInput` and `MessageUpdates` carry no attachments, so a relayed message write copies nothing (rule C23). The writer whose tree supplies a path is the authority's writer (rule C20).
+50. **One rule for every crossing.** When a write names attachments and its target thread is not the thread the paths belong to, Spindle copies each file into the target's `/attachments/<uuid>` in the write's transaction, and the stored reference names the target-local path. The crossings are `initAttachmentsProperty`, `subagent_message` attachments, `queueMessage` through a relayed handle, a close's result attachments, and the result of a relayed `invokeTool` (rule C37). `InjectMessageInput` and `MessageUpdates` carry no attachments, so a relayed message write copies nothing (rule C23). The writer whose tree supplies a path is the authority's writer (rule C20).
 51. A reference names a version. An `AttachmentRef` carries the `id` that names one version of the file (`docs/design/thread-files.md` section 1). The copy checks that the source path still holds that `id`. A path alone, from a tool argument, names the file the path holds when the write runs.
 52. A copy inserts one `files` row naming the source's `content_id`, so no bytes are copied and the 256 MiB transaction limit does not count it. It keeps `name` (redacted by rule 43 when crossing upward), `mime_type` (replaced by `application/octet-stream` when it holds a child's secret, as `tools.ts` does for a new attachment), `size`, `metadata`, `width`, and `height`.
-53. Outside a close, a missing path, a changed version, or a directory fails the write and copies nothing. Inside a close, rule 39 applies.
+53. Outside a close, a missing path, a changed version, or a directory fails the write and copies nothing. Inside a close, rule 39 applies. In the result of a relayed `invokeTool`, rule C37 applies: the tool has already acted, so the item is dropped with a note.
 
 ## 12. Parent hooks
 
@@ -737,6 +750,7 @@ Each row names what the model, the network, user code, or the process can do wro
 | Another handle classifies a value after this handle took its set, or while its call waits for the gate, a claim, or a handoff preflight | Every relayed write, direct run | Each disclosure and each commit reads the full set of every thread of the crossing then (rule C36). |
 | A relayed `setEnv` name, `updateMessage` or `deleteMessage` id, or file path holds a secret | Relayed write | Refused with `SecretInValue` before any hook or write, never redacted (rule C36). |
 | A caller reuses its buffer while a relayed `writeFile` waits for the store gate | Relayed data write | The bytes were copied in the call, so the stored file is the one the caller passed (rule C36). |
+| A child's tool returns a value the child classifies, or a reference to a file in its own tree, through a relayed `invokeTool` | Direct run on another thread | The text is redacted at return. The reference is copied into the caller's tree, or dropped with a note, and the result keeps its status (rule C37). |
 | A required parent hook fails to load | Hook resolution | `fatal_error` naming the relationship and the hook, or a refused creation for `after_thread_created` (rules 58 and 59). |
 | `setEnv` meets a terminated descendant or a scoped declaration | Propagation | It skips the terminated one, and stops the walk at the declarer (rule 48). |
 | A transferred `text` value is named in a child's prompt | Interpolation | Refused, because the `transfer` mark decides (rule 47). |
