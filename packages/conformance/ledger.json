@@ -721,7 +721,8 @@
 			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side a",
 			"packages/runtime/test/execution/parent-hooks.test.ts > uses both sides' requirements and the agent base for handler delivery and handler writes",
 			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
-			"packages/runtime/test/execution/parent-hooks.test.ts > keeps a root and an announced child after observer throws but fails a child's throwing birth"
+			"packages/runtime/test/execution/parent-hooks.test.ts > keeps a root and an announced child after observer throws but fails a child's throwing birth",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id"
 		],
 		"reason": ""
 	},
@@ -1685,7 +1686,8 @@
 			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled user-scoped requirement before any hook at the next position",
 			"packages/runtime/test/execution/parent-hooks.test.ts > fails an existing lead before delivery when offline cannot load",
 			"packages/runtime/test/execution/parent-hooks.test.ts > fails an existing dispatcher before delivery when unavailable cannot load",
-			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit"
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id"
 		],
 		"reason": ""
 	},
@@ -1693,7 +1695,9 @@
 		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
-			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance"
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id",
+			"packages/runtime/test/execution/parent-hooks.test.ts > gives a second requirement on one relationship a source the first callback could not edit"
 		],
 		"reason": ""
 	},
@@ -5828,7 +5832,8 @@
 			"packages/runtime/test/registry/validate.test.ts > required parent hook definitions > rejects a child contract with an invalid reason, stage and user-scoped hook",
 			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance",
 			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled user-scoped requirement before any hook at the next position",
-			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit"
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a packed requirement from its own package when the host defines a hook with the same id"
 		],
 		"reason": ""
 	},
@@ -7166,7 +7171,9 @@
 		"tests": [
 			"packages/runtime/test/execution/parent-hooks.test.ts > activates an enabled unspawned child and leaves an unreferenced installed package inert",
 			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side a",
-			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side b"
+			"packages/runtime/test/execution/parent-hooks.test.ts > composes prompt assembly, streaming, stored tool results and message edits on side b",
+			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
+			"packages/runtime/test/execution/parent-hooks.test.ts > runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit"
 		],
 		"reason": "Agents section 6 also composes a handoff that an active prompt offers, which this sentence leaves out. DIVERGENCES.md records it under Parent hook order."
 	},
@@ -7525,13 +7532,10 @@
 		"reason": ""
 	},
 	"specification:agents:8294e26f": {
-		"status": "covered",
+		"status": "not-testable",
 		"milestone": "M3b",
-		"tests": [
-			"packages/runtime/test/execution/parent-hooks.test.ts > gives each alias, default relationship, base and handoff its own full provenance",
-			"packages/runtime/test/execution/parent-hooks.test.ts > rejects a newly enabled missing requirement before any hook at the next position"
-		],
-		"reason": ""
+		"tests": [],
+		"reason": "The statement tells an author when to define a separate child agent. A runtime loads each definition with the contract it declares, and it cannot tell which features the author meant to make optional."
 	},
 	"specification:threads/filesystem:05db6ead": {
 		"status": "covered",
