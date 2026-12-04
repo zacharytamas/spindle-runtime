@@ -377,6 +377,36 @@ describe("Stored attachment references", () => {
     })
   })
 
+  it("F5: a retained handle's queueMessage is checked with what another handle classified since", async () => {
+    const { entered, release, provider } = heldRun()
+    const secret = "stale-mime-993da845"
+    await using(spindleDriver, { provider }, async (session, thread) => {
+      const writer = await session.state(thread)
+      const owner = await session.state(thread)
+      const sending = session.send(thread, "go")
+      try {
+        await raceGate(entered.opened, sending, "queueing before delivery")
+        await owner.setEnv("MIME", secret, { type: "secret" })
+        await owner.setEnv("MARK", secretDir, { type: "secret" })
+        await owner.writeFile(missing.path, "x", `text/${secret}`)
+        await owner.writeFile(`${secretDir}/report.txt`, "x", "text/plain")
+        const relative = { ...missing, path: "private-archive/report.txt" }
+        await writer.queueMessage({ role: "user", content: "read it", attachments: [missing, relative] })
+        const [queued] = (await session.inspect(thread)).queue
+        expect.assert(queued)
+        expect(queued.payload).not.toContain(secret)
+        expect(queued.payload).not.toContain(secretDir)
+        const refs: AttachmentRef[] = JSON.parse(queued.payload).attachments
+        expect(refs.map(({ path, mimeType }) => ({ path, mimeType }))).toEqual([
+          { path: missing.path, mimeType: "application/octet-stream" },
+        ])
+      } finally {
+        release.release()
+        await sending
+      }
+    })
+  })
+
   it("F3: a queued reference whose label became secret before delivery is still the stored one", async () => {
     const { entered, release, provider } = heldRun()
     await using(spindleDriver, { provider }, async (session, thread) => {
