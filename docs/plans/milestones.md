@@ -28,13 +28,13 @@ On `main` at `eedfdf13`, the ledger has 1006 statements: 594 covered, 30 partial
 | M2a, sides and turns | Closed on 2026-11-29 | 31 | none |
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
-| M3b, subagents | All five parts merged by 2026-12-04, cleanup pull request not yet opened | 108 | 3 partial |
-| M4, a server | Next. Version 1 ends here | 0 | 7 partial, 39 planned |
+| M3b, subagents | Five parts merged by 2026-12-04. The cleanup and M3b-6 are left | 108 | 3 partial |
+| M4, a server | Version 1 ends here | 0 | 7 partial, 39 planned, 3 deferred |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
 | M7, models and the rest | | 0 | 5 partial, 55 planned |
 | Later, users | Waits on the Users page | 0 | 2 partial, 58 deferred |
-| No milestone | See "Owed by no milestone" | 0 | 7 partial, 3 deferred |
+| No milestone | See "Owed by no milestone" | 0 | 7 partial |
 
 Not-testable entries are left out of the last column.
 
@@ -51,7 +51,7 @@ This section checks the work against the list the operator accepted on 2026-11-2
   - The 5 scoped-variable bootstrap statements moved from M3b to M4, because they are endpoints (subagents design note, sections 17 and 18).
   - Telling the user a child's required hooks before a relationship is enabled (`specification:agents:33001fe2`) moved from M3b to M5, because Spindle has no composition UI.
   - 19 partial entries from M1, M1c and M2b need a later feature to finish. 7 go to M4, 5 to M5, 5 to M7 and 2 to Users. Their reasons always named those milestones. Only the tags changed on 2026-12-04.
-- **Some things Spindle does less of than the spec, on purpose, and no milestone builds them.** These are what could go off course without anyone noticing. "Owed by no milestone" lists them, and two of them wait on a decision from the operator.
+- **Two things Spindle did less of than the spec, on purpose, had no milestone.** These were the items that could drift without anyone noticing. On 2026-12-04 the operator gave both a milestone. M3b-6 widens relayed handles, and M4 adds encryption at rest. The operator's rule is to match the spec as closely as possible. "Owed by no milestone" now lists only what the spec or its package keeps Spindle from doing.
 
 ## What is left
 
@@ -60,7 +60,14 @@ This section checks the work against the list the operator accepted on 2026-11-2
 One pull request, as rule 4 says for a milestone's close. It takes the items worth doing from the follow-up list below, and:
 
 - `specification:threads/messages:fabe486e`. A tool, a hook, or a same-thread `queueMessage` can supply a plain attachment reference, and Spindle stores it without checking that the file exists.
-- The operator's decision on relayed handles, below. It decides whether `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4` stay partial under M3b or move to `none`.
+
+### M3b-6, relayed handles that match the spec
+
+M3b-1 narrowed a handle on another thread (subagents design note, section 6a, rule C1). The handle refuses `invokeTool`, the three message writes, `setEnv`, file writes and `runAgent`, because each one runs the other thread's tools or hooks inside the caller's call. M3b-6 makes the handle do everything the spec allows. That finishes `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4`, and removes the divergence "A relayed handle starts no work on the other thread".
+
+- **Before it starts.** Section 6a of the subagents design note is revised. A crossing that runs code on another thread has to carry the source's secrets, its deadline and its write fence. The design review of `08f04af` found 16 blocking defects in the first version of those rules.
+- **Size.** About one M3b part: the note revision and one or two code pull requests with a full review.
+- **Why before M4.** The subagent code is fresh. M4's endpoints also act on threads from outside a run, and they need the same answer.
 
 ### M4, a server, which ends version 1
 
@@ -75,7 +82,9 @@ One pull request, as rule 4 says for a milestone's close. It takes the items wor
 - **Before it starts.** A design note on the trust boundary. It covers:
   - authentication for the HTTP and WebSocket endpoints;
   - what streams redact;
-  - who owns a thread in a process that runs for weeks. `spindle recover --force` was the answer for commands that exit.
+  - who owns a thread in a process that runs for weeks. `spindle recover --force` was the answer for commands that exit;
+  - where the encryption key comes from. It must live outside the database.
+- **Encryption at rest (3 deferred statements).** Thread environment values, transferred `scopedEnv` values included, are stored as plain text in local SQLite. M4 encrypts them in `ThreadStore` and `SubagentStore`, with the key source above. The entries are `specification:threads:274ed7a7`, `specification:tools:462ec47b`, and `infrastructure:runtime:021cec7c`, which is a MUST. Before version 1 ships, no user database holds plain-text values, so no data migration is needed.
 
 ### M5, the client API
 
@@ -112,14 +121,13 @@ One pull request, as rule 4 says for a milestone's close. It takes the items wor
 
 ## Owed by no milestone
 
-18 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 10 are below.
+15 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 7 are below.
 
 - **Waiting on `@standardagents/spec` (6).** Each one closes when the package changes, and `DIVERGENCES.md` records each one.
   - The registry cannot tell whether `defineEffect` or `defineHook` made a definition: `specification:effects:b7593fb4`, `specification:hooks:f3dc7790` and `specification:hooks:ebcb97e7`.
   - The `name` of a message that `prefilter_llm_history` returns: `specification:hooks:5cf7c4b6`.
   - Images on a message seen from the assistant side: `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9`.
-- **A divergence by choice (1).** Parent hooks are ordered as Hooks section 1.3 says, not as Runtime section 7.3.1 says: `infrastructure:runtime:71c24464`.
-- **Encryption at rest (3).** Thread environment values, transferred ones included, are stored as plain text in local SQLite. Encrypting them needs an external key boundary, and no milestone plans one. The entries are `specification:threads:274ed7a7`, `specification:tools:462ec47b` and `infrastructure:runtime:021cec7c`.
+- **Where the spec contradicts itself (1).** Hooks section 1.3 and Runtime section 7.3.1 order parent hooks differently. Spindle follows Hooks section 1.3: `infrastructure:runtime:71c24464`.
 
 Two things are outside the ledger, and no milestone owes them either. Neither one is required:
 
@@ -128,8 +136,6 @@ Two things are outside the ledger, and no milestone owes them either. Neither on
 
 ## Decisions the operator owes
 
-- **Relayed handles.** M3b-1 narrowed a handle on another thread (subagents design note, section 6a, rule C1). The handle refuses `invokeTool`, message and file writes, `setEnv` and `runAgent` with `relayed_handle_unsupported`, so `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4` stay partial. The operator either names a milestone that widens the handle, or accepts the narrowing as a divergence and moves both entries to `none`.
-- **Encryption at rest.** Either name a milestone for the key boundary, or accept plain-text local SQLite as a limit of version 1.
 - **Endpoint authentication and stream redaction,** in the M4 design note. These build on question 5 below.
 - **The official client.** Whether it may test M5, once its license is checked against the clean-room rule.
 - **Takeover scope.** Today a command's quiet wait counts work that takeover started outside the subtree it addressed. Takeover could be narrowed to that subtree instead. This was left for the operator on a Codex thread in PR #60.
@@ -198,6 +204,12 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 
 - A `partial` or `deferred` entry's `milestone` names the milestone that owes the rest, or `none`. 29 entries were retagged to match.
 - The notes that rule 4 does not let block go to the follow-up list in this file, not to chat.
+
+### Matching the spec, decided on 2026-12-04
+
+- Spindle matches the spec as closely as it can. A narrowing made to cut risk gets a milestone that removes it, and it is recorded as a permanent divergence only when the spec or `@standardagents/spec` forces it.
+- M3b-6 widens relayed handles to match the spec, before M4.
+- M4 adds encryption at rest for thread environment values, with the key source that its design note settles.
 
 ### Trust boundary and process rules, decided on 2026-12-02
 
