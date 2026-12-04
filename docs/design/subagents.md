@@ -594,6 +594,28 @@ GPT-6.2 Astra found 14 blocking defects at `55e9aa9`, with four causes. The buil
 - **A synchronous `queueTool` under contention.** Rule C14. The admission stops before it writes, so the throw means that nothing was queued.
 - **Finding 11.** Rule 17. The create's transaction redacts its rows after its fence.
 
+### The design review of `32f65aeb`
+
+GPT-6.2 Astra reviewed this section at `32f65aeb` and found ten problems and three notes, with five probes on Node and Bun. Several problems had one root, so five new rules and two rewritten ones answer them. Each rule is a definition, not a list of cases.
+
+| # | Problem | Rule that answers it |
+|---|---|---|
+| 1 | A blocking lifecycle call can wait on its own caller | C34. A call may begin to wait on a thread only when that thread waits on none of the call's waiters. The check runs in the transaction that establishes the wait, against the stored waiters of every unanswered wait |
+| 2 | A caller's expiry becomes the child's durable start failure | C35. Initialization belongs to the child and runs under the run's own flow and limit, whatever claimed it. So only the child's own failure is a start failure |
+| 3 | D13's order does not hold on the poll, admission, or restart paths | C33, rewritten. D13 is withdrawn, and M3b-1's order stays. The hook sets no order on its child's start, and initialization orders only the child's own runs |
+| 4 | D5's raw result is protected only through the state whose set was linked | C37. A result crosses back and is redacted with the full set at return. D5 is reversed |
+| 5 | A returned attachment path names a file in the child's tree | C37. Its references are version-checked, copied to the receiver under section 11, and made local to it. Inline bytes do not cross, and one result stands after the tool acted |
+| 6 | A classification made after lookup or admission is missed | C36. The full set, every value classified on a thread of the crossing joined with the live set, is read at each disclosure and at commit. This is F5's definition, taken over more threads |
+| 7 | Env names and message ids carry a secret outside the policy | C36. An identifier is checked like any crossed string and refused, never redacted |
+| 8 | File bytes are read after the async gate | C36. A member takes its data before its first suspension. C14 now orders the in-memory chain check, the taking, the gate, and the store's chain check |
+| 9 | The cancellation table promises rollback after a commit | C38. Cancellation keeps every commit made before it. A call resolves if and only if its own commit committed, and a refusal known from the store comes before any target hook |
+| 10 | Owner settlement and displacement give different session states | C31, rewritten. The tool result and the session disposition are two outcomes. The settling transaction decides the disposition: an owner settlement commits an accepted close, and a displacement carries none. Acceptance checks the chain in the store |
+
+The three notes:
+- **The pull request boundary.** The split now falls on whether the caller awaits code of the target. `Authority.writer`, with its definition, moves to M3b-6a, because rule C21 needs the namespace of a hook or a handler too. C21 no longer says that admission never claims.
+- **The C32 test.** It uses a durable handoff on the target, not a `runAgent` switch, which changes only the run's agent. A separate case checks that an active `runAgent` leaves at-rest hooks on the stored agent. Rule C15's `uses` check reads the callable that the claimed run dispatches.
+- **Deadlines and abort.** Initialization keeps its own limit, so a call can return after the caller's deadline by up to that limit (rule C24). The hanging-child test separates a tool that waits on its abort signal from one that ignores it and holds its run, as ownership decision 5 already allows.
+
 ### Known limit: definitions are module code
 
 On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to stop isolating agent definitions. A definition is the project's own code, the same as its module's top level, so Spindle treats what it does as module code.
@@ -612,6 +634,7 @@ On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to
 - It deletes that entry.
 - It edits "invokeTool at rest" to say that a relayed handle is a handle at rest on its target, so a running target rejects with `ThreadBusy`.
 - It edits "runAgent on a thread" to say that the writer's namespace resolves the name through a relayed handle too.
+- It adds an entry for `subagent_wait_cycle` (section 16 item 12). Subagents section 6.3 says a blocking create waits for the child's session, and says nothing of a child whose flow waits on the caller.
 - It adds this entry, because the spec gives these methods no policy for another thread's secrets.
 
 > ## A write through a handle on another thread refuses a secret of the writer
