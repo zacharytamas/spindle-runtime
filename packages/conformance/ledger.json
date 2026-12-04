@@ -728,7 +728,7 @@
 	},
 	"infrastructure:runtime:71c24464": {
 		"status": "partial",
-		"milestone": "M3b",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order",
 			"packages/runtime/test/execution/parent-hooks.test.ts > reads each side's flag defaults and observes setEnv at the next position in the same step",
@@ -757,7 +757,7 @@
 	},
 	"infrastructure:runtime:021cec7c": {
 		"status": "deferred",
-		"milestone": "M3b",
+		"milestone": "none",
 		"tests": [],
 		"reason": "Spindle stores thread environment values, transferred ones included, in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md. The runtime-only half holds: a transferred value never reaches a model (design note rule 47)."
 	},
@@ -1101,7 +1101,7 @@
 	},
 	"infrastructure:runtime:70e01371": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/store/threads.test.ts > ThreadStore > key-value store > setValue makes a value visible to every later getValue on the same thread",
 			"packages/runtime/test/store/threads.test.ts > ThreadStore > key-value store > a key that is not well-formed Unicode fails with KeyNotWellFormed and never aliases another key",
@@ -1474,7 +1474,7 @@
 	},
 	"specification:effects:b7593fb4": {
 		"status": "partial",
-		"milestone": "M1c",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects malformed tools, handlers, and effects",
 			"packages/runtime/test/registry/validate.test.ts > validate > valid fixtures > loads one definition of every kind from agents-basic with no issues",
@@ -1530,7 +1530,7 @@
 	},
 	"specification:handlers:54c3a9d8": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a prompt's tools",
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a hook list and an undefined hook"
@@ -1600,7 +1600,7 @@
 	},
 	"specification:hooks:f3dc7790": {
 		"status": "partial",
-		"milestone": "M1c",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a hook with an unknown type, a bad id, or no execute"
 		],
@@ -1608,7 +1608,7 @@
 	},
 	"specification:hooks:ebcb97e7": {
 		"status": "partial",
-		"milestone": "M1c",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a hook with an unknown type, a bad id, or no execute",
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects two files that define the same name"
@@ -1785,7 +1785,7 @@
 	},
 	"specification:hooks:5cf7c4b6": {
 		"status": "partial",
-		"milestone": "M1c",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > messages > M4 lets filter_messages and prefilter_llm_history shape only the request while history keeps the stored rows",
 			"packages/runtime/test/conformance.test.ts > hooks > H11b sends every field of the array prefilter_llm_history returns that a provider message can hold"
@@ -2064,7 +2064,7 @@
 	},
 	"specification:models:57723af5": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels",
 			"packages/runtime/test/registry/validate-shapes.test.ts > validate shapes > rejects a model capability of the wrong type and accepts every capability with a legal value",
@@ -2840,7 +2840,7 @@
 	},
 	"specification:threads:274ed7a7": {
 		"status": "deferred",
-		"milestone": "M2b",
+		"milestone": "none",
 		"tests": [],
 		"reason": "Spindle stores thread environment values in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md."
 	},
@@ -3044,7 +3044,7 @@
 	},
 	"specification:threads:a22d57c1": {
 		"status": "partial",
-		"milestone": "M1c",
+		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread",
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > lists no definition names when the registry is empty",
@@ -4060,7 +4060,7 @@
 	},
 	"specification:threads/execution-state:1a0354bc": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R16 settles each run with the stop reason code that applies",
 			"packages/runtime/test/conformance.test.ts > queue > Q06 starts a turn from a message queued to an idle thread, with its perspective and payload, and parks for the human",
@@ -4076,7 +4076,7 @@
 	},
 	"specification:threads/execution-state:7029c151": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R16 settles each run with the stop reason code that applies",
 			"packages/runtime/test/cli/queue.test.ts > spindle across processes > a process killed in a model call leaves a thread that live observers settle as lost while another thread runs on",
@@ -4287,7 +4287,7 @@
 	},
 	"specification:threads/messages:79171656": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages omits silent messages unless includeSilent is true",
 			"packages/runtime/test/conformance.test.ts > step loop > S33 passes ThreadState message reads, updates, and deletes through to thread storage",
@@ -4476,7 +4476,7 @@
 	},
 	"specification:tools:462ec47b": {
 		"status": "deferred",
-		"milestone": "M2b",
+		"milestone": "none",
 		"tests": [],
 		"reason": "Spindle stores thread environment values in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md."
 	},
@@ -5032,7 +5032,7 @@
 	},
 	"infrastructure:runtime:cca93b6d": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > queue > Q03 takes two sends to one thread in one execution, and a message queued as the run settles still reaches it",
 			"packages/runtime/test/conformance.test.ts > queue > Q08 runs a tool queued to an idle thread with no model call asking for it, then the model sees the call and result",
@@ -5080,7 +5080,7 @@
 	},
 	"infrastructure:runtime:a3bd2fbf": {
 		"status": "partial",
-		"milestone": "M3a",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rules 26–28: a user gets both file descriptions and the PNG's exact bytes",
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 28: the same side A attachment is text to A and a user image to B",
@@ -5448,7 +5448,7 @@
 	},
 	"specification:threads/messages:2d964c36": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/store/messages.test.ts > ThreadStore > messages > appendMessages keeps each lifecycle status it receives",
 			"packages/runtime/test/conformance.test.ts > step loop > S14 stores every tool outcome as a named, linked result and keeps the loop running"
@@ -6131,7 +6131,7 @@
 	},
 	"specification:models:294a7410": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects provider options that fail the provider's schema"
 		],
@@ -6158,7 +6158,7 @@
 	},
 	"specification:handlers:16efc360": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a prompt's tools",
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a hook list and an undefined hook"
@@ -6255,7 +6255,7 @@
 	},
 	"specification:threads:b680018e": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/store/threads.test.ts > ThreadStore > key-value store > values survive the exit of the process that wrote them",
 			"packages/runtime/test/conformance.test.ts > step loop > S34 keeps a tool's key-value writes for later executions of the same thread and only that thread",
@@ -6439,7 +6439,7 @@
 	},
 	"specification:providers:6eb61992": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S11 fetches response metadata beside the loop and waits for it only before the run settles"
 		],
@@ -6558,7 +6558,7 @@
 	},
 	"infrastructure:providers:e356062e": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/providers/openai-compatible.test.ts > provider config slots > hands the executing thread's state to a request-scoped override"
 		],
@@ -6713,7 +6713,7 @@
 	},
 	"specification:prompts:132940db": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels"
 		],
@@ -6739,7 +6739,7 @@
 	},
 	"specification:prompts:49f402d9": {
 		"status": "partial",
-		"milestone": "M3a",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rules 26–28: a user gets both file descriptions and the PNG's exact bytes",
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: the newest 2 filtered rows count both roles",
@@ -6964,7 +6964,7 @@
 	},
 	"specification:threads:ac0df6bc": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "later",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state"
 		],
@@ -7010,7 +7010,7 @@
 	},
 	"specification:threads:09150a13": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state"
 		],
@@ -7066,7 +7066,7 @@
 	},
 	"specification:threads:341727f4": {
 		"status": "partial",
-		"milestone": "M2b",
+		"milestone": "later",
 		"tests": [
 			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 12, 13, 14: env precedence is thread_env > agent > toolEntry > prompt > instance; instanceEnv ignores all non-instance sources; envType returns secret for non-thread sources"
 		],
@@ -7256,7 +7256,7 @@
 	},
 	"specification:threads/execution-state:ff3ed10f": {
 		"status": "partial",
-		"milestone": "M1",
+		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R15 reads the run status at rest, inside a run, after success and failure, and from another session"
 		],
