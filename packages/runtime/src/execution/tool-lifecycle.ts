@@ -2,7 +2,7 @@ import type { HookToolCall, Message, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { StreamedCalls } from "#runtime/execution/call.ts"
 import { loadThreadSecrets } from "#runtime/execution/env.ts"
-import { countHooks, type HookScope, observeHooks, transformHooks } from "#runtime/execution/hooks.ts"
+import { countHooks, type HookScope, observeHooks, type Progress, transformHooks } from "#runtime/execution/hooks.ts"
 import { commitMessage, type WriteContext } from "#runtime/execution/messages.ts"
 import { argumentsOf } from "#runtime/execution/response.ts"
 import type { ThreadScope, ToolScope } from "#runtime/execution/step.ts"
@@ -97,7 +97,7 @@ export const completeCall = (
   callerSeq: number,
   call: ToolCall,
   outcome: Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>,
-  onDoneHook?: () => void,
+  done?: Progress,
 ) =>
   Effect.gen(function* () {
     const { hooks } = write
@@ -141,7 +141,7 @@ export const completeCall = (
     // Hooks section 5.5: tool_call_done sees the result as the store holds it, after every hook and redaction.
     yield* observeHooks(hooks, "tool_call_done", [toolCall, resultOf(stored)], {
       cleanup: true,
-      ...(onDoneHook && { onInvoke: onDoneHook }),
+      ...(done && { progress: done }),
     })
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
     return stored.tool_status == null ? final : { ...final, status: stored.tool_status }
