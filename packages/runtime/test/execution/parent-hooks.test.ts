@@ -1135,6 +1135,62 @@ it.effect("refuses a lead whose relationship names an entry agent of a package t
   }).pipe(Effect.provide(supervisorLayer().pipe(Layer.provideMerge(Layer.merge(registry, inMemory)))))
 })
 
+it.effect("prepares the parent's prompt declarations for a root's composed birth hooks", () => {
+  const token = "birth_credential_4c2"
+  const birth = defineHook({
+    id: "birth",
+    hook: "after_thread_created",
+    execute: async (s) => {
+      await s.setEnv("SECRET", token, { type: "text" })
+      await s.injectMessage({ role: "assistant", content: await s.env("SECRET") })
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["[redacted]"])
+  }).pipe(
+    Effect.provide(
+      setup({
+        hooks: [birth],
+        prompt: { variables: [{ name: "SECRET", type: "secret", description: "Private token", required: false }] },
+        side: { subagents: [gateRef] },
+        agents: [child("gate", [need("birth")])],
+      }),
+    ),
+  )
+})
+
+it.effect("redacts a value another handle classified mid-step from a composition refusal", () => {
+  const token = "refusal_secret_7d1"
+  let remote: ThreadState | undefined
+  const enable = defineHook({
+    id: "enable",
+    hook: "after_system_message",
+    execute: async (_s, text) => {
+      await remote?.setEnv("CREDENTIAL", token, { type: "secret" })
+      await remote?.setEnv("ON", "yes", { type: "text" })
+      return text
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    remote = yield* stateAtRest(id)
+    const { outcome } = yield* sendMessage(id, "go")
+    expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+    expect(outcome?.error?.message).toContain("[redacted]")
+    expect(outcome?.error?.message).not.toContain(token)
+  }).pipe(
+    Effect.provide(
+      setup({
+        hooks: [enable],
+        prompt: { hooks: ["enable"] },
+        side: { stopOnResponse: true, subagents: [{ agent: "gate", optional: "ON" }] },
+        agents: [child("gate", [need(token)])],
+      }),
+    ),
+  )
+})
+
 const treeCounts = SqlClient.use(
   (sql) => sql`SELECT
   (SELECT count(*) FROM threads) threads, (SELECT count(*) FROM subagents) children,
