@@ -120,14 +120,23 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
       const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
       if (refusal) return yield* refusal
+      // Rule C22: a crossing's name is an identifier, and its value is data only when the row is stored as text. R2: the
+      // full set is checked before any row changes, because this write may replace the row that classifies the value.
+      const storedType = Effect.map(
+        sql<Pick<Written, "type">>`SELECT type FROM thread_env WHERE thread_id = ${threadId} AND name = ${name}`,
+        ([existing]) => type ?? existing?.type ?? "secret",
+      )
+      yield* refuseHeld(
+        sql,
+        origin,
+        Effect.map(storedType, (stores) => (stores === "text" ? [name, input] : [name])),
+      )
       const value = stored(input)
       const rows = yield* sql<Pick<Written, "type" | "transfer">>`
         INSERT INTO thread_env (thread_id, name, value, type) VALUES (${threadId}, ${name}, ${value}, ${type ?? "secret"})
         ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = coalesce(${type ?? null}, thread_env.type)
         RETURNING type, transfer`
       const row = { name, value, ...(yield* requireThread(threadId, rows)) }
-      // Rule C22: a crossing's name is an identifier, and its value is data only when the row is stored as text.
-      yield* refuseHeld(sql, origin, Effect.succeed(row.type === "text" ? [name, input] : [name]))
       if (walk) yield* inherit(sql, threadId, row, walk)
       // Decision D7: an origin that ended while the tree was written commits nothing.
       const late = yield* fence(threadId, yield* selectRun(threadId), origin)
