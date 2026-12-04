@@ -1,10 +1,15 @@
 import { type AttachmentRef, defineHook, defineTool, type ThreadState, type ToolAttachment } from "@standardagents/spec"
+import { Effect, Layer } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { describe, expect, it } from "vitest"
 import type { RuntimeSession } from "#conformance/RuntimeDriver.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { raceGate } from "#conformance/scenarios/direct-execution/fixtures.ts"
-import { firstToolResult, gate, holding, ok, type Setup, using } from "#conformance/scenarios/harness.ts"
-import { spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { firstToolResult, gate, holding, ok, project, type Setup, using } from "#conformance/scenarios/harness.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
+import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const missing: AttachmentRef = {
   type: "file",
@@ -405,6 +410,26 @@ describe("Stored attachment references", () => {
         await sending
       }
     })
+  })
+
+  it("F5: a human send without its own set checks references with the supervisor's default secrets", () => {
+    const secret = "default-mime-5e8af31b"
+    const registry = registryOf(project({ provider: new ScriptedProvider([{ text: "done" }]) }))
+    const supervisor = Layer.provideMerge(supervisorLayer({ secrets: new Set([secret]) }), inMemory)
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const state = yield* stateAtRest(id)
+      yield* Effect.promise(() => state.writeFile(missing.path, "x", `text/${secret}`))
+      // The queue row is gone once delivered, so a trigger keeps what the admission stored.
+      const sql = yield* SqlClient
+      yield* sql`CREATE TEMP TABLE queued (payload TEXT)`
+      yield* sql`CREATE TEMP TRIGGER keep AFTER INSERT ON queue BEGIN INSERT INTO queued VALUES (NEW.payload); END`
+      yield* (yield* ThreadSupervisor).send(id, "read it", { attachments: [missing] })
+      const [row] = yield* sql<{ payload: string }>`SELECT payload FROM queued`
+      expect.assert(row, "expected the send to be queued")
+      expect(row.payload).not.toContain(secret)
+      expect(JSON.parse(row.payload).attachments).toMatchObject([{ mimeType: "application/octet-stream" }])
+    }).pipe(Effect.provide(Layer.merge(registry, supervisor)), Effect.runPromise)
   })
 
   it("F3: a queued reference whose label became secret before delivery is still the stored one", async () => {
