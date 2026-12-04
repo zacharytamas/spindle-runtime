@@ -28,6 +28,8 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const token = "writer-only-7e45c91"
 const privatePath = `/notes/draft-${token}.txt`
+// M3b-6a fix round 1, R2: a relayed queueMessage refuses a classified selector, so a relay copies from a public path.
+const publicPath = "/notes/draft.txt"
 const visiblePath = "/notes/draft-[redacted].txt"
 const rawMeta = { [`key-${token}`]: { tags: [`from ${token}`, "public"] } }
 const safeMeta = { "key-[redacted]": { tags: ["from [redacted]", "public"] } }
@@ -328,9 +330,9 @@ for (const direction of ["down", "up"] as const) {
         const leaf = yield* childOf(mid)
         const [writer, target] = direction === "down" ? [root, leaf] : [leaf, root]
         const state = yield* stateAtRest(writer)
-        const source = yield* sourceFile(writer)
-        yield* sourceFile(mid, privatePath, Uint8Array.of(66))
-        yield* sourceFile(target, privatePath, Uint8Array.of(67))
+        const source = yield* sourceFile(writer, publicPath)
+        yield* sourceFile(mid, publicPath, Uint8Array.of(66))
+        yield* sourceFile(target, publicPath, Uint8Array.of(67))
         const before = yield* chunks
         const admission = yield* captureAdmissions
         const currentRow = direction === "up" ? "late-child-only-value" : "public"
@@ -387,7 +389,7 @@ for (const kind of ["stale", "inline"] as const) {
       const state = yield* stateAtRest(id)
       const target = yield* Effect.promise(() => childHandle(state, child))
       const first = yield* sourceFile(id, "/good")
-      const second = yield* sourceFile(id, `/changed-${token}`)
+      const second = yield* sourceFile(id, "/changed")
       yield* sourceFile(id, second.path, Uint8Array.of(99))
       const inline = { name: `inline-${token}`, mimeType: "text/plain", data: "YQ==" }
       yield* Effect.promise(() => state.setEnv("LOCAL", token, { type: "secret" }))
@@ -409,7 +411,7 @@ for (const kind of ["stale", "inline"] as const) {
         ),
       )
       expect(yield* effects).toEqual(before)
-      expect(problem).toContain(`${kind === "stale" ? "changed" : "inline"}-[redacted]`)
+      expect(problem).toContain(kind === "stale" ? "/changed no longer holds" : "inline-[redacted]")
       expect(problem).not.toContain(token)
     }).pipe(Effect.provide(treeSetup().layer)),
   )
@@ -812,13 +814,13 @@ for (const type of ["text", "secret"] as const) {
       const peer = yield* stateAtRest(child)
       const relay = yield* Effect.promise(() => writer.getParentThread())
       expect.assert(relay)
-      const source = yield* sourceFile(child)
+      const source = yield* sourceFile(child, publicPath)
       yield* Effect.promise(() => peer.setEnv("FIELD", token, { type }))
       expect(yield* Effect.promise(() => peer.envType("FIELD"))).toBe("secret")
       const admission = yield* captureAdmissions
       const before = yield* chunks
       const input = { role: "user", content: `ready ${token}`, metadata: { caption: token } } as const
-      const attachments = [{ ...source, description: `caption ${token}` }]
+      const attachments = [{ ...source, name: `draft-${token}.txt`, description: `caption ${token}` }]
       yield* Effect.promise(() => relay.queueMessage({ ...input, attachments }))
       yield* parent.resume
       const msg = (yield* storedMessages(parent.id)).messages.find((m) => m.subagent_id === child)
