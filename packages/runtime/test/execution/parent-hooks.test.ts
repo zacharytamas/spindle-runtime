@@ -1191,6 +1191,73 @@ it.effect("redacts a value another handle classified mid-step from a composition
   )
 })
 
+it.effect("runs a packed requirement from its own package when the host defines a hook with the same id", () => {
+  const hits: string[] = []
+  const birth = (origin: string) =>
+    defineHook({
+      id: "birth",
+      hook: "after_thread_created",
+      execute: async (_s, { source }) => {
+        hits.push(`${origin}:${source.kind === "child" ? source.package?.packageId : source.kind}`)
+      },
+    })
+  return Effect.gen(function* () {
+    yield* root()
+    expect(hits).toEqual(["package:pack"])
+  }).pipe(
+    Effect.provide(
+      setup({
+        hooks: [birth("host")],
+        side: { subagents: [{ agent: "pack/gate", as: "gate" }] },
+        packages: [
+          {
+            packageId: "pack",
+            entryAgents: ["gate"],
+            handlers: { idle },
+            agents: [packedGate([need("birth")])],
+            hooks: [birth("package")],
+          },
+        ],
+      }),
+    ),
+  )
+})
+
+it.effect("gives a second requirement on one relationship a source the first callback could not edit", () => {
+  const seen: string[] = []
+  const hooks = ["first", "second"].map((id) =>
+    defineHook({
+      id,
+      hook: "after_thread_created",
+      execute: async (_s, { source }) => {
+        if (source.kind !== "child") return
+        seen.push(`${id}:${source.relationshipName}:${source.package?.packageId}`)
+        source.relationshipName = "edited"
+        if (source.package) source.package.packageId = "edited"
+      },
+    }),
+  )
+  return Effect.gen(function* () {
+    yield* root()
+    expect(seen).toEqual(["first:gate:pack", "second:gate:pack"])
+  }).pipe(
+    Effect.provide(
+      setup({
+        side: { subagents: [{ agent: "pack/gate", as: "gate" }] },
+        packages: [
+          {
+            packageId: "pack",
+            entryAgents: ["gate"],
+            handlers: { idle },
+            agents: [packedGate([need("first"), need("second")])],
+            hooks,
+          },
+        ],
+      }),
+    ),
+  )
+})
+
 const treeCounts = SqlClient.use(
   (sql) => sql`SELECT
   (SELECT count(*) FROM threads) threads, (SELECT count(*) FROM subagents) children,
