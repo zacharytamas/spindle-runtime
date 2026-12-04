@@ -172,6 +172,8 @@ const crossingReads = ({ sql, threadRows, fence }: Database) => ({
       const rows = yield* threadRows<RunRow & { agent_id: string }>(threadId, `${runColumns}, agent_id`)
       const run = yield* requireThread(threadId, rows)
       const refusal = yield* fence(threadId, run, origin)
+      // Rule C14: a relayed origin has no flow, so a flow that ended is a link's, and the handle has expired.
+      if (refusal?._tag === "FlowEnded") return yield* new HandleExpired()
       if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
       return { agentId: run.agent_id, terminated: run.terminated_at }
     },
