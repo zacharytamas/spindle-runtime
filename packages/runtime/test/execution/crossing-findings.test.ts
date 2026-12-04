@@ -418,13 +418,14 @@ it.effect("finding 7 rule C14 a read through a handle checks every link's flow a
       release.release()
     }
     yield* Effect.promise(() => finished.opened)
+    // Rule C14: a link that another flow took over is the handle's expiry.
     expect(outcomes).toEqual({
-      getValue: "FlowEnded",
-      children: "FlowEnded",
-      terminated: "FlowEnded",
-      arguments: "FlowEnded",
-      terminatedRead: "FlowEnded",
-      chunk: "FlowEnded",
+      getValue: "HandleExpired",
+      children: "HandleExpired",
+      terminated: "HandleExpired",
+      arguments: "HandleExpired",
+      terminatedRead: "HandleExpired",
+      chunk: "HandleExpired",
     })
     yield* Fiber.await(run)
   }).pipe(Effect.provide(layer))

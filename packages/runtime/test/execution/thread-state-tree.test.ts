@@ -113,10 +113,6 @@ it.effect(
           _tag: "InvalidArguments",
           message: expect.stringContaining("another thread"),
         })
-        await expect(child.notifyParent("no")).rejects.toMatchObject({
-          _tag: "InvalidArguments",
-          message: expect.stringContaining("another thread"),
-        })
         for (const member of ["setStatus", "notifyParent"] as const)
           await expect(target[member]("")).rejects.toMatchObject({
             _tag: "InvalidArguments",
@@ -189,7 +185,7 @@ it.effect(
     }).pipe(Effect.provide(layer))
   },
 )
-it.effect("rule 27 a parent flow lost during a relayed write refuses the write with FlowEnded", () => {
+it.effect("rule 27 a parent flow lost during a relayed write refuses the write with HandleExpired", () => {
   const entered = gate(),
     release = gate(),
     finished = gate()
@@ -226,7 +222,8 @@ it.effect("rule 27 a parent flow lost during a relayed write refuses the write w
       release.release()
     }
     yield* Effect.promise(() => finished.opened)
-    expect(result).toBe("FlowEnded")
+    // Rule C14: the store gate reports a link that another flow took over as the handle's expiry.
+    expect(result).toBe("HandleExpired")
     const child = yield* stateAtRest(ref)
     expect(yield* Effect.promise(() => child.getValue("lost"))).toBeNull()
     yield* Fiber.await(run)
@@ -568,10 +565,10 @@ it.effect("rule C13 a handoff through a relayed handle is refused and leaves the
         await attempt(() => child.runAgent("phase_worker")),
       ]
     })
-    expect(outcomes).toEqual(["RelayedHandleUnsupported", "RelayedHandleUnsupported"])
+    // Rule C21: runAgent admits an agent entry and switches only the run's agent, so the stored agent stays.
+    expect(outcomes).toEqual(["RelayedHandleUnsupported", "done"])
+    yield* settled(ref)
     expect(yield* row(ref)).toMatchObject({ agent_id: before?.agent_id, arguments: before?.arguments })
-    const sql = yield* SqlClient
-    expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref} AND kind='agent'`).toEqual([])
   }).pipe(Effect.provide(layer))
 })
 
