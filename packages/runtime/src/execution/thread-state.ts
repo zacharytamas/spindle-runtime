@@ -594,7 +594,8 @@ function environment(
         return invalid("setEnv type must be text or secret")
       await run(
         Effect.map(setEnvInherited(state.thread.id, name, value, type, origin), (row) => {
-          learnRow(secrets, row, value)
+          // Fix round 2, R6: a value the crossing's full set classifies joins the writer's live set, as rule C18 learns one.
+          learnRow(secrets, row.classified ? { ...row, type: "secret" } : row, value)
         }),
       )
     },

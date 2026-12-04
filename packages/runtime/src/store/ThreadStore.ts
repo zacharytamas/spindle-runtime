@@ -1,6 +1,14 @@
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { type Database, json, nowMicros, refuseHeld, requireThread, unyielding } from "#runtime/store/database.ts"
+import {
+  type Database,
+  fullSetOf,
+  json,
+  nowMicros,
+  refuseHeld,
+  requireThread,
+  unyielding,
+} from "#runtime/store/database.ts"
 import {
   HandleExpired,
   KeyNotWellFormed,
@@ -139,10 +147,13 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
         RETURNING type, transfer`
       const row = { name, value, ...(yield* requireThread(threadId, rows)) }
       if (walk) yield* inherit(sql, threadId, row, walk)
+      // Fix round 2, R6: whether a crossing's full set classifies the value once the rows are written. Only an env row
+      // classifies, so this is the one relayed write whose stored value can join the full set.
+      const classified = (yield* fullSetOf(sql, origin))?.has(value) === true
       // Decision D7: an origin that ended while the tree was written commits nothing.
       const late = yield* fence(threadId, yield* selectRun(threadId), origin)
       if (late) return yield* late
-      return { ...row, transfer: row.transfer === 1 }
+      return { ...row, transfer: row.transfer === 1, classified }
     },
     sql.withTransaction,
     unyielding,
