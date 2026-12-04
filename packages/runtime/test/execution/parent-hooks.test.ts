@@ -4,18 +4,26 @@ import {
   defineHook,
   defineTool,
   type HookExecutionSource,
+  type SubagentRelationship,
   type ThreadHookName,
   type ThreadState,
 } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Fiber, Layer, Result } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { TestClock } from "effect/testing"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { attempt, usingPeer } from "#conformance/scenarios/harness.ts"
+import { attempt, stubTool, usingPeer } from "#conformance/scenarios/harness.ts"
+import { PlatformLive } from "#platform"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { fixture } from "#runtime/test/cli/chat-process.ts"
 import { child, need, page, positionHooks, setup, sourceName } from "#runtime/test/execution/parent-hook-fixtures.ts"
-import { invoke, results } from "#runtime/test/execution/tree-fixtures.ts"
+import { createCall, invoke, results, row, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { calls, fnTool } from "#runtime/test/execution/upward-fixtures.ts"
-import { spindleDriver } from "#runtime/test/spindle-driver.ts"
-import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { makeLayer, spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { storeAt, storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const idle = defineHandler({ execute: async () => {} })
 const packedGate = (hooks: ReturnType<typeof need>[]) => child("gate", hooks, { sideA: { handler: "idle" } })
@@ -425,3 +433,386 @@ it("sees another connection enable an observer when the child supplies the only 
     },
   )
 })
+
+for (const problem of ["missing", "user-scoped"] as const) {
+  it.effect(`rejects a newly enabled ${problem} requirement before any hook at the next position`, () => {
+    const seen: string[] = []
+    const secret = "classified_requirement_9aa"
+    const enable = defineHook({
+      id: "enable",
+      hook: "after_system_message",
+      execute: async (s, text) => {
+        seen.push("enable")
+        await s.setEnv("CREDENTIAL", secret, { type: "secret" })
+        await s.setEnv("ON", "yes", { type: "text" })
+        return text
+      },
+    })
+    const mark = defineHook({
+      id: "mark",
+      hook: "filter_messages",
+      execute: async (_s, m, c) => {
+        seen.push(sourceName(c.source))
+        return m
+      },
+    })
+    const user = defineHook({ id: secret, hook: "user_value_changed", execute: async () => {} })
+    const provider = new ScriptedProvider([{ text: "should not run" }])
+    const layer = setup({
+      provider,
+      hooks: [enable, mark, ...(problem === "missing" ? [] : [user])],
+      agents: [child("gate", [before("mark"), need(secret)])],
+      side: { stopOnResponse: true, subagents: [{ agent: "gate", as: "audit", optional: "ON" }] },
+      prompt: { hooks: ["enable", "mark"] },
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* root()
+      const { outcome } = yield* sendMessage(id, "go")
+      expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+      expect(outcome?.error?.message).toContain("audit")
+      expect(outcome?.error?.message).toContain("[redacted]")
+      expect(outcome?.error?.message).not.toContain(secret)
+      expect(seen).toEqual(["enable"])
+      expect(provider.requests).toEqual([])
+    }).pipe(Effect.provide(layer))
+  })
+}
+
+it.effect(
+  "runs a grandchild's birth hook only on its parent and announces immediate and manual children after commit",
+  () => {
+    const births: string[] = []
+    const announcements: string[] = []
+    const birth = defineHook({
+      id: "birth",
+      hook: "after_thread_created",
+      execute: async (s, c) => {
+        births.push(`${s.threadId}:${sourceName(c.source)}`)
+      },
+    })
+    const announce = defineHook({
+      id: "announce",
+      hook: "after_subagent_created",
+      execute: async (s, other, c) => {
+        const committed = await s.getChildThread(other.threadId)
+        announcements.push(`${s.threadId}:${committed?.threadId}:${sourceName(c.source)}`)
+      },
+    })
+    const layer = setup({
+      hooks: [birth, announce],
+      agent: { hooks: ["birth", "announce"], sideB: { handler: "idle", subagents: [{ agent: "peer" }] } },
+      provider: new ScriptedProvider([calls("subagent_create", { agent: "manual", name: "manual" }), { text: "done" }]),
+      side: { stopOnResponse: true, subagents: [{ agent: "branch", immediate: true }, { agent: "manual" }] },
+      handlers: { idle: defineHandler({ execute: async () => {} }) },
+      agents: [
+        child("branch", [before("birth"), before("announce")], {
+          sideA: { handler: "idle", subagents: [{ agent: "leaf" }] },
+        }),
+        child("leaf", [need("birth")]),
+        child("peer", [need("birth"), need("announce")]),
+        child("manual", [], { sideA: { handler: "idle" } }),
+      ],
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* root()
+      yield* ThreadSupervisor.use((s) => s.awaitQuiet(id))
+      const [branch] = (yield* stateAtRest(id)).children
+      expect.assert(branch)
+      yield* sendMessage(id, "go")
+      const manual = (yield* stateAtRest(id)).children.find((c) => c.relationship === "manual")
+      expect.assert(manual)
+      expect(births.filter((b) => b.startsWith(id))).toEqual([`${id}:branch`, `${id}:agent`, `${id}:peer`])
+      expect(births.filter((b) => b.startsWith(branch.reference))).toEqual([`${branch.reference}:leaf`])
+      expect(announcements).toEqual(
+        [branch.reference, manual.reference].flatMap((c) => [
+          `${id}:${c}:branch`,
+          `${id}:${c}:agent`,
+          `${id}:${c}:peer`,
+        ]),
+      )
+    }).pipe(Effect.provide(layer))
+  },
+)
+
+it.effect("binds a packed birth hook to its private helper, the parent's storage, secrets and hook lifetime", () => {
+  const token = "registry-credential-84f1"
+  let retained: ThreadState | undefined
+  const birth = defineHook({
+    id: "birth",
+    hook: "after_thread_created",
+    execute: async (s) => {
+      retained = s
+      const result = await s.invokeTool("helper", {})
+      await s.setValue("helper", result.result)
+      await s.injectMessage({ role: "assistant", content: `credential ${token}` })
+    },
+  })
+  const layer = setup({
+    packages: [
+      {
+        packageId: "pack",
+        entryAgents: ["gate"],
+        handlers: { idle },
+        agents: [packedGate([need("birth")])],
+        hooks: [birth],
+        tools: { helper: stubTool("package helper", "package") },
+      },
+    ],
+    tools: { helper: stubTool("host helper", "host") },
+    side: { subagents: [{ agent: "pack/gate", as: "gate" }] },
+    agents: [child("vault", [], { env: { KEY: token } })],
+    prompts: [
+      page("worker", { variables: [{ name: "KEY", type: "secret", required: false, description: "credential" }] }),
+    ],
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    const parent = yield* stateAtRest(id)
+    expect(yield* Effect.promise(() => parent.getValue("helper"))).toBe("package")
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["credential [redacted]"])
+    const late = retained
+    expect.assert(late)
+    expect(yield* Effect.promise(() => attempt(() => late.setValue("late", true)))).toBe("HookExpired")
+    expect(yield* Effect.promise(() => parent.getValue("late"))).toBeNull()
+  }).pipe(Effect.provide(layer))
+})
+
+it.effect("keeps a root and an announced child after observer throws but fails a child's throwing birth", () => {
+  const calls: string[] = []
+  const bad = defineHook({
+    id: "bad_birth",
+    hook: "after_thread_created",
+    execute: async (s) => {
+      calls.push(`birth ${s.threadId}`)
+      throw Error("birth callback failed")
+    },
+  })
+  const announce = defineHook({
+    id: "bad_announce",
+    hook: "after_subagent_created",
+    execute: async (_s, c) => {
+      calls.push(`announce ${c.threadId}`)
+      throw Error("announcement failed")
+    },
+  })
+  const layer = setup({
+    hooks: [bad, announce],
+    agents: [
+      child("gate", [need("bad_birth"), need("bad_announce")], {
+        sideA: { prompt: "worker", stopOnResponse: true, subagents: [{ agent: "leaf" }] },
+      }),
+      child("leaf", [need("bad_birth")]),
+    ],
+    side: { subagents: [gateRef], stopOnResponse: true },
+    provider: new ScriptedProvider([
+      { toolCalls: [createCall("gate")] },
+      { text: "done" },
+      { text: "done" },
+      { text: "done" },
+    ]),
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    yield* sendMessage(id, "go")
+    const [c] = (yield* stateAtRest(id)).children
+    expect.assert(c)
+    yield* settled(c.reference)
+    expect(calls).toContain(`birth ${id}`)
+    expect(calls).toContain(`announce ${c.reference}`)
+    expect(calls).toContain(`birth ${c.reference}`)
+    expect((yield* results(id))[0]?.tool_status).toBe("success")
+    expect(yield* row(c.reference)).toMatchObject({
+      initialized_at: null,
+      run_state: "failed",
+      run_reason: "fatal_error",
+    })
+  }).pipe(Effect.provide(layer))
+})
+
+for (const kind of ["root", "manual child"] as const) {
+  it.effect(
+    `rolls back the entire ${kind} tree when a transferred flag enables a broken requirement below a sibling`,
+    () => {
+      const births: string[] = []
+      const birth = defineHook({
+        id: "birth",
+        hook: "after_thread_created",
+        execute: async (s) => {
+          births.push(s.threadId)
+        },
+      })
+      const siblings: SubagentRelationship[] = [
+        { agent: "good", immediate: true },
+        { agent: "branch", immediate: { scopedEnv: ["FLAG"] } },
+      ]
+      const branch = child("branch", [], {
+        sideA: { handler: "finish", subagents: [{ agent: "invalid", optional: "FLAG" }] },
+      })
+      const owner = child("hub", [], { sideA: { handler: "finish", subagents: siblings }, hooks: ["birth"] })
+      const manual = kind === "manual child"
+      const agent = manual
+        ? {
+            sideA: {
+              handler: "finish",
+              subagents: [{ agent: "hub", blocking: true, scopedEnv: ["FLAG"], initAttachmentsProperty: "files" }],
+            },
+          }
+        : { ...owner, name: "assistant", env: { FLAG: "yes" } }
+      const layer = setup({
+        agent,
+        hooks: [birth],
+        agents: [owner, branch, child("good", [], { hooks: ["birth"] }), child("invalid", [need("missing")])],
+        handlers: { finish: defineHandler({ execute: async (s) => s.stopSession({ result: "done" }) }) },
+      })
+      return Effect.gen(function* () {
+        let parent: string | undefined
+        if (manual) {
+          parent = (yield* root()).id
+          const s = yield* stateAtRest(parent)
+          yield* Effect.promise(() => s.setEnv("FLAG", "yes", { type: "text" }))
+          yield* Effect.promise(() => s.writeFile("/source", "copy these bytes", "text/plain"))
+        }
+        const initial = yield* treeCounts
+        const refusal =
+          parent === undefined
+            ? yield* Effect.map(Effect.result(root()), (r) => (Result.isFailure(r) ? r.failure.message : undefined))
+            : (yield* invoke(parent, "subagent_create", {
+                agent: "hub",
+                name: "manual",
+                arguments: { files: ["/source"] },
+              })).error
+        expect(yield* treeCounts).toEqual(initial)
+        expect(refusal).toContain("invalid")
+        expect(refusal).toContain("missing")
+        expect(births).toEqual([])
+      }).pipe(Effect.provide(layer))
+    },
+  )
+}
+
+for (const [name, alias, broken] of [
+  ["lead", "gate", "offline"],
+  ["dispatcher", "delegate", "unavailable"],
+] as const) {
+  it.effect(`fails an existing ${name} before delivery when ${broken} cannot load`, () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const { id } = yield* createThread(name).pipe(
+          Effect.provide(
+            name === "lead"
+              ? fixtureInstallation(filename, "subagents")
+              : makeLayer(
+                  { provider: new ScriptedProvider([]), agents: [child(name)], prompts: [page("worker")] },
+                  { filename },
+                ),
+          ),
+        )
+        yield* Effect.gen(function* () {
+          const { outcome } = yield* sendMessage(id, "go")
+          expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+          expect(outcome?.error?.message).toContain(alias)
+          expect(outcome?.error?.message).toContain(broken)
+          const s = yield* stateAtRest(id)
+          expect(yield* Effect.promise(() => s.getValue("partially_installed"))).toBeNull()
+          expect(yield* Effect.promise(() => s.getValue("handler_ran"))).toBeNull()
+          expect((yield* storedMessages(id)).messages).toEqual([])
+        }).pipe(Effect.provide(fixtureInstallation(filename)))
+      }),
+    ),
+  )
+}
+
+it.effect("releases a blocking caller once when its committed child fails before the first take", () =>
+  withDatabaseFile((filename) =>
+    Effect.gen(function* () {
+      const project = {
+        provider: new ScriptedProvider([
+          { toolCalls: [createCall("watcher")] },
+          { text: "received error" },
+          { text: "done" },
+        ]),
+        side: { stopOnResponse: true, subagents: [{ agent: "watcher", blocking: true }] },
+        agents: [
+          child("watcher", [], { sideA: { prompt: "worker", subagents: [gateRef] } }),
+          child("gate", [need("birth")]),
+        ],
+        prompts: [page("worker")],
+        hooks: [defineHook({ id: "birth", hook: "after_thread_created", execute: async () => {} })],
+      }
+      // The first worker admits the real call and wait. A second worker owns the child's first claim.
+      const stores = Layer.effect(
+        RunStore,
+        RunStore.use((store) => Effect.succeed({ ...store, claimStart: () => Effect.succeed(false) })),
+      ).pipe(Layer.provideMerge(storeAt(filename)))
+      yield* Effect.gen(function* () {
+        const { id } = yield* root()
+        const run = yield* Effect.forkScoped(sendMessage(id, "create"))
+        const sql = yield* SqlClient
+        const pending = () => sql<{ child: string; entry_seq: number }>`SELECT child,entry_seq FROM subagent_waits`
+        while (!(yield* pending()).length && !run.pollUnsafe()) yield* Effect.yieldNow
+        const [wait] = yield* pending()
+        expect.assert(wait)
+        yield* verifyFirstStart(wait.child, wait.entry_seq).pipe(Effect.provide(fixtureInstallation(filename)))
+        yield* TestClock.adjust("250 millis")
+        yield* Fiber.join(run)
+        const [answer] = yield* results(id)
+        expect(answer).toMatchObject({ tool_status: "error", content: expect.stringContaining("offline") })
+        expect(yield* pending()).toEqual([])
+        const notices = (yield* storedMessages(id)).messages.filter((m) => m.subagent_id === wait.child)
+        expect(notices.map((m) => m.content)).toEqual([expect.stringContaining("failed to start")])
+        const repaired = makeLayer(
+          {
+            provider: new ScriptedProvider([]),
+            agents: [
+              child("watcher", [], { sideA: { handler: "serve", subagents: [gateRef] } }),
+              child("gate", [need("birth")]),
+            ],
+            hooks: project.hooks,
+            prompts: project.prompts,
+            handlers: { serve: idle },
+          },
+          { filename },
+        )
+        yield* sendMessage(wait.child, "new admission").pipe(Effect.provide(repaired))
+        expect((yield* row(wait.child))?.initialized_at).toEqual(expect.any(Number))
+        expect((yield* storedMessages(wait.child)).messages.map((m) => m.content)).toContain("new admission")
+      }).pipe(Effect.scoped, Effect.provide(makeLayer(project, { stores })))
+    }),
+  ),
+)
+
+const treeCounts = SqlClient.use(
+  (sql) => sql`SELECT
+  (SELECT count(*) FROM threads) threads, (SELECT count(*) FROM subagents) children,
+  (SELECT count(*) FROM thread_env) env, (SELECT count(*) FROM files) files, (SELECT count(*) FROM file_chunks) chunks,
+  (SELECT count(*) FROM queue) queued, (SELECT count(*) FROM subagent_waits) waits`,
+)
+
+function fixtureInstallation(filename: string, directory = "subagents-parent-hooks-load-failure") {
+  const registry = Registry.layer(fixture(directory)).pipe(Layer.provide(PlatformLive))
+  const services = Layer.merge(registry, storeAt(filename))
+  return supervisorLayer().pipe(Layer.provideMerge(services))
+}
+
+const verifyFirstStart = (id: string, seq: number) =>
+  Effect.gen(function* () {
+    const supervisor = yield* ThreadSupervisor
+    yield* supervisor.control(id).wake
+    yield* supervisor.settled(id)
+    const sql = yield* SqlClient
+    const failed = yield* row(id)
+    expect(failed).toMatchObject({
+      run_state: "failed",
+      run_reason: "fatal_error",
+      initialized_at: null,
+      start_failed_at: expect.any(Number),
+      session_turns: 0,
+      session_id: null,
+    })
+    expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${id}`).toEqual([{ seq }])
+    expect((yield* storedMessages(id)).messages).toEqual([])
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id=${id} AND key='partially_installed'`).toEqual([])
+    yield* TestClock.adjust("1 second")
+    expect((yield* row(id))?.run_since).toBe(failed?.run_since)
+    expect((yield* row(id))?.start_failed_at).toBe(failed?.start_failed_at)
+  })
