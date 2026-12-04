@@ -4,7 +4,7 @@ Spindle is a self-hosted runtime for [Standard Agent Specification](https://stan
 
 ## What works today
 
-Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped. M3b, subagents, is in progress: everything but parent hooks has landed.
+Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped. All five parts of M3b, subagents, have landed, and its cleanup pull request is next.
 
 - Project loading and validation for local `agents/` definitions and packed packages.
 - Durable SQLite storage for threads, messages, queues, key-value data, thread environment values, and per-thread file trees.
@@ -13,7 +13,7 @@ Spindle runs Standard Agents projects from an `agents/` directory and stores thr
 - Function tools, prompt tools, handoff tools, session tools, and lifecycle hooks with configurable timeouts.
 - Typed thread environment values (`setEnv`), validated thread arguments in prompt interpolation, and secret redaction across tool output, hooks, and model requests.
 - Per-thread file storage through `ThreadState`, new file attachments from tools and queued messages, and recent PNG, JPEG, GIF, and WebP image attachments sent to vision models.
-- Subagents: child threads with a registry and lifecycle tools, a child's session close delivered to its parent, blocking waits, files and scoped values copied across threads, `setEnv` propagation to descendants, and immediate children.
+- Subagents: child threads with a registry and lifecycle tools, a child's session close delivered to its parent, blocking waits, files and scoped values copied across threads, `setEnv` propagation to descendants, immediate children, and the parent hooks a child requires.
 - An OpenAI-compatible provider (`openaiCompatible`) and a JSON-scripted provider (`--script`) for local testing.
 - CLI commands for validating projects, running agents, chatting, sending messages, checking status, and recovering threads.
 
@@ -168,10 +168,10 @@ node packages/runtime/dist/cli/main.js chat assistant \
 
 ## Roadmap
 
-The full milestone plan is in [docs/plans/milestones.md](docs/plans/milestones.md). Version 1 covers M1 through M4.
+[docs/plans/milestones.md](docs/plans/milestones.md) says where the work stands, what each remaining milestone owes, and what no milestone owes. Version 1 covers M1 through M4.
 
-- M3b (in progress) adds subagents. Parent hooks, the last part, are next. See [docs/plans/m3b-subagents.md](docs/plans/m3b-subagents.md) and [docs/design/subagents.md](docs/design/subagents.md).
-- M4 adds a long-lived HTTP server on Node and Bun, scheduled effects, `decide()`, and thread endpoints.
+- M3b closes with one cleanup pull request. [docs/design/subagents.md](docs/design/subagents.md) describes subagents as built.
+- M4, next, adds a long-lived HTTP server on Node and Bun, scheduled effects, `decide()`, and thread endpoints.
 - M5 adds the Thread Client API over HTTP and WebSocket.
 - M6 adds sandboxed `runCode` execution.
 - M7 adds model fallbacks and pricing, provider tools, type registry generation, agent skills, and runtime streams.
@@ -179,15 +179,15 @@ The full milestone plan is in [docs/plans/milestones.md](docs/plans/milestones.m
 
 ## Conformance
 
-`packages/conformance/requirements.json` holds 1003 normative statements extracted from the spec commit pinned in `packages/conformance/spec.lock.json`. `packages/conformance/ledger.json` maps each statement to a status and to the passing tests that cover it. A statement counts as implemented only when the ledger names a passing test for it.
+`packages/conformance/requirements.json` holds 1006 normative statements extracted from the spec commit pinned in `packages/conformance/spec.lock.json`. `packages/conformance/ledger.json` maps each statement to a status and to the passing tests that cover it. A statement counts as implemented only when the ledger names a passing test for it.
 
 Current ledger counts:
 
-- 577 covered
-- 32 partial
-- 308 planned
+- 594 covered
+- 30 partial
+- 295 planned
 - 61 deferred
-- 25 not-testable
+- 26 not-testable
 
 [packages/conformance/DIVERGENCES.md](packages/conformance/DIVERGENCES.md) documents disagreements between the spec text and `@standardagents/spec`, along with runtime limits.
 
