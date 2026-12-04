@@ -4,10 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
-    # Skip PRs that only change Markdown. Fixture READMEs stay in because Spindle loads fixtures as agent projects.
+    # Skip PRs that only change Markdown or docs. Fixture READMEs stay in because Spindle loads fixtures as agent projects.
     paths:
       - "**"
       - "!**/*.md"
+      - "!docs/**"
       - "packages/conformance/fixtures/**"
 
 jobs:
