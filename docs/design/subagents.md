@@ -114,6 +114,10 @@ Rules C1 to C18 keep the numbers that the reviews and the tests cite. C1, C13, C
 | The writer | The code that holds the handle | `Authority.writer`: its thread, its definition, its tool, and the names it classifies secret (C20) | Target code that a crossing runs is a new writer |
 | The target's termination | The target's row | `Authority.terminated`, the snapshot that `cross` read (C19) | Never. It decides only whether an injection may enter a terminated target |
 | The flow the work runs in | None, for every member but `invokeTool`. For `invokeTool`, the direct run's own flow on the target (C24) | The direct run's claim | The direct run's settlement |
+| What the caller waits on | The call. A direct run's call and a blocking wait each wait on a flow of another thread (C34) | `subagent_waits.waiters` for a blocking wait, and the chain for a direct run | When the call returns |
+| Initialization of the target | The target, whatever claimed it (C35) | Nothing. It borrows no fact of the authority | When `initialized_at` commits, or at a start failure of the target's own |
+| The data a member takes | The call, from before its first suspension (C36) | Inert data, checked against the full set at each disclosure and at commit | At the member's own commit (C38) |
+| A direct run's result | The run, until it crosses back (C37) | Redacted with the full set at return, with its references copied to the writer's thread | When the call returns it |
 
 ### The boundary and the value
 
@@ -640,6 +644,10 @@ M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:t
 - **A `ToolResult` from another thread is redacted at return, and its references are copied into the caller's tree** (rule C37). This reverses D5. The other choice returned it raw and relied on the caller's set. The design review of `32f65aeb` showed that no set reaches every consumer of a result. The cost is that the caller's code acts on `[redacted]` where the tool returned a value classified on the target. `env()` through a handle still returns the raw value (rule C18), because reading a secret is its purpose.
 - **A relayed message write on a running target runs the target agent's hooks and joins no flow** (rule C23), as an endpoint's write will in M4. The other choice queues it for the running flow, which is `queueMessage`.
 - **The write depth crosses** (rule C27).
+- **A blocking wait that would close a cycle is refused with `subagent_wait_cycle`** (rule C34). The other choice lets the wait hold until an abort, which the spec's blocking semantics allow, but nothing could ever answer it.
+- **Initialization borrows nothing from the claim that runs it** (rule C35). The other choice bounds it with the caller's chain and needs a rule that tells a caller's expiry from the child's own failure.
+- **An identifier that holds a secret is refused, never redacted** (rule C36), because a redacted identifier names another object.
+- **Inline bytes in a returned result are dropped with a note, and the result keeps its status** (rule C37), as a close degrades. The other choice stores them as a new file in the caller's tree, as a local tool result does.
 - **`after_subagent_created` sets no order on its child's start** (rule C33). The other choice reserves the child for the hook on every claim path, and across processes in SQLite.
 
 ### Questions for the lead, answered on 2026-12-04
@@ -827,7 +835,8 @@ The operator decided these on 2026-12-01, after GPT-6.2 Astra and Gemini 4 Neon 
 8. On a child, a handoff does not change `ThreadState.arguments`, and creation keys win over handoff keys in interpolation (rules 29 and 30).
 9. Rows 3 to 5 of rule 38's table, and the start-failure message. Row 5 follows Runtime section 8.3 over the package's documentation of `StopSessionOptions.result`.
 10. `subagent_max_instances` as an `error_code`.
-11. M3b-1 recorded "A relayed handle starts no work on the other thread" (rules C1, C13, and C17). M3b-6a narrows it, and M3b-6b deletes it and records "A write through a handle on another thread refuses a secret of the writer" (rules C17, C22, and C24). Section 6a, "The divergence and the ledger", holds the texts.
+11. M3b-1 recorded "A relayed handle starts no work on the other thread" (rules C1, C13, and C17). M3b-6a narrows it, and M3b-6b deletes it and records "A write through a handle on another thread refuses a secret of the writer" (rules C17, C22, C24, C36, and C37). Section 6a, "The divergence and the ledger", holds the texts.
+12. `subagent_wait_cycle` as an `error_code`, and the refusal of a blocking wait that would close a cycle (rule C34).
 
 ## 17. Not in M3b
 
