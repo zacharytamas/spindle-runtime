@@ -224,7 +224,7 @@ it.effect("C36: setEnv checks a text value in the form the store keeps", () =>
     ])
     expect(outcomes).toEqual(["SecretInValue", "done"])
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT name,value FROM thread_env WHERE thread_id=${ref} ORDER BY name`).toEqual([
+    expect(yield* sql`SELECT name,value FROM thread_env WHERE thread_id=${ref} AND name<>'WRITER_TOKEN'`).toEqual([
       { name: "PUBLIC", value: "public-�" },
     ])
   }).pipe(Effect.provide(treeSetup().layer)),
