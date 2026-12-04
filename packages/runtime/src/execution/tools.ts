@@ -506,7 +506,7 @@ export interface StoredResult {
 }
 
 // Rule 21: the result is stored without its new files, as a tool error that keeps its text and names each file.
-export const withoutFiles = <M extends NewMessage>(
+const withoutFiles = <M extends NewMessage>(
   { message, pending }: { readonly message: M; readonly pending: ReadonlyArray<PendingFile> },
   reason: string,
   names: ReadonlyArray<string> = pending.map((file) => file.name),
