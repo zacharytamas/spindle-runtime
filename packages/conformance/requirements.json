@@ -9361,5 +9361,35 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Immediate spawning is recursive: if an immediate child's own sides declare immediate relationships, those spawn as the child thread activates."
+	},
+	{
+		"id": "specification:agents:8294e26f",
+		"page": "specification:agents",
+		"line": 167,
+		"section": "6. Required Parent Hooks",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Optional child features that would change this contract require a separately configured child definition; absence from a required list does not mean \"best effort.\""
+	},
+	{
+		"id": "specification:hooks:28387f08",
+		"page": "specification:hooks",
+		"line": 88,
+		"section": "1.3 Hook Scoping",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "A child contributes hooks only when its entry agent is the target of an enabled direct subagent relationship on either side. The requirements apply during every prompt on either side."
+	},
+	{
+		"id": "specification:hooks:aca4ea83",
+		"page": "specification:hooks",
+		"line": 91,
+		"section": "1.3 Hook Scoping",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Disabled optional children contribute none; hidden enabled children still contribute hooks because `hidden` controls only model visibility."
 	}
 ]
