@@ -13,7 +13,7 @@ import { Effect, Fiber, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { attempt, stubTool, usingPeer } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, stubTool, usingPeer } from "#conformance/scenarios/harness.ts"
 import { PlatformLive } from "#platform"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -880,6 +880,118 @@ it.effect("uses the active runAgent relationship while the persisted owner stays
     expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("done")
     expect(trace.filter((x) => x.startsWith("done:"))).toEqual(["done:new"])
   }).pipe(Effect.provide(layer))
+})
+
+it.effect("fails the run when a handler catches the composition refusal of its own write", () => {
+  const handled = gate()
+  let caught: string | undefined
+  const answer = defineHandler({
+    execute: async (s) => {
+      await s.setEnv("ON", "yes", { type: "text" })
+      caught = await attempt(() => s.injectMessage({ role: "assistant", content: "blocked" }))
+      handled.release()
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    const { outcome } = yield* sendMessage(id, "go")
+    yield* Effect.promise(() => handled.opened)
+    expect(caught).toBe("SetupError")
+    expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+    expect(outcome?.error?.message).toContain("missing")
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["go"])
+  }).pipe(
+    Effect.provide(
+      setup({
+        handlers: { answer },
+        agent: { sideA: { handler: "answer", subagents: [{ agent: "gate", optional: "ON" }] } },
+        agents: [child("gate", [need("missing")])],
+      }),
+    ),
+  )
+})
+
+it.effect("fails a child's start when its birth hook enables a broken relationship before the announcement", () => {
+  const enable = defineHook({
+    id: "enable",
+    hook: "after_thread_created",
+    execute: async (s) => {
+      await s.setEnv("ON", "yes", { type: "text" })
+    },
+  })
+  const branch = child("branch", [], {
+    hooks: ["enable"],
+    sideA: { handler: "idle", subagents: [{ agent: "good", immediate: true }, { agent: "gate", optional: "ON" }] },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    yield* ThreadSupervisor.use((s) => s.awaitQuiet(id))
+    const [created] = (yield* stateAtRest(id)).children
+    expect.assert(created)
+    expect(yield* row(created.reference)).toMatchObject({
+      initialized_at: null,
+      run_state: "failed",
+      run_reason: "fatal_error",
+    })
+  }).pipe(
+    Effect.provide(
+      setup({
+        hooks: [enable],
+        agents: [branch, child("good"), child("gate", [need("missing")])],
+        side: { subagents: [{ agent: "branch", immediate: true }] },
+        handlers: { idle },
+      }),
+    ),
+  )
+})
+
+it.effect("returns a nested streaming refusal as the nested prompt's error and lets the outer prompt recover", () => {
+  let remote: ThreadState | undefined
+  const flag = (value: string) => remote?.setEnv("ON", value, { type: "text" })
+  const nested = new ScriptedProvider([
+    async () => {
+      await flag("yes")
+      return calls("noop")
+    },
+  ])
+  const finished = gate()
+  let nestedError: string | undefined
+  const wrapper = defineTool({
+    description: "Run the nested prompt",
+    uses: ["nested"],
+    execute: async (s) => {
+      try {
+        const result = await s.invokeTool("nested", {})
+        nestedError = result.error
+        return result
+      } finally {
+        await flag("no")
+        finished.release()
+      }
+    },
+  })
+  return Effect.gen(function* () {
+    const { id } = yield* root()
+    remote = yield* stateAtRest(id)
+    const { outcome } = yield* sendMessage(id, "go")
+    yield* Effect.promise(() => finished.opened)
+    expect(nested.requests).toHaveLength(1)
+    expect(nestedError).toContain("missing")
+    expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
+    expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("outer recovered")
+  }).pipe(
+    Effect.provide(
+      setup({
+        provider: new ScriptedProvider([calls("wrapper"), { text: "outer recovered" }]),
+        agents: [child("gate", [need("missing")])],
+        side: { stopOnResponse: true, subagents: [{ agent: "gate", optional: "ON" }] },
+        prompt: { tools: ["wrapper", "nested"] },
+        prompts: [page("worker"), page("nested", { model: "nested", tools: ["noop"] })],
+        models: [defineModel({ name: "nested", model: "nested", provider: nested.factory })],
+        tools: { wrapper, noop: fnTool(async () => {}) },
+      }),
+    ),
+  )
 })
 
 const treeCounts = SqlClient.use(
