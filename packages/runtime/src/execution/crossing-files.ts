@@ -210,7 +210,7 @@ export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =
 // Decision D3: the writer is the head of the authority chain, the code that makes the write. cross always adds a link.
 export const writerOf = (authority: Authority): Writer => ({
   source: authority.chain[0]?.threadId ?? authority.target.id,
-  names: authority.names,
+  names: authority.writer.names,
 })
 
 // R2: a create copies the files its caller named, apart from the redacted arguments that the child's schema and the

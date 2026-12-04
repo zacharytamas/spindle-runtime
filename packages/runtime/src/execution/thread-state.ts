@@ -606,7 +606,7 @@ const queueTargetOf = (state: StateContext, toolName: string) =>
       const { agentId } = yield* (yield* ThreadStore).getThread(state.thread.id)
       const agent = yield* assignedAgent(agentId)
       const declares = yield* agentDeclares(agentId)
-      return yield* queueTarget(state.authority.caller, agent, toolName, state.thread.id, undefined, declares)
+      return yield* queueTarget(state.authority.writer.tool, agent, toolName, state.thread.id, undefined, declares)
     }
     const declares = state.execution
       ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
@@ -818,6 +818,7 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   secrets: state.secrets.values,
   names: state.secrets.names,
   caller: state.caller,
+  definition: state.from,
   authority: state.authority,
 })
 
