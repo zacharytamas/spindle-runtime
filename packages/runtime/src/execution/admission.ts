@@ -185,7 +185,11 @@ const codePolicy = (
   }
   const files = attachmentsOf(attachments, redact)
   if (typeof files === "string") return Effect.fail(queueRefused(files))
-  return Effect.succeed({ entry: { kind: "message", message: message(redact, files.refs) }, files: files.pending })
+  return Effect.succeed({
+    entry: { kind: "message", message: message(redact, files.refs) },
+    files: files.pending,
+    mimeType: (mimeType: string) => safeMimeType(mimeType, redact),
+  })
 }
 
 // Ownership decision 10 of the M1-6 round: queued tool arguments are data the tool acts on, so a secret refuses them.

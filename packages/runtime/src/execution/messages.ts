@@ -1,4 +1,4 @@
-import type { Message, MessageUpdates } from "@standardagents/spec"
+import type { AttachmentRef, Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
 import { loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
 import type { History } from "#runtime/execution/history.ts"
@@ -122,6 +122,8 @@ interface WritePolicy {
   readonly resultPrompt?: string
   readonly dequeue?: number
   readonly files?: ReadonlyArray<PendingFile>
+  // Rule 25: references a queue row already stored, which a delivery carries without a second check.
+  readonly stored?: ReadonlyArray<AttachmentRef>
 }
 
 // Rule 19: a path is never redacted, so a reference whose path holds a secret is not stored, and the text says so.
@@ -201,21 +203,23 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const redacted = { ...hooked, ...replacements }
   const message = withoutSecretPaths(policy.finish ? policy.finish(redacted) : redacted, redact)
   const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
-  const typed = policy.files?.map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
-  const insert = (id: string, stored: Message = message, files = typed) =>
+  const typed = (policy.files ?? []).map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
+  const insert = (id: string, stored: Message = message, files: ReadonlyArray<PendingFile> = typed) =>
     store.insertMessage(write.threadId, { ...stored, id }, write.origin, {
       callerSeq: write.callerSeq,
       dequeue: policy.dequeue,
       deliveredTo: policy.deliveredTo,
       resultPrompt: policy.resultPrompt,
       files,
+      stored: policy.stored,
+      mimeType: (mimeType) => safeMimeType(mimeType, redact),
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)
     yield* observeHooks(write.hooks, "after_create_message", [inserted.message], { depth })
     return inserted
   })
-  return { original, message, unsafeId, insert, after, redact }
+  return { original, message, unsafeId, insert, after, redact, files: typed }
 })
 
 export const injectMessage = Effect.fn("injectMessage")(function* (write: WriteContext, draft: NewMessage) {
@@ -236,7 +240,7 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
   policy: WritePolicy = {},
 ) {
   const store = yield* MessageStore
-  const { original, message, unsafeId, insert, after, redact } = yield* prepareWrite(
+  const { original, message, unsafeId, insert, after, redact, files } = yield* prepareWrite(
     write,
     draft,
     policy,
@@ -248,22 +252,27 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     yield* Effect.logWarning(`Hook ${unsafeId} (before_create_message) ${secretId}. Spindle kept the generated id.`)
     id = original.id
   }
-  // Rule 21: a file the store refuses rolls the insert back, and the prepared message is stored again without its new
-  // files. No hook runs again, so a hook's side effects happen once. The note names the files the store tried, which
-  // are those a final reference names, by that reference's name. It names user text, so it is redacted.
-  const files = policy.files ?? []
-  const pendingPaths = new Set<string>(files.map((file) => file.path))
-  const tried = new Map<string, string>()
-  for (const ref of message.attachments ?? [])
-    if (pendingPaths.has(ref.path) && !tried.has(ref.path)) tried.set(ref.path, ref.name)
-  const insertOnce = (id: string) =>
-    insert(id).pipe(
+  // Rules 20 and 21: a refusal rolls the insert back. A tool result is stored again as an error, without its new files
+  // and the reference the store refused, until the store takes it. Each round drops a reference, and no hook runs
+  // again. The note names what was dropped by its final reference's name, which is user text, so it is redacted. Any
+  // other message fails with the refusal.
+  const attempt = (id: string, stored: Message, pending: ReadonlyArray<PendingFile>): ReturnType<typeof insert> =>
+    insert(id, stored, pending).pipe(
       Effect.catchTag("FileRefused", (error) => {
+        const paths = new Set<string>(pending.map((file) => file.path))
+        const dropped = new Map<string, string>()
+        for (const ref of stored.attachments ?? [])
+          if ((paths.has(ref.path) || ref.path === error.path) && !dropped.has(ref.path))
+            dropped.set(ref.path, ref.name)
+        if (stored.role !== "tool" || dropped.size === 0) return Effect.fail(error)
+        const kept = { ...stored, attachments: (stored.attachments ?? []).filter((ref) => !dropped.has(ref.path)) }
         const reason = `the path ${JSON.stringify(error.path)} ${error.reason}`
-        const retry = withoutFiles({ message, pending: files }, reason, [...tried.values()]).message
-        return insert(id, { ...retry, content: redact(retry.content ?? "") }, [])
+        const noun = paths.has(error.path) || !dropped.has(error.path) ? "new file" : "attachment"
+        const retry = withoutFiles({ message: kept, pending }, reason, [...dropped.values()], noun).message
+        return attempt(id, { ...retry, content: redact(retry.content ?? "") }, [])
       }),
     )
+  const insertOnce = (id: string) => attempt(id, message, files)
   // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects.
   const storeMessage = insertOnce(id).pipe(
     Effect.catchTag("MessageIdTaken", (error) => {

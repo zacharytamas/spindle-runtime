@@ -514,10 +514,11 @@ export const withoutFiles = <M extends NewMessage>(
   { message, pending }: { readonly message: M; readonly pending: ReadonlyArray<PendingFile> },
   reason: string,
   names: ReadonlyArray<string> = pending.map((file) => file.name),
+  noun: "new file" | "attachment" = "new file",
 ): { readonly message: M; readonly pending: ReadonlyArray<PendingFile> } => {
   const paths = new Set<string>(pending.map((file) => file.path))
   const refs = (message.attachments ?? []).filter((ref) => !paths.has(ref.path))
-  const note = `Spindle did not store the new ${plural(names.length, "file", "files")} ${names.join(", ")}, because ${reason}`
+  const note = `Spindle did not store the ${plural(names.length, noun, `${noun}s`)} ${names.join(", ")}, because ${reason}`
   return {
     message: {
       ...message,

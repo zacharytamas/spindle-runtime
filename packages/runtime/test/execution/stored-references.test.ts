@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { RuntimeSession } from "#conformance/RuntimeDriver.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { raceGate } from "#conformance/scenarios/direct-execution/fixtures.ts"
-import { firstToolResult, gate, ok, type Setup, using } from "#conformance/scenarios/harness.ts"
+import { firstToolResult, gate, holding, ok, type Setup, using } from "#conformance/scenarios/harness.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 const missing: AttachmentRef = {
@@ -205,5 +205,59 @@ describe("Stored attachment references", () => {
       await expect(inject(state)).rejects.toMatchObject(refusal(ref.path))
       expect((await session.messages(thread)).some((message) => message.content === "attach here")).toBe(false)
     })
+  })
+
+  it("D1: a queued message is delivered with its stored reference after its file is deleted", async () => {
+    const entered = gate()
+    const release = gate()
+    const provider = new ScriptedProvider([
+      callReport,
+      async () => {
+        entered.release()
+        await release.opened
+        return { text: "done" }
+      },
+      { text: "seen" },
+    ])
+    await using(spindleDriver, toolSetup([sample], { provider }), async (session, thread) => {
+      const sending = session.send(thread, "go")
+      let actual: AttachmentRef | undefined
+      try {
+        await raceGate(entered.opened, sending, "queueing before delivery")
+        ;[actual] = firstToolResult(await session.messages(thread))?.attachments ?? []
+        expect.assert(actual)
+        const state = await session.state(thread)
+        await state.queueMessage({ role: "user", content: "see the graph", attachments: [actual] })
+        await state.unlinkFile(actual.path)
+      } finally {
+        release.release()
+      }
+      expect(await sending).toMatchObject({ status: "idle" })
+      const delivered = (await session.messages(thread)).find((message) => message.content === "see the graph")
+      expect(delivered?.attachments).toEqual([actual])
+    })
+  })
+
+  it("D1: a file whose MIME type holds a secret is attached as application/octet-stream", async () => {
+    const secret = "mime-secret-4417"
+    const report = defineTool({
+      description: "Write and return a report",
+      variables: [{ name: "MARK", type: "secret", required: true, description: "A secret" }],
+      execute: async (state: ThreadState) => {
+        await state.writeFile(missing.path, "x", `text/${await state.env("MARK")}`)
+        return { ...ok("Report ready"), attachments: [missing] }
+      },
+    })
+    const provider = new ScriptedProvider([callReport, { text: "done" }])
+    await using(
+      spindleDriver,
+      { provider, tools: { report } },
+      async (session, thread) => {
+        const result = await storedResult(session, thread)
+        expect(result.attachments?.map((ref) => ref.mimeType)).toEqual(["application/octet-stream"])
+        expect(holding([await session.messages(thread), provider.requests], secret)).toEqual([])
+      },
+      { instanceEnv: { MARK: secret } },
+    )
   })
 })
