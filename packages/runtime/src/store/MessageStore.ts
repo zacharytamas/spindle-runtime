@@ -258,6 +258,8 @@ export const makeMessageStore = (db: Database) => {
                   AND later.seq > ${parent.seq} AND later.seq < result.seq
                   AND CASE WHEN json_each.type = 'object' THEN json_extract(json_each.value, '$.id') END = result.tool_call_id)`
         }
+        // R4: a deadline can pass during the scan and the deletes, so the origin is checked again last, before the commit.
+        yield* guardWrite(threadId, origin)
         return true
       },
       sql.withTransaction,
