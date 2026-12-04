@@ -1,10 +1,22 @@
 import type { AttachmentRef, FileRecord, FileStats, GrepResult, WriteFileOptions } from "@standardagents/spec"
-import { Context, Effect, Option, Predicate, Result } from "effect"
+import { Context, Effect, Equal, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
+import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
-import { ancestors, byteLength, type FilePath, isWithin, limits, name, parent, root } from "#runtime/store/file-path.ts"
+import {
+  ancestors,
+  byteLength,
+  type FilePath,
+  isWithin,
+  limits,
+  name,
+  parent,
+  root,
+  toFilePath,
+} from "#runtime/store/file-path.ts"
 import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
+import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
 
 const MiB = 1024 * 1024
@@ -228,13 +240,74 @@ const pendingWriter =
       return { record: toFileRecord(written), contentId }
     })
 
-// Rule 20, in the caller's transaction: only a pending file that a final reference names is written, and each
-// reference to it takes the facts of its bytes. The hook's name and description stay. Other references stay as written.
-export const pendingFiles = (db: Database) => {
-  const write = pendingWriter({ sql: db.sql, ...lookups(db) })
-  return (threadId: string, refs: ReadonlyArray<AttachmentRef>, pending: ReadonlyArray<PendingFile>) =>
+// A MIME type that holds a secret is replaced whole, because readers parse it as a media type and "[redacted]" is not one.
+export const safeMimeType = (mimeType: string, redact: (text: string) => string) =>
+  redact(mimeType) === mimeType ? mimeType : "application/octet-stream"
+
+// Rule 19: a path is never redacted, so the store keeps no reference whose path holds a secret, and the text says so. A
+// secret can span the content and the note, or the joined names, so the joined text is redacted as a whole.
+const noteSecretPaths = (content: string | null, names: ReadonlyArray<string>, redact: (text: string) => string) => {
+  if (names.length === 0) return content
+  const note = `Spindle did not store the ${names.length === 1 ? "attachment" : "attachments"} ${names.join(", ")}, because a stored path may not hold a secret value.`
+  return redact([content ?? "", note].filter((part) => part !== "").join("\n\n"))
+}
+
+// What the writer brings to the check of its references.
+export interface RefWriter {
+  // F2: the writer's live secret set. It checks every path the store keeps and redacts every fact taken from a row.
+  readonly redact: (text: string) => string
+  // Rule 25: references already stored on the row that the write carries, such as a queued message's. Each exempts at
+  // most one identical reference (fix rule F3).
+  readonly stored?: ReadonlyArray<AttachmentRef> | undefined
+}
+
+// Rules 19, 20 and 25 and fix rules F2 and F3, in the caller's transaction. This is the one place that decides what a
+// message's references store, for a message, a queue entry, and recovery's repair (fix rule F4). A reference the write carries unchanged keeps its stored form. Every other reference takes its canonical
+// path. A reference whose kept path, or written path, holds a secret is dropped, and its name is returned. Only a
+// pending file that a kept reference names is written. Every other new reference must name a file in the thread's
+// tree. Each new reference takes the facts of its file, redacted, and the writer's name and description stay.
+const checkedRefs = (db: Database) => {
+  const queries = lookups(db)
+  const write = pendingWriter({ sql: db.sql, ...queries })
+  const existing = (threadId: string, ref: AttachmentRef, path: FilePath, redact: (text: string) => string) =>
     Effect.gen(function* () {
-      const named = new Set<string>(refs.map((ref) => ref.path))
+      const row = yield* queries.entry(threadId, path)
+      if (row === undefined) return yield* refuse(ref.path, "does not exist, so a message cannot attach it")
+      if (row.is_directory === 1) return yield* refuse(ref.path, "is a directory, so a message cannot attach it")
+      const { mimeType, size, width, height } = toFileRecord(row)
+      return {
+        type: "file",
+        id: row.content_id ?? "",
+        path,
+        name: ref.name,
+        mimeType: safeMimeType(mimeType, redact),
+        size,
+        ...(width !== undefined && { width }),
+        ...(height !== undefined && { height }),
+      } satisfies AttachmentRef
+    })
+  return (
+    threadId: string,
+    refs: ReadonlyArray<AttachmentRef>,
+    pending: ReadonlyArray<PendingFile>,
+    { stored = [], redact }: RefWriter,
+  ) =>
+    Effect.gen(function* () {
+      const holdsSecret = (path: string) => redact(path) !== path
+      // A carried reference has no canonical path to take, and a new one whose path is malformed is refused below.
+      const planned: { readonly ref: AttachmentRef; readonly carried: boolean; readonly path?: FilePath }[] = []
+      const dropped: string[] = []
+      // Fix rule F3: each stored reference exempts at most one identical reference, so a copy of it is new.
+      const unclaimed = [...stored]
+      for (const ref of refs) {
+        const claimed = unclaimed.findIndex((prior) => Equal.equals(prior, ref))
+        const carried = claimed !== -1
+        if (carried) unclaimed.splice(claimed, 1)
+        const path = carried ? undefined : Result.getOrUndefined(toFilePath(ref.path))
+        if (holdsSecret(ref.path) || (path !== undefined && holdsSecret(path))) dropped.push(ref.name)
+        else planned.push({ ref, carried, ...(path !== undefined && { path }) })
+      }
+      const named = new Set<string>(planned.map(({ ref, path }) => path ?? ref.path))
       const kept = pending.filter((file) => named.has(file.path))
       const total = kept.reduce((sum, file) => sum + file.bytes.length, 0)
       if (total > transactionBytes)
@@ -254,14 +327,45 @@ export const pendingFiles = (db: Database) => {
           mimeType: file.mimeType,
           options,
         })
-        written.set(file.path, { ...pendingRef(file), mimeType: record.mimeType, id: contentId })
+        written.set(file.path, { ...pendingRef(file), mimeType: safeMimeType(record.mimeType, redact), id: contentId })
       }
-      return refs.map((ref) => {
-        const facts = written.get(ref.path)
-        return facts === undefined
-          ? ref
-          : { ...facts, name: ref.name, ...(ref.description !== undefined && { description: ref.description }) }
-      })
+      const checked: AttachmentRef[] = []
+      for (const { ref, carried, path } of planned) {
+        if (carried) {
+          checked.push(ref)
+          continue
+        }
+        if (path === undefined) return yield* refuse(ref.path, "is not a well-formed file path")
+        const facts = written.get(path) ?? (yield* existing(threadId, ref, path, redact))
+        checked.push({
+          ...facts,
+          name: ref.name,
+          ...(ref.description !== undefined && { description: ref.description }),
+        })
+      }
+      return { refs: checked, dropped }
+    })
+}
+
+// The text and references a message keeps: the checked references, and rule 19's note for any that were dropped.
+// Fix rule F5: the writer's set joins every value the thread classifies when the write commits, so a writer whose set
+// is stale checks and redacts with what another writer classified since.
+export const pendingFiles = (db: Database) => {
+  const check = checkedRefs(db)
+  return (
+    threadId: string,
+    message: { readonly content: string | null; readonly attachments: ReadonlyArray<AttachmentRef> },
+    pending: ReadonlyArray<PendingFile>,
+    writer: RefWriter,
+  ) =>
+    Effect.gen(function* () {
+      const classified = redactor(yield* classifiedAt(db.sql, threadId, { values: new Set(), names: new Set() }))
+      const redact = (text: string) => classified(writer.redact(text))
+      const { refs, dropped } = yield* check(threadId, message.attachments, pending, { ...writer, redact })
+      return {
+        content: noteSecretPaths(message.content, dropped, redact),
+        attachments: refs.length === 0 ? null : refs,
+      }
     })
 }
 

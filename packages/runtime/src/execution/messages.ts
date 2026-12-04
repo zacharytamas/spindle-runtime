@@ -1,4 +1,4 @@
-import type { Message, MessageUpdates } from "@standardagents/spec"
+import type { AttachmentRef, Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
 import { loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
 import type { History } from "#runtime/execution/history.ts"
@@ -14,9 +14,9 @@ import {
   vetoHooks,
 } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
-import { projectAttachment, safeMimeType, withoutFiles } from "#runtime/execution/tools.ts"
+import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
-import type { PendingFile } from "#runtime/store/FileStore.ts"
+import { type PendingFile, safeMimeType } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
@@ -122,25 +122,8 @@ interface WritePolicy {
   readonly resultPrompt?: string
   readonly dequeue?: number
   readonly files?: ReadonlyArray<PendingFile>
-}
-
-// Rule 19: a path is never redacted, so a reference whose path holds a secret is not stored, and the text says so.
-// A secret can span the content and the note, or the joined names, so the joined text is redacted as a whole. Recovery's
-// repair of a tool message applies it too (fix round 1, blocker 2).
-export const withoutSecretPaths = <M extends Pick<Message, "content" | "attachments">>(
-  message: M,
-  redact: (text: string) => string,
-): M => {
-  const refs = message.attachments ?? []
-  const unsafe = refs.filter((ref) => redact(ref.path) !== ref.path)
-  if (unsafe.length === 0) return message
-  const kept = refs.filter((ref) => !unsafe.includes(ref))
-  const note = `Spindle did not store the ${unsafe.length === 1 ? "attachment" : "attachments"} ${unsafe.map((ref) => ref.name).join(", ")}, because a stored path may not hold a secret value.`
-  return {
-    ...message,
-    content: redact([message.content ?? "", note].filter((part) => part !== "").join("\n\n")),
-    attachments: kept.length === 0 ? null : kept,
-  }
+  // Rule 25: references a queue row already stored, which a delivery carries without a second check.
+  readonly stored?: ReadonlyArray<AttachmentRef>
 }
 
 const secretId = "returned an id that holds a secret value"
@@ -182,8 +165,8 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check })
   // Recheck 1 F1: a hook can rotate a transferred value, so the live set that redact reads learns the rows again.
   yield* loadThreadSecrets(write.threadId, write.secrets)
-  // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so the
-  // secret check and a refusal retry read it too. Every other reference stays as the hook wrote it.
+  // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so a
+  // refusal retry reads it too. The store canonicalizes every other reference and checks each path it keeps (F2).
   const pending = new Set<string>(policy.files?.map((file) => file.path))
   const hooked = returned.attachments
     ? {
@@ -199,23 +182,27 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
   const redacted = { ...hooked, ...replacements }
-  const message = withoutSecretPaths(policy.finish ? policy.finish(redacted) : redacted, redact)
+  const message = policy.finish ? policy.finish(redacted) : redacted
   const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
-  const typed = policy.files?.map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
-  const insert = (id: string, stored: Message = message, files = typed) =>
+  const typed = (policy.files ?? []).map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
+  const insert = (id: string, stored: Message = message, files: ReadonlyArray<PendingFile> = typed) =>
     store.insertMessage(write.threadId, { ...stored, id }, write.origin, {
       callerSeq: write.callerSeq,
       dequeue: policy.dequeue,
       deliveredTo: policy.deliveredTo,
       resultPrompt: policy.resultPrompt,
       files,
+      // Rule 25: the stored references are compared as this write redacts its own, so a label that became secret since
+      // they were stored still matches.
+      stored: policy.stored?.flatMap((ref) => projectAttachment(ref, redact) ?? []),
+      redact,
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)
     yield* observeHooks(write.hooks, "after_create_message", [inserted.message], { depth })
     return inserted
   })
-  return { original, message, unsafeId, insert, after, redact }
+  return { original, message, unsafeId, insert, after, redact, files: typed }
 })
 
 export const injectMessage = Effect.fn("injectMessage")(function* (write: WriteContext, draft: NewMessage) {
@@ -236,7 +223,7 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
   policy: WritePolicy = {},
 ) {
   const store = yield* MessageStore
-  const { original, message, unsafeId, insert, after, redact } = yield* prepareWrite(
+  const { original, message, unsafeId, insert, after, redact, files } = yield* prepareWrite(
     write,
     draft,
     policy,
@@ -248,22 +235,16 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     yield* Effect.logWarning(`Hook ${unsafeId} (before_create_message) ${secretId}. Spindle kept the generated id.`)
     id = original.id
   }
-  // Rule 21: a file the store refuses rolls the insert back, and the prepared message is stored again without its new
-  // files. No hook runs again, so a hook's side effects happen once. The note names the files the store tried, which
-  // are those a final reference names, by that reference's name. It names user text, so it is redacted.
-  const files = policy.files ?? []
-  const pendingPaths = new Set<string>(files.map((file) => file.path))
-  const tried = new Map<string, string>()
-  for (const ref of message.attachments ?? [])
-    if (pendingPaths.has(ref.path) && !tried.has(ref.path)) tried.set(ref.path, ref.name)
-  const insertOnce = (id: string) =>
-    insert(id).pipe(
+  // Rules 20 and 21: a refusal rolls the insert back. A tool result is stored again by refusedResult's rule until the
+  // store takes it. Each round drops a reference, and no hook runs again. Any other message fails with the refusal.
+  const attempt = (id: string, stored: Message, pending: ReadonlyArray<PendingFile>): ReturnType<typeof insert> =>
+    insert(id, stored, pending).pipe(
       Effect.catchTag("FileRefused", (error) => {
-        const reason = `the path ${JSON.stringify(error.path)} ${error.reason}`
-        const retry = withoutFiles({ message, pending: files }, reason, [...tried.values()]).message
-        return insert(id, { ...retry, content: redact(retry.content ?? "") }, [])
+        const retry = refusedResult(stored, pending, error, redact)
+        return retry === undefined ? Effect.fail(error) : attempt(id, retry, [])
       }),
     )
+  const insertOnce = (id: string) => attempt(id, message, files)
   // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects.
   const storeMessage = insertOnce(id).pipe(
     Effect.catchTag("MessageIdTaken", (error) => {

@@ -189,9 +189,11 @@ export const H12e: Scenario = {
       driver,
       { provider, tools, hooks: [hook], prompt: { hooks: ["change_text"] } },
       async (session, thread) => {
+        await (await session.state(thread)).writeFile("/a.txt", "a", "text/plain")
         await session.send(thread, "go")
         const result = (await session.messages(thread)).find((message) => message.tool_call_id === "c1")
         expect(result?.content).toContain("original")
+        expect(result?.attachments?.map((ref) => ref.path)).toEqual(["/a.txt"])
         expect(called).toBe(false)
       },
     )
@@ -515,6 +517,9 @@ export const H14: Scenario = {
     ])
     let stored: ReadonlyArray<Message> = []
     await using(driver, { provider, tools, hooks, prompt: { hooks: hookIds(hooks) } }, async (session, thread) => {
+      const state = await session.state(thread)
+      for (const id of ["original", "replacement", "from_failure"])
+        await state.writeFile(ref(id).path, "four", "text/plain")
       await session.send(thread, "go")
       stored = await session.messages(thread)
     })
@@ -524,9 +529,11 @@ export const H14: Scenario = {
       ["c_make", "rewritten made", [fresh]],
     ])
     const rows = toolResults(stored)
+    // The store gives a reference the id of its file's content, which no ThreadState method reports.
+    const kept = (id: string) => ({ ...ref(id), id: expect.any(String) })
     expect(rows.map((m) => [m.tool_call_id, m.content, m.attachments])).toEqual([
-      ["c_files", "rewritten two files", [ref("replacement")]],
-      ["c_broken", "recovered", [ref("from_failure")]],
+      ["c_files", "rewritten two files", [kept("replacement")]],
+      ["c_broken", "recovered", [kept("from_failure")]],
       [
         "c_make",
         "rewritten made",

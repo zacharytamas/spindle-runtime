@@ -1778,7 +1778,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       return Effect.gen(function* () {
         const thread = yield* createThread("assistant")
         expect((yield* sendMessage(thread.id, "go")).outcome?.reason).toBe("stop_on_response")
-        const result = (yield* storedMessages(thread.id)).messages.find((m) => m.tool_call_id === "outer")
+        const { messages } = yield* storedMessages(thread.id)
+        expect(messages.find((m) => m.tool_call_id === "inner")?.tool_status).toBe("success")
+        const result = messages.find((m) => m.tool_call_id === "outer")
         expect(result?.tool_status).toBe("success")
         expect(result?.content).toContain("/attachments/report.pdf")
         expect(result?.content).toContain("report [redacted].pdf")
@@ -1803,20 +1805,23 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               tools: {
                 report: defineTool({
                   description: "report",
-                  execute: async (): Promise<ToolResult> => ({
-                    status: "success",
-                    result: "",
-                    attachments: [
-                      {
-                        type: "file",
-                        id: "report",
-                        path: "/attachments/report.pdf",
-                        name: `report ${secret}.pdf`,
-                        mimeType: "application/pdf",
-                        size: 1,
-                      },
-                    ],
-                  }),
+                  execute: async (state: ThreadState): Promise<ToolResult> => {
+                    await state.writeFile("/attachments/report.pdf", "%", "application/pdf")
+                    return {
+                      status: "success",
+                      result: "",
+                      attachments: [
+                        {
+                          type: "file",
+                          id: "report",
+                          path: "/attachments/report.pdf",
+                          name: `report ${secret}.pdf`,
+                          mimeType: "application/pdf",
+                          size: 1,
+                        },
+                      ],
+                    }
+                  },
                 }),
               },
             },

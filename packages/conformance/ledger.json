@@ -7779,13 +7779,19 @@
 		"reason": ""
 	},
 	"specification:threads/messages:fabe486e": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 19: a two-MiB attachment becomes a reference to the exact decoded bytes",
-			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 25: moving, deleting or replacing the file leaves the stored reference unchanged"
+			"packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 25: moving, deleting or replacing the file leaves the stored reference unchanged",
+			"packages/runtime/test/execution/stored-references.test.ts > Stored attachment references > D1: a tool result naming a missing file becomes an error result",
+			"packages/runtime/test/execution/stored-references.test.ts > Stored attachment references > D1: before_create_message cannot add a missing file to a model reply",
+			"packages/runtime/test/execution/stored-references.test.ts > Stored attachment references > D1: same-thread queueMessage refuses a path found only in another thread",
+			"packages/runtime/test/execution/stored-references.test.ts > Stored attachment references > D1: injectMessage rejects a hook-added reference to a missing file",
+			"packages/runtime/test/execution/stored-references.test.ts > Stored attachment references > D1: an existing directory cannot be attached as a file",
+			"packages/runtime/test/execution/stored-references.test.ts > Stored attachment references > D1: a new reference takes the stored file's facts and keeps the writer's labels"
 		],
-		"reason": "A new file from a tool, a hook, or queueMessage is stored as a file before its reference, initAttachmentsProperty resolves its paths through the file store, and a reference that crosses to another thread is resolved and copied in the writer's tree, so the receiving thread stores a reference to its own file (M3b-4a). A plain reference that a tool, a hook, or a same-thread queueMessage supplies is still stored without a check that its path names a file. A reference stays after its file is moved or deleted, as Runtime section 4 keeps stored attachments."
+		"reason": ""
 	},
 	"specification:models:b15c4c3a": {
 		"status": "covered",

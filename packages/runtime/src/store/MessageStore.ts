@@ -1,4 +1,4 @@
-import type { GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
+import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
@@ -58,6 +58,10 @@ export const makeMessageStore = (db: Database) => {
         readonly resultPrompt?: string | undefined
         // Rule 20: the new files of a tool result, written only where a final reference names their path.
         readonly files?: ReadonlyArray<PendingFile> | undefined
+        // Rule 25: references already stored, such as a queued message's, which pass unchecked when carried unchanged.
+        readonly stored?: ReadonlyArray<AttachmentRef> | undefined
+        // Fix rule F2: the writer's live set. A store caller that holds none redacts nothing.
+        readonly redact?: ((text: string) => string) | undefined
       } = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
@@ -76,11 +80,20 @@ export const makeMessageStore = (db: Database) => {
           }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
-          const attachments =
-            link.files?.length && message.attachments
-              ? yield* writeFiles(threadId, message.attachments, link.files)
-              : message.attachments
-          const row = messageRow(threadId, message.id, message.created_at, message, {
+          const writer = { stored: link.stored, redact: link.redact ?? ((text: string) => text) }
+          const kept = message.attachments?.length
+            ? {
+                ...message,
+                ...(yield* writeFiles(
+                  threadId,
+                  { content: message.content ?? null, attachments: message.attachments },
+                  link.files ?? [],
+                  writer,
+                )),
+              }
+            : message
+          const { attachments } = kept
+          const row = messageRow(threadId, message.id, message.created_at, kept, {
             attachments: attachments == null ? null : yield* json("the message attachments", attachments),
             metadata: yield* json("the message metadata", message.metadata ?? {}),
           })

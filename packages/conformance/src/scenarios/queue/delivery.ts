@@ -182,6 +182,7 @@ export const Q06: Scenario = {
       const provider = new ScriptedProvider([acknowledge])
       await using(driver, { provider, humanOn }, async (session, thread) => {
         const state = await session.state(thread)
+        await state.writeFile(ref.path, "four", ref.mimeType)
         const queued = state.queueMessage({
           role: human,
           content: "queued",
@@ -197,7 +198,8 @@ export const Q06: Scenario = {
           content: "queued",
           metadata: { source: "test" },
           silent: true,
-          attachments: [ref],
+          // The store gives a reference the id of its file's content, which no ThreadState method reports.
+          attachments: [{ ...ref, id: expect.any(String) }],
           status: "completed",
         })
         expect((await state.getMessages({ order: "asc" })).messages.map((message) => message.content)).toEqual([

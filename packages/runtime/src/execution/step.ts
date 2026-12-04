@@ -293,6 +293,19 @@ const prepareHandler = Effect.fnUntraced(function* (
   return scope
 })
 
+// A prompt side is prepared once per run, with the secrets that promptSecrets gives its scope.
+const preparedSide = Effect.fnUntraced(function* (
+  scoped: ThreadScope,
+  active: PromptSideValue,
+  options: ExecutionOptions,
+) {
+  const cached = scoped.run.turns.scopes.get(active)
+  if (cached) return cached
+  const side = yield* prepareSide(scoped, active, options)
+  scoped.run.turns.scopes.set(active, side)
+  return side
+})
+
 const takeTurn = Effect.fnUntraced(function* (
   thread: ThreadScope,
   active: SideValue,
@@ -305,8 +318,7 @@ const takeTurn = Effect.fnUntraced(function* (
     return yield* handlerTurn(side, thread, reason === "force_turn", options.turnCap ?? 1000)
   }
   const scoped = { ...thread, secrets: promptSecrets(active, thread.secrets) }
-  const side = thread.run.turns.scopes.get(active) ?? (yield* prepareSide(scoped, active, options))
-  thread.run.turns.scopes.set(active, side)
+  const side = yield* preparedSide(scoped, active, options)
   const peer = thread.sides[otherSide(active.side)]
   thread.deliveries.begin(peer.kind === "handler" ? active.role : undefined)
   const boundary = yield* promptTurn(side, scoped, options, reason !== "queue")
@@ -491,17 +503,22 @@ export const prepareSteps = Effect.fnUntraced(function* (
     const store = yield* RunStore
     let head = yield* store.nextQueued(threadId, run)
     const entry = head?.kind === "agent" ? head : undefined
+    const name = entry?.agentName ?? run.turns.agentName ?? base.thread.agentId
+    // F1: a queued agent leaves the queue only once its scope and the side it starts are ready, provider included, so
+    // a setup failure leaves the entry queued.
+    const scope =
+      run.turns.agents.get(name) ??
+      (yield* prepareAgentScope({ ...base, thread: yield* (yield* ThreadStore).getThread(threadId) }, name, options))
     if (entry) {
+      const starts = queueRecipient(scope.sides, undefined)
+      if (starts.kind === "prompt")
+        yield* preparedSide({ ...scope, secrets: promptSecrets(starts, scope.secrets) }, starts, options)
       yield* store.consumeQueued(threadId, entry.seq, run).pipe(
         Effect.tap(() => Effect.sync(() => run.recordTaken(entry.seq))),
         Effect.uninterruptible,
       )
       head = yield* store.nextQueued(threadId, run)
     }
-    const name = entry?.agentName ?? run.turns.agentName ?? base.thread.agentId
-    const scope =
-      run.turns.agents.get(name) ??
-      (yield* prepareAgentScope({ ...base, thread: yield* (yield* ThreadStore).getThread(threadId) }, name, options))
     run.turns.agentName = name
     run.turns.agents.set(name, scope)
     return yield* advance(scope, options, head, !!entry)

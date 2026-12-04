@@ -1168,6 +1168,15 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         const { id } = yield* createThread("assistant")
         const state = yield* stateAtRest(id)
         const sql = yield* SqlClient
+        // History attaches an earlier version of the photo, which the loop below replaces, so its reference is stale.
+        yield* Effect.promise(() => state.writeFile(photo, "earlier", "image/jpeg"))
+        yield* appendMessages(id, [
+          {
+            role: "user",
+            content: "earlier version",
+            attachments: [{ type: "file", id: "", path: photo, name: "photo.jpg", mimeType: "image/jpeg", size: 0 }],
+          },
+        ])
         const expected: AttachmentRef[] = []
         for (const [path, mimeType, text] of [
           [photo, "image/jpeg", "photo"],
@@ -1192,12 +1201,12 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         }
         const [image, pdf, txt] = expected
         expect.assert(image && pdf && txt)
-        yield* appendMessages(id, [
-          { role: "user", content: "earlier version", attachments: [{ ...image, id: "stale", size: 1 }] },
-        ])
         const { outcome } = yield* sendMessage(id, "inspect")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
         const { messages } = yield* storedMessages(id)
+        const [earlier] = messages.find((m) => m.content === "earlier version")?.attachments ?? []
+        expect(earlier).toMatchObject({ path: photo, size: "earlier".length })
+        expect(earlier?.id).not.toBe(image.id)
         const caller = messages.find((m) => m.role === "assistant" && m.tool_calls !== null)
         const init = messages.filter((m) => m.depth === 1 && m.parent_id === caller?.id && m.role === "user")
         expect(init.map((m) => [m.content, m.attachments])).toEqual([

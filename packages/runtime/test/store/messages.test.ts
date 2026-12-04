@@ -580,30 +580,34 @@ describe("ThreadStore", () => {
               parentId: parent.id,
               arguments: { [nul("argument key")]: nul("argument") },
             })
-            const [message] = yield* appendMessages(thread.id, [
-              {
-                role: "tool",
-                content: nul("content"),
-                name: nul("name"),
-                tool_calls: nul("tool_calls"),
-                tool_call_id: nul("tool_call_id"),
-                reasoning_content: nul("reasoning_content"),
-                reasoning_details: nul("reasoning_details"),
-                prompt: nul("prompt"),
-                parent_id: nul("parent_id"),
-                attachments: [
-                  {
-                    id: nul("id"),
-                    type: "file",
-                    path: nul("path"),
-                    name: nul("name"),
-                    mimeType: "text/plain",
-                    size: 1,
-                  },
-                ],
-                metadata: { [nul("metadata key")]: nul("metadata") },
-              },
-            ])
+            const [message] = yield* appendMessages(
+              thread.id,
+              [
+                {
+                  role: "tool",
+                  content: nul("content"),
+                  name: nul("name"),
+                  tool_calls: nul("tool_calls"),
+                  tool_call_id: nul("tool_call_id"),
+                  reasoning_content: nul("reasoning_content"),
+                  reasoning_details: nul("reasoning_details"),
+                  prompt: nul("prompt"),
+                  parent_id: nul("parent_id"),
+                  attachments: [
+                    {
+                      id: nul("id"),
+                      type: "file",
+                      path: nul("path"),
+                      name: nul("name"),
+                      mimeType: "text/plain",
+                      size: 1,
+                    },
+                  ],
+                  metadata: { [nul("metadata key")]: nul("metadata") },
+                },
+              ],
+              true,
+            )
             yield* admitEntry(thread.id, { kind: "message", message: { role: "user", content: nul("queued") } }, claim)
             yield* admitEntry(
               thread.id,

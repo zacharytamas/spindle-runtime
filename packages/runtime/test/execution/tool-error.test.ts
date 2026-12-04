@@ -56,9 +56,11 @@ it("keeps valid file references and reports malformed attachments on the stored 
     { text: "done" },
   ])
   await using(spindleDriver, { provider, tools: { files } }, async (session, thread) => {
+    await (await session.state(thread)).writeFile(ref.path, "f", ref.mimeType)
     expect((await session.send(thread, "go")).reason).toBe("stop_on_response")
     const [result] = toolResults(await session.messages(thread))
-    expect(result?.attachments).toEqual([ref])
+    // The store gives a reference the id of its file's content, which no ThreadState method reports.
+    expect(result?.attachments).toEqual([{ ...ref, id: expect.any(String) }])
     expect(result?.tool_status).toBe("error")
     expect(result?.content).toContain("dropped 2 attachments")
   })

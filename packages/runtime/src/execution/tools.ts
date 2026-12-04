@@ -33,9 +33,9 @@ import {
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
+import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
 import { toJson } from "#runtime/store/json.ts"
-import type { Chain, KeyNotWellFormed, NewMessage, WriteOrigin } from "#runtime/store/model.ts"
+import type { Chain, FileRefused, KeyNotWellFormed, NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -420,10 +420,6 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
 
 export const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
 
-// A MIME type that holds a secret is replaced whole, because readers parse it as a media type and "[redacted]" is not one.
-export const safeMimeType = (mimeType: string, redact: (text: string) => string) =>
-  redact(mimeType) === mimeType ? mimeType : "application/octet-stream"
-
 export function projectAttachment(value: unknown, redact: (text: string) => string): AttachmentRef | undefined {
   if (!Predicate.isObject(value)) return undefined
   const ref: Record<string, unknown> = {}
@@ -510,14 +506,15 @@ export interface StoredResult {
 }
 
 // Rule 21: the result is stored without its new files, as a tool error that keeps its text and names each file.
-export const withoutFiles = <M extends NewMessage>(
+const withoutFiles = <M extends NewMessage>(
   { message, pending }: { readonly message: M; readonly pending: ReadonlyArray<PendingFile> },
   reason: string,
   names: ReadonlyArray<string> = pending.map((file) => file.name),
+  noun: "new file" | "attachment" = "new file",
 ): { readonly message: M; readonly pending: ReadonlyArray<PendingFile> } => {
   const paths = new Set<string>(pending.map((file) => file.path))
   const refs = (message.attachments ?? []).filter((ref) => !paths.has(ref.path))
-  const note = `Spindle did not store the new ${plural(names.length, "file", "files")} ${names.join(", ")}, because ${reason}`
+  const note = `Spindle did not store the ${plural(names.length, noun, `${noun}s`)} ${names.join(", ")}, because ${reason}`
   return {
     message: {
       ...message,
@@ -527,6 +524,28 @@ export const withoutFiles = <M extends NewMessage>(
     },
     pending: [],
   }
+}
+
+// Rules 20 and 21 and fix rule F4: the tool result a store refusal leaves. It drops the new files and the reference the
+// store refused, becomes an error, and its note names what it dropped by the final reference's name, which is user
+// text, so the note is redacted. Undefined when the message is not a tool result or names nothing the refusal drops.
+// Live completion and recovery's repair both apply it, so both store the same result.
+export const refusedResult = <M extends NewMessage>(
+  message: M,
+  pending: ReadonlyArray<PendingFile>,
+  error: FileRefused,
+  redact: (text: string) => string,
+): M | undefined => {
+  const paths = new Set<string>(pending.map((file) => file.path))
+  const dropped = new Map<string, string>()
+  for (const ref of message.attachments ?? [])
+    if ((paths.has(ref.path) || ref.path === error.path) && !dropped.has(ref.path)) dropped.set(ref.path, ref.name)
+  if (message.role !== "tool" || dropped.size === 0) return undefined
+  const kept = { ...message, attachments: (message.attachments ?? []).filter((ref) => !dropped.has(ref.path)) }
+  const reason = `the path ${JSON.stringify(error.path)} ${error.reason}`
+  const noun = paths.has(error.path) || !dropped.has(error.path) ? "new file" : "attachment"
+  const retry = withoutFiles({ message: kept, pending }, reason, [...dropped.values()], noun).message
+  return { ...retry, content: redact(retry.content ?? "") }
 }
 
 // Rule 19: a new file becomes a pending file and a reference to its pending path, in the result's order. Rule 21: one

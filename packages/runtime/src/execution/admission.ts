@@ -2,8 +2,8 @@ import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
 import { Data, Effect, Predicate, Result } from "effect"
 import { redactMetadata } from "#runtime/execution/messages.ts"
 import { isPlain, mapStrings, redactor, secretPatterns } from "#runtime/execution/redact.ts"
-import { projectAttachment, QueueRefused, REF_FIELDS, safeMimeType } from "#runtime/execution/tools.ts"
-import { newFile, type PendingFile, pendingRef } from "#runtime/store/FileStore.ts"
+import { projectAttachment, QueueRefused, REF_FIELDS } from "#runtime/execution/tools.ts"
+import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
 import { type NotJson, toPlain } from "#runtime/store/json.ts"
 import { type QueuedMessage, type QueueEntry, SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
@@ -181,11 +181,15 @@ const codePolicy = (
   if (writer !== undefined) {
     const { source, names } = writer
     const crossing = { source, items: attachments, secrets: { values: secrets, names }, message }
-    return Effect.succeed({ entry: { kind: "message", message: message(redact) }, files: [], crossing })
+    return Effect.succeed({ entry: { kind: "message", message: message(redact) }, files: [], crossing, redact })
   }
   const files = attachmentsOf(attachments, redact)
   if (typeof files === "string") return Effect.fail(queueRefused(files))
-  return Effect.succeed({ entry: { kind: "message", message: message(redact, files.refs) }, files: files.pending })
+  return Effect.succeed({
+    entry: { kind: "message", message: message(redact, files.refs) },
+    files: files.pending,
+    redact,
+  })
 }
 
 // Ownership decision 10 of the M1-6 round: queued tool arguments are data the tool acts on, so a secret refuses them.
@@ -198,7 +202,9 @@ const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: Rea
     const { target, side } = admission
     const entry = { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side } as const
     return (): Effect.Effect<Admitted, SecretInArguments> =>
-      holdsSecret(secrets, args) ? Effect.fail(new SecretInArguments()) : Effect.succeed({ entry, files: [] })
+      holdsSecret(secrets, args)
+        ? Effect.fail(new SecretInArguments())
+        : Effect.succeed({ entry, files: [], redact: redactor(secrets) })
   })
 
 // A policy reads only inert data and the live set, so the queue's transaction can run it.
@@ -219,7 +225,8 @@ export const admissionPolicy = (
     admission.kind === "agent"
       ? { kind: "agent", agentName: admission.agentName }
       : { kind: "message", message: admission.message }
-  return Effect.succeed(() => Effect.succeed({ entry, files: [] }))
+  // Fix rule F2: a human's text stays as typed, but what the store takes from a file row is redacted with the live set.
+  return Effect.succeed(() => Effect.succeed({ entry, files: [], redact: redactor(secrets) }))
 }
 
 // Design note rule C17 and review finding 2: the value is read once into inert data before any check, so a getter that

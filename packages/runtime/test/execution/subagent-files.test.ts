@@ -924,6 +924,98 @@ for (const kill of [false, true]) {
   )
 }
 
+// Fix rule F4: the parent's hook deletes the copy of the child's file before the tool message is stored, and may
+// classify the reference's name. The wait's reference is new on that message, so the live insert and recovery's repair
+// after a SIGKILL both send it through D1's check, and both store the same error result without it.
+for (const { kill, classify } of [
+  { kill: false, classify: false },
+  { kill: true, classify: false },
+  { kill: false, classify: true },
+  { kill: true, classify: true },
+]) {
+  it.live(
+    `F4: a blocking result whose copy the parent deleted is stored as the same error when ${kill ? "repaired" : "live"}${classify ? ", with its name classified" : ""}`,
+    () =>
+      Effect.gen(function* () {
+        const { db, gate, at } = yield* setupWithPrefix("spindle-deleted-copy-")
+        const fs = yield* FileSystem.FileSystem
+        const defs = at("subagents")
+        yield* fs.copy(fixture("subagents"), defs)
+        yield* fs.symlink(conformanceModules, at("node_modules"))
+        yield* fs.symlink(fixture("queue"), at("queue"))
+        yield* fs.writeFileString(
+          `${defs}/agents/agents/lead.ts`,
+          `export default {
+      name: "lead", hooks: ["relay_before"], sideB: { human: true },
+      sideA: { prompt: "lead", stopOnResponse: true, subagents: [{ agent: "keeper", blocking: true, parentCommunication: "explicit" }] }
+    }`,
+        )
+        const label = classify
+          ? 'await state.setEnv("REVIEW_LABEL", draft.attachments[0].name, { type: "secret" })'
+          : ""
+        yield* fs.writeFileString(
+          `${defs}/agents/hooks/relay_before.ts`,
+          `export default {
+      id: "relay_before", hook: "before_create_message",
+      execute: async (state, draft) => {
+        if (draft.role === "tool" && draft.name === "subagent_create") {
+          ${label}
+          await state.unlinkFile(draft.attachments[0].path)
+          await state.invokeTool("hold", { name: "unacknowledged" })
+        }
+        return draft
+      }
+    }`,
+        )
+        const script = at("review.json")
+        const files = ["/report-keeper-token-5d2f9e81.txt"]
+        yield* fs.writeFileString(
+          script,
+          JSON.stringify({
+            responses: [{ text: "done" }],
+            byModel: {
+              lead: {
+                responses: [calls("subagent_create", { agent: "keeper", name: "private reviewer" }), { text: "done" }],
+              },
+              keeper: { responses: [calls("finish", { result: "review complete", files })] },
+            },
+          }),
+        )
+        const args = ["run", "lead", "-m", "review", "--dir", defs, "--db", db, "--script", script]
+        const parent = yield* spindle(gate, args)
+        const exiting = yield* Effect.forkScoped(parent.exit)
+        yield* until(
+          "the tool-result hook or process exit",
+          Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe()),
+        )
+        expect(yield* exists(at("tool-entered-unacknowledged")), parent.err.join("\n")).toBe(true)
+        const id = yield* threadIn(parent)
+        const [wait] = yield* query(db, "SELECT attachments FROM subagent_waits")
+        const [ref] = JSON.parse(String(wait?.attachments)) as AttachmentRef[]
+        expect.assert(ref)
+        expect(ref.path).toMatch(copyPath)
+        expect(yield* query(db, "SELECT path FROM files WHERE thread_id=? AND path=?", [id, ref.path])).toEqual([])
+        if (kill) yield* parent.signal("SIGKILL")
+        else yield* fs.writeFileString(at("release-unacknowledged"), "")
+        yield* Fiber.join(exiting)
+        const name = classify ? "[redacted]" : ref.name
+        const note = `Spindle did not store the attachment ${name}, because the path ${JSON.stringify(ref.path)} does not exist, so a message cannot attach it`
+        for (const _ of [1, 2]) {
+          const reader = yield* spindle(gate, ["status", id, "--db", db])
+          expect(yield* reader.exit, reader.err.join("\n")).toBe(0)
+          const rows = yield* query(
+            db,
+            "SELECT tool_status,content,attachments FROM messages WHERE thread_id=? AND role='tool' AND name='subagent_create'",
+            [id],
+          )
+          expect(rows).toEqual([{ tool_status: "error", content: `review complete\n\n${note}`, attachments: null }])
+          expect(yield* query(db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+        }
+      }).pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+    40000,
+  )
+}
+
 // Fix round 1, blocker 3: the selector's key is a parent secret, so redaction renames it, and the optional schema field
 // drops the renamed key. Two absent values are not an unchanged selector, so the call commits nothing.
 const selectorKey = "attachmentPaths"

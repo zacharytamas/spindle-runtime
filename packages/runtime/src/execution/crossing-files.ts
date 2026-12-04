@@ -6,10 +6,10 @@ import { type Provenance, plainFields, type Writer } from "#runtime/execution/ad
 import type { Authority } from "#runtime/execution/authority.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { AdmissionError, RelayedControl } from "#runtime/execution/thread-state.ts"
-import { safeMimeType } from "#runtime/execution/tools.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
 import { nowMicros } from "#runtime/store/database.ts"
+import { safeMimeType } from "#runtime/store/FileStore.ts"
 import { type FilePath, toFilePath } from "#runtime/store/file-path.ts"
 import type { QueuedMessage, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
@@ -179,14 +179,14 @@ export const crossedMessage = <M extends QueueMessageInput>(
       )
 
 // Rule 50: subagent_message and a relayed queueMessage. The message and its copies are sanitized with one set, read when
-// the admission's transaction commits.
-export const crossedEntry = (sql: SqlClient, { entry, files, crossing }: Admitted, target: string) =>
+// the admission's transaction commits, and the store checks the copies' references with that set too (fix rule F2).
+export const crossedEntry = (sql: SqlClient, { entry, files, crossing, redact }: Admitted, target: string) =>
   entry.kind !== "message" || crossing === undefined
-    ? Effect.succeed({ entry, files })
+    ? Effect.succeed({ entry, files, redact })
     : Effect.gen(function* () {
-        const redact = yield* committed(sql, crossing)
-        const refs = crossing.items.length === 0 ? [] : yield* copiedRefs(sql, crossing, target, redact)
-        return { entry: { ...entry, message: crossing.message(redact, refs) }, files }
+        const writer = yield* committed(sql, crossing)
+        const refs = crossing.items.length === 0 ? [] : yield* copiedRefs(sql, crossing, target, writer)
+        return { entry: { ...entry, message: crossing.message(writer, refs) }, files, redact: writer }
       })
 
 // Rule 39 and R1: inside a close a refusal degrades. Nothing is copied, and the close's text names every attachment.

@@ -386,6 +386,7 @@ export const S26g: Scenario = {
       driver,
       { provider, tools },
       async (session, thread) => {
+        await (await session.state(thread)).writeFile("/doc", "four", "text/plain")
         await session.send(thread, "go")
         const result = firstToolResult(await session.messages(thread))
         expect([result?.content, result?.metadata, result?.attachments]).toEqual([
@@ -394,7 +395,8 @@ export const S26g: Scenario = {
           [
             {
               type: "file",
-              id: "doc",
+              // The store gives a reference the id of its file's content, which no ThreadState method reports.
+              id: expect.any(String),
               path: "/doc",
               mimeType: "text/plain",
               size: 4,

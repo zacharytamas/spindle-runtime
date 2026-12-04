@@ -207,6 +207,7 @@ export const S02c: Scenario = {
       driver,
       { provider, prompt: { includeChat: true }, tools: { noop: stubTool("Noop", "ok") } },
       async (session, thread) => {
+        await (await session.state(thread)).writeFile(ref.path, "a", ref.mimeType)
         await session.seed(thread, [
           { role: "assistant", content: "caption", attachments: [ref] },
           { role: "assistant", content: null, attachments: [ref] },
@@ -552,9 +553,15 @@ export const S24: Scenario = {
       driver,
       { provider, prompt: { includeChat: true, recentImageThreshold: 1 } },
       async (session, thread) => {
+        const state = await session.state(thread)
+        await state.writeFile(chart.path, new ArrayBuffer(chart.size), chart.mimeType, { width: 640, height: 480 })
+        await state.writeFile(notes.path, new ArrayBuffer(notes.size), notes.mimeType)
         await session.seed(thread, [{ role: "user", content: "see attached", attachments: [chart, notes] }])
+        const seeded = (await session.messages(thread))[0]?.attachments
+        // The store gives a reference the id of its file's content, which no ThreadState method reports.
+        expect(seeded).toEqual([chart, notes].map((ref) => ({ ...ref, id: expect.any(String) })))
         await session.send(thread, "what is in it?")
-        expect((await session.messages(thread))[0]?.attachments).toEqual([chart, notes])
+        expect((await session.messages(thread))[0]?.attachments).toEqual(seeded)
       },
     )
     expect(history(provider.requests[0]).map(sideOf)).toEqual([
