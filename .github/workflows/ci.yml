@@ -10,6 +10,10 @@ on:
       - "!**/*.md"
       - "!docs/**"
       - "packages/conformance/fixtures/**"
+      # Run `pnpm ignored` on a PR that adds a decision log or a review dump.
+      - "**/*.tsv"
+      - "docs/plans/trail/reviews/**"
+      - "docs/plans/media/**"
 
 jobs:
   check:

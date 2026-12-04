@@ -1,2 +1,7 @@
 node_modules/
 dist/
+
+# Decision logs and review dumps stay local (docs/plans/milestones.md rule 8). `pnpm ignored` fails if one is tracked.
+*.tsv
+docs/plans/trail/reviews/
+docs/plans/media/
