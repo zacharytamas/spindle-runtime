@@ -16,7 +16,6 @@ import {
 } from "#runtime/store/file-path.ts"
 import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
 import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
-import { someIndex } from "#runtime/untrusted.ts"
 
 const MiB = 1024 * 1024
 const chunkBytes = MiB
@@ -259,7 +258,8 @@ export const noteSecretPaths = (
 export interface RefWriter {
   // F2: the writer's live secret set. It checks every path the store keeps and redacts every fact taken from a row.
   readonly redact: (text: string) => string
-  // Rule 25: references already stored on the row that the write carries, such as a queued message's.
+  // Rule 25: references already stored on the row that the write carries, such as a queued message's. Each exempts at
+  // most one identical reference (fix rule F3).
   readonly stored?: ReadonlyArray<AttachmentRef> | undefined
 }
 
@@ -299,8 +299,12 @@ export const pendingFiles = (db: Database) => {
       // A carried reference has no canonical path to take, and a new one whose path is malformed is refused below.
       const planned: { readonly ref: AttachmentRef; readonly carried: boolean; readonly path?: FilePath }[] = []
       const dropped: string[] = []
+      // Fix rule F3: each stored reference exempts at most one identical reference, so a copy of it is new.
+      const unclaimed = [...stored]
       for (const ref of refs) {
-        const carried = someIndex(stored, (prior) => Equal.equals(prior, ref))
+        const claimed = unclaimed.findIndex((prior) => Equal.equals(prior, ref))
+        const carried = claimed !== -1
+        if (carried) unclaimed.splice(claimed, 1)
         const path = carried ? undefined : Result.getOrUndefined(toFilePath(ref.path))
         if (holdsSecret(ref.path) || (path !== undefined && holdsSecret(path))) dropped.push(ref.name)
         else planned.push({ ref, carried, ...(path !== undefined && { path }) })
