@@ -4,6 +4,7 @@ import { validatedArguments } from "#runtime/execution/assemble.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
 import { type Spawned, spawnImmediate, startImmediate } from "#runtime/execution/immediate.ts"
+import { rootParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -72,8 +73,9 @@ export const createThread = (
         Effect.gen(function* () {
           const control = (yield* ThreadSupervisor).control(thread.id)
           const rest = yield* atRest(thread, control, { learn: false, ...(secrets ? { secrets } : {}) })
-          yield* observeHooks(rest.hooks, "after_thread_created", [])
-          yield* startImmediate(rest.hooks, control, thread.id, spawned)
+          const hooks = yield* rootParentHooks(rest, agent)
+          yield* observeHooks(hooks, "after_thread_created", [])
+          yield* startImmediate(hooks, control, thread.id, spawned)
           return thread
         }),
       (thread) => reportCreated?.(thread.id) ?? Effect.void,

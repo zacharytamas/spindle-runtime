@@ -4,6 +4,7 @@ import { renderSystemPrompt, validatedArguments } from "#runtime/execution/assem
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { agentHooks, turnHooks } from "#runtime/execution/hooks.ts"
+import { preflightParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { contextOrigin, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
@@ -74,6 +75,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     yield* agentHooks(target)
     const active = sides.a.kind === "human" ? sides.b : sides.a
     if (active.kind === "human") return toolFailure("Handoff needs an automated side")
+    yield* preflightParentHooks(sides, active, secrets)
     const validated = active.kind === "prompt" ? yield* validatedArguments(active.prompt, args) : undefined
     if (active.kind === "prompt") {
       if (!context.providerOverride) yield* providerConfig(active.model, secrets)

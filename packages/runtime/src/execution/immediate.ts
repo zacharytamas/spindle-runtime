@@ -13,6 +13,7 @@ import {
   type Secrets,
 } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
+import { requireParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { declaredSides, learnSideSecrets, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
@@ -200,6 +201,7 @@ export const spawnImmediate = (
     for (const side of ["a", "b"] as const) {
       const config = side === "a" ? parent.agent.value.sideA : parent.agent.value.sideB
       const { scope, secrets } = yield* sideScope(parent.agent, config, sides, shared)
+      yield* requireParentHooks(parent.agent, config, scope, secrets)
       for (const relationship of relationshipsOf(config)) {
         const agent = yield* immediateAgent(parent, relationship, scope, secrets)
         if (agent === undefined) continue
