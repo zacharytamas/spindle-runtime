@@ -192,7 +192,9 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       deliveredTo: policy.deliveredTo,
       resultPrompt: policy.resultPrompt,
       files,
-      stored: policy.stored,
+      // Rule 25: the stored references are compared as this write redacts its own, so a label that became secret since
+      // they were stored still matches.
+      stored: policy.stored?.flatMap((ref) => projectAttachment(ref, redact) ?? []),
       redact,
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
