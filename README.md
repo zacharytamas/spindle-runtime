@@ -4,7 +4,7 @@ Spindle is a self-hosted runtime for [Standard Agent Specification](https://stan
 
 ## What works today
 
-Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped.
+Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped. M3b, subagents, is in progress: everything but parent hooks has landed.
 
 - Project loading and validation for local `agents/` definitions and packed packages.
 - Durable SQLite storage for threads, messages, queues, key-value data, thread environment values, and per-thread file trees.
@@ -13,6 +13,7 @@ Spindle runs Standard Agents projects from an `agents/` directory and stores thr
 - Function tools, prompt tools, handoff tools, session tools, and lifecycle hooks with configurable timeouts.
 - Typed thread environment values (`setEnv`), validated thread arguments in prompt interpolation, and secret redaction across tool output, hooks, and model requests.
 - Per-thread file storage through `ThreadState`, new file attachments from tools and queued messages, and recent PNG, JPEG, GIF, and WebP image attachments sent to vision models.
+- Subagents: child threads with a registry and lifecycle tools, a child's session close delivered to its parent, blocking waits, files and scoped values copied across threads, `setEnv` propagation to descendants, and immediate children.
 - An OpenAI-compatible provider (`openaiCompatible`) and a JSON-scripted provider (`--script`) for local testing.
 - CLI commands for validating projects, running agents, chatting, sending messages, checking status, and recovering threads.
 
@@ -169,7 +170,7 @@ node packages/runtime/dist/cli/main.js chat assistant \
 
 The full milestone plan is in [docs/plans/milestones.md](docs/plans/milestones.md). Version 1 covers M1 through M4.
 
-- M3b (next) adds subagents, child thread registries and lifecycle tools, cross-thread file and value copying, and parent hooks. See [docs/plans/m3b-subagents.md](docs/plans/m3b-subagents.md) and [docs/design/subagents.md](docs/design/subagents.md).
+- M3b (in progress) adds subagents. Parent hooks, the last part, are next. See [docs/plans/m3b-subagents.md](docs/plans/m3b-subagents.md) and [docs/design/subagents.md](docs/design/subagents.md).
 - M4 adds a long-lived HTTP server on Node and Bun, scheduled effects, `decide()`, and thread endpoints.
 - M5 adds the Thread Client API over HTTP and WebSocket.
 - M6 adds sandboxed `runCode` execution.
@@ -178,15 +179,15 @@ The full milestone plan is in [docs/plans/milestones.md](docs/plans/milestones.m
 
 ## Conformance
 
-`packages/conformance/requirements.json` holds 984 normative statements extracted from the spec commit pinned in `packages/conformance/spec.lock.json`. `packages/conformance/ledger.json` maps each statement to a status and to the passing tests that cover it. A statement counts as implemented only when the ledger names a passing test for it.
+`packages/conformance/requirements.json` holds 1003 normative statements extracted from the spec commit pinned in `packages/conformance/spec.lock.json`. `packages/conformance/ledger.json` maps each statement to a status and to the passing tests that cover it. A statement counts as implemented only when the ledger names a passing test for it.
 
 Current ledger counts:
 
-- 483 covered
-- 36 partial
-- 382 planned
-- 60 deferred
-- 23 not-testable
+- 577 covered
+- 32 partial
+- 308 planned
+- 61 deferred
+- 25 not-testable
 
 [packages/conformance/DIVERGENCES.md](packages/conformance/DIVERGENCES.md) documents disagreements between the spec text and `@standardagents/spec`, along with runtime limits.
 
