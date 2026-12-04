@@ -5,7 +5,7 @@ import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, QueueRefused, REF_FIELDS } from "#runtime/execution/tools.ts"
 import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
 import { type NotJson, toPlain } from "#runtime/store/json.ts"
-import { type QueuedMessage, type QueueEntry, ValueNotJson } from "#runtime/store/model.ts"
+import { type QueuedMessage, type QueueEntry, SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -40,6 +40,8 @@ export type Admission =
       readonly target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" }
       readonly args: unknown
       readonly side: "a" | "b" | null
+      // A crossing's tool name as the caller gave it, an identifier that its transaction checks (rule C36, R2).
+      readonly toolName?: string | undefined
     }
   | { readonly kind: "agent"; readonly agentName: string }
 
@@ -186,17 +188,22 @@ const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: Rea
     const plain = toPlain(admission.args === undefined ? {} : admission.args)
     if (Result.isFailure(plain)) return yield* notJson("queued arguments", plain.failure, secrets)
     const args = plain.success as Record<string, unknown>
-    const { target, side } = admission
+    const { target, side, toolName = target.qualifiedName } = admission
     const entry = { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side } as const
-    return (full: ReadonlySet<string> = secrets): Effect.Effect<Admitted, SecretInArguments> =>
-      holdsSecret(full, args)
+    // Rule C36 and R2: only a crossing's transaction reads a full set. It checks the name as given and as resolved first.
+    return (full?: ReadonlySet<string>): Effect.Effect<Admitted, SecretInArguments | SecretInValue> => {
+      if (full !== undefined && holdsSecret(full, undefined, toolName, target.qualifiedName))
+        return Effect.fail(new SecretInValue())
+      const set = full ?? secrets
+      return holdsSecret(set, args)
         ? Effect.fail(new SecretInArguments())
-        : Effect.succeed({ entry, files: [], redact: redactor(full) })
+        : Effect.succeed({ entry, files: [], redact: redactor(set) })
+    }
   })
 
 // A policy reads only inert data and the live set, so the queue's transaction can run it. A crossing's transaction
 // passes the full set it read (rule C36).
-type Policy = (full?: ReadonlySet<string>) => Effect.Effect<Admitted, QueueRefused | SecretInArguments>
+type Policy = (full?: ReadonlySet<string>) => Effect.Effect<Admitted, QueueRefused | SecretInArguments | SecretInValue>
 
 // Design note rule C9: one policy per entry kind, at the admission boundary. The effect reads the payload once into
 // inert data. The policy it returns reads only that data and the live set, and the queue's transaction runs it, so a

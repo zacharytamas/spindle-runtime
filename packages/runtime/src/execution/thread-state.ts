@@ -79,6 +79,7 @@ import {
   HandleExpired,
   InvalidArguments,
   invalid,
+  type SecretInValue,
   type Thread,
   type ThreadBusy,
   type ThreadNotFound,
@@ -109,6 +110,7 @@ export type AdmissionError =
   | FileRefused
   | QueueRefused
   | SecretInArguments
+  | SecretInValue
   | AttachmentRefused
 
 export interface DirectCall {
@@ -164,6 +166,8 @@ export interface RelayedControl {
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
     args: unknown,
+    // The name as the caller gave it. Without one, the resolved name is the only identifier (rule C36).
+    toolName?: string,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // Rule C21: an agent entry with the qualified name the writer's namespace resolved.
   readonly runAgent: (agentName: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
@@ -631,7 +635,7 @@ function toolMethods(
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
           const target = yield* queueTargetOf(state, toolName)
-          if (relayed) return yield* relayed.queueTool(target, given)
+          if (relayed) return yield* relayed.queueTool(target, given, toolName)
           const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
         }),

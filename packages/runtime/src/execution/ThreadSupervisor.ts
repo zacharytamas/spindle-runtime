@@ -402,7 +402,7 @@ const relayedControl = (
     // Rule 50: every message through a relayed handle crosses, so its attachments come from the writer's tree.
     queueMessage: (input, provenance) =>
       admitted({ kind: "message", author: "code", input, provenance, crossing: writerOf(authority) }),
-    queueTool: (tool, args) => admitted({ kind: "tool", target: tool, args, side: null }),
+    queueTool: (tool, args, toolName) => admitted({ kind: "tool", target: tool, args, side: null, toolName }),
     runAgent: (agentName) => admitted({ kind: "agent", agentName }),
     terminate: terminate(target, origin),
     status: statusOf(target),
