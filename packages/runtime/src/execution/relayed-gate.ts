@@ -1,5 +1,8 @@
 import type { ThreadState } from "@standardagents/spec"
-import { Data } from "effect"
+import { Data, type Effect, Predicate } from "effect"
+import type { WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 // Design note rule C13: the one error of the methods that M3b-6b opens on a handle to another thread.
 class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
@@ -100,14 +103,33 @@ export interface StoreGate {
   readonly check: () => void
   readonly gateNow: () => unknown
   readonly awaitGate: () => Promise<unknown>
+  readonly origin: WriteOrigin
+  readonly runPromise: (effect: Effect.Effect<void, unknown, RunStore>) => Promise<void>
 }
+
+// Fix round 2, R5: what a member tells its caller is checked like what it stores. An error's text and fields reach the
+// caller only after they are checked against the full set, a failure taken at the call included, so one that would show
+// a value classified on any thread of the crossing is refused with SecretInValue.
+const told =
+  ({ origin, runPromise }: StoreGate) =>
+  async (call: () => unknown) => {
+    try {
+      return await call()
+    } catch (error) {
+      const fields = Predicate.isObject(error) ? { ...error } : undefined
+      await runPromise(RunStore.use((store) => store.refuseHeld(origin, describeCause(error), fields)))
+      throw error
+    }
+  }
 
 // Rule C14 and review finding 6: every allowed method of a relayed handle checks its chain before it reads any argument,
 // so no getter of an argument runs for a handle whose chain has ended. A taking method checks the chain this process
 // knows, takes its arguments, and then passes the gate (rule C36). Every other method passes the gate first. Recheck
 // regression 1: a method that returns a Promise awaits the gate, so it waits for a connection another transaction holds.
 // Any future extension method not listed in ungated, taking, or gateKind is gated as async by default.
-export const gateFirst = (handle: ThreadState, { check, gateNow, awaitGate }: StoreGate) => {
+export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
+  const { check, gateNow, awaitGate } = gate
+  const reply = told(gate)
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
     const method: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined
@@ -118,7 +140,7 @@ export const gateFirst = (handle: ThreadState, { check, gateNow, awaitGate }: St
     const value = taking.has(key)
       ? async (...args: ReadonlyArray<unknown>) => {
           check()
-          return invoke(...args)
+          return reply(() => invoke(...args))
         }
       : isSync
         ? (...args: ReadonlyArray<unknown>) => {
@@ -127,7 +149,7 @@ export const gateFirst = (handle: ThreadState, { check, gateNow, awaitGate }: St
           }
         : async (...args: ReadonlyArray<unknown>) => {
             await awaitGate()
-            return invoke(...args)
+            return reply(() => invoke(...args))
           }
     Reflect.defineProperty(handle, key, { ...descriptor, value })
   }
