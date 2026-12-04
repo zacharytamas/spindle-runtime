@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { definePrompt } from "@standardagents/spec"
+import { type AttachmentRef, definePrompt } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -251,15 +251,13 @@ it.effect("C36: queueMessage refuses a classified attachment selector before it 
     const files = SqlClient.use((sql) => sql`SELECT thread_id,path FROM files ORDER BY thread_id,path`)
     const before = yield* files
     const admissions = yield* recordAdmissions
+    // A path crosses as a string (rule 50), which the package's type does not name.
+    const send = (content: string, item: unknown) =>
+      attempt(() => live.queueMessage({ role: "user", content, attachments: [item as AttachmentRef] }))
     const byRef = { type: "file", id: "any", path: privatePath, name: "notes.txt", mimeType: "text/plain", size: 7 }
-    const refused = yield* Effect.promise(async () => [
-      await attempt(() => live.queueMessage({ role: "user", content: "path", attachments: [privatePath] })),
-      await attempt(() => live.queueMessage({ role: "user", content: "ref", attachments: [byRef] })),
-    ])
+    const refused = yield* Effect.promise(async () => [await send("path", privatePath), await send("ref", byRef)])
     expect(yield* files).toEqual(before)
-    const accepted = yield* Effect.promise(() =>
-      attempt(() => live.queueMessage({ role: "user", content: "public", attachments: ["/notes/public.txt"] })),
-    )
+    const accepted = yield* Effect.promise(() => send("public", "/notes/public.txt"))
     expect([...refused, accepted]).toEqual(["SecretInValue", "SecretInValue", "done"])
     expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toEqual(["public"])
     yield* settled(ref)
