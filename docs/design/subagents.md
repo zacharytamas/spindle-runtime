@@ -99,7 +99,7 @@ This is M3b-6's revision. A relayed handle offers every member that the package'
 
 Every finding of the reviews listed at the end of this section is answered by a rule here, or does not apply because the rule it attacked no longer exists.
 
-Rules C1 to C18 keep the numbers that the reviews and the tests cite. C1 and C13 are rewritten. C8, C10, and C11 stay deleted, and their numbers are not reused. C19 to C33 are new. The appendix lists the sites M3b-6 opens and the rule that covers each.
+Rules C1 to C18 keep the numbers that the reviews and the tests cite. C1, C13, C31, and C33 are rewritten. C8, C10, and C11 stay deleted, and their numbers are not reused. C19 to C38 are new. C34 to C38 answer the design review of `32f65aeb`. The appendix lists the sites M3b-6 opens and the rule that covers each.
 
 ### Who owns each fact
 
@@ -260,13 +260,13 @@ C20. **The writer is the code that holds the handle, and target code is a new wr
 
 `cross` from a relayed handle keeps the handle's writer. `cross` from a local state takes that state's own. Target code that a crossing runs, a hook of a relayed message write or the tool of a direct run, gets a local state of the target. Its chain is the crossing's chain, so it ends with the caller (rules C7 and C29). Its writer is the target, because the code is the target's. So when that code crosses again, its attachments resolve in the target's tree and the target's names classify its text, while the fence still reads every link back to the first caller (finding 13).
 
-C21. **`runAgent` through a relayed handle admits an agent entry.** The name resolves in the namespace of the writer's definition, as `runAgent` on the writer's own thread does (`DIVERGENCES.md`, "runAgent on a thread"), and the entry stores the qualified name. The admission works as follows:
+C21. **`runAgent` through a relayed handle admits an agent entry.** The name resolves in the namespace of the writer's definition, which `Authority.writer` carries for a tool, a hook, or a handler alike, as `runAgent` on the writer's own thread does (`DIVERGENCES.md`, "runAgent on a thread"), and the entry stores the qualified name. The admission works as follows:
 - it is fenced on the chain at commit (rule C7);
 - it holds no text, so no secret policy applies (rule C9);
 - it sets `wake` (rule C12).
 
-It never claims the target inside the caller's call, and the caller never waits for the run:
-- An idle or failed target is claimed for its start obligation and runs in its own flow.
+The caller never waits for code of the target:
+- An idle or failed target is claimed in the admission's transaction for its start obligation, as every admission claims (ownership decision 6). Its run is attached and runs in its own flow, which no fact of the authority bounds (rule C12).
 - A running target keeps its flow. That flow takes the entry in queue order and switches its run-scoped agent there (`docs/design/sides-and-turns.md` rules 56 to 59).
 
 The target's stored agent does not change. A terminated target refuses the entry with `ThreadTerminated` and stores nothing. Once the entry commits, the caller's abort, termination, or end does not touch it (note 17).
@@ -499,22 +499,30 @@ Each cell applies rule C38. "Its own commit" is the member's own commit.
 
 ### What M3b-6 changes
 
-M3b-6a, the members that run no code of the target:
+The split falls on whether the caller awaits code of the target. An admission may start a run of the target, which runs in its own flow and is not awaited.
+
+M3b-6a, the members whose call awaits no code of the target:
 - `runAgent` through a relayed handle (rule C21);
 - `setEnv`, the file writes, and `deleteMessage` (rule C22);
-- `notifyParent` and `setStatus` (rule C25).
+- `notifyParent` and `setStatus` (rule C25);
+- for these members and the relayed admissions that M3b-1 built, the parts of rule C36 that apply where no target code runs. These are taking at the call, the full set at commit, and the refusal of a classified identifier;
+- `Authority` gains `writer`, with its thread, its definition, and its tool, and `caller` folds into it. A hook or a handler that holds a handle has no tool, and its definition still names the namespace of rule C21.
 
 `refusedMethods` keeps only `invokeTool`, `injectMessage`, and `updateMessage`.
 
 M3b-6b, the members that run code of the target, and everything they need:
-- `Authority` gains `writer`, `deadline`, `depth`, and `terminated`, and `caller` folds into `writer`. `writerOf` reads `writer`, not the chain's head (rules C19, C20, C26, and C27).
+- `Authority` gains `deadline`, `depth`, and `terminated`. `writerOf` reads `writer`, not the chain's head (rules C19, C20, C26, and C27).
 - `RelayedControl` gains the direct run, whose call takes the authority whole (rules C4 and C24).
 - The fence reports a link's end as `HandleExpired` (rule C30).
 - The relayed message write: it redacts before the hooks, resolves the target's hooks when it is called, and applies the deadline and the depth (rule C23).
 - The direct run on another thread: its linked set, its abort from the flows of its chain, and its pending registration on the caller's flow (rules C24, C28, and C29).
+- The wait cycle check, and the `waiters` column of `subagent_waits` in migration `0016` (rule C34).
+- Initialization under the run's own flow and limit, for every claim (rule C35).
+- The disclosure checks of rule C36, and the return of rule C37.
+- The order of rule C38: a member's pre-check before its first target hook, and its outcome by its own commit.
 - `RelayedHandleUnsupported` is deleted (rule C13).
 
-Neither part changes a local lifetime, deadline, or generation. Neither part adds a migration.
+Neither part changes a local deadline or generation. M3b-6b changes one local lifetime. A local direct run at rest no longer bounds initialization with the call's chain (rule C35). M3b-6b adds one migration, a column (rule C34).
 
 ### Findings 1 to 6 of the third recheck
 
