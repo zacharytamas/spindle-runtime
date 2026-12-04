@@ -155,6 +155,8 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
    - a root's birth hooks reread flags after commit;
    - declared package entries are indexed by manifest name instead of `__meta.packageId` (#73, Copilot thread).
 6. A child's implicit result entry (`execution/upward.ts`) enters the parent's queue without D1's existence check. Its references get the secret-path check at delivery, but not the check that the file exists (#76, fix round 1).
+7. R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
+8. The pre-existing invalid-arguments diagnostic of a relayed `queueTool` can format the tool name before that name is checked against the full set (#78, recheck of fix round 2).
 
 ## Rules for the next milestones
 
