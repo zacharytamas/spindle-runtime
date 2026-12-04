@@ -76,3 +76,12 @@ In `execution/step.ts`, `dispatch` consumes a queued `runAgent` entry before it 
   - in `docs/plans/milestones.md`, remove follow-up item 1 and the cleanup's `fabe486e` bullet.
 
 **Checks:** `pnpm check`, `bun --bun run check` and `pnpm fallow` once, before the push.
+
+## Fix round 1 (after the reading review of `094512d9`)
+
+Astra's reading review found five blocking findings. Codex left one P1 thread that is the same as finding 2. Each rule below is written as a definition, not as a list of cases. Each fix gets a failing test first. Astra's probes in `/private/tmp/spindle-pr76-read.78FVorJr/packages/runtime/test/execution/review-*.test.ts` are the starting point.
+
+- **F1 · An entry leaves the queue only after everything that can refuse it has succeeded.** For a `runAgent` entry, that means the agent scope and the selected side's setup, provider setup included. A failure at any of those steps leaves the entry queued, as D2 says. (Finding 1.)
+- **F2 · What gets stored is what gets checked.** The secret-path check reads the canonical path that will be persisted, not the path the writer typed. Every fact taken from a file row is redacted with the writer's live secret set before it is stored. This holds on every path that stores a reference: tool and hook writes, human admission, `queueMessage`, and delivery. (Finding 2 and the Codex thread, and finding 3.)
+- **F3 · Rule 25's exemption is counted per occurrence.** Each reference already stored on the message or queue row exempts at most one identical reference. Any other reference is new and is checked. (Finding 4.)
+- **F4 · One commit rule for a child's result.** Live completion and crash recovery store the same message for the same committed wait and the same hook output. Both compare against the committed wait in the same way, and both send added or changed references through D1's check. Recovery never inserts a reference that bypasses that check. (Finding 5.)
