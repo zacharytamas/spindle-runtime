@@ -1,7 +1,7 @@
 import type { ThreadState } from "@standardagents/spec"
 import { Data } from "effect"
 
-// Design note rule C13: the one error of every method that rule C1 refuses on a handle to another thread.
+// Design note rule C13: the one error of the methods that M3b-6b opens on a handle to another thread.
 class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
   readonly method: string
 }> {
@@ -16,28 +16,31 @@ const refuse =
   () =>
     Promise.reject(new RelayedHandleUnsupported({ method }))
 
-// Rule C1: each of these starts a run on the target in the caller's call, runs a target hook, or changes what the
-// target's later runs read with no policy for the source's secrets.
+// Rule C1: each of these runs code of the target inside the caller's call, which M3b-6b builds.
 // Rule C13: the refusal comes before the arguments and the chain check, and registers nothing.
 export const refusedMethods = () =>
   ({
     invokeTool: refuse("invokeTool"),
     injectMessage: refuse("injectMessage"),
     updateMessage: refuse("updateMessage"),
-    deleteMessage: refuse("deleteMessage"),
-    setEnv: refuse("setEnv"),
-    writeFile: refuse("writeFile"),
-    unlinkFile: refuse("unlinkFile"),
-    mkdirFile: refuse("mkdirFile"),
-    rmdirFile: refuse("rmdirFile"),
-    moveFile: refuse("moveFile"),
-    renameFile: refuse("renameFile"),
   }) satisfies Partial<ThreadState>
 
 type RefusedMethod = keyof ReturnType<typeof refusedMethods>
 // Rule C36: these take their arguments into inert data in the call, after the chain check this process knows and before
 // the store gate, which the call then passes in its own run (rule C14).
-const takingMethods = ["queueMessage", "setValue", "runAgent"] as const satisfies ReadonlyArray<keyof ThreadState>
+const takingMethods = [
+  "queueMessage",
+  "setValue",
+  "setEnv",
+  "writeFile",
+  "mkdirFile",
+  "unlinkFile",
+  "rmdirFile",
+  "moveFile",
+  "renameFile",
+  "deleteMessage",
+  "runAgent",
+] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
   [K in keyof ThreadState]-?: NonNullable<ThreadState[K]> extends (...args: never[]) => unknown ? K : never

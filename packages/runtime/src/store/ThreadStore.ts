@@ -126,6 +126,8 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
         ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = coalesce(${type ?? null}, thread_env.type)
         RETURNING type, transfer`
       const row = { name, value, ...(yield* requireThread(threadId, rows)) }
+      // Rule C22: a crossing's name is an identifier, and its value is data only when the row is stored as text.
+      yield* refuseHeld(sql, origin, Effect.succeed(row.type === "text" ? [name, input] : [name]))
       if (walk) yield* inherit(sql, threadId, row, walk)
       // Decision D7: an origin that ended while the tree was written commits nothing.
       const late = yield* fence(threadId, yield* selectRun(threadId), origin)

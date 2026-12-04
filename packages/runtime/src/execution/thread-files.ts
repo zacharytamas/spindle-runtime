@@ -11,6 +11,7 @@ import {
   segmentProblem,
   toFilePath,
 } from "#runtime/store/file-path.ts"
+import { toPlain } from "#runtime/store/json.ts"
 import { invalid, type WriteOrigin } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -115,8 +116,10 @@ const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
   if (!isDimension(width) || !isDimension(height)) return "writeFile width and height must be positive integers"
   const bytes = copyBytes(data)
   if (typeof bytes === "string") return bytes
+  // Design note rule C36: the metadata is taken with the bytes. A value JSON cannot hold stays for the store to refuse.
+  const taken = metadata === undefined ? undefined : Result.getOrElse(toPlain(metadata), () => metadata)
   const checked: WriteFileOptions = {
-    ...(metadata !== undefined && { metadata }),
+    ...(taken !== undefined && { metadata: taken as Record<string, unknown> }),
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
   }
