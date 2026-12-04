@@ -218,3 +218,41 @@ it.effect("C36: every file mutator refuses a path whose supplied form alone hold
     expect(destination).toBe("SecretInValue")
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+// Fix round 1, R3: what the call took decides the write, a failure to encode or size included. A caller that repairs its
+// metadata or transfers its buffer after the call changes nothing.
+it.effect("C36: writeFile keeps a metadata encoding failure taken at the call", () =>
+  Effect.gen(function* () {
+    const { live, own } = yield* family
+    const metadata: Record<string, unknown> = { revision: 1n }
+    const { pending } = yield* holdingConnection(
+      Effect.sync(() => {
+        const pending = attempt(() => live.writeFile("/review", "demo", "text/plain", { metadata }))
+        metadata.revision = 2
+        return { pending }
+      }),
+    )
+    const outcome = yield* Effect.promise(() => pending)
+    const safe = yield* Effect.promise(() => attempt(() => live.writeFile("/safe", "demo", "text/plain", { metadata })))
+    expect([outcome, safe]).toEqual(["ValueNotJson", "done"])
+    expect(yield* Effect.promise(() => own.statFile("/review"))).toBeNull()
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+it.effect("C36: writeFile keeps an oversized buffer's refusal when the caller transfers it after the call", () =>
+  Effect.gen(function* () {
+    const { live, own } = yield* family
+    const bytes = new ArrayBuffer(256 * 1024 * 1024 + 1)
+    const { pending } = yield* holdingConnection(
+      Effect.sync(() => {
+        const pending = attempt(() => live.writeFile("/oversized", bytes, "application/octet-stream"))
+        structuredClone(bytes, { transfer: [bytes] })
+        return { pending }
+      }),
+    )
+    const outcome = yield* Effect.promise(() => pending)
+    const safe = yield* Effect.promise(() => attempt(() => live.writeFile("/small", new ArrayBuffer(1), "text/plain")))
+    expect([outcome, safe]).toEqual(["FileRefused", "done"])
+    expect(yield* Effect.promise(() => own.statFile("/oversized"))).toBeNull()
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
