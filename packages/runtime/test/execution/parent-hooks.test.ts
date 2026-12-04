@@ -921,7 +921,13 @@ it.effect("fails a child's start when its birth hook enables a broken relationsh
   })
   const branch = child("branch", [], {
     hooks: ["enable"],
-    sideA: { handler: "idle", subagents: [{ agent: "good", immediate: true }, { agent: "gate", optional: "ON" }] },
+    sideA: {
+      handler: "idle",
+      subagents: [
+        { agent: "good", immediate: true },
+        { agent: "gate", optional: "ON" },
+      ],
+    },
   })
   return Effect.gen(function* () {
     const { id } = yield* root()
