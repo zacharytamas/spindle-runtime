@@ -85,7 +85,7 @@ Spindle adds a runtime lifecycle tool to `Callable` in `turn.ts`, beside functio
 25. `children` is the registry of this thread, read once per handle, on the first access, so a step that never reads it pays nothing (M3b-1 build: reading it when the handle was built cost a step 2.1 ms to 7.1 ms at 1000 children). It is a property in the package type, so it cannot query SQLite on every access. A handle built later sees later children.
 26. `getChildThread(reference)` returns a relayed handle on a child of this thread, else `null`. `getParentThread()` returns a relayed handle on the parent, or `null` on a root (`specification:threads:28e54701`). A relayed handle offers every member of `ThreadState` (rule C1). Section 16 item 11 says what is recorded in `DIVERGENCES.md`.
 27. **Authority is a chain.** Section 6a defines it. Every member checks the chain before it runs (rule C14). Every write through a relayed handle commits only while every authority the handle was reached through still holds (rule C7). Target code that a crossing runs is bounded by the same chain (rule C20), and a direct run on another thread is aborted when a flow of the chain is (rule C29). An admission ends the chain (rule C12, recheck new defect 3).
-28. A relayed handle acts on its target as an external caller, because its origin has no flow (rule C4). It has `execution: null`. So `stopSession` rejects, because the package documents it as throwing outside an active execution. `notifyParent` and `setStatus` follow rule C25, which waits for question 1 of section 6a. Until the lead answers it, they reject as they do today.
+28. A relayed handle acts on its target as an external caller, because its origin has no flow (rule C4). It has `execution: null`. So `stopSession` rejects, because the package documents it as throwing outside an active execution. `notifyParent` and `setStatus` follow rule C25.
 29. **Two argument objects, each with one reader.** `ThreadState.arguments` on a child is `creation_arguments`, on every run and through every handle (`specification:threads:ef0531e9`). `threads.arguments` holds the invocation arguments. A create writes it equal to `creation_arguments`, and a handoff inside a child replaces it with the handoff's own arguments, as M2b does on a root. A side prompt's `requiredSchema` validates `threads.arguments` alone, so a strict handoff target sees only the keys it was given. A nested prompt tool validates its own call's inputs, as today, and never thread arguments. The handoff rule is recorded in `DIVERGENCES.md`.
 30. **Interpolation on a child.** Both sides of a child render with the top-level keys of `creation_arguments`, then the keys of the validated `threads.arguments` that `creation_arguments` lacks, in every included prompt as well (`specification:subagents:3890a235`). Creation keys win, because Subagents section 5.1 makes them available on every activation for the life of the thread (recheck 2). A side with no `requiredSchema` renders the stored objects, which side A's schema validated at create. Today `assemble.ts` passes arguments to rendering only after a schema validates them, so side B of a child would see none (review finding 6).
 
@@ -124,7 +124,7 @@ C1. **A relayed handle offers every member of `ThreadState`.** A relayed handle 
 3. **Data writes.** These are `setValue`, `setEnv`, every file write (`writeFile`, `unlinkFile`, `mkdirFile`, `rmdirFile`, `moveFile`, `renameFile`), `deleteMessage`, and `terminate`. Each is one fenced transaction that runs no code of the target (rules C16, C17, and C22).
 4. **Message writes.** These are `injectMessage` and `updateMessage`. Each runs the target's message hooks inside the caller's call (rule C23).
 5. **Direct invocation.** This is `invokeTool`, the lifecycle tools included. It starts a direct run on the target, which serves the caller (rule C24).
-6. **Session members.** `stopSession` rejects as rule 28 says, because the package documents it as throwing "if called outside an active execution context", and a relayed handle has no execution. `notifyParent` and `setStatus` act as the target toward its own parent (rule C25), pending question 1.
+6. **Session members.** `stopSession` rejects as rule 28 says, because the package documents it as throwing "if called outside an active execution context", and a relayed handle has no execution. `notifyParent` and `setStatus` act as the target toward its own parent (rule C25).
 
 `emit` does nothing. The members that arrive with M4, M5, M7, and the Users page reject on a relayed handle as on every handle. A relayed handle offers what a handle at rest on its target offers. The rules of this section add the source's secrets, the caller's deadline and depth, and the chain.
 
@@ -314,12 +314,12 @@ C24. **`invokeTool` through a relayed handle starts a direct run on the target, 
   - Entries admitted above its watermark start afterward, and a start obligation it left pending is claimed again (ownership decision 6).
   - It takes part in no session (rule 1), so it pauses none. It closes one only through a session-terminal action its own code asked for (rule C31).
 
-C25. **`notifyParent` and `setStatus` through a relayed handle act as the target toward its own parent. This rule waits for question 1.** A relayed `notifyParent(content)` queues the silent message of rule 40 on the target's parent, as the target, with `subagent_id` naming the target. A relayed `setStatus(status)` writes the target's `status_text` (rule 41). Each one:
+C25. **`notifyParent` and `setStatus` through a relayed handle act as the target toward its own parent.** A relayed `notifyParent(content)` queues the silent message of rule 40 on the target's parent, as the target, with `subagent_id` naming the target. A relayed `setStatus(status)` writes the target's `status_text` (rule 41). Each one:
 - is fenced on the chain at commit;
 - is redacted with the authority's live set (rule 43 and rule C9);
 - is checked by the one `signalProblem` of rules 40 and 41.
 
-On a root target, each resolves and writes nothing. The lead decided on 2026-12-02 to keep a relayed `setStatus` refused, because `status_text` is the child's own report. Until the lead answers question 1, both keep rule 28's error.
+On a root target, each resolves and writes nothing. On 2026-12-02 the lead kept a relayed `setStatus` refused, because `status_text` is the child's own report. On 2026-12-04 the lead allowed both, to match the spec (question 1).
 
 C26. **A crossing's deadline is the deadline of the code that holds the handle.** `cross` takes the deadline from one of these sources:
 - the deadline of the source's callback: its hook call, its tool callback, or its prompt callback, whichever is earliest;
@@ -404,7 +404,7 @@ So the hook's handle meets a child at rest. The hook can seed the child's histor
 M3b-6a, the members that run no code of the target:
 - `runAgent` through a relayed handle (rule C21);
 - `setEnv`, the file writes, and `deleteMessage` (rule C22);
-- `notifyParent` and `setStatus`, if question 1 allows them (rule C25).
+- `notifyParent` and `setStatus` (rule C25).
 
 `refusedMethods` keeps only `invokeTool`, `injectMessage`, and `updateMessage`.
 
@@ -497,7 +497,7 @@ On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to
 
 ### The divergence and the ledger
 
-**M3b-6a** edits the entry "A relayed handle starts no work on the other thread". The handle now refuses only `invokeTool`, `injectMessage`, and `updateMessage`, and also `notifyParent` and `setStatus` unless question 1 allows them. The two ledger entries stay `partial`.
+**M3b-6a** edits the entry "A relayed handle starts no work on the other thread". The handle now refuses only `invokeTool`, `injectMessage`, and `updateMessage`,  The two ledger entries stay `partial`.
 
 **M3b-6b** makes these changes.
 - It deletes that entry.
@@ -537,10 +537,10 @@ M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:t
 - **The write depth crosses** (rule C27).
 - **`after_subagent_created` runs before its child is woken** (rule C33).
 
-### Questions for the lead
+### Questions for the lead, answered on 2026-12-04
 
-1. **`notifyParent` and `setStatus` through a relayed handle** (rule C25). On 2026-12-02 the lead kept a relayed `setStatus` refused, because `status_text` is the child's own report. Since 2026-12-04, Spindle matches the spec where it can. Threads section 1.2 makes `ThreadState` one interface, and section 9.3 gives `setStatus` the effect "Update this thread's status in the parent registry" with no limit on who calls it. Allowing both would let a parent's code relabel its child's registry entry and send a notification as the child. Users who read the registry would notice either way, and allowing them cannot be taken back without breaking code. This note recommends allowing both under rule C25. If the lead keeps them refused, they keep rule 28's error, and a narrower divergence stays.
-2. **Provenance on a handle of a handle,** carried over from M3b-1, where this note found no answer. `forwarded_from` and `subagent_id` name the chain's last link, the immediate source (rules C12 and C20). So a message that a root's code writes through `child.getChildThread(grandchild)` says it came from the child. Subagents section 6.5 calls `forwarded_from` "the origin thread/message of forwarded content", which can be read as the root. M3b-6 extends the question to `injectMessage`. This note recommends the immediate source, which is today's behavior and matches the relationship that decides the role (rule 22).
+1. **`notifyParent` and `setStatus` through a relayed handle** (rule C25). On 2026-12-02 the lead kept a relayed `setStatus` refused, because `status_text` is the child's own report. Since 2026-12-04, Spindle matches the spec where it can. Threads section 1.2 makes `ThreadState` one interface, and section 9.3 gives `setStatus` the effect "Update this thread's status in the parent registry" with no limit on who calls it. Allowing both would let a parent's code relabel its child's registry entry and send a notification as the child. Users who read the registry would notice either way, and allowing them cannot be taken back without breaking code. **Answered: allowed under rule C25,** to match the spec.
+2. **Provenance on a handle of a handle,** carried over from M3b-1, where this note found no answer. `forwarded_from` and `subagent_id` name the chain's last link, the immediate source (rules C12 and C20). So a message that a root's code writes through `child.getChildThread(grandchild)` says it came from the child. Subagents section 6.5 calls `forwarded_from` "the origin thread/message of forwarded content", which can be read as the root. M3b-6 extends the question to `injectMessage`. **Answered: the immediate source,** which is today's behavior and matches the relationship that decides the role (rule 22).
 
 ### Appendix. The crossings inventory
 
@@ -747,6 +747,6 @@ The pull requests and what each builds:
 - **M3b-3, blocking waits and the tree's lifetime.** Section 7 and thread-ownership M3b decisions 2 to 4, with the CLI's human answer.
 - **M3b-4, files, values, and immediate spawning.** Sections 10, 11, and 13. The design review of `56df693` raised a finding that belongs here, and M3b-1 leaves it to this pull request. Its finding 11 reads: "M3b-4 relayed messages accept attachments. The package permits inline bytes as well as references, so forwarding to ordinary admission can create target files directly. Specify inline-byte refusal or an explicit byte policy and sanitize copied file metadata before insertion in either direction. For a multi-hop handle, specify which source tree supplies the path and verify its version there. Exempt intentionally transferred, classified `scopedEnv` values from rule 17's blanket redaction." M3b-4 decides whether a relayed attachment may carry inline bytes, sanitizes copied file metadata in both directions, names the tree a multi-hop handle's path resolves in and checks its version there, and keeps a classified `scopedEnv` value out of rule 17's redaction.
 - **M3b-5, parent hooks.** Section 12.
-- **M3b-6, relayed handles that match the spec.** Section 6a as revised on 2026-12-04, in two pull requests. M3b-6a opens the members that run no code of the target: `runAgent`, `setEnv`, the file writes, `deleteMessage`, and, if question 1 of section 6a allows them, `notifyParent` and `setStatus`. M3b-6b opens `injectMessage`, `updateMessage`, and `invokeTool`, and builds rule C33's wake order. It covers `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4`. `docs/plans/briefs/m3b-6.md` is the brief.
+- **M3b-6, relayed handles that match the spec.** Section 6a as revised on 2026-12-04, in two pull requests. M3b-6a opens the members that run no code of the target: `runAgent`, `setEnv`, the file writes, `deleteMessage`, `notifyParent`, and `setStatus`. M3b-6b opens `injectMessage`, `updateMessage`, and `invokeTool`, and builds rule C33's wake order. It covers `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4`. `docs/plans/briefs/m3b-6.md` is the brief.
 
 Each build reads the Subagents page and Runtime sections 7, 8, and 10 for statements that carry no keyword, and adds the ones it finds to `requirements.extra.json`.
