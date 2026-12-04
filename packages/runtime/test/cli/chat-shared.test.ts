@@ -54,7 +54,10 @@ describe("spindle chat beside other processes", () => {
         const thread = yield* threadOf(made)
         const previous = "synthetic-previous-token"
         const current = "synthetic-current-token"
-        yield* query(db, "INSERT INTO thread_env VALUES (?, 'TOKEN', ?, 'secret')", [thread, previous])
+        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'TOKEN', ?, 'secret')", [
+          thread,
+          previous,
+        ])
         const session = yield* chat(gate, ["assistant", ...dir, "--db", db, "--thread", thread])
         yield* prompt(session, 1)
         yield* query(db, "UPDATE thread_env SET value = ? WHERE thread_id = ? AND name = 'TOKEN'", [current, thread])

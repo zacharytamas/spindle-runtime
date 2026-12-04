@@ -31,13 +31,15 @@ export interface ThreadEnvRow {
   readonly name: Text
   readonly value: Text
   readonly type: ThreadEnv["type"]
+  readonly transfer: 0 | 1
 }
 
-export const threadEnvColumns = [textColumn("name"), textColumn("value"), "type"].join(", ")
+export const threadEnvColumns = [textColumn("name"), textColumn("value"), "type", "transfer"].join(", ")
 export const toThreadEnv = (row: ThreadEnvRow): ThreadEnv => ({
   name: text(row.name),
   value: text(row.value),
   type: row.type,
+  transfer: row.transfer === 1,
 })
 
 export interface ThreadRow {

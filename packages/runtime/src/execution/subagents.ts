@@ -8,27 +8,24 @@ import { type CrossingSource, classify, cross } from "#runtime/execution/authori
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
-import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
-import { countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
+import { type EnvScope, loadThreadSecrets } from "#runtime/execution/env.ts"
+import type { HookScope } from "#runtime/execution/hooks.ts"
+import { announceChildren, spawnImmediate } from "#runtime/execution/immediate.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import {
   callerView,
   declaresRelationships,
-  deferredOption,
   descriptionOf,
-  hasImmediate,
-  immediateRefusal,
   modelView,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
-import { relayFrom } from "#runtime/execution/thread-state.ts"
-import { describe, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
-import { type LifecycleTool, type Loaded, lookup, type Side } from "#runtime/execution/turn.ts"
+import { resolveTransfers, SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
+import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
+import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { toJson, toPlain } from "#runtime/store/json.ts"
 import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
-import { classifiedAt, SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
-import type { Stores } from "#runtime/store/sqlite.ts"
+import { classifiedAt, envRowsAt, SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Design note section 4: the three lifecycle tools, run for a model call or for code.
@@ -37,6 +34,8 @@ interface LifecycleCall {
   readonly side: Side
   readonly view: ReadonlyArray<{ readonly name: string; readonly declared: SubagentRelationship }>
   readonly origin: WriteOrigin
+  // Rule 46: the env the calling code reads, where a create resolves the values it transfers.
+  readonly scope: EnvScope
 }
 
 const success = (value: unknown): ToolOutcome => ({
@@ -182,6 +181,8 @@ const refused = (
   error: { readonly _tag: string; readonly message: string },
 ): Effect.Effect<ToolOutcome | undefined, Lost> => {
   if (error instanceof SubagentMaxInstances) return Effect.succeed(maxInstancesResult(error))
+  if (error instanceof SubagentEnvRequired)
+    return Effect.succeed(errorResult(error.message, "subagent_env_required", { missing: [...error.missing] }))
   if (error._tag === "HandleExpired") return Effect.undefined
   if (!isLost(error)) return Effect.succeed(toolFailure(error.message))
   context.execution.failPrompt(error)
@@ -191,39 +192,34 @@ const refused = (
 // Rule 19 and review finding 3: the hooks run with the creating call's inherited deadline, and each hook's state writes
 // under the lifecycle call's origin. Each hook's child handle is cross of that hook's own state, the same crossing as a
 // lookup through the state, so both end with that hook call and with the lifecycle call before it.
-const afterCreated = Effect.fnUntraced(
-  function* (call: LifecycleCall, reference: string) {
-    const { context } = call
-    if (countHooks(context.hooks, "after_subagent_created") === 0) return
-    const target = yield* (yield* ThreadStore).getThread(reference)
-    const services = yield* Effect.context<Registry | Stores>()
-    const own = lifecycleSource(call)
-    const link = { threadId: own.threadId, origin: own.origin }
-    const hooks: HookScope = {
-      ...context.hooks,
-      deadlineNanos: context.deadlineNanos,
-      stateFor: (hook, hookCall) => context.hooks.stateFor(hook, hookCall, [link]),
-    }
-    yield* observeHooks(hooks, "after_subagent_created", [], {
-      argsFor: (state) => [Effect.runSyncWith(services)(relayFrom(state, target))],
-    })
-  },
-  Effect.catch((error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)),
-)
+const afterCreated = (call: LifecycleCall, reference: string) => {
+  const { context } = call
+  const own = lifecycleSource(call)
+  const link = { threadId: own.threadId, origin: own.origin }
+  const hooks: HookScope = {
+    ...context.hooks,
+    deadlineNanos: context.deadlineNanos,
+    stateFor: (hook, hookCall) => context.hooks.stateFor(hook, hookCall, [link]),
+  }
+  return announceChildren(hooks, [reference])
+}
 
 // Rule 17: what a create writes, every value derived from the validated arguments and the definitions redacted with
 // the parent's classification at commit, so none reaches the child or its registry entry in plain text (review finding
-// 11, fix round 2). Rule 50: the files its caller named cross from the caller's tree in the create's transaction.
+// 11, fix round 2). Rule 50: the files its caller named cross from the caller's tree in the create's transaction. Rules
+// 46 and 61: the transferred values go to the child verbatim, and its immediate tree spawns in the same transaction.
 const childRow = Effect.fnUntraced(function* (
   call: LifecycleCall,
   { name: relationship, declared }: LifecycleCall["view"][number],
-  child: Loaded<AgentDefinition>,
+  child: Loaded<AgentDefinition, "agent">,
   name: string,
   given: Record<string, unknown>,
   files: ReadonlyArray<unknown>,
   secrets: ReadonlySet<string>,
+  transfers: ReadonlyArray<Transfer>,
 ) {
   const { context } = call
+  const services = yield* Effect.context<Registry>()
   const redact = redactor(secrets)
   const args = mapStrings(given, redact, redact)
   const label = declared.initAgentNameProperty === undefined ? undefined : args[declared.initAgentNameProperty]
@@ -243,16 +239,57 @@ const childRow = Effect.fnUntraced(function* (
     parentCommunication: declared.parentCommunication ?? "implicit",
     maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
     creationArguments: args,
+    transfers,
+    // Recheck 1 F6: a promoted display value also redacts what a row of the caller's classifies under another name.
+    immediate: (sql: SqlClient, id: string) =>
+      Effect.flatMap(envRowsAt(sql, context.thread.id), (rows) => {
+        const named = rows.filter((row) => row.type === "secret" || row.transfer || context.secrets.names.has(row.name))
+        return spawnImmediate(sql, {
+          id,
+          agent: child,
+          env: transfers,
+          ancestors: [child.qualifiedName],
+          known: secrets,
+          caller: context.execution.callerSecrets,
+          live: context.secrets.values,
+          named,
+          creatorAgent: context.turn.agent.qualifiedName,
+        })
+      }).pipe(
+        Effect.map((tree) => tree.map((spawned) => spawned.reference)),
+        Effect.provideContext(services),
+      ),
     firstMessage: admitted.entry.message,
     withCopies: (sql: SqlClient, target: string) =>
       crossedMessage(
         sql,
         admitted.entry.message,
-        { source: context.thread.id, items: files, secrets: context.secrets },
+        { source: context.thread.id, items: files, secrets: { values: secrets, names: context.secrets.names } },
         target,
       ),
   } as const
 }, Effect.orDie)
+
+// Review findings 2 and 7: a fresh child's transfers read the parent's rows through the create's transaction, so a value
+// committed while the arguments were validated is the one the child gets.
+const transfersAt = Effect.fnUntraced(function* (
+  sql: SqlClient,
+  call: LifecycleCall,
+  { name, declared }: LifecycleCall["view"][number],
+) {
+  const rows = new Map((yield* envRowsAt(sql, call.context.thread.id)).map((row) => [row.name, row]))
+  const secrets = { ...call.context.secrets, threadEnv: (variable: string) => Effect.succeed(rows.get(variable)) }
+  return yield* resolveTransfers(name, declared, call.scope, secrets)
+})
+
+// Rule 16: the live instance that a blocking singleton's create would continue, which its transaction selects again.
+const liveSingleton = (call: LifecycleCall, { name, declared }: LifecycleCall["view"][number]) =>
+  declared.blocking === true && declared.maxInstances === 1
+    ? Effect.map(
+        SubagentStore.use((store) => store.list(call.context.thread.id)),
+        (rows) => rows.find((row) => row.relationship === name && row.terminated_at === null),
+      )
+    : Effect.undefined
 
 // Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
 // redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
@@ -261,10 +298,11 @@ const childRow = Effect.fnUntraced(function* (
 const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: LifecycleCall["view"][number],
-  child: Loaded<AgentDefinition>,
+  child: Loaded<AgentDefinition, "agent">,
   name: string,
   given: Record<string, unknown>,
   files: ReadonlyArray<unknown>,
+  hidden: boolean,
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
@@ -280,24 +318,31 @@ const commitChild = Effect.fnUntraced(function* (
         values: new Set(),
         names: context.secrets.names,
       })
-      const redact = redactor(classified)
-      if (JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given))
-        return yield* new ArgumentsClassified()
+      // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
+      // validated arguments as they are too.
+      const transfers = singleton === undefined ? yield* transfersAt(sql, call, relationship) : []
+      const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
+      const changed = JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given)
+      // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
+      if (changed || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
       if (singleton !== undefined)
         yield* Effect.flatMap(
           ThreadStore.use((store) => store.getThread(singleton)),
           (target) => classify(target, context.secrets.values),
         ).pipe(Effect.orDie)
-      const secrets = new Set([...classified, ...context.secrets.values])
-      return yield* childRow(call, relationship, child, name, given, files, secrets)
+      // Decision D4: an ordinary field never shows a transferred value, whatever its display type.
+      const secrets = new Set([...classified, ...context.secrets.values, ...transfers.map((row) => row.value)])
+      return yield* childRow(call, relationship, child, name, given, files, secrets, transfers)
     })
   const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
-  const started = Effect.andThen(
-    context.control.of(reference).wake,
-    "continued" in created.success ? Effect.void : afterCreated(call, reference),
-  )
+  const spawned = "spawned" in created.success ? created.success.spawned : []
+  const wakes = Effect.forEach([reference, ...spawned], (id) => context.control.of(id).wake, {
+    concurrency: 1,
+    discard: true,
+  })
+  const started = Effect.andThen(wakes, "continued" in created.success ? Effect.void : afterCreated(call, reference))
   if (wait === undefined) {
     yield* started
     return success({ reference, relationship: relationship.name, status: "running" })
@@ -314,19 +359,24 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   if (Result.isFailure(parsed)) return parsed.failure
   const relationship = inView(call, parsed.success.agent)
   if (Result.isFailure(relationship)) return relationship.failure
-  const deferred = deferredOption(relationship.success.declared)
-  if (deferred !== undefined) return toolFailure(deferred)
-  const child = yield* lookup("agent", relationship.success.declared.agent, call.context.turn.agent)
-  if (child === undefined) return toolFailure(`No agent named ${relationship.success.declared.agent} is defined`)
-  if (yield* hasImmediate(child, newSecrets())) return toolFailure(immediateRefusal)
+  const { name, declared } = relationship.success
+  const child = yield* lookup("agent", declared.agent, call.context.turn.agent)
+  if (child === undefined) return toolFailure(`No agent named ${declared.agent} is defined`)
   // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set. Fix
   // round 2: the live set first learns every row of the caller classified now, by type or by a declared name, which
   // another handle may have written after the set was made.
   yield* loadThreadSecrets(call.context.thread.id, call.context.secrets)
-  const redact = redactor(call.context.secrets.values)
+  // Review findings 3 and 7, recheck 1 R1 and R2: a continuation transfers nothing, so only a fresh child requires its
+  // transfers and hides them from the validator. The transaction settles the branch again.
+  const fresh = (yield* liveSingleton(call, relationship.success)) === undefined
+  const looked = fresh
+    ? yield* Effect.result(resolveTransfers(name, declared, call.scope, call.context.secrets))
+    : Result.succeed([])
+  if (Result.isFailure(looked)) return yield* refused(call.context, looked.failure)
+  const seen = redactor(new Set([...call.context.secrets.values, ...looked.success.map((row) => row.value)]))
   const raw = parsed.success.arguments ?? {}
-  const args = mapStrings(raw, redact, redact)
-  const validated = yield* checkArguments(call.context, child, relationship.success.name, args)
+  const args = mapStrings(raw, seen, seen)
+  const validated = yield* checkArguments(call.context, child, name, args)
   if (Result.isFailure(validated)) {
     // Recheck 2: a schema's diagnostic can quote a key or value the caller classified before or while it ran.
     yield* loadThreadSecrets(call.context.thread.id, call.context.secrets)
@@ -334,12 +384,21 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
     return mapStrings(validated.failure, again, again)
   }
   // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
+  const redact = redactor(call.context.secrets.values)
   if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args)) return toolFailure(argumentsClassified)
   // R2: the files come from the caller's own arguments, never from a redacted spelling.
-  const property = relationship.success.declared.initAttachmentsProperty
-  const files = createSelector(property, raw, args, validated.success)
+  const files = createSelector(declared.initAttachmentsProperty, raw, args, validated.success)
   if (Result.isFailure(files)) return toolFailure(files.failure)
-  return yield* commitChild(call, relationship.success, child, parsed.success.name, validated.success, files.success)
+  const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, redact, redact))
+  return yield* commitChild(
+    call,
+    relationship.success,
+    child,
+    parsed.success.name,
+    validated.success,
+    files.success,
+    hidden,
+  )
 })
 
 // Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
@@ -401,9 +460,10 @@ const runLifecycle = Effect.fnUntraced(function* (
   tool: LifecycleTool,
   input: unknown,
   origin: WriteOrigin,
+  entry?: ToolEntry,
 ) {
   const { side, view } = yield* callerView(context.turn, context.execution, context.secrets, tool.caller === "model")
-  const call = { context, side, view, origin }
+  const call = { context, side, view, origin, scope: scopeFor(context.turn, entry) }
   if (tool.name === "subagents") return yield* listChildren(call)
   if (tool.name === "subagent_create") return yield* createChild(call, input)
   return yield* messageChild(call, input)

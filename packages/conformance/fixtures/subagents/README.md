@@ -6,7 +6,7 @@ Run these scripts with `spindle run lead -m go --dir packages/conformance/fixtur
 | --- | --- | --- |
 | 1 | `scripts/01-spawn.json` | Spawn researcher |
 | 2 | `scripts/02-message-list.json` | Message by reference and list |
-| 3 | `scripts/03-refusals.json` | Sibling cap and invalid input |
+| 3 | `scripts/03-refusals.json` | Sibling cap and invalid input. Run it with `WORK_ID=demo`, because `work_notes` transfers `WORK_ID`. |
 | 4 | `scripts/04-wait.json` | Wait for the slow child |
 | 5 | `scripts/05-arguments.json` | Creation arguments on both prompt sides |
 | 6 | `scripts/06-visibility.json` | Model visibility |
@@ -76,3 +76,14 @@ follow_up() {
 | `lead.researcher` | Pass paths from the lead in `arguments.files` alongside `topic`. The researcher's first message carries the copies. |
 | `lead.reviewer` | Close the blocking call with `finish({ result, files })` to return the reviewer's files. |
 | `lead.keeper` | The creation hook writes `/report-keeper-token-5d2f9e81.txt` with the child's token in the name, MIME type and metadata. Pass this path in `finish.files` to inspect display redaction in the parent. |
+
+## M3b-4b
+
+| Relationship | Observable behavior |
+| --- | --- |
+| `lead.work_notes` | Transfers `WORK_ID`. The notes prompt names this text variable, so a child with a transferred value refuses interpolation. The `read_work_id` tool declares it scoped. |
+| `lead.home_notes` | Transfers `HOME_ID` to a separate notes instance. |
+| `hub.hub_branch` | Immediately creates a branch with the name from `LABEL` and the description from `ABOUT`. A transferred `NEST` enables its immediate leaf. |
+| `hub.sibling` | Immediately creates a second leaf in the same sibling group. |
+
+Inspect `starts` and `children_at_start` in each hub thread's KV after the tree settles.

@@ -3,9 +3,10 @@ import { Context, Data, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
+import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
-import type { WriteOrigin } from "#runtime/store/model.ts"
+import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import {
   stored,
   type ThreadEnvRow,
@@ -23,7 +24,9 @@ export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances
   readonly references: ReadonlyArray<string>
 }> {}
 
-export interface NewChild {
+// Rule 17 and R2: the rows of one child. transfers are the values its parent transferred (rule 46), and an immediate
+// child has a spawn group (rule 61).
+export interface ChildRows {
   readonly side: "a" | "b"
   readonly relationship: string
   readonly agentId: string
@@ -32,13 +35,23 @@ export interface NewChild {
   readonly blocking: 0 | 1
   readonly threadName: string
   readonly parentCommunication: "implicit" | "explicit"
-  readonly maxInstances: number
   readonly creationArguments: Readonly<Record<string, unknown>>
+  readonly transfers?: ReadonlyArray<Omit<ThreadEnv, "transfer">> | undefined
+  readonly spawnGroupId?: string | undefined
+}
+
+export interface NewChild extends ChildRows {
+  readonly maxInstances: number
   readonly firstMessage: QueueMessageInput
   // Rule 50: a policy that copies the files initAttachmentsProperty names into the target, in the create's transaction,
   // and returns the first message naming the copies.
   readonly withCopies?:
     | ((sql: SqlClient, target: string) => Effect.Effect<QueueMessageInput, AttachmentRefused | SqlError>)
+    | undefined
+  // Rule 61 and R2: spawns the new child's immediate tree in the create's transaction, before its last fence, and
+  // returns every new descendant. A continuation spawns nothing.
+  readonly immediate?:
+    | ((sql: SqlClient, reference: string) => Effect.Effect<ReadonlyArray<string>, ImmediateRefused>)
     | undefined
 }
 
@@ -179,8 +192,15 @@ export const projected = (sql: SqlClient) =>
     })
   })
 
-// Rule 17: the rows of a new child and its first queue entry, which returns the entry's sequence.
-const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: number) =>
+// Rule 17 and R2: the rows of a new child in the caller's transaction, and its first queue entry when it has one, whose
+// sequence this returns. An immediate child has none, so it waits idle with only its start obligation.
+export const insertChild = <E = never>(
+  sql: SqlClient,
+  parentId: string,
+  child: ChildRows,
+  now: number,
+  first?: (reference: string) => Effect.Effect<QueueMessageInput, E>,
+) =>
   Effect.gen(function* () {
     const reference = crypto.randomUUID()
     const args = yield* json("the subagent arguments", child.creationArguments)
@@ -201,9 +221,13 @@ const insertChild = (sql: SqlClient, parentId: string, child: NewChild, now: num
       description: stored(child.description),
       blocking: child.blocking,
       thread_name: stored(child.threadName),
+      spawn_group_id: child.spawnGroupId ?? null,
       parent_communication: child.parentCommunication,
     })}`
-    const payload = yield* json("the queue entry", yield* firstMessage(sql, child, reference))
+    for (const { name, value, type } of child.transfers ?? [])
+      yield* sql`INSERT INTO thread_env ${sql.insert({ thread_id: reference, name, value: stored(value), type, transfer: 1 })}`
+    if (first === undefined) return { reference, seq: 0 }
+    const payload = yield* json("the queue entry", yield* first(reference))
     const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
       ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })} RETURNING seq`
     return { reference, seq: entry?.seq ?? 0 }
@@ -257,15 +281,17 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
       const now = yield* nowMicros
       const { reference, seq } =
         singleton === undefined
-          ? yield* insertChild(sql, parentId, child, now)
+          ? yield* insertChild(sql, parentId, child, now, (target) => firstMessage(sql, child, target))
           : {
               reference: singleton,
               seq: (yield* enqueue(singleton, yield* continuation(sql, child, singleton), true, now)).seq,
             }
+      const spawned = singleton === undefined && child.immediate ? yield* child.immediate(sql, reference) : []
       if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
       const late = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (late) return yield* late
-      return singleton === undefined ? { reference } : { reference, continued: true as const }
+      if (singleton !== undefined) return { reference, continued: true as const }
+      return spawned.length > 0 ? { reference, spawned } : { reference }
     },
     sql.withTransaction,
     unyielding,
@@ -279,15 +305,20 @@ export interface ChildSecrets {
   readonly names: ReadonlySet<string>
 }
 
-export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
+// A thread's rows as the caller's transaction reads them.
+export const envRowsAt = (sql: SqlClient, threadId: string) =>
   Effect.map(
     sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env WHERE thread_id = ${threadId}`,
-    (rows) => {
-      const classified = rows.map(toThreadEnv).filter((row) => row.type === "secret" || names.has(row.name))
-      // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
-      return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
-    },
+    (rows) => rows.map(toThreadEnv),
   )
+
+export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
+  Effect.map(envRowsAt(sql, threadId), (rows) => {
+    // Rule 47: a transferred row is a secret of the thread whatever its display type.
+    const classified = rows.filter((row) => row.type === "secret" || row.transfer || names.has(row.name))
+    // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
+    return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
+  })
 
 // Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
 // it in the settlement's transaction, and setStatus in its own.

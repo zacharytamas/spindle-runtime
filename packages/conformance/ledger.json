@@ -658,15 +658,24 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:d9092106": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > SIGKILL inside root creation leaves no part of the attempted subtree",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > SIGKILL after commit leaves three empty start obligations that the next CLI initializes once"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:d58efebf": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/subagent-values.test.ts > ordinary create fields redact transferred text while the child keeps its verbatim row"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:c146d0dd": {
@@ -680,9 +689,15 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:d93cf063": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation rolls back earlier siblings and names every missing recursive transfer",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation rolls back earlier siblings and names every missing recursive transfer",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > a shared diamond target and manual back-edge validate and create distinct leaf threads"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:a7507250": {
@@ -723,28 +738,36 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:021cec7c": {
-		"status": "planned",
+		"status": "deferred",
 		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "Spindle stores thread environment values, transferred ones included, in plain text in local SQLite. At-rest encryption awaits an external key boundary, as documented in DIVERGENCES.md. The runtime-only half holds: a transferred value never reaches a model (design note rule 47)."
 	},
 	"infrastructure:runtime:aa3bc01f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-values.test.ts > long transferred interpolation refuses before dispatch",
+			"packages/runtime/test/execution/subagent-values.test.ts > short transferred interpolation refuses before dispatch",
+			"packages/runtime/test/execution/subagent-values.test.ts > include transferred interpolation refuses before dispatch",
+			"packages/runtime/test/execution/subagent-values.test.ts > nested preflight remembers a transferred name before accepting a colliding argument",
+			"packages/runtime/test/execution/subagent-values.test.ts > handoff preflight remembers a transferred name before accepting a colliding argument",
+			"packages/runtime/test/execution/subagent-values.test.ts > already prepared prompts recheck a freshly marked variable before using a validated argument",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:875c2e22": {
 		"status": "planned",
-		"milestone": "M3b",
+		"milestone": "M4",
 		"tests": [],
-		"reason": ""
+		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
 	},
 	"infrastructure:runtime:100eb1d6": {
 		"status": "planned",
-		"milestone": "M3b",
+		"milestone": "M4",
 		"tests": [],
-		"reason": ""
+		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
 	},
 	"infrastructure:runtime:128dcfef": {
 		"status": "covered",
@@ -1117,9 +1140,12 @@
 		"reason": "The test reads the value through a second connection before the writer closes, so the write committed before setValue resolved. The store sets synchronous to FULL. No unit test can show durability across a power loss."
 	},
 	"infrastructure:runtime:eb83472c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-values.test.ts > a manual create transfers the winning values and display types without copying unrelated parent data",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:360c5531": {
@@ -2496,21 +2522,35 @@
 		"reason": ""
 	},
 	"specification:subagents:34e53437": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "A permission. Spindle does not implement it: it runs no bootstrap model pass for an immediate child, so nameEnv and descriptionEnv reach a model only as the child's thread name and registry description (docs/design/subagents.md rule 62)."
 	},
 	"specification:subagents:149f2374": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-values.test.ts > stored results, final provider requests and observed requests redact marked text after hooks",
+			"packages/runtime/test/execution/subagent-values.test.ts > logger warnings and provider errors redact the transferred value",
+			"packages/runtime/test/execution/subagent-values.test.ts > CLI request dumps and traces omit marked text while printing the dispatched step",
+			"packages/runtime/test/execution/subagent-values.test.ts > upward writes classify a marked text row added after the sending handle opened",
+			"packages/runtime/test/execution/subagent-values.test.ts > a fresh connection repairing a wait treats the parent's transferred text as secret",
+			"packages/runtime/test/execution/subagent-values.test.ts > a fresh relayed read learns rotated marked text in the caller's live disclosure set",
+			"packages/runtime/test/execution/subagent-values.test.ts > trusted code can store and hand off raw values while the target request redacts them"
+		],
 		"reason": ""
 	},
 	"specification:subagents:bf140dbe": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-values.test.ts > empty transferred interpolation refuses before dispatch",
+			"packages/runtime/test/execution/subagent-values.test.ts > whitespace transferred interpolation refuses before dispatch",
+			"packages/runtime/test/execution/subagent-values.test.ts > argument transferred interpolation refuses before dispatch",
+			"packages/runtime/test/execution/subagent-values.test.ts > ordinary create fields redact transferred text while the child keeps its verbatim row",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once"
+		],
 		"reason": ""
 	},
 	"specification:subagents:2adf940e": {
@@ -2606,15 +2646,15 @@
 	},
 	"specification:subagents:c300b4f1": {
 		"status": "planned",
-		"milestone": "M3b",
+		"milestone": "M4",
 		"tests": [],
-		"reason": ""
+		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
 	},
 	"specification:subagents:1c066041": {
 		"status": "planned",
-		"milestone": "M3b",
+		"milestone": "M4",
 		"tests": [],
-		"reason": ""
+		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
 	},
 	"specification:subagents:33a03ae5": {
 		"status": "covered",
@@ -2733,15 +2773,22 @@
 		"reason": ""
 	},
 	"specification:threads:4e919532": {
-		"status": "partial",
-		"milestone": "M2b",
+		"status": "covered",
+		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 1, 2, 3, 4: setEnv persists across executions, defaults new keys to secret, preserves existing type on overwrite, and honors explicit type flips",
 			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rules 5, 6: setEnv rejects invalid arguments with InvalidArguments and lone surrogates with KeyNotWellFormed without modifying thread_env",
 			"packages/runtime/test/execution/thread-env.test.ts > Typed thread values, setEnv, and secret classification > rule 7: setEnv checks WriteOrigin inside SQLite and rejects with ThreadTerminated, HandleExpired, or FlowEnded",
-			"packages/runtime/test/store/thread-env.test.ts > thread_env store and migration 0010 > rules 1, 8, 21: thread_env persists across database reopen with NUL bytes, surrogate normalization, and kv isolation"
+			"packages/runtime/test/store/thread-env.test.ts > thread_env store and migration 0010 > rules 1, 8, 21: thread_env persists across database reopen with NUL bytes, surrogate normalization, and kv isolation",
+			"packages/runtime/test/execution/subagent-values.test.ts > setEnv walks live branches, prunes scoped and terminated subtrees, and propagates sticky marks and types",
+			"packages/runtime/test/execution/subagent-values.test.ts > setEnv switches the scoped boundary when the child hands off to a new agent",
+			"packages/runtime/test/execution/subagent-values.test.ts > setEnv rolls back all writes at a reached missing_agent",
+			"packages/runtime/test/execution/subagent-values.test.ts > setEnv rolls back all writes at a reached missing_tool",
+			"packages/runtime/test/execution/subagent-values.test.ts > setEnv rechecks an origin that expires during the write and rolls back the whole tree",
+			"packages/runtime/test/execution/subagent-values.test.ts > a rejected descendant write rolls back the ancestor and every earlier eligible write",
+			"packages/runtime/test/execution/subagent-values.test.ts > reopening the same tree with a different registry uses its current scoped declarations"
 		],
-		"reason": "Thread-local writes persist and preserve or change classification. M3b owns recursive propagation, scoped names, and terminated descendants."
+		"reason": ""
 	},
 	"specification:threads:274ed7a7": {
 		"status": "deferred",
@@ -5022,16 +5069,16 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:f89eb38a": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M3b",
 		"tests": [],
-		"reason": ""
+		"reason": "Applies only inside the optional bootstrap-model pass (specification:subagents:34e53437). Spindle runs no such pass for an immediate child, so there is no bootstrap request to observe."
 	},
 	"infrastructure:runtime:c36ba9d1": {
 		"status": "planned",
-		"milestone": "M3b",
+		"milestone": "M4",
 		"tests": [],
-		"reason": ""
+		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
 	},
 	"infrastructure:runtime:e96197b3": {
 		"status": "covered",
@@ -6187,9 +6234,12 @@
 		"reason": ""
 	},
 	"specification:threads:318dc3fd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M3b",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/subagent-values.test.ts > a manual create transfers the winning values and display types without copying unrelated parent data",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once"
+		],
 		"reason": ""
 	},
 	"specification:threads/messages:2fae890e": {
@@ -7789,6 +7839,38 @@
 			"packages/runtime/test/execution/subagent-files.test.ts > a valid implicit close copies once per input and shares those refs with every recipient",
 			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_stop in explicit mode",
 			"packages/runtime/test/execution/subagent-files.test.ts > the live blocking call gets the parent-local attachment on session_fail in explicit mode"
+		],
+		"reason": ""
+	},
+	"specification:subagents:d2b81e53": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-values.test.ts > a manual create transfers the winning values and display types without copying unrelated parent data",
+			"packages/runtime/test/execution/subagent-values.test.ts > missing transfers name every absent value and leave the whole subtree empty",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation rolls back earlier siblings and names every missing recursive transfer"
+		],
+		"reason": ""
+	},
+	"specification:subagents:38547514": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > SIGKILL after commit leaves three empty start obligations that the next CLI initializes once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > SIGKILL inside manual creation leaves no part of the attempted subtree",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > a blocking singleton continuation and handoff preserve the immediate children created at birth"
+		],
+		"reason": ""
+	},
+	"specification:subagents:3747720c": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/immediate-spawn.test.ts > SIGKILL after commit leaves three empty start obligations that the next CLI initializes once"
 		],
 		"reason": ""
 	}

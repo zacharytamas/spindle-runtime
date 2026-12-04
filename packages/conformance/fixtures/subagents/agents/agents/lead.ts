@@ -15,12 +15,14 @@ export default defineAgent({
       {
         agent: "notes",
         as: "work_notes",
+        scopedEnv: ["WORK_ID"],
         maxInstances: 1,
         description: "Work notebook",
       },
       {
         agent: "notes",
         as: "home_notes",
+        scopedEnv: ["HOME_ID"],
       },
       {
         agent: "asker",

@@ -31,7 +31,8 @@ import {
   toLLMMessage,
 } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
-import { lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
+import { bornImmediate, lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
+import { refreshTransferred, refuseTransferred } from "#runtime/execution/scoped-env.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import {
   assignedAgent,
@@ -83,16 +84,18 @@ const creationSchema = (agentId: string) =>
 // over the stored ones where the prompt declares no schema. A root renders as it always has.
 const renderArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
-  thread: Pick<Thread, "agentId" | "arguments" | "creationArguments">,
+  thread: Pick<Thread, "id" | "parentId" | "agentId" | "arguments" | "creationArguments">,
 ) {
   if (thread.creationArguments === null) return yield* validatedArguments(prompt, thread.arguments)
   // The create stored side A's schema output, which is not that schema's input, so side A does not parse it again.
-  // Every other schema, side B's or a later handoff's, validates the invocation arguments (rule 29).
+  // Every other schema, side B's, a later handoff's, or one an immediate birth never ran, validates the invocation
+  // arguments (rule 29).
   const schema = prompt.value.requiredSchema
   if (
     schema !== undefined &&
     JSON.stringify(thread.arguments) === JSON.stringify(thread.creationArguments) &&
-    schema === (yield* creationSchema(thread.agentId))
+    schema === (yield* creationSchema(thread.agentId)) &&
+    !(yield* bornImmediate(thread))
   )
     return thread.creationArguments
   const validated = yield* validatedArguments(prompt, thread.arguments)
@@ -109,6 +112,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   turn: PromptSideValue,
   secrets: Secrets,
   validated: Readonly<Record<string, unknown>> | undefined,
+  used?: Set<string>,
 ) {
   const root = turn.prompt
   const variables = root.value.variables ?? []
@@ -148,6 +152,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
             return yield* new SetupError({
               message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, which a declaration or the provider config marks secret. A system prompt never holds a secret.`,
             })
+          yield* refuseTransferred(root.qualifiedName, part.property, secrets, used)
           if (validated && Object.hasOwn(validated, part.property)) {
             const value = validated[part.property]
             if (value !== undefined) {
@@ -800,7 +805,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   // Runtime section 4 orders the seven steps of an assembly. Creation arguments render only on a child's side prompts
   // (rule 30). A nested prompt tool, which has a parent message, renders its own call's inputs alone (rule 29).
   const args = yield* renderArguments(turn.prompt, parent ? { ...thread, creationArguments: null } : thread)
-  const rendered = yield* renderSystemPrompt(turn, secrets, args)
+  const used = new Set<string>()
+  const rendered = yield* renderSystemPrompt(turn, secrets, args, used)
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)
@@ -831,6 +837,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const request = buildRequest(turn, system, messages, run.signal, lifecycle)
   const defect = toolGroupDefect(request.messages)
   if (defect) return yield* new SetupError({ message: `Invalid model request: ${defect}` })
+  // Review finding 1 and Copilot T1: refresh transferred rows before the final check and recheck interpolated names.
+  yield* refreshTransferred(thread.id, turn.prompt.qualifiedName, used, secrets)
   if (secrets.values.size) request.messages = redactMessages(request.messages, redactor(secrets.values))
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
   // The observer gets its own messages, so that editing them cannot undo the redaction or the group check. The other

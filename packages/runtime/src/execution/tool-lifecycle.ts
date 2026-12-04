@@ -1,6 +1,7 @@
 import type { HookToolCall, Message, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { StreamedCalls } from "#runtime/execution/call.ts"
+import { loadThreadSecrets } from "#runtime/execution/env.ts"
 import { countHooks, type HookScope, observeHooks, transformHooks } from "#runtime/execution/hooks.ts"
 import { commitMessage, type WriteContext } from "#runtime/execution/messages.ts"
 import { argumentsOf } from "#runtime/execution/response.ts"
@@ -118,6 +119,9 @@ export const completeCall = (
         try: () => storedResult(turn, call, result),
         catch: (cause) => new ResultUnreadable({ message: `reading it threw: ${describe(cause)}` }),
       })
+    // Review finding 1: a parent can rotate a transferred value while the call runs, so the result redacts the rows
+    // the thread holds now, as well as every value the run learned before.
+    yield* loadThreadSecrets(write.threadId, write.secrets)
     const commit = commitResult({ ...write, callerSeq }, skipped)
     // Runtime section 5.2: a failure between the tool's return and its stored result fails this one call. Rule 21:
     // commitMessage stores the result again without its new files when the store refuses one.

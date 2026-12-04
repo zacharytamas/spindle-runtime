@@ -35,6 +35,7 @@ import {
   loadThreadSecrets,
   lookupEnv,
   newSecrets,
+  recordSecret,
   type Secrets,
 } from "#runtime/execution/env.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
@@ -51,6 +52,7 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
+import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import {
@@ -616,7 +618,8 @@ function environment(
       const found = await run(
         Effect.flatMap(classified, (known) =>
           Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (found) => {
-            if (found?.secret) known.secrets.values.add(found.value)
+            if (found?.secret)
+              recordSecret(known.secrets.values, found.fromInstance ? `instance:${name}` : name, found.value)
             return found
           }),
         ),
@@ -627,7 +630,7 @@ function environment(
     instanceEnv: async (name) => {
       if (typeof name !== "string") return invalid("instanceEnv takes a string name")
       const value = await run(instanceEnv(name))
-      if (value !== undefined) secrets.values.add(value)
+      if (value !== undefined) recordSecret(secrets.values, `instance:${name}`, value)
       return value
     },
     envType: async (name) => {
@@ -648,7 +651,7 @@ function environment(
       if (type !== undefined && type !== "text" && type !== "secret")
         return invalid("setEnv type must be text or secret")
       await run(
-        Effect.map(store.setEnv(state.thread.id, name, value, type, origin), (row) => {
+        Effect.map(setEnvInherited(state.thread.id, name, value, type, origin), (row) => {
           learnRow(secrets, row, value)
         }),
       )
@@ -1084,6 +1087,7 @@ export const atRest = (
     }
     const hooks: HookScope = {
       set,
+      secrets: secrets.values,
       stateFor: (hook, call) => makeThreadState({ ...base, from: hook.definition, hooks, call }),
     }
     return { hooks, secrets, state: makeThreadState({ ...base, from: agent, hooks }) }

@@ -12,6 +12,8 @@ import {
   relationshipsOf,
   type Side,
 } from "#runtime/execution/turn.ts"
+import type { Thread } from "#runtime/store/model.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 
 // Design note sections 3 and 4: what a side declares, what a caller may see of it, and what a request offers. Nothing
 // here writes, so the request assembly, ThreadState, and thread creation can all read it.
@@ -83,6 +85,13 @@ export const sideASchema = Effect.fnUntraced(function* (child: Loaded<AgentDefin
   return (yield* lookup("prompt", side.prompt, child))?.value.requiredSchema
 })
 
+// R2 and review finding 4: an immediate child's empty creation payload never passed side A's schema, as a create's did.
+export const bornImmediate = Effect.fnUntraced(function* ({ id, parentId }: Pick<Thread, "id" | "parentId">) {
+  if (parentId === null) return false
+  const row = yield* (yield* SubagentStore).get(parentId, id)
+  return row !== undefined && row.spawn_group_id !== null
+})
+
 const schemaText = (schema: ToolArgs) => {
   try {
     const { $schema: _, ...rest } = schema.toJSONSchema({ io: "input" })
@@ -147,23 +156,3 @@ export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSid
     }),
   ]
 })
-
-const notAvailable = (what: string, arrival: string) =>
-  `${what} is not available in this version of Spindle. It arrives with ${arrival}.`
-
-// Rule 20: options a later pull request builds are refused before anything is written.
-export const deferredOption = (declared: SubagentRelationship) =>
-  (declared.scopedEnv?.length ?? 0) > 0 ? notAvailable("A subagent relationship with scopedEnv", "M3b-4b") : undefined
-
-// An agent's immediate relationship, with its optional flag resolved on the agent's env and the instance env.
-export const hasImmediate = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, secrets: Secrets) {
-  const scope: EnvScope = { agent: agent.value.env, toolEntry: undefined, prompt: undefined }
-  for (const config of [agent.value.sideA, agent.value.sideB])
-    for (const { declared } of relationshipsOf(config)) {
-      if (!declared.immediate) continue
-      if (typeof declared.optional !== "string" || (yield* flagEnabled(scope, declared.optional, secrets))) return true
-    }
-  return false
-})
-
-export const immediateRefusal = notAvailable("An agent with an immediate subagent relationship", "M3b-4b")

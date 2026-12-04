@@ -1,6 +1,6 @@
 import type { Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
-import type { Secrets } from "#runtime/execution/env.ts"
+import { loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
 import type { History } from "#runtime/execution/history.ts"
 import {
   type HookCall,
@@ -180,6 +180,8 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     owner = hook
   })
   const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check })
+  // Recheck 1 F1: a hook can rotate a transferred value, so the live set that redact reads learns the rows again.
+  yield* loadThreadSecrets(write.threadId, write.secrets)
   // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so the
   // secret check and a refusal retry read it too. Every other reference stays as the hook wrote it.
   const pending = new Set<string>(policy.files?.map((file) => file.path))

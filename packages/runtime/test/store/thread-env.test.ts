@@ -99,6 +99,7 @@ describe("thread_env store and migration 0010", () => {
               ["name", "TEXT", 1, 2],
               ["value", "TEXT", 1, 0],
               ["type", "TEXT", 1, 0],
+              ["transfer", "INTEGER", 1, 0],
             ])
 
             // Valid inserts for both 'text' and 'secret' succeed.

@@ -1,4 +1,5 @@
-import { Context, Effect } from "effect"
+import { Context, Data, Effect } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
 import { type Database, json, nowMicros, requireThread, unyielding } from "#runtime/store/database.ts"
 import {
   HandleExpired,
@@ -13,6 +14,8 @@ import {
   stored,
   type ThreadEnvRow,
   type ThreadRow,
+  text,
+  textColumn,
   threadColumns,
   threadEnvColumns,
   toThread,
@@ -46,6 +49,94 @@ const valueWrite =
       )
     }).pipe(unyielding, Effect.withSpan("ThreadStore.setValue"))
 
+// Design note rule 48 and decision D7: what the setEnv walk needs from the definitions, read outside the write lock. The
+// walk stops at a declarer and below it, and refuses the whole write at a reached agent whose graph does not resolve.
+export interface Inheritance {
+  readonly declarers: ReadonlyArray<string>
+  readonly problem: (agentId: string) => string | undefined
+}
+
+class EnvNotInherited extends Data.TaggedError("EnvNotInherited")<{ readonly message: string }> {}
+
+type Written = Pick<ThreadEnv, "name" | "value" | "type"> & { readonly transfer: 0 | 1 }
+
+// One statement finds the live descendants below T that inherit, and one writes them all. T's own type wins, and a
+// transferred mark on either side stays, so setEnv never strips the protection of rule 47.
+const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritance) =>
+  Effect.gen(function* () {
+    const reached = yield* sql<{ id: string; agent_id: string | Uint8Array }>`
+      WITH RECURSIVE walk(id) AS (SELECT ${threadId} UNION ALL SELECT t.id FROM threads t JOIN walk ON t.parent_id = walk.id
+        WHERE t.terminated_at IS NULL AND t.agent_id NOT IN (SELECT value FROM json_each(${JSON.stringify(walk.declarers)})))
+      SELECT t.id, ${sql.literal(textColumn("t.agent_id", "agent_id"))} FROM walk JOIN threads t ON t.id = walk.id
+      WHERE t.id <> ${threadId}`
+    for (const { agent_id } of reached) {
+      const problem = walk.problem(text(agent_id))
+      if (problem !== undefined) return yield* new EnvNotInherited({ message: problem })
+    }
+    if (reached.length === 0) return
+    yield* sql`INSERT INTO thread_env (thread_id, name, value, type, transfer)
+      SELECT value, ${row.name}, ${row.value}, ${row.type}, ${row.transfer}
+      FROM json_each(${JSON.stringify(reached.map((descendant) => descendant.id))}) WHERE true
+      ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = excluded.type,
+        transfer = max(thread_env.transfer, excluded.transfer)`
+  })
+
+// Rule 61 and R2: within runs in the creation's transaction, so the immediate tree commits with the thread or not at
+// all.
+const threadInsert = ({ sql, selectRun }: Database) =>
+  Effect.fn("ThreadStore.createThread")(
+    function* <E = never, R = never>(
+      thread: NewThread,
+      within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
+    ) {
+      if (thread.parentId != null) yield* selectRun(thread.parentId)
+      const row = {
+        id: crypto.randomUUID(),
+        agent_id: stored(thread.agentId),
+        parent_id: thread.parentId ?? null,
+        arguments: yield* json("the thread arguments", thread.arguments ?? {}),
+        created_at: yield* nowMicros,
+      }
+      const inserted =
+        yield* sql<ThreadRow>`INSERT INTO threads ${sql.insert(row)} RETURNING ${sql.literal(threadColumns)}`
+      const created = toThread(yield* requireThread(row.id, inserted))
+      if (within) yield* within(sql, created.id)
+      return created
+    },
+    sql.withTransaction,
+    unyielding,
+  )
+
+// Rule 48: a write of the thread's own row, then of every live descendant the walk reaches, in one transaction.
+const envWrite = ({ sql, selectRun, fence }: Database) =>
+  Effect.fn("ThreadStore.setEnv")(
+    function* (
+      threadId: string,
+      name: string,
+      input: string,
+      type: ThreadEnv["type"] | undefined,
+      origin: WriteOrigin,
+      walk?: Inheritance,
+    ) {
+      if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
+      const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
+      if (refusal) return yield* refusal
+      const value = stored(input)
+      const rows = yield* sql<Pick<Written, "type" | "transfer">>`
+        INSERT INTO thread_env (thread_id, name, value, type) VALUES (${threadId}, ${name}, ${value}, ${type ?? "secret"})
+        ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = coalesce(${type ?? null}, thread_env.type)
+        RETURNING type, transfer`
+      const row = { name, value, ...(yield* requireThread(threadId, rows)) }
+      if (walk) yield* inherit(sql, threadId, row, walk)
+      // Decision D7: an origin that ended while the tree was written commits nothing.
+      const late = yield* fence(threadId, yield* selectRun(threadId), origin)
+      if (late) return yield* late
+      return { ...row, transfer: row.transfer === 1 }
+    },
+    sql.withTransaction,
+    unyielding,
+  )
+
 export const makeThreadStore = (db: Database) => {
   const { sql, threadRows, selectRun, fence } = db
   const readEnv = <A, E>(threadId: string, origin: WriteOrigin | undefined, read: Effect.Effect<A, E>) =>
@@ -63,23 +154,7 @@ export const makeThreadStore = (db: Database) => {
   return {
     transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => unyielding(sql.withTransaction(effect)),
 
-    createThread: Effect.fn("ThreadStore.createThread")(
-      function* (thread: NewThread) {
-        if (thread.parentId != null) yield* selectRun(thread.parentId)
-        const row = {
-          id: crypto.randomUUID(),
-          agent_id: stored(thread.agentId),
-          parent_id: thread.parentId ?? null,
-          arguments: yield* json("the thread arguments", thread.arguments ?? {}),
-          created_at: yield* nowMicros,
-        }
-        const inserted =
-          yield* sql<ThreadRow>`INSERT INTO threads ${sql.insert(row)} RETURNING ${sql.literal(threadColumns)}`
-        return toThread(yield* requireThread(row.id, inserted))
-      },
-      sql.withTransaction,
-      unyielding,
-    ),
+    createThread: threadInsert(db),
 
     setAgent: Effect.fn("ThreadStore.setAgent")(
       function* (
@@ -125,27 +200,7 @@ export const makeThreadStore = (db: Database) => {
       return rows.map(toThreadEnv)
     }, unyielding),
 
-    setEnv: Effect.fn("ThreadStore.setEnv")(
-      function* (
-        threadId: string,
-        name: string,
-        input: string,
-        type: ThreadEnv["type"] | undefined,
-        origin: WriteOrigin,
-      ) {
-        if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
-        const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-        if (refusal) return yield* refusal
-        const value = stored(input)
-        const rows = yield* sql<Pick<ThreadEnv, "type">>`
-          INSERT INTO thread_env (thread_id, name, value, type) VALUES (${threadId}, ${name}, ${value}, ${type ?? "secret"})
-          ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = coalesce(${type ?? null}, thread_env.type)
-          RETURNING type`
-        return { name, value, type: (yield* requireThread(threadId, rows)).type }
-      },
-      sql.withTransaction,
-      unyielding,
-    ),
+    setEnv: envWrite(db),
 
     getValue: Effect.fn("ThreadStore.getValue")(function* (threadId: string, key: string) {
       if (loneSurrogate.test(key)) return yield* new KeyNotWellFormed({ key })

@@ -278,7 +278,23 @@ const checkAgent = (at: Site, agent: unknown) => {
     })
   }
   checkAgentHooks(at, agent)
+  return immediateEdges(at, agent)
 }
+
+// Rule 64 and R4: every immediate relationship of both sides is an edge for the cycle check, optional and hidden ones
+// included, resolved in the agent's namespace.
+const immediateEdges = (at: Site, agent: Shape) =>
+  at.edgesTo(
+    ["sideA", "sideB"].flatMap((sideKey) => {
+      const side = agent[sideKey]
+      if (!Predicate.isObject(side) || side.human === true || !Array.isArray(side.subagents)) return []
+      return Array.from(side.subagents as Array<unknown>).flatMap((relationship, index) =>
+        Predicate.isObject(relationship) && relationship.immediate !== undefined && relationship.immediate !== false
+          ? [[relationship.agent, `${sideKey}.subagents[${index}].agent`] as const]
+          : [],
+      )
+    }),
+  )
 
 const checkAgentHooks = (at: Site, agent: Shape) => {
   at.hookList("hooks", agent.hooks)
