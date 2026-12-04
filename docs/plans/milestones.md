@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands on 2026-12-04
 
-On `main` at `eedfdf13`, the ledger has 1006 statements: 594 covered, 30 partial, 295 planned, 61 deferred, and 26 not testable. 1684 tests pass on Node and on Bun.
+On `main` at `eedfdf13`, the ledger has 1006 statements: 595 covered, 29 partial, 295 planned, 61 deferred, and 26 not testable. 1684 tests pass on Node and on Bun.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -28,7 +28,7 @@ On `main` at `eedfdf13`, the ledger has 1006 statements: 594 covered, 30 partial
 | M2a, sides and turns | Closed on 2026-11-29 | 31 | none |
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
-| M3b, subagents | Five parts merged by 2026-12-04. The cleanup and M3b-6 are left | 108 | 3 partial |
+| M3b, subagents | Five parts merged by 2026-12-04. The cleanup and M3b-6 are left | 109 | 2 partial |
 | M4, a server | Version 1 ends here | 0 | 7 partial, 39 planned, 3 deferred |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
@@ -57,9 +57,7 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### The M3b cleanup
 
-One pull request, as rule 4 says for a milestone's close. It takes the items worth doing from the follow-up list below, and:
-
-- `specification:threads/messages:fabe486e`. A tool, a hook, or a same-thread `queueMessage` can supply a plain attachment reference, and Spindle stores it without checking that the file exists.
+One pull request, as rule 4 says for a milestone's close. It takes the items worth doing from the follow-up list below.
 
 ### M3b-6, relayed handles that match the spec
 
@@ -148,12 +146,11 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 
 ### M3b
 
-1. A queued `runAgent` entry is lost on any setup error, because `dispatch` in `execution/step.ts` takes the entry before it prepares a scope. This was already true on `main` before M3b-5 (#73 review, finding 6).
-2. A composition refusal during a nested prompt's timeout cleanup fails the outer run, when it should become the nested prompt's tool error (`execution/prompt-tool.ts`, in `storeResponse`).
-3. A refused nested prompt leaves its inner tool call with no stored result. The call never reaches a model request (#73, Copilot thread).
-4. In `spindle chat`, a human on side A, or a question that another process revised, can get a prompt that does not show the question. The fix is to classify with the child's own definitions, check the content at admission, and pick the question by role (#66, operator option A).
-5. Redaction for a repair after a lost process: option A from #66 is still a possible follow-up, and `DIVERGENCES.md` records the gap.
-6. Four cases that need a registry that skipped validation. Some also need a concurrent writer:
+1. A composition refusal during a nested prompt's timeout cleanup fails the outer run, when it should become the nested prompt's tool error (`execution/prompt-tool.ts`, in `storeResponse`).
+2. A refused nested prompt leaves its inner tool call with no stored result. The call never reaches a model request (#73, Copilot thread).
+3. In `spindle chat`, a human on side A, or a question that another process revised, can get a prompt that does not show the question. The fix is to classify with the child's own definitions, check the content at admission, and pick the question by role (#66, operator option A).
+4. Redaction for a repair after a lost process: option A from #66 is still a possible follow-up, and `DIVERGENCES.md` records the gap.
+5. Four cases that need a registry that skipped validation. Some also need a concurrent writer:
    - the two races of #73 findings 7 and 17;
    - a root's birth hooks reread flags after commit;
    - declared package entries are indexed by manifest name instead of `__meta.packageId` (#73, Copilot thread).

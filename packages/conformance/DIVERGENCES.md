@@ -283,12 +283,12 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Disagreement.** None. The path comes from the package's documentation only.
 - **Spindle.** It stores each new file at `/attachments/<uuid>`. The path never holds the attachment's name, because a name can hold a secret and a path is not redacted. The file record's `name` is the UUID, and the message's reference keeps the redacted name. `packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 19; failure 11: the secret name never reaches any message or file column` shows it.
 
-## File facts of a new attachment after before_create_message
+## File facts of an attachment after before_create_message
 
 - **Spec.** Hooks section 4.1 says `before_create_message` may return a changed message, and the store keeps what it returns.
 - **Package.** `AttachmentRef` in `@standardagents/spec` 0.45.13 carries `id`, `size`, `mimeType`, `width`, and `height` beside `name` and `description`.
-- **Disagreement.** The spec lets a hook rewrite every field of a reference, and a reference to a file the runtime is about to write could then disagree with that file.
-- **Spindle.** For a reference whose path names a new file of the same result, it rewrites `id`, `size`, `mimeType`, `width`, and `height` from the bytes after the hook runs, and keeps the hook's `name` and `description`. A new file that no final reference names is not written. `packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 20; failure 9: only final paths select pending files; bytes own the facts, the hook owns the label` shows it.
+- **Disagreement.** The spec lets a hook rewrite every field of a reference, so a reference could then disagree with its file, or name no file at all.
+- **Spindle.** For a reference whose path names a new file of the same result, it rewrites `id`, `size`, `mimeType`, `width`, and `height` from the bytes after the hook runs, and keeps the hook's `name` and `description`. A new file that no final reference names is not written. Every other reference that a write adds takes the same facts from the file its path names, and a path that names no file, or names a directory, refuses the write, because Messages section 1.2 says an attachment is a file in the thread's file system. `packages/runtime/test/execution/new-attachments.test.ts > New file attachments > rule 20; failure 9: only final paths select pending files; bytes own the facts, the hook owns the label` and `packages/runtime/test/execution/stored-references.test.ts > Stored attachment references > D1: before_create_message cannot add a missing file to a model reply` show it.
 
 ## Images in a request
 
