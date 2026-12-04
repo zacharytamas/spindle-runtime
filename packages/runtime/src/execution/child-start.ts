@@ -49,7 +49,7 @@ const initialize = Effect.fnUntraced(function* (
   const { hooks } = yield* makeToolScope(
     base,
     { kind: "agent", agent },
-    yield* initialParentHooks(agent, secrets),
+    yield* initialParentHooks(agent, secrets, threadId),
     options,
   )
   yield* strictHooks(hooks, "after_thread_created", []).pipe(

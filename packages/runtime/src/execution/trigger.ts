@@ -72,8 +72,7 @@ export const createThread = (
       (thread) =>
         Effect.gen(function* () {
           const control = (yield* ThreadSupervisor).control(thread.id)
-          const rest = yield* atRest(thread, control, { learn: false, ...(secrets ? { secrets } : {}) })
-          const hooks = yield* rootParentHooks(rest, agent)
+          const hooks = yield* rootParentHooks(thread, control, agent, secrets)
           yield* observeHooks(hooks, "after_thread_created", [])
           yield* startImmediate(hooks, control, thread.id, spawned)
           return thread

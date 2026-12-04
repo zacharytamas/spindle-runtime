@@ -433,7 +433,7 @@ const agentScope = Effect.fnUntraced(function* (
   const { hooks } = yield* makeToolScope(
     scoped,
     { kind: "agent", agent: sides.agent },
-    yield* agentParentHooks(sides, scoped.secrets),
+    yield* agentParentHooks(sides, scoped.secrets, scoped.thread.id),
     options,
   )
   const delivery: WriteContext = {

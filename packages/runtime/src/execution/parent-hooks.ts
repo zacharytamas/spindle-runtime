@@ -1,6 +1,6 @@
 import type { AgentDefinition, HookExecutionSource, PackageSignature } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
-import { type EnvScope, flagEnabled, type Secrets } from "#runtime/execution/env.ts"
+import { type EnvScope, flagEnabled, loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
 import {
   agentHooks,
   type Composition,
@@ -12,7 +12,7 @@ import {
   turnHooks,
 } from "#runtime/execution/hooks.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
+import { atRest, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
 import {
   type AgentSides,
@@ -27,6 +27,8 @@ import {
 } from "#runtime/execution/turn.ts"
 import { namespaceOf, type Package } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
+import type { Thread } from "#runtime/store/model.ts"
+import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Design note section 12: what a child's parentHooks add to the hook positions of its direct parent.
 
@@ -135,19 +137,30 @@ const handoffSources = Effect.fnUntraced(function* (turn: AutomatedSide) {
 })
 
 // Decision D1: a flag is read when a position runs, as the lifecycle tools read it, and an enabled source that cannot
-// resolve refuses the position before any of its hooks runs (decision D3).
-const enabled = Effect.fnUntraced(function* (sources: ReadonlyArray<Source>, secrets: Secrets) {
+// resolve refuses the position before any of its hooks runs (decision D3). Fix rule F4: the refusal first reloads what
+// the thread classifies, which another handle may have changed during the step. A creation has no stored thread yet.
+const enabled = Effect.fnUntraced(function* <R>(
+  sources: ReadonlyArray<Source>,
+  secrets: Secrets,
+  reload: Effect.Effect<void, never, R>,
+) {
   const live: Array<Source> = []
   for (const source of sources) {
     if (source.flag !== undefined && !(yield* flagEnabled(source.scope, source.flag, secrets))) continue
-    if (source.failure !== undefined)
+    if (source.failure !== undefined) {
+      yield* reload
       return yield* new SetupError({ message: redactor(secrets.values)(source.failure) })
+    }
     live.push(source)
   }
   return live
 })
 
-const composition = (sources: ReadonlyArray<Source>, secrets: Secrets): Composition | undefined => {
+const composition = (
+  sources: ReadonlyArray<Source>,
+  secrets: Secrets,
+  reload: Effect.Effect<void>,
+): Composition | undefined => {
   if (sources.length === 0) return undefined
   const counts = new Map<string, number>()
   let failing = 0
@@ -165,7 +178,7 @@ const composition = (sources: ReadonlyArray<Source>, secrets: Secrets): Composit
     at: (position, base) =>
       count(position) === 0
         ? Effect.succeed(base)
-        : Effect.map(enabled(sources.filter(reaches(position)), secrets), (live) => [
+        : Effect.map(enabled(sources.filter(reaches(position)), secrets, reload), (live) => [
             ...live.flatMap((source) => source.before.get(position) ?? []),
             ...base,
             ...live.flatMap((source) => source.after.get(position) ?? []),
@@ -173,10 +186,19 @@ const composition = (sources: ReadonlyArray<Source>, secrets: Secrets): Composit
   }
 }
 
-const withSources = (set: HookSet, sources: ReadonlyArray<Source>, secrets: Secrets): HookSet => {
-  const compose = composition(sources, secrets)
+// Fix rule F4: the classified rows of the thread a refusal reloads. A failed read leaves the values the run knows.
+const reloadRows = (threadId: string, secrets: Secrets) => Effect.ignore(loadThreadSecrets(threadId, secrets))
+
+const withSources = Effect.fnUntraced(function* (
+  set: HookSet,
+  sources: ReadonlyArray<Source>,
+  secrets: Secrets,
+  threadId: string,
+) {
+  const reload = Effect.provideContext(reloadRows(threadId, secrets), yield* Effect.context<ThreadStore>())
+  const compose = composition(sources, secrets, reload)
   return compose ? { ...set, compose } : set
-}
+})
 
 const preparedSides = (sides: AgentSides): ReadonlyArray<Side> =>
   [sides.a, sides.b].flatMap((side) =>
@@ -195,39 +217,46 @@ const definedSides = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>
 
 // Decision D2: a prompt's writes compose its own base set, both sides' relationships, and its handoffs.
 export const promptParentHooks = Effect.fnUntraced(function* (
-  thread: { readonly sides: AgentSides; readonly secrets: Secrets },
+  thread: { readonly sides: AgentSides; readonly secrets: Secrets; readonly thread: { readonly id: string } },
   turn: PromptSideValue,
 ) {
   const sources = [
     ...(yield* relationshipSources(turn.agent, preparedSides(thread.sides))),
     ...(yield* handoffSources(turn)),
   ]
-  return withSources(yield* turnHooks(turn), sources, thread.secrets)
+  return yield* withSources(yield* turnHooks(turn), sources, thread.secrets, thread.thread.id)
 })
 
 // Decision D2: inbound delivery and a handler's writes compose the agent's base set with both sides' relationships.
-export const agentParentHooks = Effect.fnUntraced(function* (sides: AgentSides, secrets: Secrets) {
+export const agentParentHooks = Effect.fnUntraced(function* (sides: AgentSides, secrets: Secrets, threadId: string) {
   const sources = yield* relationshipSources(sides.agent, preparedSides(sides))
-  return withSources(yield* agentHooks(sides.agent), sources, secrets)
+  return yield* withSources(yield* agentHooks(sides.agent), sources, secrets, threadId)
 })
 
 // Rule 58: a child's first run composes after_thread_created before any side is prepared.
-export const initialParentHooks = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, secrets: Secrets) {
+export const initialParentHooks = Effect.fnUntraced(function* (
+  agent: Loaded<AgentDefinition>,
+  secrets: Secrets,
+  threadId: string,
+) {
   const sources = yield* relationshipSources(agent, yield* definedSides(agent))
-  return withSources(yield* agentHooks(agent), sources, secrets)
+  return yield* withSources(yield* agentHooks(agent), sources, secrets, threadId)
 })
 
-// Rule 58 and decision D5: a root's birth hooks run at rest with its relationships' requirements, and a scope that runs
-// any learns the registry's secrets, even when the agent declares no hook of its own.
+// Rule 58, decision D5 and fix rule F4: a root's birth hooks run at rest with its relationships' requirements. A scope
+// that runs any prepares the agent's secrets as one with hooks of its own does, its prompts' declarations included.
 export const rootParentHooks = Effect.fnUntraced(function* (
-  rest: { readonly hooks: HookScope; readonly secrets: Secrets },
+  thread: Thread,
+  control: ThreadControl,
   agent: Loaded<AgentDefinition> | undefined,
+  secrets: Set<string> | undefined,
 ) {
-  if (agent === undefined) return rest.hooks
-  const set = withSources(rest.hooks.set, yield* relationshipSources(agent, yield* definedSides(agent)), rest.secrets)
-  if (set.compose === undefined) return rest.hooks
-  yield* learnRegistrySecrets(rest.secrets)
-  return { ...rest.hooks, set } satisfies HookScope
+  const sources = agent === undefined ? [] : yield* relationshipSources(agent, yield* definedSides(agent))
+  const rest = yield* atRest(thread, control, { learn: sources.length > 0, ...(secrets && { secrets }) })
+  return {
+    ...rest.hooks,
+    set: yield* withSources(rest.hooks.set, sources, rest.secrets, thread.id),
+  } satisfies HookScope
 })
 
 // Decision D4: each thread a creation writes resolves its enabled requirements in the creation's transaction.
@@ -237,7 +266,7 @@ export const requireParentHooks = Effect.fnUntraced(function* (
   scope: EnvScope,
   secrets: Secrets,
 ) {
-  yield* enabled(yield* relationshipSources(agent, [{ config, scope }]), secrets)
+  yield* enabled(yield* relationshipSources(agent, [{ config, scope }]), secrets, Effect.void)
 })
 
 // Decision D8: a handoff target's relationships and its entry prompt's handoffs resolve before the owner changes.
@@ -245,10 +274,11 @@ export const preflightParentHooks = Effect.fnUntraced(function* (
   sides: AgentSides,
   active: AutomatedSide,
   secrets: Secrets,
+  threadId: string,
 ) {
   const sources = [
     ...(yield* relationshipSources(sides.agent, preparedSides(sides))),
     ...(yield* handoffSources(active)),
   ]
-  yield* enabled(sources, secrets)
+  yield* enabled(sources, secrets, reloadRows(threadId, secrets))
 })

@@ -75,7 +75,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     yield* agentHooks(target)
     const active = sides.a.kind === "human" ? sides.b : sides.a
     if (active.kind === "human") return toolFailure("Handoff needs an automated side")
-    yield* preflightParentHooks(sides, active, secrets)
+    yield* preflightParentHooks(sides, active, secrets, context.thread.id)
     const validated = active.kind === "prompt" ? yield* validatedArguments(active.prompt, args) : undefined
     if (active.kind === "prompt") {
       if (!context.providerOverride) yield* providerConfig(active.model, secrets)
