@@ -738,8 +738,9 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             const thread = yield* threadStore.getThread(threadId)
             const agent = yield* loadAgent(thread.agentId, true)
             const message = yield* humanMessage(roleOf(senderSide(agent)), content, attachments)
-            // Fix rule F2: the send's set is the writer's live set, so what the store takes from a file row is redacted.
-            const secrets = options.secrets ?? new Set<string>()
+            // Fix rules F2 and F5: the writer's live set is the send's effective set, the supervisor's defaults included,
+            // so what the store takes from a file row is redacted.
+            const secrets = options.secrets ?? defaults.secrets ?? new Set<string>()
             return yield* Effect.acquireUseRelease(
               admit(threadId, { kind: "message", author: "human", message }, secrets, external, settings),
               (admitted) => waitForDelivery(threadId, admitted, options),
