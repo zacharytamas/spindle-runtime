@@ -100,3 +100,4 @@ Read the ordered `{ id, position, source }` entries in the owning thread's `pare
 | `lead` prompt tool `route` | The handoff records on the source prompt even before it is invoked. |
 | `watcher.leaf_marker` | The grandchild records on the watcher. |
 | `../subagents-parent-hooks-load-failure` | Resume an existing lead or uninitialized watcher against this directory to exercise a packed requirement whose loader throws. |
+| `../subagents-parent-hooks-package-import` | Create `lead` against this directory. Its `gate` relationship names an entry agent of a package whose module throws on import, so creation is refused. |

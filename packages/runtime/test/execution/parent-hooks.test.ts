@@ -1094,6 +1094,47 @@ it.effect("reads the same history for a disabled filter requirement as for no fi
   })
 })
 
+for (const kind of ["root", "manual child"] as const)
+  it.effect(`refuses a ${kind} whose own hook list names an undefined hook before any row commits`, () => {
+    const hub = { hooks: ["absent_base"], sideA: { handler: "idle", subagents: [{ agent: "good", immediate: true }] } }
+    const manual = kind === "manual child"
+    return Effect.gen(function* () {
+      const parent = manual ? (yield* root()).id : undefined
+      const initial = yield* treeCounts
+      const refusal =
+        parent === undefined
+          ? (yield* Effect.flip(root())).message
+          : (yield* invoke(parent, "subagent_create", { agent: "hub", name: "manual" })).error
+      expect(refusal).toContain("absent_base")
+      expect(yield* treeCounts).toEqual(initial)
+    }).pipe(
+      Effect.provide(
+        setup({
+          agent: manual ? { sideA: { handler: "idle", subagents: [{ agent: "hub" }] } } : hub,
+          agents: [child("hub", [], hub), child("good")],
+          handlers: { idle },
+        }),
+      ),
+    )
+  })
+
+it.effect("refuses a lead whose relationship names an entry agent of a package that failed to import", () => {
+  const registry = Registry.layer(fixture("subagents-parent-hooks-package-import")).pipe(Layer.provide(PlatformLive))
+  return Effect.gen(function* () {
+    const { issues } = yield* Registry
+    expect(issues).toContainEqual(
+      expect.objectContaining({
+        code: "definition_load_failed",
+        file: expect.stringContaining("standardagent-gate/index.js"),
+      }),
+    )
+    const initial = yield* treeCounts
+    const refusal = yield* Effect.flip(createThread("lead"))
+    expect(refusal.message).toContain("standardagent-gate/gate")
+    expect(yield* treeCounts).toEqual(initial)
+  }).pipe(Effect.provide(supervisorLayer().pipe(Layer.provideMerge(Layer.merge(registry, inMemory)))))
+})
+
 const treeCounts = SqlClient.use(
   (sql) => sql`SELECT
   (SELECT count(*) FROM threads) threads, (SELECT count(*) FROM subagents) children,
