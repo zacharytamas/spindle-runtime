@@ -239,6 +239,33 @@ it.effect("C36: writeFile keeps a metadata encoding failure taken at the call", 
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 
+// Fix round 2, R5: what a relayed member tells its caller is checked like what it stores, a failure taken at the call
+// included. A key that only the target classifies is refused with SecretInValue and never shown, through writeFile and
+// through setValue alike.
+it.effect("C36: a relayed failure that would show a value only the target classifies is refused", () =>
+  Effect.gen(function* () {
+    const { own, live } = yield* family
+    yield* Effect.promise(() => classify(own, "revision"))
+    const told = (call: () => Promise<unknown>) =>
+      call().then(
+        () => "done",
+        (error: { readonly _tag: string; readonly message: string }) => [
+          error._tag,
+          error.message.includes("revision"),
+        ],
+      )
+    const outcomes = yield* Effect.promise(async () => [
+      await told(() => live.writeFile("/review", "demo", "text/plain", { metadata: { revision: 1n } })),
+      await told(() => live.setValue("revision", 1n)),
+    ])
+    expect(outcomes).toEqual([
+      ["SecretInValue", false],
+      ["SecretInValue", false],
+    ])
+    expect(yield* Effect.promise(() => own.statFile("/review"))).toBeNull()
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
 it.effect("C36: writeFile keeps an oversized buffer's refusal when the caller transfers it after the call", () =>
   Effect.gen(function* () {
     const { live, own } = yield* family
