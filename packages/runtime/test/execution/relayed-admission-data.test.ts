@@ -2,8 +2,11 @@ import { expect, it } from "@effect/vitest"
 import { definePrompt } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import type { SqlError } from "effect/sql/SqlError"
 import { attempt } from "#conformance/scenarios/harness.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import {
   classify,
   family,
@@ -208,3 +211,28 @@ it.effect("C36: a name only the target declares classifies its text row after a 
     expect(yield* Effect.promise(() => own.getValue("copy"))).toBe("public")
   }).pipe(Effect.provide(askerDeclares("TARGET_LABEL"))),
 )
+
+// Fix round 1, R2: another writer classifies the tool name after the call's own check. The admission's transaction checks
+// the name again, as given and as resolved, before it admits anything.
+it.effect("C36: queueTool checks its tool name again in the admission's transaction", () => {
+  let afterCheck: Effect.Effect<unknown, SqlError> = Effect.void
+  const late = Effect.updateService(RunStore, (store) => ({
+    ...store,
+    refuseHeld: (origin: WriteOrigin, ...data: ReadonlyArray<unknown>) =>
+      Effect.tap(store.refuseHeld(origin, ...data), () => afterCheck),
+  }))
+  return Effect.gen(function* () {
+    const { id, ref, own } = yield* family
+    const parent = yield* Effect.promise(() => own.getParentThread())
+    expect.assert(parent)
+    const admissions = yield* recordAdmissions
+    const accepted = yield* Effect.promise(() => attempt(() => parent.queueTool("subagents", {})))
+    yield* settled(id)
+    const sql = yield* SqlClient
+    afterCheck = sql`INSERT INTO thread_env (thread_id, name, value, type) VALUES (${ref}, 'TOOL_NAME', 'subagents', 'secret')`
+    const refused = yield* Effect.promise(() => attempt(() => parent.queueTool("subagents", {})))
+    yield* settled(id)
+    expect([accepted, refused]).toEqual(["done", "SecretInValue"])
+    expect((yield* admissions(id)).filter((r) => r.kind === "tool")).toHaveLength(1)
+  }).pipe(late, Effect.provide(treeSetup().layer))
+})
