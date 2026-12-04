@@ -403,6 +403,7 @@ const relayedControl = (
     queueMessage: (input, provenance) =>
       admitted({ kind: "message", author: "code", input, provenance, crossing: writerOf(authority) }),
     queueTool: (tool, args) => admitted({ kind: "tool", target: tool, args, side: null }),
+    runAgent: (agentName) => admitted({ kind: "agent", agentName }),
     terminate: terminate(target, origin),
     status: statusOf(target),
   }

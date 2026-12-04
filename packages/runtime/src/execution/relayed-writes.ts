@@ -3,8 +3,9 @@ import { notJson } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import { agentDeclares } from "#runtime/execution/relationships.ts"
+import type { RelayedControl } from "#runtime/execution/thread-state.ts"
 import { queueTarget } from "#runtime/execution/tools.ts"
-import { assignedAgent } from "#runtime/execution/turn.ts"
+import { assignedAgent, lookup, SetupError } from "#runtime/execution/turn.ts"
 import { toPlain } from "#runtime/store/json.ts"
 import { SecretInValue, type ValueNotJson } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -27,6 +28,15 @@ export const relayedValue = (key: string, value: unknown, secrets: ReadonlySet<s
     return Effect.succeed(plain.success)
   })
 }
+
+// Rule C21: the name resolves in the writer's namespace, for a tool, a hook, or a handler alike, and the target admits
+// the qualified name with wake. The target's stored agent does not change.
+export const relayedAgent = (authority: Authority, relayed: RelayedControl, name: string) =>
+  Effect.gen(function* () {
+    const agent = yield* lookup("agent", name, authority.writer.definition)
+    if (!agent) return yield* new SetupError({ message: `No agent named ${name} is defined` })
+    yield* relayed.runAgent(agent.qualifiedName)
+  })
 
 // Rules C15 and C36: a relayed queueTool's name is an identifier, refused with the full set before it selects a tool.
 // It resolves in the target's current agent, because the queued tool runs there, and the writer's tool's uses list

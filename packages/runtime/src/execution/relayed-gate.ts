@@ -32,13 +32,12 @@ export const refusedMethods = () =>
     rmdirFile: refuse("rmdirFile"),
     moveFile: refuse("moveFile"),
     renameFile: refuse("renameFile"),
-    runAgent: refuse("runAgent"),
   }) satisfies Partial<ThreadState>
 
 type RefusedMethod = keyof ReturnType<typeof refusedMethods>
 // Rule C36: these take their arguments into inert data in the call, after the chain check this process knows and before
 // the store gate, which the call then passes in its own run (rule C14).
-const takingMethods = ["queueMessage", "setValue"] as const satisfies ReadonlyArray<keyof ThreadState>
+const takingMethods = ["queueMessage", "setValue", "runAgent"] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
   [K in keyof ThreadState]-?: NonNullable<ThreadState[K]> extends (...args: never[]) => unknown ? K : never

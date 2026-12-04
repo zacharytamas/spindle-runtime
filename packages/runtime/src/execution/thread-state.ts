@@ -47,7 +47,7 @@ import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
 import { gateFirst, refusedMethods } from "#runtime/execution/relayed-gate.ts"
-import { relayedTarget, relayedValue } from "#runtime/execution/relayed-writes.ts"
+import { relayedAgent, relayedTarget, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
@@ -165,6 +165,8 @@ export interface RelayedControl {
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
     args: unknown,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  // Rule C21: an agent entry with the qualified name the writer's namespace resolved.
+  readonly runAgent: (agentName: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly terminate: Effect.Effect<number, WriteError>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
 }
@@ -859,6 +861,7 @@ const sessionMembers = (
 ): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
+    if (relayed && state.authority) return run(relayedAgent(state.authority, relayed, name))
     return run(
       Effect.gen(function* () {
         const agent = yield* lookup("agent", name, state.from)
