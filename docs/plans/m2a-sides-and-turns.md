@@ -1,5 +1,7 @@
 # Sides, turns, and direct execution (M2a)
 
+**Closed.** This plan records how its milestone was run. Its boxes may not be current. `docs/plans/milestones.md` says where the work stands, and `docs/plans/history.md` says what the milestone cost.
+
 Draft plan written on 2026-11-27 against `main` at `a98fb70`. The behavioral design is in `docs/design/sides-and-turns.md`. The scope comes from `docs/plans/milestones.md`.
 
 Milestone M2a closes all 20 M2a ledger statements, closes 5 M1 partial statements that waited on M2a, adds the missing spec statements listed below to the ledger, and leaves the runtime ready for M2b handoffs and prompt tools.

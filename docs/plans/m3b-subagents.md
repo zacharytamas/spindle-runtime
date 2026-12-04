@@ -1,5 +1,7 @@
 # Subagents (M3b) plan
 
+**All five parts merged.** M3b closes with its cleanup pull request and M3b-6, which widens relayed handles to match the spec. This plan records how the milestone was run. Its boxes may not be current. `docs/plans/milestones.md` says where the work stands, and `docs/plans/history.md` says what the milestone cost.
+
 M3b lets a declared relationship spawn a child thread. The parent gets a registry and three lifecycle tools, a child's session closes and reports to its parent, a blocking call waits for that report, files and values cross between threads, and a child's required parent hooks run on its parent. Agent authors who compose agents, and anyone who runs `spindle run`, `spindle send`, or `spindle chat` on such an agent, see the change.
 
 The rules the program enforces are `docs/design/subagents.md` and the "Decisions for M3b" section of `docs/design/thread-ownership.md`. A child is an ordinary thread with its own flow. A session has one disposition per settlement. Runtime traffic carries a durable wake on its queue entry. Every write that crosses a thread boundary is fenced on its chain of origins.

@@ -1,5 +1,7 @@
 # Close milestone 1 (M1c)
 
+**Closed.** This plan records how its milestone was run. Its boxes may not be current. `docs/plans/milestones.md` says where the work stands, and `docs/plans/history.md` says what the milestone cost.
+
 Written on 2026-11-27, after the milestone 1 stack landed on `main` at `251a044`. The scope comes from `docs/plans/milestones.md`, and the items come from `docs/plans/trail/m1-followups.md` on the `trail/m1` branch.
 
 Milestone 1 closes when none of its ledger statements is `planned`, and every `partial` one either names the later milestone that owes the rest or is recorded as a divergence. M1c adds no spec page.
