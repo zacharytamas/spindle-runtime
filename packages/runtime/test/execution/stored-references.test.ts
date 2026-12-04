@@ -377,6 +377,28 @@ describe("Stored attachment references", () => {
     })
   })
 
+  it("F3: a queued reference whose label became secret before delivery is still the stored one", async () => {
+    const { entered, release, provider } = heldRun()
+    await using(spindleDriver, { provider }, async (session, thread) => {
+      const state = await session.state(thread)
+      await state.writeFile(missing.path, "x", "text/plain")
+      const sending = session.send(thread, "go")
+      try {
+        await raceGate(entered.opened, sending, "queueing before delivery")
+        await state.queueMessage({ role: "user", content: "read it", attachments: [missing] })
+        await state.setEnv("LABEL", missing.name, { type: "secret" })
+        await state.unlinkFile(missing.path)
+      } finally {
+        release.release()
+      }
+      expect(await sending).toMatchObject({ status: "idle" })
+      const delivered = (await session.messages(thread)).find((message) => message.content?.startsWith("read it"))
+      expect.assert(delivered, "expected the queued message to be delivered")
+      expect(delivered.attachments ?? []).toMatchObject([{ path: missing.path }])
+      expect(JSON.stringify(delivered.attachments)).not.toContain(missing.name)
+    })
+  })
+
   it("F3: a stored reference exempts one identical copy, so a delivery hook's duplicate is checked", async () => {
     const duplicate = defineHook({
       id: "duplicate",
