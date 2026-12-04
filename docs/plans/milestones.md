@@ -2,7 +2,7 @@
 
 Revised on 2026-11-27, after milestone 1 was built and reviewed. This replaces the table that was Appendix E of `m1-core-loop.md`.
 
-The operator accepted the list and the rules on 2026-11-27. The answers to the six design questions are still recommendations, and the section "Decisions the operator owes" lists what is open.
+The operator accepted the list and the rules on 2026-11-27, and decided the six design questions on 2026-11-27 and 2026-12-02. The section "Decisions the operator owes" lists what is still open.
 
 ## What milestone 1 cost
 
@@ -149,7 +149,7 @@ M2b is closed. Its cost is recorded in "What M2b cost" above.
 - **Open.** Where the files live, and whether a file write joins the SQLite transaction that stores its message.
 - **Before it starts.** `docs/design/thread-files.md` answers both open questions. Files live in the thread's SQLite database, so a file write joins its message's transaction. `docs/plans/m3a-thread-files.md` is the build plan. The operator moved the 15 attachment-copying statements to M3b on 2026-11-29, because no child thread exists before it.
 
-M3a is closed once #56 and its closing pull request land. Its cost is recorded in "What M3a cost" above.
+M3a is closed. #56 and its closing pull request (#57) merged on 2026-12-01. Its cost is recorded in "What M3a cost" above.
 
 ### M3b, subagents
 
@@ -157,6 +157,8 @@ M3a is closed once #56 and its closing pull request land. Its cost is recorded i
 - **What it changes.** Recovery, abort and the hold all reason about one flow per thread. A parent that waits on a child needs each of them to reason about a tree.
 - **Before it starts.** `docs/design/thread-ownership.md` gains a section on parent and child flows.
 - **Gained from M3a.** The 15 attachment-copying statements, listed in section 11 of `docs/design/thread-files.md`.
+- **M3b-4 split.** On 2026-12-03 (US Eastern), after GPT-6.2 Astra's pre-test pass on the M3b-4 brief found issues in two separable areas, the operator split it into M3b-4a, files across threads (#67), and M3b-4b, scoped values, `setEnv` propagation, and immediate children (#70).
+- **Progress.** M3b-1 to M3b-4b have merged (#60, #63, #66, #67, #70). M3b-5, parent hooks, remains.
 
 ### M4, a server
 
@@ -180,7 +182,7 @@ M3a is closed once #56 and its closing pull request land. Its cost is recorded i
 
 ## Design questions that waited for this revision
 
-Each has a recommendation. None is decided.
+Each has a recommendation. The operator has decided all six, as the sections below record.
 
 1. **How is a value classified as secret once thread values carry a type?** Recommendation: follow the spec's default, so a value is secret unless its definition says otherwise. The cost is that a short common word declared with no type is redacted everywhere, so the minimum length for redaction has to be decided with it.
 2. **Does every request to a model get one final check after all hooks, in every role?** Recommendation: yes, one pass at the end of assembly. It reverses a limit that milestone 1 documents, that a request hook can put a secret into a message of a role other than system.
