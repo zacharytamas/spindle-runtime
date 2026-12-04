@@ -79,7 +79,8 @@ for (const sources of ["both sides", "handoffs"] as const)
         "prompt/base",
         ...names.flatMap((n) => [`${n}/last`, `${n}/explicit`]),
       ]
-      expect(seen).toEqual(expected)
+      // Side B is a prompt and takes the next turn, which composes again. The first assembly is side A's.
+      expect(seen.slice(0, expected.length)).toEqual(expected)
       expect(
         provider.requests[0]?.messages
           .filter((m) => m.role === "system")
@@ -573,7 +574,7 @@ it.effect("binds a packed birth hook to its private helper, the parent's storage
     expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["credential [redacted]"])
     const late = retained
     expect.assert(late)
-    expect(yield* Effect.promise(() => attempt(() => late.setValue("late", true)))).toBe("HookExpired")
+    expect(yield* Effect.promise(() => attempt(() => late.setValue("late", true)))).toBe("HandleExpired")
     expect(yield* Effect.promise(() => parent.getValue("late"))).toBeNull()
   }).pipe(Effect.provide(layer))
 })
