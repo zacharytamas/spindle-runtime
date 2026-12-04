@@ -173,6 +173,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 6. **Performance is reported and not gated.** One guard stays: the cost of a step must not grow with the length of the thread.
 7. **Local checks stay light.** One test file while iterating and the full check once at the end. The full check takes about 31 seconds.
 8. **Keep plan artifacts light.** Keep `docs/design/*.md`, `packages/conformance/ledger.json`, `packages/conformance/DIVERGENCES.md`, the status and follow-up list in this file, and milestone cost summaries in `docs/plans/history.md`. Keep owner briefs to about one page (files, invariants, ledger ids). Do not maintain unchecked box lists or commit raw review dumps and terminal transcripts (`docs/plans/media/`, `docs/plans/trail/reviews/`); put verdicts and live-lane summaries in the pull request description.
+   - Keep a `show-me-your-work` decision log local, and leave it out of git. Write a two-way-door decision, with its undo cost and what would change it, in the brief's decisions section and the pull request's `## Why`. Add a follow-up to the follow-up list in this file when you find it. The TSV files under `docs/plans/trail/` are a closed record of M1 to M3b and take no new rows. Agents wrote them 153 times and looked something up in them about 10 times.
 
 ## Decisions on record
 
