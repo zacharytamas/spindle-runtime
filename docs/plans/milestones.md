@@ -17,9 +17,9 @@ An entry's `milestone` names the milestone that owes what is left of it:
 
 The `partial` and `deferred` entries follow this rule since 2026-12-04. Before then, 29 of them kept the tag of the milestone that started them, while their reasons named the milestone that owed the rest.
 
-## Where the work stands on 2026-12-04
+## Where the work stands
 
-On `main` at `eedfdf13`, the ledger has 1006 statements: 595 covered, 29 partial, 295 planned, 61 deferred, and 26 not testable. 1684 tests pass on Node and on Bun.
+With the M3b cleanup, the ledger has 1006 statements: 595 covered, 29 partial, 295 planned, 61 deferred, and 26 not testable. 1697 tests pass on Node and on Bun.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -28,7 +28,7 @@ On `main` at `eedfdf13`, the ledger has 1006 statements: 595 covered, 29 partial
 | M2a, sides and turns | Closed on 2026-11-29 | 31 | none |
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
-| M3b, subagents | Five parts merged by 2026-12-04. The cleanup and M3b-6 are left | 109 | 2 partial |
+| M3b, subagents | Five parts and the cleanup merged. M3b-6 is left | 109 | 2 partial |
 | M4, a server | Version 1 ends here | 0 | 7 partial, 39 planned, 3 deferred |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |

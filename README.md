@@ -4,7 +4,7 @@ Spindle is a self-hosted runtime for [Standard Agent Specification](https://stan
 
 ## What works today
 
-Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped. Five parts of M3b, subagents, have landed. Its cleanup and M3b-6, which lets a handle on another thread do everything the spec allows, are next.
+Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped. Five parts of M3b, subagents, have landed. So has its cleanup. M3b-6, which lets a handle on another thread do everything the spec allows, is next.
 
 - Project loading and validation for local `agents/` definitions and packed packages.
 - Durable SQLite storage for threads, messages, queues, key-value data, thread environment values, and per-thread file trees.
@@ -170,7 +170,7 @@ node packages/runtime/dist/cli/main.js chat assistant \
 
 [docs/plans/milestones.md](docs/plans/milestones.md) says where the work stands, what each remaining milestone owes, and what no milestone owes. Version 1 covers M1 through M4.
 
-- M3b closes with its cleanup pull request and M3b-6, which widens handles on other threads to match the spec. [docs/design/subagents.md](docs/design/subagents.md) describes subagents as built.
+- M3b closes with M3b-6, which widens handles on other threads to match the spec. [docs/design/subagents.md](docs/design/subagents.md) describes subagents as built.
 - M4 adds a long-lived HTTP server on Node and Bun, scheduled effects, `decide()`, thread endpoints, and encryption at rest for thread environment values.
 - M5 adds the Thread Client API over HTTP and WebSocket.
 - M6 adds sandboxed `runCode` execution.
@@ -183,8 +183,8 @@ node packages/runtime/dist/cli/main.js chat assistant \
 
 Current ledger counts:
 
-- 594 covered
-- 30 partial
+- 595 covered
+- 29 partial
 - 295 planned
 - 61 deferred
 - 26 not-testable
