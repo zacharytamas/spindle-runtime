@@ -1,9 +1,11 @@
 import { Effect } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { type FunctionTool, isDeclaredAgent, type Loaded, lookupAssignedRaw } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import type { Chain, Thread, WriteOrigin } from "#runtime/store/model.ts"
+import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // The code that asks for a handle on another thread: a local state, a relayed handle, or a lifecycle call's context.
@@ -110,14 +112,27 @@ export const cross = Authority.cross
 export const chainExpired = (chain: Chain) =>
   someIndex(chain, (link) => link.origin.kind === "handle" && link.origin.expired())
 
+// Rule C36: the full set of a crossing, the live set joined with what every thread of it classifies in the caller's
+// transaction. Its threads are every link of the chain, the writer's among them, and the target.
+const fullSet = (authority: Authority) => {
+  const threads = [...new Set([...authority.chain.map((link) => link.threadId), authority.target.id])]
+  const known = { values: authority.secrets, names: authority.writer.names }
+  return (sql: SqlClient) =>
+    Effect.map(
+      Effect.forEach(threads, (threadId) => classifiedAt(sql, threadId, known), { concurrency: 1 }),
+      (sets) => new Set(sets.flatMap((set) => [...set])),
+    )
+}
+
 // Rule C7: the origin the store fences a relayed write on. A relayed handle acts as an external caller (rule 28), so its
-// flow and its termination snapshot are null.
+// flow and its termination snapshot are null. Every write through it checks its data with the full set (rule C36).
 export const originOf = (authority: Authority): WriteOrigin => ({
   kind: "handle",
   flowId: null,
   terminated: null,
   expired: () => chainExpired(authority.chain),
   chain: authority.chain,
+  fullSet: fullSet(authority),
 })
 
 // Rule C12: an admission's provenance names the chain's last link, the immediate source.

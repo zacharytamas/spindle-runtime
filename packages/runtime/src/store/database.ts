@@ -1,11 +1,13 @@
 import { Clock, Effect, Scheduler } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { holdsSecret } from "#runtime/execution/redact.ts"
 import { toJson } from "#runtime/store/json.ts"
 import {
   FlowEnded,
   HandleExpired,
   originFlow,
   type QueueEntry,
+  SecretInValue,
   ThreadNotFound,
   ThreadTerminated,
   ValueNotJson,
@@ -74,6 +76,20 @@ export const authorize = (
   )
     return new ThreadTerminated({ threadId, terminated: row.terminated_at })
 }
+// Design note rule C36: the full set of a write through a relayed handle, read in the caller's transaction. Undefined for
+// any other write.
+export const fullSetOf = (sql: SqlClient, origin: WriteOrigin) =>
+  origin.kind === "handle" && origin.fullSet ? origin.fullSet(sql) : Effect.undefined
+
+// Rule C36: a crossing's identifiers and data are refused, never redacted, when a string or key holds a value of the full
+// set. The data is built only for a crossing, so another write reads nothing more.
+export const refuseHeld = <E>(sql: SqlClient, origin: WriteOrigin, data: Effect.Effect<ReadonlyArray<unknown>, E>) =>
+  origin.kind === "handle" && origin.fullSet
+    ? Effect.flatMap(Effect.zip(origin.fullSet(sql), data), ([full, items]) =>
+        holdsSecret(full, items) ? Effect.fail(new SecretInValue()) : Effect.void,
+      )
+    : Effect.void
+
 export const requireThread = <A>(threadId: string, rows: ReadonlyArray<A>) =>
   first(rows, () => new ThreadNotFound({ threadId }))
 

@@ -410,12 +410,12 @@ const relayedControl = (
 
 // Review R10: the admission's transaction runs a send's check before its policy, so a refused send commits nothing.
 const guarded =
-  <E>(policy: () => Effect.Effect<Admitted, E>, check: SendOptions["admitIf"]) =>
-  (): Effect.Effect<Admitted, E | SqlError | QueueRefused> =>
+  <E>(policy: (full?: ReadonlySet<string>) => Effect.Effect<Admitted, E>, check: SendOptions["admitIf"]) =>
+  (full?: ReadonlySet<string>): Effect.Effect<Admitted, E | SqlError | QueueRefused> =>
     Effect.gen(function* () {
       if (check !== undefined && !(yield* check))
         return yield* new QueueRefused({ message: "The thread moved on, so Spindle did not send the message." })
-      return yield* policy()
+      return yield* policy(full)
     })
 
 // Rule C3: a send's onAdmitted runs after its run is attached. A throw is logged and changes nothing, because the entry

@@ -10,10 +10,12 @@ import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
 import {
   authorize,
   type Database,
+  fullSetOf,
   nowMicros,
   pending,
   queueHead,
   type RunRow,
+  refuseHeld,
   requireThread,
   runColumns,
   startObligation,
@@ -182,6 +184,14 @@ const crossingReads = ({ sql, threadRows, fence }: Database) => ({
     unyielding,
   ),
 
+  // Design note rule C36: a crossing's identifier, refused with the full set before a synchronous member resolves it.
+  refuseHeld: Effect.fn("RunStore.refuseHeld")(
+    (origin: WriteOrigin, ...data: ReadonlyArray<unknown>) => refuseHeld(sql, origin, Effect.succeed(data)),
+    sql.withTransaction,
+    Effect.provideService(BeginTransaction, "BEGIN"),
+    unyielding,
+  ),
+
   // Design note rule C2: the root of the tree that holds threadId, which keys the tree's settings.
   rootOf: Effect.fn("RunStore.rootOf")(
     (threadId: string) =>
@@ -266,7 +276,7 @@ const admissions = (db: Database) => {
   const admit = Effect.fn("RunStore.admit")(
     function* <E = never>(
       threadId: string,
-      admission: QueueEntry | (() => Effect.Effect<Admitted, E>),
+      admission: QueueEntry | ((full?: ReadonlySet<string>) => Effect.Effect<Admitted, E>),
       // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
       claim: Claim | undefined,
       origin: WriteOrigin,
@@ -277,10 +287,11 @@ const admissions = (db: Database) => {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      // An entry given whole comes from a store caller that holds no secret set, so it redacts nothing.
+      // An entry given whole comes from a store caller that holds no secret set, so it redacts nothing. A crossing's
+      // policy runs with its full set (rule C36).
       const policy =
         typeof admission === "function"
-          ? yield* admission()
+          ? yield* admission(yield* fullSetOf(sql, origin))
           : { entry: admission, files: given, redact: (text: string) => text }
       const { entry, files, redact } = yield* crossedEntry(sql, policy, threadId)
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.

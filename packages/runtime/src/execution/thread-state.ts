@@ -9,13 +9,7 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import {
-  type Provenance,
-  plainFields,
-  plainMetadata,
-  relayedValue,
-  type SecretInArguments,
-} from "#runtime/execution/admission.ts"
+import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -53,6 +47,7 @@ import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
 import { gateFirst, refusedMethods } from "#runtime/execution/relayed-gate.ts"
+import { relayedTarget, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
@@ -598,16 +593,10 @@ function environment(
   }
 }
 
-// Rule C15 and review finding 1: a relayed queueTool resolves its target in the target's current agent, because the
-// queued tool runs there, and checks the uses list of the tool whose state took the outermost handle.
+// Rule C15 and review finding 1: a relayed queueTool resolves its target as relayedTarget says.
 const queueTargetOf = (state: StateContext, toolName: string) =>
   Effect.gen(function* () {
-    if (state.authority) {
-      const { agentId } = yield* (yield* ThreadStore).getThread(state.thread.id)
-      const agent = yield* assignedAgent(agentId)
-      const declares = yield* agentDeclares(agentId)
-      return yield* queueTarget(state.authority.writer.tool, agent, toolName, state.thread.id, undefined, declares)
-    }
+    if (state.authority) return yield* relayedTarget(state.authority, toolName)
     const declares = state.execution
       ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
       : yield* agentDeclares(state.thread.agentId)
@@ -911,8 +900,8 @@ const valueMethods = (state: StateContext, { run, origin }: Bridge): Pick<Thread
         ? invalid("setValue takes a string key")
         : run(
             state.authority
-              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), ({ plain, check }) =>
-                  threadStore.setValue(threadId, key, plain, origin, check),
+              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
+                  threadStore.setValue(threadId, key, plain, origin),
                 )
               : threadStore.setValue(threadId, key, value, origin),
           ),

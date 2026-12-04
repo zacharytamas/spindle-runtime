@@ -1,11 +1,10 @@
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { type Database, json, nowMicros, requireThread, unyielding } from "#runtime/store/database.ts"
+import { type Database, json, nowMicros, refuseHeld, requireThread, unyielding } from "#runtime/store/database.ts"
 import {
   HandleExpired,
   KeyNotWellFormed,
   type NewThread,
-  type SecretInValue,
   type Thread,
   type ThreadEnv,
   type WriteOrigin,
@@ -25,11 +24,11 @@ import {
 // A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
 const loneSurrogate = /[\uD800-\uDFFF]/u
 
-// A key-value write. A caller's check runs after the fence, with no yield before the commit, so it reads the live values
-// as they are at that moment (design note rule C17, review finding 2).
+// A key-value write. A crossing's key and value are checked after the fence, with no yield before the commit, so the check
+// reads the full set as it is at that moment (design note rules C17 and C36, review finding 2).
 const valueWrite =
   ({ sql, selectRun, fence }: Database) =>
-  (threadId: string, key: string, value: unknown, origin: WriteOrigin, check?: Effect.Effect<void, SecretInValue>) =>
+  (threadId: string, key: string, value: unknown, origin: WriteOrigin) =>
     Effect.gen(function* () {
       if (loneSurrogate.test(key)) return yield* new KeyNotWellFormed({ key })
       return yield* sql.withTransaction(
@@ -37,7 +36,7 @@ const valueWrite =
           const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
           const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
           if (refusal) return yield* refusal
-          if (check) yield* check
+          yield* refuseHeld(sql, origin, Effect.succeed([key, value]))
           if (text === null) yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
           else
             yield* sql`

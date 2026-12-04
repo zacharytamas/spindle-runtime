@@ -36,10 +36,14 @@ export const refusedMethods = () =>
   }) satisfies Partial<ThreadState>
 
 type RefusedMethod = keyof ReturnType<typeof refusedMethods>
+// Rule C36: these take their arguments into inert data in the call, after the chain check this process knows and before
+// the store gate, which the call then passes in its own run (rule C14).
+const takingMethods = ["queueMessage", "setValue"] as const satisfies ReadonlyArray<keyof ThreadState>
+const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
   [K in keyof ThreadState]-?: NonNullable<ThreadState[K]> extends (...args: never[]) => unknown ? K : never
 }[keyof ThreadState]
-type UngatedMethod = RefusedMethod | "stopSession" | "notifyParent" | "setStatus"
+type UngatedMethod = RefusedMethod | (typeof takingMethods)[number] | "stopSession" | "notifyParent" | "setStatus"
 type GatedMethod = Exclude<ThreadStateMethodKey, UngatedMethod>
 type SyncGatedMethod = {
   [K in GatedMethod]: NonNullable<ThreadState[K]> extends (...args: never[]) => Promise<unknown> ? never : K
@@ -57,7 +61,6 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   runCode: "sync",
   getMessages: "async",
   getMessage: "async",
-  queueMessage: "async",
   loadPrompt: "async",
   loadAgent: "async",
   loadModel: "async",
@@ -71,7 +74,6 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   removeScheduledEffect: "async",
   terminate: "async",
   getValue: "async",
-  setValue: "async",
   getUserValue: "async",
   setUserValue: "async",
   listUserValues: "async",
@@ -96,15 +98,17 @@ const ungated: ReadonlySet<string> = new Set([
 ])
 
 export interface StoreGate {
+  readonly check: () => void
   readonly gateNow: () => unknown
   readonly awaitGate: () => Promise<unknown>
 }
 
-// Rule C14 and review finding 6: every allowed method of a relayed handle passes the store gate before it reads any
-// argument, so no getter of an argument runs for a handle whose chain has ended. Recheck regression 1: a method that
-// returns a Promise awaits the gate, so it waits for a connection another transaction holds. Any future extension method
-// not listed in ungated or gateKind is gated as async by default.
-export const gateFirst = (handle: ThreadState, { gateNow, awaitGate }: StoreGate) => {
+// Rule C14 and review finding 6: every allowed method of a relayed handle checks its chain before it reads any argument,
+// so no getter of an argument runs for a handle whose chain has ended. A taking method checks the chain this process
+// knows, takes its arguments, and then passes the gate (rule C36). Every other method passes the gate first. Recheck
+// regression 1: a method that returns a Promise awaits the gate, so it waits for a connection another transaction holds.
+// Any future extension method not listed in ungated, taking, or gateKind is gated as async by default.
+export const gateFirst = (handle: ThreadState, { check, gateNow, awaitGate }: StoreGate) => {
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
     const method: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined
@@ -112,15 +116,20 @@ export const gateFirst = (handle: ThreadState, { gateNow, awaitGate }: StoreGate
     // Handle methods are closures over state/bridge that do not read `this`, so direct invocation avoids Reflect.apply.
     const invoke = method as (...args: ReadonlyArray<unknown>) => unknown
     const isSync = Object.hasOwn(gateKind, key) && gateKind[key as GatedMethod] === "sync"
-    const value = isSync
-      ? (...args: ReadonlyArray<unknown>) => {
-          gateNow()
+    const value = taking.has(key)
+      ? async (...args: ReadonlyArray<unknown>) => {
+          check()
           return invoke(...args)
         }
-      : async (...args: ReadonlyArray<unknown>) => {
-          await awaitGate()
-          return invoke(...args)
-        }
+      : isSync
+        ? (...args: ReadonlyArray<unknown>) => {
+            gateNow()
+            return invoke(...args)
+          }
+        : async (...args: ReadonlyArray<unknown>) => {
+            await awaitGate()
+            return invoke(...args)
+          }
     Reflect.defineProperty(handle, key, { ...descriptor, value })
   }
 }

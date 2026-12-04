@@ -1,32 +1,18 @@
 import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
 import { Data, Effect, Predicate, Result } from "effect"
 import { redactMetadata } from "#runtime/execution/messages.ts"
-import { isPlain, mapStrings, redactor, secretPatterns } from "#runtime/execution/redact.ts"
+import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, QueueRefused, REF_FIELDS } from "#runtime/execution/tools.ts"
 import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
 import { type NotJson, toPlain } from "#runtime/store/json.ts"
-import { type QueuedMessage, type QueueEntry, SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
+import { type QueuedMessage, type QueueEntry, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
-import { describeCause, someIndex } from "#runtime/untrusted.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 export class SecretInArguments extends Data.TaggedError("SecretInArguments") {
   override get message() {
     return "queueTool arguments contain a secret"
   }
-}
-
-// True when any of the texts, or any string or key inside the plain value, contains a value of the set.
-const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: ReadonlyArray<string>) => {
-  const patterns = secretPatterns(secrets)
-  if (!patterns.length) return false
-  let found = false
-  const check = (text: string) => {
-    if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
-    return text
-  }
-  for (const text of texts) check(text)
-  mapStrings(plain, check, check)
-  return found
 }
 
 // Rules 23 and 44: the runtime's own account of where a message from code came from. It never comes from input.
@@ -61,7 +47,7 @@ const isRecord = (value: unknown) => Predicate.isObject(value) && isPlain(value)
 
 // Review finding 10: an encoding error names a path and what it found there, both read from user data, so the field,
 // the path, and the finding are redacted with the live set before the error leaves.
-const notJson = (field: string, found: NotJson, secrets: ReadonlySet<string>) => {
+export const notJson = (field: string, found: NotJson, secrets: ReadonlySet<string>) => {
   const redact = redactor(secrets)
   return new ValueNotJson({ field: redact(field), path: redact(found.path), found: redact(found.found) })
 }
@@ -88,7 +74,7 @@ export const plainFields = (input: object, keys: ReadonlyArray<string>, secrets:
 }
 
 // Rule 23: each attachment is read once into a snapshot of its reference fields and its data.
-const attachmentFields = (item: unknown) =>
+export const attachmentFields = (item: unknown) =>
   Predicate.isObject(item) ? Object.fromEntries([...REF_FIELDS, "data"].map((key) => [key, item[key]])) : item
 
 // Only the snapshot decides between a reference and a new file.
@@ -113,7 +99,8 @@ const attachmentsOf = (attachments: ReadonlyArray<unknown>, redact: (text: strin
 const queueRefused = (problem: string) => new QueueRefused({ message: `queueMessage ${problem}` })
 
 // Messages section 4: a message from code is user code's text. Each field is read once into inert data here, and the
-// returned policy redacts that data with the live set when the queue's transaction runs it (rule C9, review finding 1).
+// returned policy redacts that data with the live set when the queue's transaction runs it (rule C9, review finding 1), or
+// with the full set that the transaction read for a crossing (rule C36).
 // A create's first entry, which commits in the create's own transaction, applies it too (rule 17). A crossing's attachments
 // stay as the writer named them, and the queue's transaction copies them from its tree (rule 50).
 export const codeMessage = (
@@ -134,7 +121,7 @@ export const codeMessage = (
     if (Result.isFailure(plain)) return yield* notJson("queued metadata", plain.failure, secrets)
     const items = Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
     const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success as CodeSnapshot["metadata"] }
-    return () => codePolicy(snapshot, items, secrets, provenance, crossing)
+    return (full?: ReadonlySet<string>) => codePolicy(snapshot, items, full ?? secrets, provenance, crossing)
   })
 
 interface CodeSnapshot {
@@ -201,14 +188,15 @@ const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: Rea
     const args = plain.success as Record<string, unknown>
     const { target, side } = admission
     const entry = { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side } as const
-    return (): Effect.Effect<Admitted, SecretInArguments> =>
-      holdsSecret(secrets, args)
+    return (full: ReadonlySet<string> = secrets): Effect.Effect<Admitted, SecretInArguments> =>
+      holdsSecret(full, args)
         ? Effect.fail(new SecretInArguments())
-        : Effect.succeed({ entry, files: [], redact: redactor(secrets) })
+        : Effect.succeed({ entry, files: [], redact: redactor(full) })
   })
 
-// A policy reads only inert data and the live set, so the queue's transaction can run it.
-type Policy = () => Effect.Effect<Admitted, QueueRefused | SecretInArguments>
+// A policy reads only inert data and the live set, so the queue's transaction can run it. A crossing's transaction
+// passes the full set it read (rule C36).
+type Policy = (full?: ReadonlySet<string>) => Effect.Effect<Admitted, QueueRefused | SecretInArguments>
 
 // Design note rule C9: one policy per entry kind, at the admission boundary. The effect reads the payload once into
 // inert data. The policy it returns reads only that data and the live set, and the queue's transaction runs it, so a
@@ -228,21 +216,3 @@ export const admissionPolicy = (
   // Fix rule F2: a human's text stays as typed, but what the store takes from a file row is redacted with the live set.
   return Effect.succeed(() => Effect.succeed({ entry, files: [], redact: redactor(secrets) }))
 }
-
-// Design note rule C17 and review finding 2: the value is read once into inert data before any check, so a getter that
-// teaches the live set the key while the value is read still refuses it. The key is checked first on both paths, then
-// every string and key of the data. The returned check runs again inside the write, with the set as it is then. A value
-// with a secret is refused, not redacted, because code reads it back as data. Null and undefined delete the key.
-export const relayedValue = (key: string, value: unknown, secrets: ReadonlySet<string>) =>
-  Effect.gen(function* () {
-    const plain = value == null ? Result.succeed(null) : toPlain(value)
-    const check = Effect.suspend(() =>
-      holdsSecret(secrets, Result.isSuccess(plain) ? plain.success : undefined, key)
-        ? Effect.fail(new SecretInValue())
-        : Effect.void,
-    )
-    yield* check
-    if (Result.isFailure(plain))
-      return yield* notJson(`the value of key ${JSON.stringify(key)}`, plain.failure, secrets)
-    return { plain: plain.success, check }
-  })
