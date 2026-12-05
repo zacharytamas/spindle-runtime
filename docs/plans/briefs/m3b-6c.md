@@ -275,14 +275,18 @@ Remove the three items from the list when the pull request merges.
 
 ## Known limits
 
-The build audit of `076d020e` reported these, and the lead judged them non-blocking under the decision of 2026-12-05: nothing is stored, logged, or returned unredacted, and writes stay fenced.
+The build audit of `076d020e` and its recheck of `30bc7152` reported these, and the lead judged them non-blocking under the decision of 2026-12-05. Apart from B5's embedder provider, nothing is stored, logged, or returned unredacted, and writes stay fenced.
 
 - **B2. The receipt does not read the caller's durable flow.** The result is redacted at the receipt, and a displaced caller's writes are fenced. A takeover by another process between publication and receipt is the known limit of rule C43.
 - **B3. Some target reads lack a durable ownership check.** The first read of `children`, retained execution history, a producer's reads when its caller was at rest, and the async child or parent lookup are reads only, and writes stay fenced. Rule C44 names them.
 - **B4. The error screen and a nested lifecycle admission lose the gate's declarations.** Each sink still reads the current identities in its own transaction, so it screens with the current full set.
-- **B5. The declaration memo misses a live configuration provider that an embedder supplies.** Effect's default provider snapshots on its first read, so only an embedder's provider that changes values in place is affected.
-- **B7. A hook's own validation diagnostic is logged with the hook's set.** It is target code's own output, which rule C36 already accepts.
+- **B5. The declaration memo misses a live configuration provider that an embedder supplies.** The memo is keyed by the provider, not by its values. When a provider that an embedder supplies changes a value in place, the memo keeps the declarations derived from the first value, and the guard of every later commit checks with them. A value known only through the new setting then passes the guard of a key-value write, which can store it. Effect's default provider snapshots the environment on its first read, so this is not a normal path. The follow-up list in `docs/plans/milestones.md` owes a memo keyed on a provider snapshot.
+- **B9. Three single reads finish before the deadline is checked.** The target's recovery read and the registry lookup that selects its settings come before a direct run's claim. At the deadline the caller is told `HandleExpired`, but the run's registration holds the caller's flow until the read returns, so another direct call on that flow gets `ThreadBusy` meanwhile. An awaited member's own read after its gate, such as `getValue`, leaves its promise pending until the read returns. Each blocks only while another transaction holds the connection, and none loses data. Rule C42 names the waits the deadline does end.
 - **B11. Hooks follow the agent current when they are prepared, not the gate's agent.** That matches the spec, where hooks belong to the thread's agent. Rules C32 and C41 say so.
+
+The audit's B7 is not a limit. The runtime's warning about a hook goes through `Effect.logWarning` and holds only fixed text, such as `threw an error` for a hook that throws, with the hook's id and position. It carries no crossed data.
+
+Fix round 2 found one more, which the lead has not judged. A create classifies its new child, and spawns the child's immediate tree, inside its write transaction. When the child's agent declares a variable that a configuration provider serves asynchronously, that read waits while the transaction holds the connection, as recheck finding 5 did for a transfer. It existed before this milestone. Fix round 2 moved only the transfers' fallback out of the transaction.
 
 ## The design review of `e7e03c99`, and U1 to U7
 
@@ -290,7 +294,7 @@ GPT-6.2 Astra's review of the first draft of this brief found ten problems. Each
 
 | # | Problem | Kept or dropped | Rule, and how |
 |---|---|---|---|
-| 1 | A handoff after the gate changes which agent's names classify the call | Kept for storage and returns. Dropped for what hooks and the tool see | C41. A commit and the receipt read the identity, agent and handoff entry, of every thread in their own transaction and add its declarations. A miss in the memo retries outside the transaction. C32 and C15 keep the hooks and the callable the gate and the claim fixed |
+| 1 | A handoff after the gate changes which agent's names classify the call | Kept for storage and returns. Dropped for what hooks and the tool see | C41. A commit and the receipt read the identity, agent and handoff entry, of every thread in their own transaction and add its declarations. A miss in the memo retries outside the transaction. C32: a message write runs the hooks of the agent current when it prepares them, after its check, and a direct run's claim fixes its tool and hooks, which its setup reads under that claim (C15 and C24) |
 | 2 | A tool called by name, or a handoff's recipient, declares names the gate never read | Kept for storage and returns. Dropped for the recipient's schema | C41. A commit and the receipt add the declarations of the dispatched tool and of a handoff's recipient. A handoff's commit classifies with its recipient |
 | 3 | A schema's transform, a hook's draft, or a handoff's commit uses a value other than the one checked | Kept in part: each commit checks the value it stores. Dropped: transformed arguments, each hook's draft, and the order against `checkArguments` | C40. A handoff's commit checks the original arguments it stores. A create checks the schema's output and the rows it derives. A message commit checks the final draft and a hook's id (S5, T4) |
 | 4 | A message write returns the stored row after its observers | Kept | C38. The acknowledgement is the row the own commit stored, decided in that transaction. Every field the write set was checked there, and the rest is the target's own data. No divergence is needed |
