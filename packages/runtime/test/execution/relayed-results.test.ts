@@ -128,6 +128,34 @@ for (const status of ["success", "error"] as const) {
   })
 }
 
+// Fix round 1, S9: what the caller sees is redacted last, after the note that names dropped items is assembled.
+it.effect("C37: a dropped item's generated note is redacted with the rest of the result", () =>
+  Effect.gen(function* () {
+    const { id, ref } = yield* family
+    const result: ToolResult = {
+      ...ok("no report"),
+      attachments: [{ name: "x", mimeType: "text/plain", data: "eA==" }],
+    }
+    // The fixture is a phrase of the runtime's own reason for dropping inline bytes.
+    const fixture = "new file data"
+    const received = yield* crossedResult(yield* SqlClient, result, ref, id, new Set([fixture]))
+    expect(received).toMatchObject({ status: "success", result: expect.stringContaining("Spindle did not copy x") })
+    expect(received.result).not.toContain(fixture)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+// Fix round 1, S9: a lookup refusal is a caller-visible result, so it is redacted with the full set too.
+it.effect("C37: a lookup refusal that a relayed invokeTool resolves with is redacted", () =>
+  Effect.gen(function* () {
+    const { own, live } = yield* family
+    const boilerplate = "is defined"
+    yield* Effect.promise(() => own.setEnv("FIXTURE", boilerplate, { type: "secret" }))
+    const reply = yield* Effect.promise(() => live.invokeTool("missing", {}))
+    expect(reply).toMatchObject({ status: "error", error: expect.stringContaining("missing") })
+    expect(reply.error).not.toContain(boilerplate)
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
+
 // Fix round 1, S10: only a versioned reference is copied back. A bare path is dropped with a note.
 it.effect("C37: a bare path returned where a versioned reference is required is dropped with a note", () =>
   Effect.gen(function* () {
