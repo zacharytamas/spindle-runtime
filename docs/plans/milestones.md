@@ -28,7 +28,7 @@ With M3b-6b, the ledger has 1011 statements: 601 covered, 28 partial, 295 planne
 | M2a, sides and turns | Closed on 2026-11-29 | 31 | none |
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
-| M3b, subagents | Five parts, the cleanup, M3b-6a and M3b-6b merged. M3b-6c is left | 115 | none |
+| M3b, subagents | Five parts, the cleanup, M3b-6a and M3b-6b merged. M3b-6c is built and awaits review | 115 | none |
 | M4, a server | Version 1 ends here | 0 | 8 partial, 39 planned, 3 deferred |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
@@ -65,7 +65,7 @@ M3b-1 narrowed a handle on another thread (subagents design note, section 6a, ru
 
 - **M3b-6a, merged as #78.** The members whose call awaits no code of the target: `runAgent`, `setEnv`, the file writes, `deleteMessage`, `notifyParent` and `setStatus`. Every write through a handle, the admissions M3b-1 built included, takes its data in the call and checks it with the crossing's full set at commit (rule C36). `Authority` carries the writer.
 - **M3b-6b, merged as #79 with seven known gaps.** `injectMessage`, `updateMessage` and `invokeTool`, which run code of the target inside the caller's call, with rules C19, C20, C26 to C32 and C34 to C38. A message write runs the target agent's at-rest hooks under the caller's chain, deadline and depth, and `invokeTool` starts a direct run that takes the authority whole and returns a redacted result with local copies of its files. A blocking wait that would close a cycle is refused with `subagent_wait_cycle` (migration `0016`), and initialization runs under the child's own flow for every claim. It also carries three items from M3b-6a: each call refreshes the target's secret names from its current agent (K1, Codex thread on #78), every fenced message write and `setAgent` checks its origin last (K2), and a relayed `queueTool` checks its name before any diagnostic (K3). It covers `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4`, and removes the divergence "A relayed handle starts no work on the other thread". It got a full behavior audit and two fix rounds. The final recheck still found seven blocking problems, U1 to U7 in the brief, and on 2026-12-05 the operator chose to land it and fix them in M3b-6c.
-- **M3b-6c, left.** It fixes U2 to U7 with one structure instead of site by site. A per-call context owns the identified agents, their declarations, and the deadline, and every relayed member reads it. On 2026-12-05 the operator narrowed the secret guarantee of rule C36. What is stored, logged, or returned is checked against the full set in its own transaction, and target code during a call is best effort, so U1 is dropped. The fix rounds of #79 went 10, 9 and 7 blocking problems, because each rule was applied at the sites that were found. It starts with a short revision of section 6a, before any code. `docs/plans/briefs/m3b-6c.md` is its brief.
+- **M3b-6c, built on `feat/m3b-6c-call-context`.** It fixes U2 to U7 with one structure instead of site by site. Each call through a relayed handle has one context, made by its gate, which reads the identity of every thread of the crossing and derives its declarations through a memo keyed by the registry, the identity, and the configuration. Every commit and the receipt read the identities again in their own transaction. Every outcome of a relayed `invokeTool` passes one receipt, the caller's deadline bounds the call as one span that the producer observes, and target code reads liveness after each read. On 2026-12-05 the operator narrowed the secret guarantee of rule C36: what is stored, logged, or returned is checked in its own transaction, and target code during a call is best effort, so U1 is dropped. `docs/plans/briefs/m3b-6c.md` is its brief.
 - **Why before M4.** The subagent code is fresh. M4's endpoints also act on threads from outside a run, and they need the same answer.
 
 ### M4, a server, which ends version 1
@@ -157,9 +157,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
    - declared package entries are indexed by manifest name instead of `__meta.packageId` (#73, Copilot thread).
 6. A child's implicit result entry (`execution/upward.ts`) enters the parent's queue without D1's existence check. Its references get the secret-path check at delivery, but not the check that the file exists (#76, fix round 1).
 7. R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
-8. `DeclarationsPending`, the refusal a synchronous relayed member gives while its agent's declarations load, is recorded neither in section 6a nor in `DIVERGENCES.md` (#79, final recheck).
-9. The source comment in `execution/direct.ts` says direct setup runs no user code, but a Zod default factory runs there when a prompt's tools are exposed (#79, final recheck).
-10. The M3b-6 brief's 16 MiB relayed `writeFile` and three-link `setValue` benchmarks were never run. The thread-length guard passed (#79).
+8. The M3b-6 brief's 16 MiB relayed `writeFile` and three-link `setValue` benchmarks were never run. The thread-length guard passed (#79).
 
 ## Rules for the next milestones
 
