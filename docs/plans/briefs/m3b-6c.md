@@ -203,6 +203,12 @@ Remove the three items from the list when the pull request merges.
 2. **Synchronous members under contention.** A property, or a synchronous member, cannot wait. While another transaction in the process holds the connection, it checks only memory (rule C14). So `terminated`, `agentId`, and `arguments` on target code's state can show stale values after a remote termination, until that code's next awaited operation. No crossed data can leak that way, because a disclosure is a transaction. **Recommendation:** accept and keep it documented in rule C44. Closing it needs a synchronous read that never waits, which SQLite under one connection cannot give.
 3. **Prompt tools through a crossing.** A direct invocation has no stored caller, so a prompt tool cannot run through a crossing today (`DIVERGENCES.md`, "Prompt tools"). When the follow-up gives it a caller, the prompt's first request becomes a disclosure point inside `assemble.ts`, and the hotspot rule would need one line there. **Recommendation:** nothing now. Record it on the follow-up that adds the caller.
 
+## Answered by the lead on 2026-12-05
+
+1. **Liveness across processes (D8): pay the read.** Correctness across processes comes before cost, and the rule for perf gates guards only against cost that grows with a thread's length. One indexed read per chain thread grows with the chain, not with the thread. The third benchmark reports it. It is reversible: a poll can replace the read later.
+2. **Synchronous members under contention: accepted, documented in C44.** No crossed data can leak, because every disclosure is a transaction.
+3. **Prompt tools through a crossing: nothing now.** The follow-up that gives a direct invocation a stored caller owns the disclosure point in `assemble.ts`.
+
 ## Risks
 
 - **The inventory can miss a point.** The definition of rule C40 is the authority, but the code has no single entry for user code: hooks, tool schemas, a handoff's schema, and a lifecycle call's schema each enter differently. A point that the list misses keeps U1's shape. The audit should search for every place that crossed data reaches user code, storage, or the caller, rather than read only the sites listed here.
