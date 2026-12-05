@@ -11,7 +11,7 @@ import {
   segmentProblem,
   toFilePath,
 } from "#runtime/store/file-path.ts"
-import { toPlain } from "#runtime/store/json.ts"
+import { toPlainObject } from "#runtime/store/json.ts"
 import { invalid, ValueNotJson, type WriteOrigin } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -126,11 +126,11 @@ const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
   const bytes = copyBytes(data)
   if (typeof bytes === "string") return bytes
   if (typeof bytes === "number") return { refused: (path: FilePath) => tooLarge(path, bytes) }
-  const taken = metadata === undefined ? undefined : toPlain(metadata)
+  const taken = metadata === undefined ? undefined : toPlainObject(metadata)
   if (taken !== undefined && Result.isFailure(taken))
     return { refused: () => Effect.fail(new ValueNotJson({ field: "the file metadata", ...taken.failure })) }
   const checked: WriteFileOptions = {
-    ...(taken !== undefined && { metadata: taken.success as Record<string, unknown> }),
+    ...(taken !== undefined && { metadata: taken.success }),
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
   }
