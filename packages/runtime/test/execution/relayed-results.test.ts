@@ -394,3 +394,27 @@ it.effect("C37: a return whose every item is dropped needs no writable receiver"
     expect({ actions, received }).toEqual({ actions: 1, received: { status: "success", dropped: true } })
   }).pipe(Effect.provide(treeSetup({}, { tools: { give, textOnly } }).layer))
 })
+
+// Fix round 2, T9's control: a return that has a file to copy still requires a writable receiver, so a terminated
+// caller's thread gets no copy and the call fails with its termination.
+it.effect("C37: a return with a file to copy into a terminated receiver copies nothing", () => {
+  let ref: AttachmentRef | undefined
+  const give = defineTool({
+    description: "Report",
+    execute: async () => ({ ...ok("completed"), attachments: ref ? [ref] : [] }),
+  })
+  return Effect.gen(function* () {
+    const { id, ref: child, own, root } = yield* family
+    yield* Effect.promise(() => root.writeFile("/report", "public report", "text/plain"))
+    ref = yield* FileStore.use((files) => files.attachmentRef(id, parseFilePath("/report"), external))
+    const parent = yield* Effect.promise(() => own.getParentThread())
+    expect.assert(parent)
+    yield* Effect.promise(() => own.terminate())
+    const received = yield* Effect.promise(() => attempt(() => parent.invokeTool("give", {})))
+    const sql = yield* SqlClient
+    expect({
+      received,
+      copies: yield* sql`SELECT path FROM files WHERE thread_id=${child} AND path LIKE '/attachments/%'`,
+    }).toEqual({ received: "ThreadTerminated", copies: [] })
+  }).pipe(Effect.provide(treeSetup({}, { tools: { give } }).layer))
+})
