@@ -7,7 +7,7 @@ import {
   type Message,
   type ThreadState,
 } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -17,10 +17,12 @@ import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { classify, family, holdingConnection, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, row, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("C23: create and update hooks see redacted snapshots and the insert keeps role and provenance", () => {
   const seen: unknown[] = []
@@ -448,3 +450,138 @@ it.effect("C36: a message commit redacts a classification made while its target 
     })
   }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["inspect"] }))))
 })
+
+// Fix round 1, S2: the member's termination condition is checked at each target hook's entry, so a termination stored
+// after the write's precheck and before its first hook runs no hook and decides the call.
+for (const member of ["injectMessage", "updateMessage"] as const)
+  it.effect(`C38: a termination stored after the ${member} precheck runs no target hook`, () => {
+    const read = gate(),
+      resume = gate()
+    let entries = 0,
+      pause = false
+    const observe =
+      member === "injectMessage"
+        ? defineHook({
+            id: "observe",
+            hook: "before_create_message",
+            execute: async (_, m) => {
+              entries++
+              return m
+            },
+          })
+        : defineHook({
+            id: "observe",
+            hook: "before_update_message",
+            execute: async (_, _id, patch) => {
+              entries++
+              return patch
+            },
+          })
+    // The precheck's store read returns, then the call waits at a point the test controls.
+    const stores = Layer.effect(
+      RunStore,
+      Effect.gen(function* () {
+        const runs = yield* RunStore
+        return {
+          ...runs,
+          precheck: (...args: Parameters<typeof runs.precheck>) =>
+            Effect.tap(runs.precheck(...args), () =>
+              pause
+                ? Effect.promise(async () => {
+                    pause = false
+                    read.release()
+                    await resume.opened
+                  })
+                : Effect.void,
+            ),
+        }
+      }),
+    ).pipe(Layer.provideMerge(inMemory))
+    const setup = withAgentHooks(treeSetup({}, { hooks: [observe] }).setup, { asker: ["observe"] })
+    return Effect.gen(function* () {
+      const { own, live } = yield* family
+      const { id } = yield* Effect.promise(() => own.injectMessage({ role: "user", content: "original" }))
+      entries = 0
+      pause = true
+      const receipt = attempt(() =>
+        member === "injectMessage"
+          ? live.injectMessage({ role: "user", content: "message" })
+          : live.updateMessage(id, { content: "changed" }),
+      )
+      try {
+        yield* Effect.promise(() => reached(read, receipt, "precheck completed"))
+        yield* Effect.promise(() => own.terminate())
+      } finally {
+        resume.release()
+      }
+      expect({ receipt: yield* Effect.promise(() => receipt), entries }).toEqual({
+        receipt: "ThreadTerminated",
+        entries: 0,
+      })
+      expect((yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content)).toEqual(["original"])
+    }).pipe(Effect.provide(makeLayer(setup, { stores })))
+  })
+
+// Fix round 1, S2: a termination of the target interrupts the running target hook as an abort of the chain does, the
+// member's own commit decides its receipt, and the hook's handles authorize no later write.
+for (const phase of ["before", "after"] as const)
+  it.effect(`C38: target termination ends the running ${phase} hook and fences its later writes`, () => {
+    const entered = gate(),
+      finish = gate(),
+      lateWrite = gate()
+    let late: string | undefined
+    const hold = async (s: ThreadState) => {
+      const parent = await s.getParentThread()
+      expect.assert(parent)
+      entered.release()
+      await finish.opened
+      late = await attempt(() => parent.setValue("from-cancelled-hook", true))
+      lateWrite.release()
+    }
+    const hook =
+      phase === "before"
+        ? defineHook({
+            id: "pause",
+            hook: "before_create_message",
+            execute: async (s, m) => {
+              await hold(s)
+              return m
+            },
+          })
+        : defineHook({
+            id: "pause",
+            hook: "after_create_message",
+            execute: async (s) => {
+              await hold(s)
+            },
+          })
+    const setup = withAgentHooks(treeSetup({}, { hooks: [hook] }).setup, { asker: ["pause"] })
+    return Effect.gen(function* () {
+      const { own, live, root } = yield* family
+      const call = attempt(() => live.injectMessage({ role: "user", content: "delivery" }))
+      let timely: string
+      try {
+        yield* Effect.promise(() => reached(entered, call, "hook entry"))
+        yield* Effect.promise(() => own.terminate())
+        yield* TestClock.adjust("1 millis")
+        timely = yield* Effect.promise(() => Promise.race([call, Promise.resolve("waiting")]))
+      } finally {
+        finish.release()
+      }
+      yield* Effect.promise(() => lateWrite.opened)
+      const expected = phase === "before" ? "ThreadTerminated" : "done"
+      expect({
+        timely,
+        final: yield* Effect.promise(() => call),
+        late,
+        marker: yield* Effect.promise(() => root.getValue("from-cancelled-hook")),
+        stored: (yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content),
+      }).toEqual({
+        timely: expected,
+        final: expected,
+        late: "HandleExpired",
+        marker: null,
+        stored: phase === "before" ? [] : ["delivery"],
+      })
+    }).pipe(Effect.provide(makeLayer(setup)))
+  })
