@@ -450,9 +450,9 @@ C36. **Crossed data is taken at the call, and checked against the full set where
 
 The live set alone missed two things, which the design review of `32f65aeb` found (its problems 6 and 7). It missed a value that another writer classified after the handle was taken. It also missed an identifier, which no policy read. And the async gate came before the copy of a buffer (its problem 8).
 
-C37. **A result crosses back to the code that called.** The `ToolResult` of a direct run on another thread is data that leaves the target. It is a crossing in the other direction, whose receiver is the writer's thread (rule C20). It reaches the caller only after two steps. Both run after the tool returns and before the run settles.
+C37. **A result crosses back to the code that called.** The `ToolResult` of a direct run on another thread is data that leaves the target. It is a crossing in the other direction, whose receiver is the writer's thread (rule C20). It reaches the caller only after two steps. The run's publication runs after the tool returns and before the run settles. The call's receipt runs on the caller's side after that (rule C43).
 
-- **Text.** Every string and key of the result except `status` and `attachments`, and every display field of each attachment, is redacted with the full set at the call's receipt (rule C43). That full set holds everything the run learned, because the run's set is linked over the authority's (rule C28). So the result holds no value classified on any thread of the crossing. Whichever code later consumes it is protected, whatever state that code writes through and whatever set that state holds. Values the run learned still join the caller's live set (rule C28), for what the caller derives from them.
+- **Text.** Every string and key of the result except `status` and `attachments`, and every display field of each attachment, is redacted with the full set at the publication, and again at the call's receipt (rule C43). That full set holds everything the run learned, because the run's set is linked over the authority's (rule C28). So the result holds no value classified on any thread of the crossing. Whichever code later consumes it is protected, whatever state that code writes through and whatever set that state holds. Values the run learned still join the caller's live set (rule C28), for what the caller derives from them.
 - **Files.** The result's `attachments` cross under the rules of section 11, as a close's result attachments do.
   - An `AttachmentRef` is resolved by its version in the target's tree, copied into the receiver's `/attachments/<uuid>`, and its display fields are sanitized with the full set (rules 50 to 52).
   - The receiver gets a reference that names its own copy. The copy commits in the run's publication, one transaction fenced on the producer's flow and the chain, which requires a writable receiver only when an item can be copied (rule C43).
@@ -531,19 +531,25 @@ The span bounds them as a whole, not one wait at a time. One piece of work is ex
 
 Synchronous user code cannot be outstanding at a point where the runtime observes the deadline. The setup of every direct run calls `prepareSides`, which converts each exposed tool's schema with `toJSONSchema`. That conversion runs a Zod default factory (the final recheck of `45746682`, note 4). The factory runs to completion inside the span. When it returns, the runtime reads the clock before it enters more user code, commits, or returns a result. If the deadline has passed, the run settles as above and holds nothing on the factory's account. A factory that never returns blocks the process, as any synchronous user code does, and no deadline can stop it.
 
-C43. **Every result of `invokeTool` passes one receipt.** A relayed `invokeTool` has no own commit (rule C38). Its **receipt** takes that place. The receipt is one transaction, which the caller's member runs once it has the call's result, whatever produced that result:
-- the tool;
-- a refusal before the claim, or at a disclosure;
-- a timeout in preparation or in the tool;
-- the aborted, terminated, or lost result of rule C31's table.
+C43. **Every outcome of `invokeTool` passes one receipt, after the run published its result.** A relayed `invokeTool` has no own commit (rule C38). Two steps take its place, each with its own authority.
 
-The receipt checks every link of the caller's chain (rule C44). It reads the full set with the call's declarations, and with it redacts every string and key the caller sees, each attachment's display fields included (T8). The call resolves with what the receipt returns, and with nothing else. When a link has ended, the call rejects with `HandleExpired`, whatever the run produced. So no path of the run reaches a caller whose chain has ended (U5).
+The run's **publication** comes first, inside the run, after the tool returns and before the run settles and releases its claim (rule C37). It needs the producing flow, so it is one transaction fenced on the producer's flow and on every link of the caller's chain (S1). It runs for every result the tool produced, with or without files. It redacts the result's text with the full set it reads, as it does today, and copies the returned files into the receiver. A publication that committed stands if the caller then expires, and nothing copies its files again. A loss, a termination, a timeout, or an abort has no publication. Its outcome is the one rule C31's table gives.
 
-The run's **publication** comes before the receipt, inside the run, before it settles (rule C37). It needs the producing flow, so it stays in the run, as one transaction fenced on the producer's flow and the chain (S1). It copies the returned files into the receiver. The receiver must be writable exactly when the publication would change it (U7). So the transaction first decides by reads which items can be copied, and drops the others with a note:
+The **receipt** comes last, on the caller's side. The caller's member takes the whole outcome of the call once, whether the member's promise would fulfill or reject:
+- the tool's result, an error result included;
+- a refusal before the claim, by the call's check or by `uses`;
+- a rejection: invalid input, `ThreadBusy`, `ThreadTerminated`, a refusal at the handoff's or the create's commit, and a fatal setup error;
+- the timeout, aborted, terminated, or lost outcome of rule C31's table.
+
+The receipt is one transaction. It checks every link of the caller's chain, and nothing else of liveness (rule C44). The producing flow is gone by then: settlement cleared it, or a displacement gave it to another run. It reads the full set with the call's declarations and the identities it reads (rule C41). It redacts every string and key of a fulfilled result that the caller sees, each attachment's display fields included (T8), and screens the error of a rejection as R5 does. A fulfilled result stays fulfilled, and a rejection stays a rejection. When a link has ended, the call rejects with `HandleExpired`, whatever the run produced, and memory may decide that with no read (rule C44). So no path of the run reaches a caller whose chain has ended (U5). A call whose gate never made a context, because the chain had already ended, rejects with `HandleExpired` and carries nothing.
+
+The publication's redaction stays when the receipt redacts again. A value can be classified at the publication and rotated away from its only row before the receipt. The receipt alone would then return it. Redacting twice only removes more, so the caller sees a value classified at either moment redacted.
+
+The receiver must be writable exactly when the publication would change it (U7). So the publication first decides by reads which items can be copied, and drops the others with a note:
 - an item that is not a versioned reference, or that no longer resolves in the producer's tree (S10);
 - every item, when the receiver's `/attachments` is held by something that is not a directory.
 
-Only when an item is left does the transaction require a writable receiver, then create the directory and copy. A publication that copies nothing keeps the tool's status and its drop note (T9).
+Only when an item is left does the transaction require a writable receiver, then create the directory and copy. A publication that copies nothing keeps the tool's status and its drop note, creates no directory, and needs no writable receiver (T9). The copy's display fields, media type, and metadata are sanitized in the copy's transaction, as rule C37 says.
 
 C44. **Liveness is read from the store, and memory only refuses.** A call is **live** while three things hold:
 - every link of its chain holds, which means each link's flow still holds its thread and its origin has not expired (rules C7 and C30);
