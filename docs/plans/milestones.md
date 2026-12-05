@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-With M3b-6b, the ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M3b-6c changes no ledger entry. After fix round 2 of its build, 1915 tests in 121 files run on its branch on Node and on Bun, and all pass.
+With M3b-6b, the ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M3b-6c changes no ledger entry. After fix round 3 of its build, 1914 tests in 121 files run on its branch on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -159,6 +159,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 7. R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
 8. The M3b-6 brief's 16 MiB relayed `writeFile` and three-link `setValue` benchmarks were never run. The thread-length guard passed (#79).
 9. A memo keyed on a provider snapshot. The declaration memo is keyed by the configuration provider, so a live provider that an embedder supplies and that changes a value in place keeps the declarations of its first value (M3b-6c brief, known limit B5).
+10. Read configuration outside every transaction. A create still resolves its transfers' provider fallback, classifies its new child, and spawns the child's tree inside its write transaction, so an asynchronous provider holds the connection (M3b-6c brief, known limits). One design should cover this, B5, and B6's retry.
 
 ## Rules for the next milestones
 
