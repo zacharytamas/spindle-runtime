@@ -1,20 +1,21 @@
 import { expect, it } from "@effect/vitest"
 import { type AttachmentRef, defineHook, defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
-import { crossedResult } from "#runtime/execution/crossing-files.ts"
+import { crossedResult, redactedResult } from "#runtime/execution/crossing-files.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { readResult } from "#runtime/execution/tools.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
-import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const fileRef = (id: string, path: string) => FileStore.use((s) => s.attachmentRef(id, parseFilePath(path), external))
 const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -290,3 +291,77 @@ for (const files of [false, true])
       expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toEqual([])
     }).pipe(Effect.provide(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { work } }).layer))
   })
+
+// Fix round 2, T8: the final return redacts every field the caller sees, each attachment display field included. The
+// copy commits, then a separate state classifies the caption the returned reference shows, before the call settles.
+it.effect("C37: the final return redacts a returned reference's display fields classified after its copy", () => {
+  const copied = gate(),
+    finish = gate()
+  const caption = "sample-caption"
+  let ref: AttachmentRef
+  const give = defineTool({
+    description: "Return a report",
+    execute: async () => ({ ...ok(caption), attachments: [{ ...ref, name: caption, description: caption }] }),
+  })
+  const stores = Layer.effect(
+    RunStore,
+    Effect.gen(function* () {
+      const store = yield* RunStore
+      return {
+        ...store,
+        returnResult: (...args: Parameters<typeof store.returnResult>) =>
+          Effect.tap(store.returnResult(...args), () =>
+            Effect.promise(async () => {
+              copied.release()
+              await finish.opened
+            }),
+          ),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { ref: child, id, own, live } = yield* family
+    yield* Effect.promise(() => own.writeFile("/report", "public report", "text/plain"))
+    ref = yield* FileStore.use((files) => files.attachmentRef(child, parseFilePath("/report"), external))
+    const separate = yield* stateAtRest(child)
+    const pending = live.invokeTool("give", {})
+    const sql = yield* SqlClient
+    let stored: ReadonlyArray<{ path: string; content_id: string }>
+    try {
+      yield* Effect.promise(() => reached(copied, pending, "committed copy"))
+      stored = yield* sql<{ path: string; content_id: string }>`SELECT path, content_id FROM files
+        WHERE thread_id=${id} AND path LIKE '/attachments/%'`
+      expect(stored).toHaveLength(1)
+      yield* Effect.promise(() => separate.setEnv("CAPTION", caption, { type: "secret" }))
+    } finally {
+      finish.release()
+    }
+    const receipt = yield* Effect.promise(() => pending)
+    expect(receipt).toMatchObject({
+      status: "success",
+      result: "[redacted]",
+      attachments: [
+        { name: "[redacted]", description: "[redacted]", path: stored[0]?.path, id: stored[0]?.content_id },
+      ],
+    })
+  }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { stores })))
+})
+
+// Fix round 2, T8: the final redactor itself, on a copied reference's shape. Its version and its path are kept.
+it("C37: final redaction covers display fields of an already copied reference", () => {
+  const caption = "sample-caption"
+  const copy: AttachmentRef = {
+    type: "file",
+    id: "file-version",
+    name: caption,
+    description: caption,
+    path: "/attachments/public-copy",
+    mimeType: "text/plain",
+    size: 1,
+  }
+  const result = redactedResult({ ...ok(caption), attachments: [copy] }, new Set([caption]))
+  expect(result).toEqual({
+    ...ok("[redacted]"),
+    attachments: [{ ...copy, name: "[redacted]", description: "[redacted]" }],
+  })
+})
