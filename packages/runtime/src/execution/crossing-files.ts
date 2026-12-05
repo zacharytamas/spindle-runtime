@@ -8,7 +8,7 @@ import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { AdmissionError, RelayedControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
+import { attachmentsOccupied, copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import { safeMimeType } from "#runtime/store/FileStore.ts"
 import { type FilePath, toFilePath } from "#runtime/store/file-path.ts"
@@ -243,17 +243,18 @@ const returnedFiles = <E>(
     }
     const refs: Array<AttachmentRef> = []
     if (resolved.length === 0) return { refs, dropped }
+    // Rule C43 and U7: the reads decide what can be copied before the receiver must be writable.
+    const occupied = yield* attachmentsOccupied(sql, receiver)
+    if (occupied) {
+      for (const named of resolved)
+        drop({ label: named.label, reason: `could not be copied, because ${occupied.path} ${occupied.reason}` })
+      return { refs, dropped }
+    }
     yield* receive
     const now = yield* nowMicros
-    const occupied = yield* ensureAttachmentsDir(sql, receiver, now).pipe(
-      Effect.as(undefined),
-      Effect.catchTag("FileRefused", Effect.succeed),
-    )
+    // The read above ran in this transaction, so the directory cannot be occupied now.
+    yield* Effect.orDie(ensureAttachmentsDir(sql, receiver, now))
     for (const named of resolved) {
-      if (occupied) {
-        drop({ label: named.label, reason: `could not be copied, because ${occupied.path} ${occupied.reason}` })
-        continue
-      }
       const from = { threadId: source, path: named.path, contentId: named.version }
       const copied = yield* copyFile(sql, from, { threadId: receiver, ...sanitized(named.row, redact) }, now)
       if (copied === undefined) drop({ label: named.label, reason: "changed while it was copied" })
