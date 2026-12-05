@@ -4,7 +4,7 @@ import { Effect, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external } from "#runtime/store/model.ts"
+import { external, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -18,6 +18,13 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const subagents = yield* SubagentStore
     const sql = yield* SqlClient
     const { id } = yield* threads.createThread({ agentId: "assistant" })
+    const crossing: WriteOrigin = {
+      kind: "handle",
+      flowId: null,
+      terminated: null,
+      expired: () => false,
+      fullSet: (sql) => Effect.as(sql`SELECT 1`, new Set<string>()),
+    }
     const direct = yield* threads.createThread({ agentId: "assistant" })
     const agentRun = yield* threads.createThread({ agentId: "assistant" })
     const { queued } = yield* runs.admit(agentRun.id, { kind: "agent", agentName: "assistant" }, claim, external)
@@ -81,16 +88,10 @@ it.effect("every store operation prevents scheduler yields while using the conne
         treeObligations: runs.treeObligations(id),
         rootOf: runs.rootOf(id),
         readGate: runs.readGate(id, external),
-        refuseHeld: runs.refuseHeld(
-          {
-            kind: "handle",
-            flowId: null,
-            terminated: null,
-            expired: () => false,
-            fullSet: (sql) => Effect.as(sql`SELECT 1`, new Set<string>()),
-          },
-          "name",
-        ),
+        refuseHeld: runs.refuseHeld(crossing, "name"),
+        precheck: runs.precheck(direct.id, crossing),
+        fullSet: runs.fullSet(crossing),
+        returnResult: runs.returnResult({ status: "success", result: "done" }, id, id, crossing),
         subtreeBusy: runs.subtreeBusy(id),
         markInitialized: runs.markInitialized(agentRun.id, { kind: "flow", flowId: claim.flowId }),
         notifyParent: runs.notifyParent(direct.id, "note", external, { values: new Set(), names: new Set() }),

@@ -1,4 +1,4 @@
-import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
+import type { AttachmentRef, QueueMessageInput, ToolResult } from "@standardagents/spec"
 import { Data, Effect, Equal, Predicate, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -56,6 +56,7 @@ interface Named {
 }
 
 type Problem = { readonly label: string; readonly reason: string }
+type Redact = (text: string) => string
 type Resolved = Named & { readonly row: FileRow }
 type Crossed = Result.Result<Array<AttachmentRef>, Refusal>
 
@@ -207,11 +208,74 @@ export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =
     }),
   )
 
-// Decision D3: the writer is the head of the authority chain, the code that makes the write. cross always adds a link.
+// Decision D3 and design note rule C20: the writer is the code that holds the handle, whose tree supplies the paths.
 export const writerOf = (authority: Authority): Writer => ({
-  source: authority.chain[0]?.threadId ?? authority.target.id,
+  source: authority.writer.threadId,
   names: authority.writer.names,
 })
+
+// Design note rule C37: each item of a returned result that resolves in the target's tree is copied into the receiver's
+// /attachments. Every other item is dropped and named, because the tool has already acted.
+const returnedFiles = (
+  sql: SqlClient,
+  source: string,
+  receiver: string,
+  items: ReadonlyArray<unknown>,
+  redact: Redact,
+) =>
+  Effect.gen(function* () {
+    const dropped: Array<string> = []
+    const drop = ({ label, reason }: Problem) => dropped.push(`${redact(label)} ${reason}`)
+    const resolved: Array<Resolved> = []
+    for (const item of items) {
+      const found = yield* resolve(sql, source, item)
+      if (Result.isFailure(found)) drop(found.failure)
+      else resolved.push(found.success)
+    }
+    const refs: Array<AttachmentRef> = []
+    if (resolved.length === 0) return { refs, dropped }
+    const now = yield* nowMicros
+    const occupied = yield* ensureAttachmentsDir(sql, receiver, now).pipe(
+      Effect.as(undefined),
+      Effect.catchTag("FileRefused", Effect.succeed),
+    )
+    for (const named of resolved) {
+      if (occupied) {
+        drop({ label: named.label, reason: `could not be copied, because ${occupied.path} ${occupied.reason}` })
+        continue
+      }
+      const from = { threadId: source, path: named.path, contentId: named.version }
+      const copied = yield* copyFile(sql, from, { threadId: receiver, ...sanitized(named.row, redact) }, now)
+      if (copied === undefined) drop({ label: named.label, reason: "changed while it was copied" })
+      else refs.push(refOf(named, copied, redact))
+    }
+    return { refs, dropped }
+  })
+
+// Design note rule C37: every string and key of a direct run's result, except its status and its attachments, is
+// redacted with the full set at return, and its attachments cross as returnedFiles says. The result keeps its status, and
+// its text gains one note that names each dropped item.
+export const crossedResult = (
+  sql: SqlClient,
+  result: ToolResult,
+  source: string,
+  receiver: string,
+  full: ReadonlySet<string>,
+) =>
+  Effect.gen(function* () {
+    const redact = redactor(full)
+    const { status, attachments, ...rest } = result
+    const text = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
+    if (attachments === undefined) return { status, ...text } satisfies ToolResult
+    const { refs, dropped } = yield* returnedFiles(sql, source, receiver, attachments, redact)
+    const note = dropped.length === 0 ? "" : `\n\nSpindle did not copy ${dropped.join("; ")}.`
+    return {
+      status,
+      ...text,
+      ...(note !== "" && { result: `${text.result ?? ""}${note}` }),
+      ...(refs.length > 0 && { attachments: refs }),
+    } satisfies ToolResult
+  })
 
 // R2: a create copies the files its caller named, apart from the redacted arguments that the child's schema and the
 // child see. The schema's output must keep the selector as the schema saw it, or the create is refused. A selector the

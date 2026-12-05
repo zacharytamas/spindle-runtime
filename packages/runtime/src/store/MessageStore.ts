@@ -1,7 +1,7 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
-import { type Database, first, json, pending, refuseHeld, unyielding } from "#runtime/store/database.ts"
+import { type Database, first, fullSetOf, json, pending, refuseHeld, unyielding } from "#runtime/store/database.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
@@ -49,7 +49,7 @@ export const makeMessageStore = (db: Database) => {
   return {
     insertMessage: Effect.fn("MessageStore.insertMessage")(function* (
       threadId: string,
-      message: IdentifiedMessage,
+      given: IdentifiedMessage,
       origin: WriteOrigin,
       link: {
         readonly callerSeq?: number | undefined
@@ -62,6 +62,10 @@ export const makeMessageStore = (db: Database) => {
         readonly stored?: ReadonlyArray<AttachmentRef> | undefined
         // Fix rule F2: the writer's live set. A store caller that holds none redacts nothing.
         readonly redact?: ((text: string) => string) | undefined
+        // Design note rule C36: a crossing's message, redacted with the full set its transaction reads.
+        readonly atCommit?:
+          | ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage)
+          | undefined
       } = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
@@ -78,6 +82,8 @@ export const makeMessageStore = (db: Database) => {
             if (removed.length === 0) return yield* new QueueEntryGone({ seq: dequeue })
             yield* Effect.andThen(takePart(threadId, flowId), wait.bind(threadId, dequeue))
           }
+          const full = link.atCommit && (yield* fullSetOf(sql, origin))
+          const message = full && link.atCommit ? link.atCommit(full)(given) : given
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
           const writer = { stored: link.stored, redact: link.redact ?? ((text: string) => text) }
@@ -208,8 +214,19 @@ export const makeMessageStore = (db: Database) => {
     ),
 
     updateMessage: Effect.fn("MessageStore.updateMessage")(
-      function* (threadId: string, messageId: string, updates: MessageUpdates, origin: WriteOrigin) {
+      function* (
+        threadId: string,
+        messageId: string,
+        given: MessageUpdates,
+        origin: WriteOrigin,
+        // Design note rule C36: a crossing's patch, redacted with the full set its transaction reads.
+        atCommit?: (full: ReadonlySet<string>) => (updates: MessageUpdates) => MessageUpdates,
+      ) {
         yield* guardWrite(threadId, origin)
+        // Design note rule C36: a crossing's message id is an identifier.
+        yield* refuseHeld(sql, origin, Effect.succeed([messageId]))
+        const full = atCommit && (yield* fullSetOf(sql, origin))
+        const updates = full && atCommit ? atCommit(full)(given) : given
         const where = sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])
         const current = yield* first(yield* selectMessages(where), () => new MessageNotFound({ threadId, messageId }))
         const changes: { content?: string | null; metadata?: string } = {}
