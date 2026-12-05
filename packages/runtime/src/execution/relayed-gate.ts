@@ -1,5 +1,6 @@
 import type { ThreadState } from "@standardagents/spec"
 import { type Effect, Predicate } from "effect"
+import { type Authority, DeclarationsPending } from "#runtime/execution/authority.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -83,6 +84,7 @@ export interface StoreGate {
   readonly awaitGate: () => Promise<unknown>
   readonly origin: WriteOrigin
   readonly runPromise: (effect: Effect.Effect<void, unknown, RunStore>) => Promise<void>
+  readonly authority: Authority | undefined
 }
 
 // Fix round 2, R5: what a member tells its caller is checked like what it stores. An error's text and fields reach the
@@ -104,9 +106,10 @@ const told =
 // so no getter of an argument runs for a handle whose chain has ended. A taking method checks the chain this process
 // knows, takes its arguments, and then passes the gate (rule C36). Every other method passes the gate first. Recheck
 // regression 1: a method that returns a Promise awaits the gate, so it waits for a connection another transaction holds.
-// Any future extension method not listed in ungated, taking, or gateKind is gated as async by default.
+// Any future extension method not listed in ungated, taking, or gateKind is gated as async by default. Fix round 2, T5:
+// a synchronous member runs only with the declarations of the agent its gate identified, and refuses otherwise.
 export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
-  const { check, gateNow, awaitGate } = gate
+  const { check, gateNow, awaitGate, authority } = gate
   const reply = told(gate)
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
@@ -123,6 +126,7 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
       : isSync
         ? (...args: ReadonlyArray<unknown>) => {
             gateNow()
+            if (authority?.current === false) throw new DeclarationsPending()
             return invoke(...args)
           }
         : async (...args: ReadonlyArray<unknown>) => {

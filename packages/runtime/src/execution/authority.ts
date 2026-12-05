@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { type EnvScope, loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import type { HookCall } from "#runtime/execution/hooks.ts"
@@ -76,6 +76,15 @@ const classification = ({ secrets, env }: Effect.Success<ReturnType<typeof class
   scope: { agent: env, toolEntry: undefined, prompt: undefined },
 })
 
+// Fix round 2, T5: a synchronous member whose gate identified an agent whose declarations it could not read without
+// waiting. It refuses before any admission or diagnostic, and never falls back to the previous agent's.
+export class DeclarationsPending extends Data.TaggedError("DeclarationsPending") {
+  readonly code = "declarations_pending"
+  override get message() {
+    return "Spindle could not read the declarations of the thread's current agent without waiting, so it refused this call. Call it again after an await."
+  }
+}
+
 // Design note section 6a: what the crossings a relayed handle keeps read. The fields are ECMAScript private fields, so
 // only a value that cross made type-checks as an Authority, and a spread of one does not (rule C4). It also holds its
 // target, so a control bound to it cannot act on another thread (review finding 9).
@@ -97,6 +106,8 @@ export class Authority {
   readonly #terminated: number | null
   // Rule C32: the target's classification and the agent it was made for.
   #classified: { readonly agentId: string; readonly value: Classification }
+  // Fix round 2, T5: the agent the last gate identified. It leads the classification only while that one loads.
+  #identified: string
 
   private constructor(
     target: Thread,
@@ -116,6 +127,7 @@ export class Authority {
     this.#writeCall = facts.writeCall
     this.#terminated = target.terminated
     this.#classified = { agentId: target.agentId, value: classified }
+    this.#identified = target.agentId
   }
 
   get target() {
@@ -150,13 +162,24 @@ export class Authority {
     return this.#terminated
   }
 
+  get identified() {
+    return this.#identified
+  }
+
+  // Fix round 2, T5: whether the classification is the identified agent's, which a synchronous member requires.
+  get current() {
+    return this.#identified === this.#classified.agentId
+  }
+
   // Rules C18 and C32, and K1: the classification of the target's current agent. A call that finds the agent changed
   // classifies the target again, which widens the live set and gives every later check of the crossing the new agent's
   // declared names. A caller that just read the agent passes it, so an unchanged agent costs no read.
   follow(agentId?: string) {
     return Effect.gen({ self: this }, function* () {
+      if (agentId !== undefined) this.#identified = agentId
       if (agentId === this.#classified.agentId) return this.#classified.value
       const current = yield* (yield* ThreadStore).getThread(this.#target.id)
+      this.#identified = current.agentId
       if (current.agentId === this.#classified.agentId) return this.#classified.value
       const value = classification(yield* classify(current, this.#secrets))
       this.#classified = { agentId: current.agentId, value }

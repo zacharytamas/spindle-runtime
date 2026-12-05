@@ -402,7 +402,7 @@ const stateBridge = (state: StateContext) => {
   const awaitGate = () => run(Effect.void)
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
-  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, gateNow, awaitGate }
+  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, gateNow, awaitGate, authority }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -965,7 +965,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     },
     threadId,
     get agentId() {
-      return gateNow()?.agentId ?? state.thread.agentId
+      return gateNow()?.agentId ?? state.authority?.identified ?? state.thread.agentId
     },
     userId: null,
     createdAt: state.thread.createdAt,
