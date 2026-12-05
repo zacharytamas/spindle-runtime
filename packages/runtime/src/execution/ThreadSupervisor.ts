@@ -2,7 +2,7 @@ import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardag
 import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
-import { onChainAbort } from "#runtime/execution/abort-link.ts"
+import { onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
@@ -636,24 +636,33 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         // A thread reached from an opened control is in an opened tree, so it adds no tree for the poll to scan.
         of: (id) => threadControl(id),
         wake: tree.wake(threadId),
+        // Fix round 1, S4: a direct call that carries a chain is pending on every flow of it from the call to its
+        // settlement, a call a target hook starts on its own local state included.
         direct: (call, origin) =>
-          Effect.gen(function* () {
-            const direct = directExecution(call)
-            yield* Effect.flatten(recover(threadId))
-            const run = yield* Effect.uninterruptible(
+          Effect.acquireUseRelease(
+            Effect.sync(() => pendingOn(call.chain ?? [], `tool ${call.name} on thread ${threadId}`)),
+            () =>
               Effect.gen(function* () {
-                const claim = (id: string) => runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin)
-                const { flowId, value } = yield* reserve(selectAtCommit(claim, yield* tree.selector(threadId)))
-                const { secrets } = call
-                const attachment = { watermark: value.value, ...(secrets && { secrets: secrets.values }) }
-                return yield* attach(threadId, flowId, value.settings, direct.prepare, attachment)
+                const direct = directExecution(call)
+                yield* Effect.flatten(recover(threadId))
+                const run = yield* Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const claim = (id: string) =>
+                      runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin)
+                    const { flowId, value } = yield* reserve(selectAtCommit(claim, yield* tree.selector(threadId)))
+                    const { secrets } = call
+                    const attachment = { watermark: value.value, ...(secrets && { secrets: secrets.values }) }
+                    return yield* attach(threadId, flowId, value.settings, direct.prepare, attachment)
+                  }),
+                )
+                // Design note rule C29: an abort of any flow of the chain aborts the run, which settles as any aborted
+                // run.
+                const unlink = onChainAbort(call.chain ?? [], () => run.cancel("hold"))
+                const outcome = yield* Effect.ensuring(run.settlement.await, Effect.sync(unlink))
+                return yield* direct.finish(run, outcome)
               }),
-            )
-            // Design note rule C29: an abort of any flow of the chain aborts the run, which settles as any aborted run.
-            const unlink = onChainAbort(call.chain ?? [], () => run.cancel("hold"))
-            const outcome = yield* Effect.ensuring(run.settlement.await, Effect.sync(unlink))
-            return yield* direct.finish(run, outcome)
-          }),
+            (release) => Effect.sync(release),
+          ),
         runAgent: (agentName, origin) =>
           Effect.asVoid(admit(threadId, { kind: "agent", agentName }, new Set(), origin)),
         queueMessage: (input, secrets, origin, wake = false, provenance) =>
