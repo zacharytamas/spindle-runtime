@@ -365,3 +365,32 @@ it("C37: final redaction covers display fields of an already copied reference", 
     attachments: [{ ...copy, name: "[redacted]", description: "[redacted]" }],
   })
 })
+
+// Fix round 2, T9: the receiver must be writable only when there is a file to copy. A terminated child keeps a handle
+// to its live parent, whose tool returns success with only an inline attachment. Nothing is copied, so the caller gets
+// the original status and the drop note, and the tool ran once.
+it.effect("C37: a return whose every item is dropped needs no writable receiver", () => {
+  let actions = 0
+  const textOnly = defineTool({ description: "Read", execute: async () => ok("ready") })
+  const give = defineTool({
+    description: "Report",
+    execute: async () => {
+      actions++
+      return { ...ok("completed"), attachments: [{ name: "report", mimeType: "text/plain", data: "eA==" }] }
+    },
+  })
+  return Effect.gen(function* () {
+    const { own } = yield* family
+    const parent = yield* Effect.promise(() => own.getParentThread())
+    expect.assert(parent)
+    yield* Effect.promise(() => own.terminate())
+    expect(yield* Effect.promise(() => parent.invokeTool("textOnly", {}))).toEqual(ok("ready"))
+    const received = yield* Effect.promise(() =>
+      parent.invokeTool("give", {}).then(
+        (r) => ({ status: r.status, dropped: r.result?.includes("did not copy") }),
+        (e: unknown) => ({ error: e instanceof Error ? e.name : String(e) }),
+      ),
+    )
+    expect({ actions, received }).toEqual({ actions: 1, received: { status: "success", dropped: true } })
+  }).pipe(Effect.provide(treeSetup({}, { tools: { give, textOnly } }).layer))
+})
