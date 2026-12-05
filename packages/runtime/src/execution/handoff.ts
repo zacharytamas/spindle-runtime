@@ -100,9 +100,18 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
         ? { prompt: context.turn.prompt.qualifiedName, tool: entry.name }
         : null
     const origin = contextOrigin(context, expired)
-    yield* store.setAgent(context.thread.id, target.qualifiedName, args, origin, reference).pipe(
-      Effect.tap(() =>
+    const commit = store.setAgent(context.thread.id, target.qualifiedName, args, origin, reference)
+    // Design note rule C36: a direct run on another thread checks its arguments again in the commit's transaction.
+    const { disclose } = context
+    const committed = disclose
+      ? store.transaction(
+          Effect.flatMap(disclose, (allowed) => (allowed ? Effect.as(commit, true) : Effect.succeed(false))),
+        )
+      : Effect.as(commit, true)
+    const done = yield* committed.pipe(
+      Effect.tap((allowed) =>
         Effect.sync(() => {
+          if (!allowed) return
           for (const value of secrets.values) context.secrets.values.add(value)
           run.turns.handoff = {
             sides,
@@ -118,6 +127,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       Effect.uninterruptible,
       run.turns.transferLock.withPermits(1),
     )
+    if (!done) return undefined
     return {
       originalStatus: "success",
       result: { status: "success", result: `Transferred to ${target.qualifiedName}` },

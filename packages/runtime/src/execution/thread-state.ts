@@ -14,7 +14,6 @@ import {
   type Authority,
   type CrossingSource,
   chainExpired,
-  classify,
   cross,
   originOf,
   sourceOf,
@@ -46,8 +45,9 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
-import { gateFirst, refusedMethods } from "#runtime/execution/relayed-gate.ts"
-import { relayedAgent, relayedTarget, relayedValue } from "#runtime/execution/relayed-writes.ts"
+import type { DirectCrossing, Runner, relayedInject, relayedUpdate } from "#runtime/execution/relayed-code.ts"
+import { gateFirst } from "#runtime/execution/relayed-gate.ts"
+import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
@@ -121,13 +121,14 @@ export interface DirectCall {
   readonly writeCall: WriteContext["call"]
   readonly secrets?: Secrets
   readonly chain?: Chain | undefined
+  // Design note rule C24: set for a direct run on another thread only.
+  readonly crossing?: DirectCrossing | undefined
 }
 
+type DirectError = WriteError | ThreadBusy | SetupError | SecretInArguments | SecretInValue
+
 export interface ThreadControl {
-  readonly direct: (
-    call: DirectCall,
-    origin: WriteOrigin,
-  ) => Effect.Effect<ToolResult, WriteError | ThreadBusy | SetupError, Registry | Stores>
+  readonly direct: (call: DirectCall, origin: WriteOrigin) => Effect.Effect<ToolResult, DirectError, Registry | Stores>
   readonly runAgent: (agentName: string, origin: WriteOrigin) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // The provenance is the runtime's, written after redaction (rules 23 and 44). It never comes from input.
   readonly queueMessage: (
@@ -173,6 +174,11 @@ export interface RelayedControl {
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // Rule C21: an agent entry with the qualified name the writer's namespace resolved.
   readonly runAgent: (agentName: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  // Rule C23: a message write that runs the target agent's at-rest hooks inside the caller's call.
+  readonly injectMessage: (input: unknown) => ReturnType<typeof relayedInject>
+  readonly updateMessage: (id: unknown, updates: unknown) => ReturnType<typeof relayedUpdate>
+  // Rule C24: a direct run on the target, which takes the authority whole and is pending from the call.
+  readonly invokeTool: (name: unknown, input: unknown, run: Runner) => Promise<ToolResult>
   readonly terminate: Effect.Effect<number, WriteError>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
 }
@@ -234,7 +240,7 @@ export interface StateContext {
   readonly authority?: Authority | undefined
   // A relayed handle's classification of its target and the scope its env reads resolve in, read when an env read needs
   // them (rule C18).
-  readonly classification?: Effect.Effect<Classification, ClassificationError, Registry | Stores>
+  readonly classification?: ReturnType<Authority["follow"]>
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -343,8 +349,13 @@ const stateBridge = (state: StateContext) => {
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
   const signal = owner === undefined ? undefined : { signal: owner.signal }
   // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
-  // another process recovered ends the handle before this process notices.
-  const gate = authority && Context.get(services, RunStore).readGate(state.thread.id, origin)
+  // another process recovered ends the handle before this process notices. Rule C32, K1, and S6: each call that passes
+  // the gate, a synchronous one included, follows the target's current agent that the gate read.
+  const gate =
+    authority &&
+    Effect.tap(Context.get(services, RunStore).readGate(state.thread.id, origin), (row) =>
+      authority.follow(row.agentId),
+    )
   const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => (gate ? Effect.andThen(gate, effect) : effect)
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
@@ -391,7 +402,7 @@ const stateBridge = (state: StateContext) => {
   const awaitGate = () => run(Effect.void)
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
-  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, gateNow, awaitGate }
+  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, gateNow, awaitGate, authority }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -452,6 +463,7 @@ function messageMethods(
     getMessage: (id) =>
       typeof id === "string" ? run(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
+      if (relayed) return run(relayed.injectMessage(input))
       if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
       const { role, content, silent, metadata } = input
       if (role !== "user" && role !== "assistant" && role !== "system")
@@ -473,6 +485,7 @@ function messageMethods(
       )
     },
     updateMessage: async (id, updates) => {
+      if (relayed) return run(relayed.updateMessage(id, updates))
       if (typeof id !== "string") return invalid("updateMessage takes a string id")
       if (!Predicate.isObject(updates)) return invalid("updateMessage takes an updates object")
       const patch = { ...updates }
@@ -602,10 +615,8 @@ function environment(
   }
 }
 
-// Rule C15 and review finding 1: a relayed queueTool resolves its target as relayedTarget says.
 const queueTargetOf = (state: StateContext, toolName: string) =>
   Effect.gen(function* () {
-    if (state.authority) return yield* relayedTarget(state.authority, toolName)
     const declares = state.execution
       ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
       : yield* agentDeclares(state.thread.agentId)
@@ -622,7 +633,7 @@ const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
 
 function toolMethods(
   state: StateContext,
-  { check, runPromise, runSync, signal, origin, relayed }: Bridge,
+  { check, run, runPromise, runSync, signal, origin, relayed }: Bridge,
 ): Pick<ThreadState, "invokeTool" | "queueTool"> {
   return {
     // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
@@ -633,18 +644,19 @@ function toolMethods(
           if (typeof toolName !== "string")
             return yield* new InvalidArguments({ message: "queueTool takes a string name" })
           const given: unknown = args === undefined ? {} : args
+          if (relayed && state.authority) return yield* relayedQueueTool(state.authority, relayed, toolName, given)
           if (!Predicate.isObject(given))
             return yield* new InvalidArguments({
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
           const target = yield* queueTargetOf(state, toolName)
-          if (relayed) return yield* relayed.queueTool(target, given, toolName)
           const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
         }),
       ),
     // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
     invokeTool: async (toolName, input) => {
+      if (relayed) return relayed.invokeTool(toolName, input, run)
       const args = input === undefined && state.caller ? {} : input
       if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
       if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
@@ -819,6 +831,12 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   caller: state.caller,
   definition: state.from,
   authority: state.authority,
+  // A callback's deadline is set when it starts, after its state is made.
+  get deadlineNanos() {
+    return (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
+  },
+  writeCall: state.call ?? state.writeCall,
+  run: state.execution?.run,
 })
 
 // Review finding 3: the crossing each state's own lookups make, so an after_subagent_created hook's child argument is
@@ -882,6 +900,7 @@ const sessionMembers = (
       return invalid("stopSession takes an options object with optional string result, notifyParent and status")
     // A getter can run past the caller's deadline, so expiry is checked again before anything is recorded.
     check()
+    if (state.chain?.length) await run(Context.get(state.services, RunStore).readGate(state.thread.id, origin))
     state.execution.run.stopSession("state_stop_session", recorded)
   },
   // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
@@ -946,7 +965,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     },
     threadId,
     get agentId() {
-      return gateNow()?.agentId ?? state.thread.agentId
+      return gateNow()?.agentId ?? state.authority?.identified ?? state.thread.agentId
     },
     userId: null,
     createdAt: state.thread.createdAt,
@@ -975,7 +994,6 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     },
     ...valueMethods(state, bridge),
     ...treeMembers(state, bridge),
-    ...(state.authority !== undefined && refusedMethods()),
   }
   if (state.authority) gateFirst(handle, bridge)
   crossings.set(handle, { source: crossingSource(state, bridge), control: state.control })
@@ -990,7 +1008,8 @@ export const atRest = (
   options: {
     readonly learn: boolean
     readonly secrets?: Set<string>
-    readonly authority?: Authority
+    // Design note rule C20: the chain of a crossing whose target code runs at rest (rule C23).
+    readonly chain?: Chain
   },
 ) =>
   Effect.gen(function* () {
@@ -1016,7 +1035,7 @@ export const atRest = (
       context: {},
       secrets,
       control,
-      authority: options.authority,
+      chain: options.chain,
     }
     const hooks: HookScope = {
       set,
@@ -1029,8 +1048,8 @@ export const atRest = (
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
 // target's control. Its writes are fenced on its authority's chain. It redacts with the outermost source's live secret
 // set, so a value only the source knows, even one it learns after taking the handle, never reaches the target in plain
-// text (rule 43). Review finding 5: building it runs none of the target's authored code. A relayed handle runs none of
-// its target's hooks (rule C1), so their bindings are not resolved, and a missing one cannot block a terminate.
+// text (rule 43). Review finding 5: building it runs none of the target's authored code. A message write resolves the
+// target's hooks when it is made (rule C23), so the handle resolves none, and a missing one cannot block a terminate.
 const relayedState = (authority: Authority, control: ThreadControl) =>
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
@@ -1052,26 +1071,6 @@ const relayedState = (authority: Authority, control: ThreadControl) =>
       hooks,
       control: control.of(target.id),
       authority,
-      classification: currentClassification(authority),
+      classification: authority.follow(),
     })
   })
-
-interface Classification {
-  readonly secrets: Secrets
-  readonly scope: EnvScope
-}
-type ClassificationError = Effect.Error<ReturnType<typeof classify>>
-
-// Review finding 4: a retained handle classifies by its target's current agent, so a handoff that declares a value
-// secret makes the next read learn it. The classification is read again only when the assignment changed.
-const currentClassification = (authority: Authority) => {
-  let cached: { readonly agentId: string; readonly value: Classification } | undefined
-  return Effect.gen(function* () {
-    const current = yield* (yield* ThreadStore).getThread(authority.target.id)
-    if (cached?.agentId === current.agentId) return cached.value
-    const { secrets, env } = yield* classify(current, authority.secrets)
-    const value = { secrets, scope: { agent: env, toolEntry: undefined, prompt: undefined } }
-    cached = { agentId: current.agentId, value }
-    return value
-  })
-}

@@ -1,9 +1,9 @@
-import type { AttachmentRef, Message, ThreadStatus } from "@standardagents/spec"
+import type { AttachmentRef, Message, ThreadStatus, ToolResult } from "@standardagents/spec"
 import { Context, Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { processAlive, processId } from "#platform"
-import { crossedEntry, type MessageCrossing } from "#runtime/execution/crossing-files.ts"
+import { crossedEntry, crossedResult, type MessageCrossing } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
@@ -165,7 +165,7 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
 }
 
 // Reads that a crossing makes: the read gate of a relayed handle and the root that keys a tree's settings.
-const crossingReads = ({ sql, threadRows, fence }: Database) => ({
+const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => ({
   // Design note rule C14 and review finding 7: a read through a handle checks its origin and every link of its chain in
   // the store, so a source flow that another process recovered ends the handle. A terminated target stays readable.
   // Review finding 13: it returns the target's current agent and termination, which a handle reads on each access.
@@ -189,6 +189,62 @@ const crossingReads = ({ sql, threadRows, fence }: Database) => ({
     (origin: WriteOrigin, ...data: ReadonlyArray<unknown>) => refuseHeld(sql, origin, Effect.succeed(data)),
     sql.withTransaction,
     Effect.provideService(BeginTransaction, "BEGIN"),
+    unyielding,
+  ),
+
+  // Design note rule C38: before a relayed message write runs a target hook, it checks against the store what the fence of
+  // its own commit checks. Rule C36: it returns the full set of the crossing, read in the same snapshot.
+  precheck: Effect.fn("RunStore.precheck")(
+    function* (threadId: string, origin: WriteOrigin, operation?: "insert") {
+      const refusal = yield* fence(threadId, yield* selectRun(threadId), origin, operation)
+      if (refusal) return yield* refusal
+      return (yield* fullSetOf(sql, origin)) ?? new Set<string>()
+    },
+    sql.withTransaction,
+    Effect.provideService(BeginTransaction, "BEGIN"),
+    unyielding,
+  ),
+
+  // Design note rule C36: the full set of a crossing, for a check at a disclosure.
+  fullSet: Effect.fn("RunStore.fullSet")(
+    function* (origin: WriteOrigin) {
+      return (yield* fullSetOf(sql, origin)) ?? new Set<string>()
+    },
+    sql.withTransaction,
+    Effect.provideService(BeginTransaction, "BEGIN"),
+    unyielding,
+  ),
+
+  // Design note rule C37: a direct run's result crosses back to its writer's thread. Its text is redacted with the full set,
+  // and its references are copied. Fix round 1, S1: the return belongs to its producing flow, so the one transaction that
+  // publishes it requires, first and again last, that the flow still holds the run and every link of the chain holds,
+  // with or without attachments. Fix round 2, T9: a writable receiver is required only once there is a file to copy,
+  // before the first copy and again last.
+  returnResult: Effect.fn("RunStore.returnResult")(
+    function* (result: ToolResult, source: string, receiver: string, origin: WriteOrigin, flowId: string) {
+      let copies = false
+      const producer: WriteOrigin = origin.kind === "handle" ? { ...origin, flowId } : { kind: "flow", flowId }
+      const writable = Effect.gen(function* () {
+        return yield* fence(receiver, yield* selectRun(receiver), origin)
+      })
+      const refusal = Effect.gen(function* () {
+        const held = yield* fence(source, yield* selectRun(source), producer)
+        return held ?? (copies ? yield* writable : undefined)
+      })
+      const receive = Effect.gen(function* () {
+        copies = true
+        const refused = yield* writable
+        if (refused) return yield* refused
+      })
+      const fenced = yield* refusal
+      if (fenced) return yield* fenced
+      const full = (yield* fullSetOf(sql, origin)) ?? new Set<string>()
+      const crossed = yield* crossedResult(sql, result, source, receiver, full, receive)
+      const late = yield* refusal
+      if (late) return yield* late
+      return crossed
+    },
+    sql.withTransaction,
     unyielding,
   ),
 
@@ -220,7 +276,13 @@ const cascade = <E>(
   settle: (threadId: string, row: RunRow) => Effect.Effect<unknown, E>,
 ) =>
   Effect.fn("RunStore.terminate")(
-    function* (threadId: string, origin: WriteOrigin, settled?: (threadId: string) => void) {
+    function* (
+      threadId: string,
+      origin: WriteOrigin,
+      settled?: (threadId: string) => void,
+      // Fix round 1, S2: each thread this call terminates, so the caller can end the target hooks it governs.
+      terminated?: (threadId: string, at: number) => void,
+    ) {
       const now = yield* nowMicros
       const run = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, run, origin)
@@ -231,6 +293,7 @@ const cascade = <E>(
         FROM tree JOIN threads t ON t.id = tree.id WHERE t.terminated_at IS NULL`
       yield* sql`${tree} UPDATE threads SET terminated_at = ${now} WHERE id IN (SELECT id FROM tree) AND terminated_at IS NULL`
       for (const row of live) {
+        terminated?.(row.id, now)
         if (row.run_state !== "running") continue
         yield* settle(row.id, row)
         settled?.(row.id)

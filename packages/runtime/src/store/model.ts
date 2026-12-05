@@ -190,7 +190,26 @@ export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path
 }
 
 // A relayed handle's chain names each origin it was reached through, with the thread that origin wrote to.
-export type Chain = ReadonlyArray<{ readonly threadId: string; readonly origin: WriteOrigin }>
+// Design note rules C24 and C29: the execution that holds a link's flow, when the link's code runs in one. A direct run on
+// another thread is pending on it from the call, and ends when its signal aborts.
+export interface LinkRun {
+  readonly signal: AbortSignal
+  readonly track: (operation: string) => () => void
+  // Fix round 2, T3: every flow that waits on the run, transitively (rule C34).
+  readonly callers?: ReadonlyArray<string>
+}
+
+// Fix round 1, S7: a link made by a crossing carries the names its thread declares secret, as far as the crossing knows
+// them, so every later crossing of the chain classifies that thread's text rows with them.
+export type Chain = ReadonlyArray<{
+  readonly threadId: string
+  readonly origin: WriteOrigin
+  readonly run?: LinkRun
+  readonly names?: ReadonlySet<string> | undefined
+  // Fix round 1, S2: set on the link a relayed message write adds for its target's hooks. The link holds while the
+  // member's termination condition holds on its thread, which the fence reads in the store with the origin's snapshot.
+  readonly guards?: "insert" | "write" | undefined
+}>
 
 export type WriteOrigin =
   | { readonly kind: "external" }

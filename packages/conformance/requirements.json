@@ -9391,5 +9391,55 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Disabled optional children contribute none; hidden enabled children still contribute hooks because `hidden` controls only model visibility."
+	},
+	{
+		"id": "specification:threads:a6a82eec",
+		"page": "specification:threads",
+		"line": 34,
+		"section": "1.2 ThreadState Interface",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`ThreadState` is the unified interface for all thread operations. It provides a consistent API for interacting with threads regardless of context — whether from tools during execution, hooks, or HTTP endpoints."
+	},
+	{
+		"id": "specification:threads:72fa65a7",
+		"page": "specification:threads",
+		"line": 482,
+		"section": "9. Subagent Hierarchy, Communication, and Termination",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Subagent-aware runtimes expose parent/child thread relationships through `ThreadState`:"
+	},
+	{
+		"id": "specification:threads:366796df",
+		"page": "specification:threads",
+		"line": 489,
+		"section": "9. Subagent Hierarchy, Communication, and Termination",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`children` entries track child instance references and status/projection metadata:"
+	},
+	{
+		"id": "specification:threads:2cc5fb2a",
+		"page": "specification:threads",
+		"line": 528,
+		"section": "9.3 Parent Messaging",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Children can push information up the hierarchy without waiting for completion:"
+	},
+	{
+		"id": "specification:handlers:3949000e",
+		"page": "specification:handlers",
+		"line": 88,
+		"section": "6. Capabilities",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Handlers need no tool grants for children: the side's `subagents` declarations establish existence and lifecycle, and the handler reaches children through `ThreadState` directly."
 	}
 ]

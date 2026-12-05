@@ -4,94 +4,9 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, callsOf, ok } from "#conformance/scenarios/harness.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
+import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, createChild, invoke, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
-
-// Design note section 6a, rules C1 and C13: after M3b-6a a handle on another thread refuses only the methods that run
-// code of its target in the caller's call, which M3b-6b opens. The members M3b-6a opened have their own suites.
-
-// Every row a refused method could write, on the target and on the caller's own thread.
-const footprint = (...threadIds: ReadonlyArray<string>) =>
-  SqlClient.use((sql) =>
-    Effect.forEach(
-      threadIds,
-      (id) => sql`SELECT agent_id, run_state, terminated_at,
-        (SELECT count(*) FROM messages WHERE thread_id = ${id}) AS messages,
-        (SELECT count(*) FROM thread_env WHERE thread_id = ${id}) AS env,
-        (SELECT count(*) FROM files WHERE thread_id = ${id}) AS files,
-        (SELECT count(*) FROM queue WHERE thread_id = ${id}) AS queued,
-        (SELECT count(*) FROM kv WHERE thread_id = ${id}) AS kv
-        FROM threads WHERE id = ${id}`,
-      { concurrency: 1 },
-    ),
-  )
-
-// Valid arguments for each refused method, so that only the narrowing can refuse the call.
-const calls = (messageId: string): Record<string, (handle: ThreadState) => Promise<unknown>> => ({
-  invokeTool: (handle) => handle.invokeTool("subagents", {}),
-  injectMessage: (handle) => handle.injectMessage({ role: "user", content: "down" }),
-  updateMessage: (handle) => handle.updateMessage(messageId, { content: "changed" }),
-})
-
-const refusal = (call: () => Promise<unknown>) =>
-  call().then(
-    () => "resolved",
-    (error: { _tag?: string; code?: string; method?: string; message?: string }) => ({
-      tag: error._tag,
-      code: error.code,
-      method: error.method,
-      message: error.message,
-    }),
-  )
-
-const methods = Object.keys(calls(""))
-
-for (const method of methods)
-  it.effect(`rules C1 and C13 a relayed ${method} rejects with relayed_handle_unsupported and writes nothing`, () => {
-    let retained: ThreadState | undefined
-    const keep = defineTool({
-      description: "Keep a child handle past this call",
-      execute: async (s: ThreadState) => {
-        const [entry] = s.children
-        expect.assert(entry, "expected a child")
-        retained = await childHandle(s, entry.reference)
-        return ok("kept")
-      },
-    })
-    return Effect.gen(function* () {
-      const { id } = yield* createThread("assistant")
-      const ref = yield* createChild(id, "asker")
-      yield* settled(ref)
-      const [first] = yield* SqlClient.use((sql) => sql<{ id: string }>`SELECT id FROM messages WHERE thread_id=${ref}`)
-      expect.assert(first, "expected a message on the child")
-      const call = calls(first.id)[method]
-      expect.assert(call)
-      const root = yield* stateAtRest(id)
-      const handle = yield* Effect.promise(() => childHandle(root, ref))
-      // The tool's handle expires when the tool returns, and a refused method still answers with its refusal.
-      yield* invoke(id, "keep")
-      expect.assert(retained, "expected the tool to keep a handle")
-      const expired = retained
-      const before = yield* footprint(ref, id)
-      const answers = yield* Effect.promise(async () => [
-        await refusal(() => call(handle)),
-        // Rule C13: the refusal comes before the arguments are read.
-        await refusal(() => Reflect.apply(Reflect.get(handle, method), handle, [42, 42, 42])),
-        await refusal(() => call(expired)),
-      ])
-      const expected = {
-        tag: "RelayedHandleUnsupported",
-        code: "relayed_handle_unsupported",
-        method,
-        message: `ThreadState.${method} is not available on a handle to another thread in this version of Spindle.`,
-      }
-      expect(answers).toEqual([expected, expected, expected])
-      expect(yield* Effect.promise(() => expired.getValue("anything").then(String, (e) => e._tag))).toBe(
-        "HandleExpired",
-      )
-      expect(yield* footprint(ref, id)).toEqual(before)
-    }).pipe(Effect.provide(treeSetup({}, { tools: { keep } }).layer))
-  })
 
 // Rules C1 and C14: the methods a relayed handle keeps. Each works while its chain holds and rejects with HandleExpired
 // once a link has ended. A tool's handle ends when the tool returns.
@@ -134,7 +49,19 @@ const withHandles = <A, E, R>(
     yield* invoke(id, "keep")
     expect.assert(handles.retained, "expected the tool to keep a handle")
     return yield* body({ id, ref, live, expired: handles.retained, root })
-  }).pipe(Effect.provide(treeSetup({}, { tools: { keep } }).layer))
+  }).pipe(
+    Effect.provide(
+      treeSetup(
+        {},
+        {
+          tools: {
+            keep,
+            ping: defineTool({ description: "Identify target", execute: async (s: ThreadState) => ok(s.threadId) }),
+          },
+        },
+      ).layer,
+    ),
+  )
 }
 
 const reads = (messageId: string): Record<string, (handle: ThreadState) => unknown> => ({
@@ -178,6 +105,23 @@ for (const method of Object.keys(reads("")))
       }),
     ),
   )
+
+it.effect("C14: the three code-running members check expiry before invalid arguments", () =>
+  withHandles(({ live, expired }) =>
+    Effect.gen(function* () {
+      for (const name of ["injectMessage", "updateMessage", "invokeTool"] as const) {
+        expect
+          .soft(yield* Effect.promise(() => attempt(() => Reflect.apply(expired[name], expired, [42, 42]))), name)
+          .toBe("HandleExpired")
+      }
+      const original = yield* Effect.promise(() => live.injectMessage({ role: "user", content: "fresh" }))
+      expect(yield* Effect.promise(() => live.updateMessage(original.id, { content: "updated" }))).toMatchObject({
+        content: "updated",
+      })
+      expect(yield* Effect.promise(() => live.invokeTool("ping", {}))).toMatchObject({ status: "success" })
+    }),
+  ),
+)
 
 const secret = "source-secret-3307"
 
@@ -275,3 +219,104 @@ it.effect("rule C18 a value read with env through a relayed handle joins the sou
     }),
   ),
 )
+
+const deferredMethods = [
+  "scheduleEffect",
+  "getScheduledEffects",
+  "removeScheduledEffect",
+  "getUserValue",
+  "setUserValue",
+  "listUserValues",
+  "decide",
+  "runCode",
+] as const
+
+async function exerciseSurface(handle: ThreadState, own: ThreadState) {
+  expect(handle).toMatchObject({
+    threadId: own.threadId,
+    agentId: own.agentId,
+    userId: own.userId,
+    createdAt: own.createdAt,
+    children: own.children,
+    arguments: own.arguments,
+    execution: null,
+    terminated: null,
+    context: {},
+  })
+  handle.emit("progress", {})
+  expect(await attempt(() => handle.stopSession())).toBe("InvalidArguments")
+  for (const method of deferredMethods) {
+    const local = await attempt(() => Reflect.apply(own[method], own, []))
+    expect(local).toContain("not available")
+    expect(await attempt(() => Reflect.apply(handle[method], handle, []))).toBe(local)
+  }
+  for (const method of ["list", "get", "readFile", "install", "setEnabled", "remove"] as const) {
+    const local = await attempt(() => Reflect.apply(own.skills[method], own.skills, []))
+    expect(local).toContain("not available")
+    expect(await attempt(() => Reflect.apply(handle.skills[method], handle.skills, []))).toBe(local)
+  }
+  await handle.setValue("k", "on target")
+  await handle.setEnv("NOTE", "source", { type: "text" })
+  await handle.mkdirFile("/folder")
+  await handle.writeFile("/note.txt", "hello", "text/plain")
+  const m = await handle.injectMessage({ role: "assistant", content: "insert" })
+  for (const [method, read] of Object.entries(reads(m.id)))
+    expect(await attempt(() => read(handle)), method).toBe("done")
+  expect(await handle.getValue("k")).toBe("on target")
+  expect(await handle.env("NOTE")).toBe("source")
+  expect(await handle.updateMessage(m.id, { content: "update" })).toMatchObject({ content: "update" })
+  expect(await own.getMessage(m.id)).toMatchObject({ content: "update" })
+  expect(await handle.deleteMessage(m.id)).toBe(true)
+  await handle.moveFile("/note.txt", "/folder/note")
+  await handle.renameFile("/folder/note", "renamed")
+  await handle.unlinkFile("/folder/renamed")
+  await handle.rmdirFile("/folder")
+  expect(await own.statFile("/folder")).toBeNull()
+  expect(await handle.invokeTool("identify", {})).toEqual(ok(own.threadId))
+  await handle.setStatus("available")
+  await handle.notifyParent("progress")
+}
+
+it.effect("C1: parent and child lookups expose the full at-rest ThreadState surface", () => {
+  const identify = defineTool({ description: "Identify the thread", execute: async (s: ThreadState) => ok(s.threadId) })
+  return Effect.gen(function* () {
+    for (const direction of ["parent", "child"] as const) {
+      const { id, ref, own, root, live } = yield* family
+      const target = direction === "child" ? own : root
+      const handle = direction === "child" ? live : yield* Effect.promise(() => own.getParentThread())
+      expect.assert(handle)
+      yield* Effect.promise(() => exerciseSurface(handle, target))
+      yield* settled(id)
+      const sql = yield* SqlClient
+      yield* Effect.promise(() => handle.queueMessage({ role: "user", content: "queued" }))
+      yield* settled(target.threadId)
+      yield* Effect.sync(() => handle.queueTool("identify", {}))
+      yield* settled(target.threadId)
+      yield* Effect.promise(() => handle.runAgent("notes"))
+      yield* settled(target.threadId)
+      const messages = (yield* storedMessages(target.threadId)).messages
+      expect(messages).toContainEqual(expect.objectContaining({ content: "queued" }))
+      expect(messages).toContainEqual(
+        expect.objectContaining({ role: "tool", name: "identify", content: target.threadId }),
+      )
+      expect(messages).toContainEqual(expect.objectContaining({ content: "notes reply" }))
+      yield* Effect.promise(() => handle.terminate())
+      expect(yield* sql`SELECT terminated_at FROM threads WHERE id=${direction === "child" ? ref : id}`).toEqual([
+        { terminated_at: expect.any(Number) },
+      ])
+    }
+  }).pipe(
+    Effect.provide(
+      treeSetup(
+        {
+          byModel: {
+            lead: { responses: Array.from({ length: 4 }, () => ({ text: "lead reply" })) },
+            asker: { responses: [{ text: "asker reply" }, { text: "asker reply" }] },
+            notes: { responses: [{ text: "notes reply" }, { text: "notes reply" }] },
+          },
+        },
+        { tools: { identify }, side: { stopOnResponse: true } },
+      ).layer,
+    ),
+  )
+})

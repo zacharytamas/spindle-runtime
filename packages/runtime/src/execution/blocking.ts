@@ -1,7 +1,7 @@
 import { Clock, Duration, Effect } from "effect"
 import { chainExpired } from "#runtime/execution/authority.ts"
 import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
-import { FlowEnded, HandleExpired } from "#runtime/store/model.ts"
+import { type Chain, FlowEnded, HandleExpired, originFlow } from "#runtime/store/model.ts"
 import { type NewWait, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { type Answer, terminatedText, type WaitSnapshot } from "#runtime/store/waits.ts"
 
@@ -50,11 +50,24 @@ export const awaitedStart = (child: string) =>
     return false
   })
 
+// Fix round 2, T3: the flows a chain's calls wait in, each link's flow and every flow that waits on the link's run,
+// which already holds the flows that wait on its own caller, so the set is transitive.
+export const chainWaiters = (chain: Chain) =>
+  chain.flatMap((link) => [originFlow(link.origin), ...(link.run?.callers ?? [])].filter((flow) => flow !== null))
+
 // Rule 31 and review R2: each invocation makes its own wait, which names the stored call when the call has one.
 // Recheck blocker 1: it records the names the parent classifies secret, which a repair reads after the run is gone.
+// Design note rule C34: its waiters are the flow the call runs in and every flow of the chain it was reached through.
+// Fix round 1, S3: and every flow that waits on the run itself, which an initialization's chain-less context omits.
 export const newWait = (context: ToolContext): NewWait => ({
   waitId: crypto.randomUUID(),
-  origin: { flowId: context.execution.flowId, call: context.storedCall },
+  origin: {
+    flowId: context.execution.flowId,
+    call: context.storedCall,
+    waiters: [
+      ...new Set([context.execution.flowId, ...chainWaiters(context.chain ?? []), ...context.execution.callers]),
+    ],
+  },
   secretNames: context.secrets.names,
 })
 

@@ -625,13 +625,14 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:fc8cb7d6": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
 			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
-			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field"
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field",
+			"packages/runtime/test/execution/relayed-handles.test.ts > C1: parent and child lookups expose the full at-rest ThreadState surface"
 		],
-		"reason": "Lookup works, and the handle it returns offers every member but invokeTool, injectMessage, and updateMessage, which reject with relayed_handle_unsupported until M3b-6b opens them (subagents design note section 6a, rules C1 and C13). M3b-6a opened runAgent, setEnv, the file writes, deleteMessage, notifyParent, and setStatus (operator, 2026-12-04)."
+		"reason": ""
 	},
 	"infrastructure:runtime:b987b6e8": {
 		"status": "covered",
@@ -5275,12 +5276,13 @@
 		"reason": ""
 	},
 	"specification:hooks:118d0ec4": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M3b",
 		"tests": [
-			"packages/runtime/test/execution/subagent-tools.test.ts > rule 19 a throwing after_subagent_created sees the committed child with an at-rest handle and leaves the creation intact"
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 19 a throwing after_subagent_created sees the committed child with an at-rest handle and leaves the creation intact",
+			"packages/runtime/test/execution/relayed-birth-hook.test.ts > C33: after_subagent_created tracks the child and initializes state its next turn reads"
 		],
-		"reason": "The hook can track a child, and through its handle set the child's values, env, and files and queue its messages, tools, and agents, but the handle cannot seed the child's history with injectMessage or run the child's tools with invokeTool until M3b-6b opens them (subagents design note section 6a, rules C1 and C13)."
+		"reason": ""
 	},
 	"specification:hooks:6fc64bc7": {
 		"status": "covered",
@@ -7978,6 +7980,50 @@
 			"packages/runtime/test/execution/immediate-spawn.test.ts > root creation commits the enabled tree before hooks and initializes each empty child once",
 			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
 			"packages/runtime/test/execution/immediate-spawn.test.ts > SIGKILL after commit leaves three empty start obligations that the next CLI initializes once"
+		],
+		"reason": ""
+	},
+	"specification:threads:a6a82eec": {
+		"status": "partial",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/relayed-handles.test.ts > C1: parent and child lookups expose the full at-rest ThreadState surface",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution"
+		],
+		"reason": "Tools, hooks, handlers, code at rest, and handles from getChildThread, getParentThread, and after_subagent_created share one ThreadState surface (subagents design note section 6a, rule C1). HTTP endpoints arrive with M4."
+	},
+	"specification:threads:72fa65a7": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
+			"packages/runtime/test/execution/relayed-handles.test.ts > C1: parent and child lookups expose the full at-rest ThreadState surface"
+		],
+		"reason": ""
+	},
+	"specification:threads:366796df": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field"
+		],
+		"reason": ""
+	},
+	"specification:threads:2cc5fb2a": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 40 notifyParent commits and wakes before the notifying child settles",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 setStatus is visible through a fresh parent handle before the child returns"
+		],
+		"reason": ""
+	},
+	"specification:handlers:3949000e": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 11 a handler on relay side B creates a child through invokeTool",
+			"packages/runtime/test/execution/relayed-waits.test.ts > C34: the same blocking continuation of an independent child waits and returns its answer"
 		],
 		"reason": ""
 	}

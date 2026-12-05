@@ -11,8 +11,8 @@ Lists the sites in the runtime's source that build or pass a fact a thread cross
 chain, a secret set, a deadline, or the execution settings a run reports with, or that hand one of them to a control
 or a handle on another thread. A site is a crossing when the expression around it names another thread, a chain, a
 relayed handle, or the settings of a tree, or when it sits inside a ThreadState or ThreadControl member that a relayed
-handle shares. A crossing is refused when that member is one a relayed handle refuses, and allowed otherwise. Prints
-one line per crossing site, labelled allowed or refused, then the counts. With --all it prints the local sites too.
+handle shares. A relayed handle offers every member, so every crossing is allowed. Prints one line per crossing site,
+then the counts. With --all it prints the local sites too.
 The source dir defaults to packages/runtime/src.
 
 Design note: docs/design/subagents.md section 6a. This is a dev probe. It reads text, not types, so a site it cannot
@@ -40,11 +40,11 @@ const FACTS: ReadonlyArray<readonly [string, RegExp]> = [
 const CROSSING =
   /\.of\(|\brelayedState\(|\.direct\(|\bgetChildThread\b|\bgetParentThread\b|\bchain\b|\bchainOf\b|(?<!\.\.)\.source\b|\bsourceSecrets\b|\breference\b|\bparentId\b|\bcall\.(?:secrets|chain|deadlineNanos)\b|\bchildOutput\(|\btree\.|\bopened\b|\bwithInitialization\(|\bthreadControl\(|\brelayed\b|\bdirect(?:Watermark|Execution)\b|\bdirect:/
 
-// Design note rule C1: the members a relayed handle refuses, and the control method and the run that only a refused
-// invokeTool reaches from a handle. A relayed handle is made by the same makeThreadState as a local one, so a site
-// inside any of these members is reached by a relayed handle, which refuses before it gets there. Rule 28's stopSession
-// and notifyParent are refused today and pass no fact.
-const REFUSED = new Set([
+// Design note rule C1: the members a relayed handle offers that pass a fact, the control method and the run that
+// invokeTool reaches from a handle, and the admission they and the lifecycle calls share. A relayed handle is made by
+// the same makeThreadState as a local one, so a site inside one of them is a crossing even when the text around it
+// names no other thread, as in state.control.queueMessage.
+const MEMBERS = new Set([
   "invokeTool",
   "injectMessage",
   "updateMessage",
@@ -59,12 +59,6 @@ const REFUSED = new Set([
   "runAgent",
   "direct",
   "directExecution",
-])
-
-// The members a relayed handle keeps that pass a fact, and the admission they and the lifecycle calls share. A site
-// inside one of them is an allowed crossing even when the text around it names no other thread, as in
-// state.control.queueMessage.
-const ALLOWED = new Set([
   "queueMessage",
   "queueTool",
   "terminate",
@@ -160,10 +154,10 @@ const enclosingName = (lines: ReadonlyArray<string>, index: number) => {
 
 const memberIn = (line: string) => {
   const name = declared(line) ?? MEMBER.exec(line)?.[1]
-  return name !== undefined && (REFUSED.has(name) || ALLOWED.has(name)) ? name : undefined
+  return name !== undefined && MEMBERS.has(name) ? name : undefined
 }
 
-// The member or declaration of REFUSED or ALLOWED that the line opens, or else the nearest one whose body holds it,
+// The member or declaration of MEMBERS that the line opens, or else the nearest one whose body holds it,
 // walking out through each enclosing scope.
 const enclosingMember = (lines: ReadonlyArray<string>, index: number) => {
   const own = memberIn(lines[index] ?? "")
@@ -185,7 +179,6 @@ interface Site {
   readonly facts: ReadonlyArray<string>
   readonly name: string
   readonly crossing: boolean
-  readonly refused: boolean
   readonly code: string
 }
 
@@ -202,7 +195,6 @@ const sitesIn = (file: string, lines: ReadonlyArray<string>): Array<Site> => {
       facts,
       name: member ?? enclosingName(lines, index),
       crossing: member !== undefined || CROSSING.test(expressionAround(lines, index)),
-      refused: member !== undefined && REFUSED.has(member),
       code: line.trim(),
     })
   })
@@ -235,7 +227,6 @@ const selfCheck = () => {
     "}",
   ])
   assert.equal(commented[0]?.crossing, true)
-  assert.equal(commented[0]?.refused, false)
   // Design review note 17: a member that a relayed handle shares is a crossing even when its text names no other thread.
   const members = sitesIn("e.ts", [
     "  return {",
@@ -247,10 +238,10 @@ const selfCheck = () => {
     "  }",
   ])
   assert.deepEqual(
-    members.map((site) => [site.name, site.crossing, site.refused]),
+    members.map((site) => [site.name, site.crossing]),
     [
-      ["runAgent", true, true],
-      ["queueMessage", true, false],
+      ["runAgent", true],
+      ["queueMessage", true],
     ],
   )
 }
@@ -281,11 +272,8 @@ const main = () => {
     sitesIn(path.relative(root, file), fs.readFileSync(file, "utf8").split("\n")),
   )
   const crossing = sites.filter((site) => site.crossing)
-  for (const site of crossing) console.log(`${site.refused ? "refused" : "allowed"}  ${format(site)}`)
-  const refused = crossing.filter((site) => site.refused).length
-  console.log(
-    `\n${crossing.length - refused} allowed crossing sites, ${refused} refused crossing sites, ${sites.length - crossing.length} local sites`,
-  )
+  for (const site of crossing) console.log(`allowed  ${format(site)}`)
+  console.log(`\n${crossing.length} allowed crossing sites, ${sites.length - crossing.length} local sites`)
   if (all) for (const site of sites.filter((site) => !site.crossing)) console.log(`local  ${format(site)}`)
 }
 

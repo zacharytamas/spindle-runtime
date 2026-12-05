@@ -128,7 +128,8 @@ export const database = (sql: SqlClient) => {
   const deliveryCursor = (side: "a" | "b") => sql(side === "a" ? "side_a_delivered_seq" : "side_b_delivered_seq")
   // Design note rule 27: a relayed write commits only while every origin of its chain still holds. A link's thread may
   // be terminated, because the write targets another thread. Review finding 7: a terminated target still has its chain
-  // checked, so a read gate that lets a terminated thread be read cannot skip a link that has ended.
+  // checked, so a read gate that lets a terminated thread be read cannot skip a link that has ended. Rule C30: a link
+  // whose flow no longer holds its thread is the caller's expiry, never the target's loss.
   const fence = (
     threadId: string,
     row: { flow_id: string | null; terminated_at: number | null },
@@ -140,9 +141,19 @@ export const database = (sql: SqlClient) => {
       if ((refusal && refusal._tag !== "ThreadTerminated") || origin.kind !== "handle") return refusal
       for (const link of origin.chain ?? []) {
         const flowId = originFlow(link.origin)
-        if (flowId !== null) {
-          const [held] = yield* sql<{ flow_id: string | null }>`SELECT flow_id FROM threads WHERE id = ${link.threadId}`
-          if (held?.flow_id !== flowId) return new FlowEnded({ threadId: link.threadId, flowId, why: "superseded" })
+        if (flowId !== null || link.guards) {
+          const [held] = yield* sql<{
+            flow_id: string | null
+            terminated_at: number | null
+          }>`SELECT flow_id, terminated_at FROM threads WHERE id = ${link.threadId}`
+          if (flowId !== null && held?.flow_id !== flowId) return new HandleExpired()
+          // Fix round 1, S2: a guard link ends when its thread's termination no longer meets the member's condition.
+          if (
+            link.guards &&
+            held &&
+            authorize(link.threadId, held, link.origin, link.guards === "insert" ? "insert" : undefined)
+          )
+            return new HandleExpired()
         }
         if (link.origin.kind === "handle" && link.origin.expired()) return new HandleExpired()
       }

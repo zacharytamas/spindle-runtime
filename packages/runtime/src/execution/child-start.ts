@@ -12,7 +12,7 @@ import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import type { Chain, WriteOrigin } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -20,14 +20,13 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // What the supervisor adds to a child's run: its initialization before the first take, and its output's label.
 // Ownership decision 7: a child's first run runs after_thread_created under its own flow, then after_subagent_created for
-// its immediate children (R2), then records it. Inside a direct call at rest they write under the call's chain (rule 27),
-// so they stop when the caller's handle ends.
+// its immediate children (R2), then records it. Design note rule C35: it belongs to the child, whatever claimed it, so
+// it borrows no chain, deadline, or depth of a direct call. Its hooks keep their own limit at write depth 0.
 const initialize = Effect.fnUntraced(function* (
   threadId: string,
   run: Execution,
   control: ThreadControl,
   options: ExecutionOptions,
-  chain: Chain | undefined,
 ) {
   const thread = yield* (yield* ThreadStore).getThread(threadId)
   if (thread.parentId === null || thread.initializedAt !== null) return
@@ -45,7 +44,7 @@ const initialize = Effect.fnUntraced(function* (
   // Narrow recheck: a close the hook requests settles with the names this initialization declared secret.
   run.declare(secrets.names)
   const services = yield* Effect.context<Registry | Stores>()
-  const base = { thread, control, run, services, history: makeHistory(threadId), context: run.context, secrets, chain }
+  const base = { thread, control, run, services, history: makeHistory(threadId), context: run.context, secrets }
   const { hooks } = yield* makeToolScope(
     base,
     { kind: "agent", agent },
@@ -56,10 +55,7 @@ const initialize = Effect.fnUntraced(function* (
     Effect.mapError((error) => new SetupError({ message: error.message })),
   )
   yield* announceImmediate(hooks, threadId)
-  const origin: WriteOrigin = chain?.length
-    ? { kind: "handle", flowId: run.flowId, terminated: null, expired: () => false, chain }
-    : { kind: "flow", flowId: run.flowId }
-  yield* (yield* RunStore).markInitialized(threadId, origin)
+  yield* (yield* RunStore).markInitialized(threadId, flow)
 })
 
 type Prepare = (
@@ -70,11 +66,11 @@ type Prepare = (
 ) => Effect.Effect<ExecutionWork>
 
 export const withInitialization =
-  (prepare: Prepare, chain?: Chain): Prepare =>
+  (prepare: Prepare): Prepare =>
   (threadId, run, control, options) =>
     Effect.map(prepare(threadId, run, control, options), (work) => ({
       ...work,
-      advance: Effect.andThen(initialize(threadId, run, control, options, chain), work.advance),
+      advance: Effect.andThen(initialize(threadId, run, control, options), work.advance),
     }))
 
 const bases = new WeakMap<NonNullable<ExecutionOptions["observe"]>, NonNullable<ExecutionOptions["observe"]>>()

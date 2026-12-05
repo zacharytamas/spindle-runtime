@@ -19,7 +19,7 @@ import { nowMicros } from "#runtime/store/database.ts"
 import { type PendingFile, safeMimeType } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
+import type { IdentifiedMessage, NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 
 export interface WriteContext {
@@ -113,6 +113,21 @@ const redactField = (
   return typeof value === "string" ? redact(value) : value
 }
 
+// Fix round 1, S5: every persisted text field a hook can write, with its metadata and its attachments' display fields,
+// redacted with one set. Identity fields, the id, the parent and the subagent, keep their own policy.
+export const redactFields = <M extends Partial<Record<(typeof FIELDS)[number], unknown>>>(
+  message: M,
+  redact: (text: string) => string,
+): M => ({
+  ...message,
+  ...Object.fromEntries(
+    FIELDS.filter((field) => message[field] != null).map((field) => [
+      field,
+      redactField(field, message[field], redact, false),
+    ]),
+  ),
+})
+
 interface WritePolicy {
   readonly onStored?: ((seq: number) => void) | undefined
   readonly fields?: ReadonlyArray<(typeof FIELDS)[number]>
@@ -124,6 +139,14 @@ interface WritePolicy {
   readonly files?: ReadonlyArray<PendingFile>
   // Rule 25: references a queue row already stored, which a delivery carries without a second check.
   readonly stored?: ReadonlyArray<AttachmentRef>
+  // Design note rule C36: a crossing's message, redacted again with the full set that the insert's transaction reads.
+  readonly atCommit?: ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage) | undefined
+}
+
+// Design note rule C38: what a relayed message write passes, so it learns that its own commit committed.
+export interface CrossedWrite<A> {
+  readonly atCommit?: ((full: ReadonlySet<string>) => (value: A) => A) | undefined
+  readonly onCommitted?: ((message: Message) => void) | undefined
 }
 
 const secretId = "returned an id that holds a secret value"
@@ -183,7 +206,8 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
   const redacted = { ...hooked, ...replacements }
   const message = policy.finish ? policy.finish(redacted) : redacted
-  const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
+  const chooser = hooked.id !== original.id ? owner : undefined
+  const unsafeId = chooser !== undefined && redact(hooked.id) !== hooked.id ? chooser : undefined
   const typed = (policy.files ?? []).map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
   const insert = (id: string, stored: Message = message, files: ReadonlyArray<PendingFile> = typed) =>
     store.insertMessage(write.threadId, { ...stored, id }, write.origin, {
@@ -196,26 +220,52 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       // they were stored still matches.
       stored: policy.stored?.flatMap((ref) => projectAttachment(ref, redact) ?? []),
       redact,
+      atCommit: policy.atCommit,
+      chosenId: id === hooked.id && chooser !== undefined,
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)
     yield* observeHooks(write.hooks, "after_create_message", [inserted.message], { depth })
     return inserted
   })
-  return { original, message, unsafeId, insert, after, redact, files: typed }
+  return { original, message, unsafeId, chooser, insert, after, redact, files: typed }
 })
 
-export const injectMessage = Effect.fn("injectMessage")(function* (write: WriteContext, draft: NewMessage) {
-  const { message, unsafeId, insert, after } = yield* prepareWrite(
+export const injectMessage = Effect.fn("injectMessage")(function* (
+  write: WriteContext,
+  draft: NewMessage,
+  crossed: CrossedWrite<IdentifiedMessage> = {},
+) {
+  const { message, unsafeId, chooser, insert, after } = yield* prepareWrite(
     write,
     draft,
-    { fields: ["content", "metadata"] },
+    { fields: ["content", "metadata"], atCommit: crossed.atCommit },
     vetoHooks<"before_create_message">,
   )
   if (unsafeId !== undefined)
     return yield* new HookFailed({ hook: unsafeId, position: "before_create_message", problem: secretId })
-  return yield* after(yield* insert(message.id))
+  // Fix round 2, T4: the full set the commit reads refuses the hook's id with the same error.
+  const insertion = insert(message.id).pipe(
+    Effect.catchTag("SecretInValue", (error) =>
+      Effect.fail(
+        chooser === undefined
+          ? error
+          : new HookFailed({ hook: chooser, position: "before_create_message", problem: secretId }),
+      ),
+    ),
+  )
+  return yield* after(yield* committed(insertion, crossed, (row) => row.message))
 })
+
+// Rule C38: the write and the note that it committed are one step, so an interruption cannot fall between them.
+const committed = <A, E, R>(
+  write: Effect.Effect<A, E, R>,
+  { onCommitted }: Pick<CrossedWrite<unknown>, "onCommitted">,
+  message: (row: A) => Message,
+) =>
+  onCommitted === undefined
+    ? write
+    : Effect.uninterruptible(Effect.tap(write, (row) => Effect.sync(() => onCommitted(message(row)))))
 
 export const commitMessage = Effect.fn("commitMessage")(function* (
   write: WriteContext,
@@ -266,7 +316,7 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
 })
 
 // Threads section 2.3: text that user code writes is redacted before it is stored, as tool output is.
-const redactUpdates = (updates: Record<string, unknown>, redact: (text: string) => string) => ({
+export const redactUpdates = (updates: Record<string, unknown>, redact: (text: string) => string) => ({
   ...updates,
   ...(typeof updates.content === "string" ? { content: redact(updates.content) } : {}),
   ...(Predicate.isObject(updates.metadata) ? { metadata: redactMetadata(updates.metadata, redact) } : {}),
@@ -278,12 +328,20 @@ export const updateMessage = Effect.fn("updateMessage")(function* (
   write: WriteContext,
   messageId: string,
   updates: MessageUpdates,
+  crossed: CrossedWrite<MessageUpdates> = {},
 ) {
   const store = yield* MessageStore
   const depth = yield* depthOf(write)
   const patch = yield* vetoHooks(write.hooks, "before_update_message", [messageId], { ...updates }, { depth })
   const redacted = redactUpdates(patch, redactor(write.secrets.values))
-  const message = yield* store.updateMessage(write.threadId, messageId, redacted as MessageUpdates, write.origin)
+  const update = store.updateMessage(
+    write.threadId,
+    messageId,
+    redacted as MessageUpdates,
+    write.origin,
+    crossed.atCommit,
+  )
+  const message = yield* committed(update, crossed, (row) => row)
   write.history?.updated(message)
   yield* observeHooks(write.hooks, "after_update_message", [message], { depth })
   return message

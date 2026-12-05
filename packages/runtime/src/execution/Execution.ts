@@ -146,6 +146,9 @@ export class Execution {
   #stopFromCancel = false
   displaced?: FlowEnded["why"]
   directSide?: Side
+  // Fix round 1, S3: the flows whose settlement depends on this run, the chain of the direct call that claimed it. A
+  // blocking call the run makes names them as waiters, in its initialization too (rule C34).
+  callers: ReadonlyArray<string> = []
   get currentSide() {
     return this.directSide ?? this.turns.active?.side ?? "a"
   }

@@ -1,4 +1,4 @@
-import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
+import type { AttachmentRef, QueueMessageInput, ToolResult } from "@standardagents/spec"
 import { Data, Effect, Equal, Predicate, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -6,6 +6,7 @@ import { attachmentFields, type Provenance, plainFields, type Writer } from "#ru
 import type { Authority } from "#runtime/execution/authority.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { AdmissionError, RelayedControl } from "#runtime/execution/thread-state.ts"
+import { projectAttachment } from "#runtime/execution/tools.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
 import { nowMicros } from "#runtime/store/database.ts"
@@ -56,6 +57,7 @@ interface Named {
 }
 
 type Problem = { readonly label: string; readonly reason: string }
+type Redact = (text: string) => string
 type Resolved = Named & { readonly row: FileRow }
 type Crossed = Result.Result<Array<AttachmentRef>, Refusal>
 
@@ -80,10 +82,16 @@ const namedOf = (item: unknown): Result.Result<Named, Problem> => {
 
 const labelOf = (item: unknown) => Result.match(namedOf(item), { onFailure: (p) => p.label, onSuccess: (n) => n.label })
 
+// Fix round 1, S10: a returned item crosses back only as a versioned AttachmentRef. A bare path names no version.
+const returnedOf = (item: unknown): Result.Result<Named, Problem> =>
+  typeof item === "string"
+    ? Result.fail({ label: item, reason: "is a path, and only a file reference can be copied back" })
+    : namedOf(item)
+
 // Rules 51 and 53: a missing path, a directory, or a reference to a version the path no longer holds.
-const resolve = (sql: SqlClient, source: string, item: unknown) =>
+const resolve = (sql: SqlClient, source: string, item: unknown, read = namedOf) =>
   Effect.gen(function* () {
-    const named = namedOf(item)
+    const named = read(item)
     if (Result.isFailure(named)) return Result.fail(named.failure)
     const { label, path, version } = named.success
     const problem = (reason: string): Result.Result<Resolved, Problem> => Result.fail({ label, reason })
@@ -207,11 +215,82 @@ export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =
     }),
   )
 
-// Decision D3: the writer is the head of the authority chain, the code that makes the write. cross always adds a link.
+// Decision D3 and design note rule C20: the writer is the code that holds the handle, whose tree supplies the paths.
 export const writerOf = (authority: Authority): Writer => ({
-  source: authority.chain[0]?.threadId ?? authority.target.id,
+  source: authority.writer.threadId,
   names: authority.writer.names,
 })
+
+// Design note rule C37: each reference of a returned result whose version the target's tree still holds is copied into
+// the receiver's /attachments. Every other item is dropped and named, because the tool has already acted. Fix round 2,
+// T9: receive runs before the first copy, so only a return with a file to copy requires a writable receiver.
+const returnedFiles = <E>(
+  sql: SqlClient,
+  source: string,
+  receiver: string,
+  items: ReadonlyArray<unknown>,
+  redact: Redact,
+  receive: Effect.Effect<void, E>,
+) =>
+  Effect.gen(function* () {
+    const dropped: Array<string> = []
+    const drop = ({ label, reason }: Problem) => dropped.push(`${redact(label)} ${reason}`)
+    const resolved: Array<Resolved> = []
+    for (const item of items) {
+      const found = yield* resolve(sql, source, item, returnedOf)
+      if (Result.isFailure(found)) drop(found.failure)
+      else resolved.push(found.success)
+    }
+    const refs: Array<AttachmentRef> = []
+    if (resolved.length === 0) return { refs, dropped }
+    yield* receive
+    const now = yield* nowMicros
+    const occupied = yield* ensureAttachmentsDir(sql, receiver, now).pipe(
+      Effect.as(undefined),
+      Effect.catchTag("FileRefused", Effect.succeed),
+    )
+    for (const named of resolved) {
+      if (occupied) {
+        drop({ label: named.label, reason: `could not be copied, because ${occupied.path} ${occupied.reason}` })
+        continue
+      }
+      const from = { threadId: source, path: named.path, contentId: named.version }
+      const copied = yield* copyFile(sql, from, { threadId: receiver, ...sanitized(named.row, redact) }, now)
+      if (copied === undefined) drop({ label: named.label, reason: "changed while it was copied" })
+      else refs.push(refOf(named, copied, redact))
+    }
+    return { refs, dropped }
+  })
+
+// Fix round 1, S9: what the caller sees is redacted last. Every string and key of a result, except its status and its
+// attachments, is redacted with the full set once its text is final. Fix round 2, T8: so is every display field of each
+// attachment. A copied reference keeps its version and its path in the receiver's tree.
+export const redactedResult = (result: ToolResult, full: ReadonlySet<string>): ToolResult => {
+  const redact = redactor(full)
+  const { status, attachments, ...rest } = result
+  const text = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
+  const shown = attachments?.flatMap((ref) => projectAttachment(ref, redact) ?? [])
+  return { status, ...text, ...(shown !== undefined && { attachments: shown }) }
+}
+
+// Design note rule C37: a direct run's attachments cross as returnedFiles says. The result keeps its status, and its
+// text gains one note that names each dropped item before the whole result is redacted with the full set at return.
+export const crossedResult = <E = never>(
+  sql: SqlClient,
+  result: ToolResult,
+  source: string,
+  receiver: string,
+  full: ReadonlySet<string>,
+  receive: Effect.Effect<void, E> = Effect.void,
+) =>
+  Effect.gen(function* () {
+    const { attachments, ...rest } = result
+    if (attachments === undefined) return redactedResult(rest, full)
+    const { refs, dropped } = yield* returnedFiles(sql, source, receiver, attachments, redactor(full), receive)
+    const note = dropped.length === 0 ? "" : `\n\nSpindle did not copy ${dropped.join("; ")}.`
+    const assembled = { ...rest, ...(note !== "" && { result: `${rest.result ?? ""}${note}` }) }
+    return { ...redactedResult(assembled, full), ...(refs.length > 0 && { attachments: refs }) } satisfies ToolResult
+  })
 
 // R2: a create copies the files its caller named, apart from the redacted arguments that the child's schema and the
 // child see. The schema's output must keep the selector as the schema saw it, or the create is refused. A selector the

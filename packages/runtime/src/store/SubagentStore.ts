@@ -24,6 +24,13 @@ export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances
   readonly references: ReadonlyArray<string>
 }> {}
 
+// Design note rule C34: a blocking wait that could never be answered, because its child's flow waits on the call.
+export class SubagentWaitCycle extends Data.TaggedError("SubagentWaitCycle")<{ readonly reference: string }> {
+  override get message() {
+    return `The child (reference: ${this.reference}) runs in a flow that is waiting on this call, so a blocking wait on it could never be answered. Spindle admitted nothing and did not wait.`
+  }
+}
+
 // Rule 17 and R2: the rows of one child. transfers are the values its parent transferred (rule 46), and an immediate
 // child has a spawn group (rule 61).
 export interface ChildRows {
@@ -270,6 +277,13 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
           WHERE t.parent_id = ${parentId} AND s.relationship = ${relationship} AND t.terminated_at IS NULL
           ORDER BY s.rowid`
       const singleton = wait && continues !== undefined ? (yield* liveOf(continues))[0]?.reference : undefined
+      // Rule C34: a new child has no holder, so only a continuation can close a cycle.
+      if (
+        wait?.origin.waiters &&
+        singleton !== undefined &&
+        (yield* waits(sql).waitsOn(singleton, wait.origin.waiters))
+      )
+        return yield* new SubagentWaitCycle({ reference: singleton })
       const child = typeof given === "function" ? yield* given(singleton, sql) : given
       const live = singleton === undefined ? yield* liveOf(child.relationship) : []
       if (singleton === undefined && live.length >= child.maxInstances)

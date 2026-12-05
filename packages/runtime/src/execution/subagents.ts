@@ -25,7 +25,14 @@ import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } fr
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { toJson, toPlain } from "#runtime/store/json.ts"
 import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
-import { classifiedAt, envRowsAt, SubagentMaxInstances, SubagentStore, statusOf } from "#runtime/store/SubagentStore.ts"
+import {
+  classifiedAt,
+  envRowsAt,
+  SubagentMaxInstances,
+  SubagentStore,
+  SubagentWaitCycle,
+  statusOf,
+} from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Design note section 4: the three lifecycle tools, run for a model call or for code.
@@ -181,6 +188,8 @@ const refused = (
   error: { readonly _tag: string; readonly message: string },
 ): Effect.Effect<ToolOutcome | undefined, Lost> => {
   if (error instanceof SubagentMaxInstances) return Effect.succeed(maxInstancesResult(error))
+  if (error instanceof SubagentWaitCycle)
+    return Effect.succeed(errorResult(error.message, "subagent_wait_cycle", { reference: error.reference }))
   if (error instanceof SubagentEnvRequired)
     return Effect.succeed(errorResult(error.message, "subagent_env_required", { missing: [...error.missing] }))
   if (error._tag === "HandleExpired") return Effect.undefined

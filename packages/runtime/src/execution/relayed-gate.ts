@@ -1,36 +1,12 @@
 import type { ThreadState } from "@standardagents/spec"
-import { Data, type Effect, Predicate } from "effect"
+import { type Effect, Predicate } from "effect"
+import { type Authority, DeclarationsPending } from "#runtime/execution/authority.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
-// Design note rule C13: the one error of the methods that M3b-6b opens on a handle to another thread.
-class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
-  readonly method: string
-}> {
-  readonly code = "relayed_handle_unsupported"
-  override get message() {
-    return `ThreadState.${this.method} is not available on a handle to another thread in this version of Spindle.`
-  }
-}
-
-const refuse =
-  <K extends keyof ThreadState>(method: K) =>
-  () =>
-    Promise.reject(new RelayedHandleUnsupported({ method }))
-
-// Rule C1: each of these runs code of the target inside the caller's call, which M3b-6b builds.
-// Rule C13: the refusal comes before the arguments and the chain check, and registers nothing.
-export const refusedMethods = () =>
-  ({
-    invokeTool: refuse("invokeTool"),
-    injectMessage: refuse("injectMessage"),
-    updateMessage: refuse("updateMessage"),
-  }) satisfies Partial<ThreadState>
-
-type RefusedMethod = keyof ReturnType<typeof refusedMethods>
 // Rule C36: these take their arguments into inert data in the call, after the chain check this process knows and before
-// the store gate, which the call then passes in its own run (rule C14).
+// the store gate, which the call then passes in its own run (rule C14). Rule C13 is retired: every member is offered.
 const takingMethods = [
   "queueMessage",
   "setValue",
@@ -45,12 +21,15 @@ const takingMethods = [
   "runAgent",
   "notifyParent",
   "setStatus",
+  "injectMessage",
+  "updateMessage",
+  "invokeTool",
 ] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
   [K in keyof ThreadState]-?: NonNullable<ThreadState[K]> extends (...args: never[]) => unknown ? K : never
 }[keyof ThreadState]
-type UngatedMethod = RefusedMethod | (typeof takingMethods)[number] | "stopSession"
+type UngatedMethod = (typeof takingMethods)[number] | "stopSession"
 type GatedMethod = Exclude<ThreadStateMethodKey, UngatedMethod>
 type SyncGatedMethod = {
   [K in GatedMethod]: NonNullable<ThreadState[K]> extends (...args: never[]) => Promise<unknown> ? never : K
@@ -97,7 +76,7 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   decide: "async",
 }
 
-const ungated: ReadonlySet<string> = new Set([...Object.keys(refusedMethods()), "stopSession"])
+const ungated: ReadonlySet<string> = new Set(["stopSession"])
 
 export interface StoreGate {
   readonly check: () => void
@@ -105,6 +84,7 @@ export interface StoreGate {
   readonly awaitGate: () => Promise<unknown>
   readonly origin: WriteOrigin
   readonly runPromise: (effect: Effect.Effect<void, unknown, RunStore>) => Promise<void>
+  readonly authority: Authority | undefined
 }
 
 // Fix round 2, R5: what a member tells its caller is checked like what it stores. An error's text and fields reach the
@@ -126,9 +106,10 @@ const told =
 // so no getter of an argument runs for a handle whose chain has ended. A taking method checks the chain this process
 // knows, takes its arguments, and then passes the gate (rule C36). Every other method passes the gate first. Recheck
 // regression 1: a method that returns a Promise awaits the gate, so it waits for a connection another transaction holds.
-// Any future extension method not listed in ungated, taking, or gateKind is gated as async by default.
+// Any future extension method not listed in ungated, taking, or gateKind is gated as async by default. Fix round 2, T5:
+// a synchronous member runs only with the declarations of the agent its gate identified, and refuses otherwise.
 export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
-  const { check, gateNow, awaitGate } = gate
+  const { check, gateNow, awaitGate, authority } = gate
   const reply = told(gate)
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
@@ -145,6 +126,7 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
       : isSync
         ? (...args: ReadonlyArray<unknown>) => {
             gateNow()
+            if (authority?.current === false) throw new DeclarationsPending()
             return invoke(...args)
           }
         : async (...args: ReadonlyArray<unknown>) => {
