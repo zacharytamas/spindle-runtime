@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-With the M3b cleanup, the ledger has 1006 statements: 595 covered, 29 partial, 295 planned, 61 deferred, and 26 not testable. 1697 tests pass on Node and on Bun.
+With M3b-6b, the ledger has 1006 statements: 597 covered, 27 partial, 295 planned, 61 deferred, and 26 not testable. 1799 tests pass on Node and on Bun.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -28,7 +28,7 @@ With the M3b cleanup, the ledger has 1006 statements: 595 covered, 29 partial, 2
 | M2a, sides and turns | Closed on 2026-11-29 | 31 | none |
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
-| M3b, subagents | Five parts and the cleanup merged. M3b-6a is built, and M3b-6b is left | 109 | 2 partial |
+| M3b, subagents | Five parts, the cleanup, and M3b-6a merged. M3b-6b is built | 111 | none |
 | M4, a server | Version 1 ends here | 0 | 7 partial, 39 planned, 3 deferred |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
@@ -63,8 +63,8 @@ One pull request, as rule 4 says for a milestone's close. It takes the items wor
 
 M3b-1 narrowed a handle on another thread (subagents design note, section 6a, rule C1). M3b-6 makes the handle do everything the spec allows, in two pull requests. `docs/plans/briefs/m3b-6.md` is the brief.
 
-- **M3b-6a, built.** The members whose call awaits no code of the target: `runAgent`, `setEnv`, the file writes, `deleteMessage`, `notifyParent` and `setStatus`. Every write through a handle, the admissions M3b-1 built included, takes its data in the call and checks it with the crossing's full set at commit (rule C36). `Authority` carries the writer.
-- **M3b-6b, left.** `injectMessage`, `updateMessage` and `invokeTool`, which run code of the target inside the caller's call, with rules C19, C20, C26 to C32 and C34 to C38. The handle refuses these three until then. It also closes a gap M3b-6a leaves open on purpose: a handle learns the target's secret names when it is taken, so after a durable handoff to an agent with new secret declarations, a data write through the handle can store one of the new values unredacted. Rule C32 reads the target's current agent at each call, and M3b-6b refreshes the target's secret names at that point, for data writes too (Codex thread on #78, decided by the operator on 2026-12-04). M3b-6b finishes `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4`, and removes the divergence "A relayed handle starts no work on the other thread". It gets a full behavior audit, because it manages lifetimes across threads.
+- **M3b-6a, merged as #78.** The members whose call awaits no code of the target: `runAgent`, `setEnv`, the file writes, `deleteMessage`, `notifyParent` and `setStatus`. Every write through a handle, the admissions M3b-1 built included, takes its data in the call and checks it with the crossing's full set at commit (rule C36). `Authority` carries the writer.
+- **M3b-6b, built.** `injectMessage`, `updateMessage` and `invokeTool`, which run code of the target inside the caller's call, with rules C19, C20, C26 to C32 and C34 to C38. A message write runs the target agent's at-rest hooks under the caller's chain, deadline and depth, and `invokeTool` starts a direct run that takes the authority whole and returns a redacted result with local copies of its files. A blocking wait that would close a cycle is refused with `subagent_wait_cycle` (migration `0016`), and initialization runs under the child's own flow for every claim. It also carries three items from M3b-6a: each call refreshes the target's secret names from its current agent (K1, Codex thread on #78), every fenced message write and `setAgent` checks its origin last (K2), and a relayed `queueTool` checks its name before any diagnostic (K3). It covers `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4`, and removes the divergence "A relayed handle starts no work on the other thread". It gets a full behavior audit, because it manages lifetimes across threads.
 - **Why before M4.** The subagent code is fresh. M4's endpoints also act on threads from outside a run, and they need the same answer.
 
 ### M4, a server, which ends version 1
@@ -156,7 +156,6 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
    - declared package entries are indexed by manifest name instead of `__meta.packageId` (#73, Copilot thread).
 6. A child's implicit result entry (`execution/upward.ts`) enters the parent's queue without D1's existence check. Its references get the secret-path check at delivery, but not the check that the file exists (#76, fix round 1).
 7. R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
-8. The pre-existing invalid-arguments diagnostic of a relayed `queueTool` can format the tool name before that name is checked against the full set (#78, recheck of fix round 2).
 
 ## Rules for the next milestones
 
