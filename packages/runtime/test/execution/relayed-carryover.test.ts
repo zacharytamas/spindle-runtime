@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, definePrompt } from "@standardagents/spec"
+import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { attempt } from "#conformance/scenarios/harness.ts"
+import { attempt, ok } from "#conformance/scenarios/harness.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { startRun } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
@@ -44,6 +44,40 @@ it.effect("C32: a retained file writer uses the new agent's declared secret name
       tag: "SecretInValue",
       file: null,
     })
+  }).pipe(Effect.provide(layer))
+})
+
+// Fix round 1, S6: the agent the gate read decides the call's policy, for a synchronous member too.
+it.effect("C32: a retained handle's synchronous queueTool uses the new agent's declared secret names", () => {
+  const { setup } = treeSetup(
+    {},
+    { tools: { noop: defineTool({ description: "No operation", execute: async () => ok("done") }) } },
+  )
+  const layer = makeLayer({
+    ...setup,
+    agents: (setup.agents ?? []).map((a) =>
+      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
+    ),
+    prompts: (setup.prompts ?? []).map((p) =>
+      p.name === "notes"
+        ? definePrompt({
+            ...p,
+            variables: [{ name: "NEW_LABEL", type: "secret", required: false, description: "classified fixture" }],
+          })
+        : p,
+    ),
+  })
+  return Effect.gen(function* () {
+    const { ref, live, own } = yield* family
+    expect(yield* Effect.promise(() => own.invokeTool("successor", {}))).toMatchObject({ status: "success" })
+    const separate = yield* stateAtRest(ref)
+    yield* Effect.promise(() => separate.setEnv("NEW_LABEL", "audit-fixture-label", { type: "text" }))
+    const admissions = yield* recordAdmissions
+    // The fixture names no tool, so a QueueRefused diagnostic would print it.
+    expect(() => live.queueTool("audit-fixture-label", {})).toThrow(
+      expect.objectContaining({ _tag: "SecretInValue", message: expect.not.stringContaining("audit-fixture-label") }),
+    )
+    expect(yield* admissions(ref)).toEqual([])
   }).pipe(Effect.provide(layer))
 })
 
