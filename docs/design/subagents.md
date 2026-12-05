@@ -554,13 +554,22 @@ Only when an item is left does the transaction require a writable receiver, then
 C44. **Liveness is read from the store, and memory only refuses.** A call is **live** while three things hold:
 - every link of its chain holds, which means each link's flow still holds its thread and its origin has not expired (rules C7 and C30);
 - for a message write, the target's termination still meets the member's condition (rule C19 and S2);
-- for a direct run, its producing flow still holds the target (S1).
+- for a direct run's own work, its writes and its publication, its producing flow still holds the target (S1).
 
-The context may answer "not live" from memory: a link that this process saw end, a termination that this database announced (T1), or an abort of a flow of the chain (rule C29). It answers "live" only from a store read. A disclosure, a commit, and the receipt each read liveness in their own transaction. Every other operation reads it at its gate, just before the operation. That includes every state operation of target code that the call runs, before it shows a value or commits (U6). That code's state has the call's chain, which for a message write ends with the target's guard (rule C20 and S2). It passes the same store gate as a relayed handle, over that chain.
+The receipt checks only the first, because the producing flow is gone by then (rule C43).
 
-A store read is the only way one process learns what another committed. So the target code of a call pays one indexed read of each thread of its chain for each of its operations. The poll of T2 and the notice of T1 only make a waiting member settle sooner. Neither decides a handover.
+The context may answer "not live" from memory: a link that this process saw end, a termination that this database announced and committed (T1), or an abort of a flow of the chain (rule C29). It answers "live" only from a store read. The call's check, a commit, the publication, and the receipt each read liveness in their own transaction.
 
-A property or a synchronous member cannot wait. While another transaction in this process holds the connection, it checks only memory (rule C14). Until that code's next awaited operation, it can then show target code the target's own data after another process terminated the target. It never discloses crossed data that way, because a disclosure is a transaction.
+**Target code reads liveness with its data.** Every operation of target code that the call runs reads liveness in the same transaction as its own read or commit, so the data it returns and the liveness that allowed it are true together (U6). No operation reads liveness in one transaction and its data in a later one, because a termination and a new handle's insert can commit between them (C19). This covers:
+- every state operation of that code, and every handle it takes, whose chain holds the call's;
+- each step of an iterator, such as a file stream's next chunk;
+- the state of an execution that the code retains, and its history.
+
+That code's state has the call's chain, which for a message write ends with the target's guard (rule C20 and S2). A write already reads liveness at its fence (rule C7).
+
+A store read is the only way one process learns what another committed. So the target code of a call pays one indexed read of each thread of its chain inside each of its operations. The poll of T2 and the notice of T1 only make a waiting member settle sooner. Neither decides an operation.
+
+A property or a synchronous member cannot wait. While another transaction in this process holds the connection, a read-only one checks only memory (rule C14). Until that code's next awaited operation, it can then show target code the target's own data after another process terminated the target. The lead accepted that on 2026-12-05. A synchronous member that acts, such as `queueTool`, either commits in its own transaction, whose fence reads liveness, or throws without acting. It never stores, logs, or returns crossed data that way, because each of those is a transaction (rule C40).
 
 ### What ends the work a crossing started
 
