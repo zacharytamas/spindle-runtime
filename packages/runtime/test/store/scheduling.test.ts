@@ -3,10 +3,13 @@ import type { Message } from "@standardagents/spec"
 import { Effect, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { claim, inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -15,6 +18,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const threads = yield* ThreadStore
     const messages = yield* MessageStore
     const runs = yield* RunStore
+    const files = yield* FileStore
     const subagents = yield* SubagentStore
     const sql = yield* SqlClient
     const { id } = yield* threads.createThread({ agentId: "assistant" })
@@ -28,9 +32,15 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const direct = yield* threads.createThread({ agentId: "assistant" })
     const agentRun = yield* threads.createThread({ agentId: "assistant" })
     const { queued } = yield* runs.admit(agentRun.id, { kind: "agent", agentName: "assistant" }, claim, external)
+    const fileThread = yield* threads.createThread({ agentId: "assistant" })
+    const sampleBytes = new TextEncoder().encode("hello")
+    yield* files.writeFile(fileThread.id, parseFilePath("/seed.txt"), sampleBytes, "text/plain", undefined, external)
+    const stream = yield* files.openStream(fileThread.id, parseFilePath("/seed.txt"), external)
+    if (stream === null) return yield* Effect.die("expected seeded file stream")
     type Calls<Service> = Record<keyof Service, Effect.Effect<unknown, unknown>>
-    const operations = [
-      {
+    type AllStoreOperations = { readonly [S in Stores as S["key"]]: Calls<S["Service"]> }
+    const operations = {
+      "spindle/ThreadStore": {
         transaction: threads.transaction(sql`SELECT 1`),
         createThread: threads.createThread({ agentId: "assistant" }),
         getThread: threads.getThread(id),
@@ -46,8 +56,8 @@ it.effect("every store operation prevents scheduler yields while using the conne
         listEnv: threads.listEnv(id),
         setValue: threads.setValue(id, "key", 1, external),
         getValue: threads.getValue(id, "key"),
-      } satisfies Calls<typeof threads>,
-      {
+      },
+      "spindle/MessageStore": {
         insertMessage: messages.insertMessage(id, { id: "m", role: "user", created_at: 1 }, external),
         updateMessage: messages.updateMessage(id, "m", { content: "edited" }, external),
         getMessage: messages.getMessage(id, "m"),
@@ -60,8 +70,8 @@ it.effect("every store operation prevents scheduler yields while using the conne
         messageIdTaken: messages.messageIdTaken("m"),
         deleteMessage: messages.deleteMessage(id, "m", external),
         project: messages.project([{ id: "m", role: "assistant", subagent_id: "missing" } as Message]),
-      } satisfies Calls<typeof messages>,
-      {
+      },
+      "spindle/RunStore": {
         acquireHolder: Effect.scoped(runs.acquireHolder({ id: claim.holder, pid: 0 })),
         admit: runs.admit(id, { kind: "message", message: { role: "user", content: "go" } }, claim, external),
         claimDirect: runs.claimDirect(direct.id, claim),
@@ -95,8 +105,36 @@ it.effect("every store operation prevents scheduler yields while using the conne
         subtreeBusy: runs.subtreeBusy(id),
         markInitialized: runs.markInitialized(agentRun.id, { kind: "flow", flowId: claim.flowId }),
         notifyParent: runs.notifyParent(direct.id, "note", external, { values: new Set(), names: new Set() }),
-      } satisfies Calls<typeof runs>,
-      {
+      },
+      "spindle/FileStore": {
+        writeFile: files.writeFile(
+          fileThread.id,
+          parseFilePath("/note.txt"),
+          sampleBytes,
+          "text/plain",
+          undefined,
+          external,
+        ),
+        mkdirFile: files.mkdirFile(fileThread.id, parseFilePath("/empty"), external),
+        statFile: files.statFile(fileThread.id, parseFilePath("/note.txt"), external),
+        readFile: files.readFile(fileThread.id, parseFilePath("/note.txt"), external),
+        attachmentRef: files.attachmentRef(fileThread.id, parseFilePath("/note.txt"), external),
+        readdirFile: files.readdirFile(fileThread.id, parseFilePath("/"), external),
+        imageBytes: files.imageBytes(
+          fileThread.id,
+          [{ path: parseFilePath("/seed.txt"), id: stream.contentId }],
+          external,
+        ),
+        openStream: files.openStream(fileThread.id, parseFilePath("/seed.txt"), external),
+        readChunk: files.readChunk(fileThread.id, parseFilePath("/seed.txt"), stream.contentId, 0, external),
+        findFiles: files.findFiles(fileThread.id, /.*/, external),
+        grepFiles: files.grepFiles(fileThread.id, /hello/, external),
+        getFileStats: files.getFileStats(fileThread.id, external),
+        moveFile: files.moveFile(fileThread.id, parseFilePath("/note.txt"), parseFilePath("/moved.txt"), external),
+        unlinkFile: files.unlinkFile(fileThread.id, parseFilePath("/moved.txt"), external),
+        rmdirFile: files.rmdirFile(fileThread.id, parseFilePath("/empty"), external),
+      },
+      "spindle/SubagentStore": {
         create: subagents.create(
           direct.id,
           {
@@ -121,22 +159,23 @@ it.effect("every store operation prevents scheduler yields while using the conne
         waitSnapshot: subagents.waitSnapshot("missing", id),
         acknowledgeWait: subagents.acknowledgeWait("missing", id, claim.flowId),
         parkedHumans: subagents.parkedHumans([id], true),
-      } satisfies Calls<typeof subagents>,
-    ]
+      },
+    } satisfies AllStoreOperations
 
-    for (const [name, operation] of operations.flatMap((service) => Object.entries(service))) {
-      const guarded: boolean[] = []
-      const observe: Statement.Transformer = (statement, _sql, fiber) => {
-        guarded.push(fiber.getRef(Scheduler.PreventSchedulerYield))
-        return Effect.succeed(statement)
+    for (const [service, methods] of Object.entries(operations))
+      for (const [name, operation] of Object.entries(methods)) {
+        const guarded: boolean[] = []
+        const observe: Statement.Transformer = (statement, _sql, fiber) => {
+          guarded.push(fiber.getRef(Scheduler.PreventSchedulerYield))
+          return Effect.succeed(statement)
+        }
+        const call: Effect.Effect<unknown, unknown> = operation
+        yield* call.pipe(
+          Effect.provideService(Statement.CurrentTransformer, observe),
+          Effect.provideService(Scheduler.PreventSchedulerYield, false),
+        )
+        expect(guarded.length, `${service}.${name}`).toBeGreaterThan(0)
+        expect(guarded, `${service}.${name}`).not.toContain(false)
       }
-      const call: Effect.Effect<unknown, unknown> = operation
-      yield* call.pipe(
-        Effect.provideService(Statement.CurrentTransformer, observe),
-        Effect.provideService(Scheduler.PreventSchedulerYield, false),
-      )
-      expect(guarded.length, name).toBeGreaterThan(0)
-      expect(guarded, name).not.toContain(false)
-    }
   }).pipe(Effect.provide(inMemory)),
 )
