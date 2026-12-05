@@ -19,7 +19,6 @@ import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/executi
 import { Registry } from "#runtime/registry/Registry.ts"
 import { unyielding } from "#runtime/store/database.ts"
 import {
-  type Chain,
   type Claim,
   external,
   originFlow,
@@ -191,12 +190,11 @@ const quietWait =
       }
     })
 
-// What a claim adds to its run: a direct run's watermark, a start obligation, a local chain, and, for a direct run at
-// rest, the call's secret set, which the execution redacts with (design note rule C6).
+// What a claim adds to its run: a direct run's watermark, a start obligation, and, for a direct run at rest, the call's
+// secret set, which the execution redacts with (design note rule C6).
 interface Attachment {
   readonly watermark?: number | undefined
   readonly start?: boolean
-  readonly chain?: Chain | undefined
   readonly secrets?: Set<string>
 }
 
@@ -515,7 +513,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           control: ThreadControl,
           options: ExecutionOptions,
         ) => Effect.Effect<ExecutionWork>,
-        { watermark, start = false, chain, secrets }: Attachment = {},
+        { watermark, start = false, secrets }: Attachment = {},
       ): Effect.Effect<Execution, never, Registry | Stores> =>
         Effect.gen(function* () {
           const settings = { ...defaults, ...options }
@@ -548,7 +546,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
             .start(
               threadId,
               scope,
-              withInitialization(prepare, chain)(threadId, run, threadControl(threadId), settings),
+              withInitialization(prepare)(threadId, run, threadControl(threadId), settings),
               resume,
               () => {
                 flows.delete(flowId)
@@ -631,8 +629,8 @@ export const layer = (defaults: ExecutionOptions = {}) =>
               Effect.gen(function* () {
                 const claim = (id: string) => runStore.claimDirect(threadId, { holder: holder.id, flowId: id }, origin)
                 const { flowId, value } = yield* reserve(selectAtCommit(claim, yield* tree.selector(threadId)))
-                const { chain, secrets } = call
-                const attachment = { watermark: value.value, chain, ...(secrets && { secrets: secrets.values }) }
+                const { secrets } = call
+                const attachment = { watermark: value.value, ...(secrets && { secrets: secrets.values }) }
                 return yield* attach(threadId, flowId, value.settings, direct.prepare, attachment)
               }),
             )
