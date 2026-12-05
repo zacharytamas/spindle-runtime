@@ -101,7 +101,7 @@ Every finding of the reviews listed at the end of this section is answered by a 
 
 Rules C1 to C18 keep the numbers that the reviews and the tests cite. C1, C13, C31, and C33 are rewritten. C8, C10, and C11 stay deleted, and their numbers are not reused. C19 to C38 are new. C34 to C38 answer the design review of `32f65aeb`. The appendix lists the sites M3b-6 opens and the rule that covers each.
 
-M3b-6c adds rules C39 to C44, "The call context". M3b-6b kept on the handle the facts that change while a call runs, and its fix rounds applied each rule at the sites a review found. The final recheck of `45746682` still found seven problems of four kinds. C39 to C44 give those facts to the call, and define each kind once. They change what C14, C18, C23, C24, C26, C32, C36, C37, and C38 say about those facts, and each of those rules now points to them.
+M3b-6c adds rules C39 to C44, "The call context". M3b-6b kept on the handle the facts that change while a call runs, and its fix rounds applied each rule at the sites a review found. The final recheck of `45746682` still found seven problems of four kinds. C39 to C44 give those facts to the call, and define each kind once. They change what C9, C14, C23, C24, C26, C32, C36, C37, and C38 say about those facts, and each of those rules now points to them. On 2026-12-05 the operator also narrowed the secret guarantee of rule C36. Storage, logs, and returns are guaranteed, each in its own transaction. Target code during a call is best effort.
 
 ### Who owns each fact
 
@@ -480,7 +480,7 @@ M3b-6b gave each fact of a crossing an owner. For the facts that change while a 
 - a wait of the runtime outside the deadline (U4);
 - a return that skipped its fence (U5 and U7).
 
-Rules C39 to C44 move every fact that can change during a call from the handle to the call, and define each of the four kinds once.
+Rules C39 to C44 move every fact that can change during a call from the handle to the call, and define each of the four kinds once. The first kind is narrowed by rule C36: a value that is stored, logged, or returned is checked in the transaction that does it, and target code is checked once, before it runs.
 
 C39. **Each call through a relayed handle has one context, and every check of the call reads it.** A **call** is one invocation of a member of a relayed handle, from its gate (rule C14) until it resolves or rejects. The gate makes the call's context. Nothing of it outlives the call except what the call committed and what its live set learned. The context holds:
 - the handle's `Authority`. It now holds only facts that no call changes: the target, the chain, the writer, the deadline, the write call, the termination snapshot, and the live set, which is one object that only widens (rules C4 and C28);
@@ -638,16 +638,19 @@ Neither part changes a local deadline or generation. M3b-6b changes one local li
 
 ### What M3b-6c changes
 
-- The gate of every relayed member makes the call's context (rule C39). It reads the agent of every thread of the crossing with the chain, and fixes the call's declarations (rule C41).
-- `Authority` keeps no field that a call changes. Its classification, its per-thread names, its identified agent, and the refresh that rewrote them are removed.
-- Every relayed write commits under an origin made from its call's context, so every store check reads that call's declarations.
-- Each disclosure point of rule C40 discloses in one transaction and hands over what that transaction returns. That includes the entry of every target hook, a handoff target's `requiredSchema`, and a lifecycle call's child schema and create.
-- One deadline span per call (rule C42) replaces the bounds placed on single waits of a direct run's preparation.
-- One receipt (rule C43) ends every relayed `invokeTool`. The publication of returned files decides by reads, before it requires a writable receiver.
-- The state of target code under a crossing's chain passes the store gate before each operation (rule C44).
-- `DeclarationsPending` applies only to a synchronous member that discloses crossed data (rule C41).
+- The secret guarantee is narrowed (rule C36). Storage, logs, and returns are checked in their own transactions. Target code is checked once, by the call's check, and is best effort.
+- The gate of every relayed member makes the call's context (rule C39). It reads the identity of every thread of the crossing with the chain, and gives the call's declarations (rule C41).
+- `Authority` keeps no field that a call changes. Its classification, the per-thread names it derived, its identified agent, and the refresh that rewrote them are removed. The names each link carries stay on the chain (S7).
+- Every relayed write commits under an origin made from its call's context. Its store check reads the identities of the crossing's threads in its own transaction and adds their declarations to the call's (rule C41).
+- The call's check runs once, before any authored code, and the per-entry checks of target code go: before a tool's schema, before its `execute`, and at a hook's entry (rule C40).
+- The pending label of a relayed call carries no crossed name (rule C40).
+- A write's acknowledgement is what its own commit stored (rule C38).
+- One deadline span per call, owned by the producer and started at invocation (rule C42), replaces the bounds placed on single waits of a direct run's preparation.
+- One receipt (rule C43) takes every outcome of a relayed `invokeTool`, fulfilled or rejected, and checks only the caller's chain. The publication keeps its redaction and decides by reads which files it copies, before it requires a writable receiver.
+- Every operation of target code under a crossing's chain reads liveness in the same transaction as its data (rule C44).
+- `DeclarationsPending` applies only to `queueTool`, the one synchronous member that stores crossed data (rule C41).
 
-There is no migration, no new table, and no change to a local rule. Two timings change. A message write ends at its deadline instead of at its next fence, and the target code of a call reads the store at each of its operations.
+There is no migration, no new table, and no change to a local rule. Two timings change. A message write ends at its deadline instead of at its next fence, and each operation of the target code of a call reads liveness in its own transaction.
 
 ### Findings 1 to 6 of the third recheck
 
@@ -739,17 +742,17 @@ The three notes:
 
 ### The final recheck of `45746682`
 
-GPT-6.2 Astra's final recheck of #79 confirmed T1, T3, T4, T5, and T8, and three regression controls: a source abort around the member's own commit, a forced recovery of the caller that clears a wait the target owns, and an abort of the middle of three links. It found seven blocking problems. The operator landed #79 with them open and gave them to M3b-6c. A Codex thread on #79 found one more case of U1. Rules C39 to C44 answer all eight, and keep everything the recheck confirmed.
+GPT-6.2 Astra's final recheck of #79 confirmed T1, T3, T4, T5, and T8, and three regression controls: a source abort around the member's own commit, a forced recovery of the caller that clears a wait the target owns, and an abort of the middle of three links. It found seven blocking problems. The operator landed #79 with them open and gave them to M3b-6c. A Codex thread on #79 found one more case of U1. Rules C39 to C44 answer them, and keep everything the recheck confirmed. Under the narrowed rule C36, U1 and the part of the Codex case that concerns target code are dropped. The part of the Codex case that concerns storage is kept.
 
 | # | Problem | Rule that answers it |
 |---|---|---|
-| U1 | The first hook of a message write receives what an earlier read allowed, and the read at its entry is discarded | C40. A disclosure hands over what its own transaction returns, at the entry of every hook |
-| Codex | A handoff hands the arguments to its target's `requiredSchema` after reads of the registry and the environment, with no check after them | C40. A handoff target's `requiredSchema` is a disclosure point |
-| U2 | An older call's lookup of the target's declarations replaces a newer call's | C39 and C41. Declarations belong to the call that fixed them, and nothing on the handle holds them |
-| U3 | Only the target's current agent contributes declarations, so a handoff on the source is missed | C41. Every thread of the crossing contributes its current agent's declarations |
-| U4 | A read of the runtime between initialization and tool entry holds the claim past the deadline | C42. The deadline bounds the call as one span, and an expiry with no user callback outstanding releases the claim |
-| U5 | A timeout in preparation returns its result to an expired caller | C43. Every result passes the one receipt, which checks the caller's chain |
-| U6 | A resumed hook reads local state after another store or process terminated its target | C44. Target code's state reads liveness from the store before each operation |
+| U1 | The first hook of a message write receives what an earlier read allowed, and the read at its entry is discarded | Dropped. It concerns only target code seeing a value partway through a call (C36). The own commit still redacts the stored row and refuses a classified id in its transaction (C38, C40) |
+| Codex | A handoff hands the arguments to its target's `requiredSchema` after reads of the registry and the environment, with no check after them | Kept for storage. The handoff's commit of `threads.arguments` checks the arguments it stores in its own transaction, with its recipient's declarations (C40, C41). The schema is target code, best effort (C36) |
+| U2 | An older call's lookup of the target's declarations replaces a newer call's | C39 and C41. Declarations belong to the call that fixed them, nothing on the handle holds them, and a commit reads the current identities again |
+| U3 | Only the target's current agent contributes declarations, so a handoff on the source is missed | C41. Every thread of the crossing contributes, at the gate and again in each commit and receipt |
+| U4 | A read of the runtime between initialization and tool entry holds the claim past the deadline | C42. The deadline bounds the call as one span from invocation, the producer observes it, and an expiry with no user callback outstanding releases the claim |
+| U5 | A timeout in preparation returns its result to an expired caller | C43. Every outcome, fulfilled or rejected, passes the one receipt, which checks the caller's chain |
+| U6 | A resumed hook reads local state after another store or process terminated its target | C44. Each operation of target code reads liveness in the same transaction as its data |
 | U7 | A file that cannot be copied still requires a writable receiver, so the report is lost | C43. The publication decides by reads which items can be copied before it requires a writable receiver |
 
 The recheck also had four notes for the M3b close. M3b-6c takes three of them:
@@ -758,6 +761,10 @@ The recheck also had four notes for the M3b close. M3b-6c takes three of them:
 - the 16 MiB `writeFile` and three-link `setValue` benchmarks are run.
 
 The fourth note judged the 250 ms poll and the final failure check, and needs no change (rule C44).
+
+### The design review of `e7e03c99`
+
+GPT-6.2 Astra reviewed rules C39 to C44 at `e7e03c99` and found ten problems. On 2026-12-05 the operator narrowed rule C36 in answer. Problems 4 to 8 and 10 concern lost results, expired callers, work past the deadline, termination, snapshots, and the receipt's authority, and the rules above fix them. Problems 1, 2, 3, and 5 are kept for what is stored or returned, and dropped for what target code sees. Problem 9 falls under logs. `docs/plans/briefs/m3b-6c.md` maps each problem to its rule.
 
 ### Known limit: definitions are module code
 
@@ -805,7 +812,7 @@ Both keep milestone `M3b`, the milestone that covers them.
 > - **Spec.** Threads section 2 lists `queueTool(toolName, args)` with the return type `void`. Tools section 2.1 says that `queueTool()` throws for a target outside `uses`, and names no other failure. Section 11.3 says methods SHOULD NOT throw on missing optional data.
 > - **Package.** `queueTool` in `@standardagents/spec` 0.45.13 returns `void`, so it cannot wait.
 > - **Disagreement.** None between the two. A relayed `queueTool` checks its arguments against the declarations of the current agent of every thread of the crossing. When one of those agents changed since the process last derived its declarations, the derivation may need to read configuration, which can wait. Falling back to the previous agent's declarations would let through a value the current agent declares secret.
-> - **Spindle.** A relayed `queueTool` throws `DeclarationsPending` before it admits anything or formats any diagnostic, when it cannot derive those declarations without waiting. It admits nothing, so a retry is safe. The refusal ends once an awaited call in the process has derived them, for example any awaited member of the same handle, such as `await handle.getValue(key)`. The other synchronous members and properties of a relayed handle (`emit`, `getAgentNames`, `getModelNames`, `getPromptNames`, `runCode`, and `agentId`) disclose no crossed data, read no declarations, and never throw it. Design note section 6a, rule C41. `<the build names the tests>` show it.
+> - **Spindle.** A relayed `queueTool` throws `DeclarationsPending` before it admits anything or formats any diagnostic, when it cannot derive those declarations without waiting. It admits nothing, so a retry is safe. The refusal ends once an awaited call in the process has derived them, for example any awaited member of the same handle, such as `await handle.getValue(key)`. The other synchronous members and properties of a relayed handle (`emit`, `getAgentNames`, `getModelNames`, `getPromptNames`, `runCode`, and `agentId`) store no crossed data, read no declarations, and never throw it. Design note section 6a, rule C41. `<the build names the tests>` show it.
 
 M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:threads/messages:4f934f65`, and `specification:subagents:c78e83fa`. Those entries are `covered` by those tests, so M3b-6 leaves them alone. M3b-6b deletes or inverts the M3b-1 tests that assert `relayed_handle_unsupported`, in `relayed-handles.test.ts` and `thread-state-tree.test.ts`. None of them backs a ledger entry.
 
@@ -825,10 +832,11 @@ M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:t
 - **An identifier that holds a secret is refused, never redacted** (rule C36), because a redacted identifier names another object.
 - **Inline bytes in a returned result are dropped with a note, and the result keeps its status** (rule C37), as a close degrades. The other choice stores them as a new file in the caller's tree, as a local tool result does.
 - **`after_subagent_created` sets no order on its child's start** (rule C33). The other choice reserves the child for the hook on every claim path, and across processes in SQLite.
-- **A call's declarations are fixed at its gate** (rule C41), and values at each disclosure. The other choice reads every thread's agent again at each disclosure and widens the call's declarations when one changed. That only widens, but it puts a derivation that can wait inside a disclosure's transaction.
-- **`DeclarationsPending` applies only to a synchronous member that discloses crossed data** (rule C41). The other choice keeps the refusal on all six synchronous members, as fix round 2 of M3b-6b built it, at the cost of a divergence on five members that read no declarations.
+- **Target code during a call is best effort** (rule C36). The operator decided it on 2026-12-05. Storage, logs, and returns stay guaranteed. The other choice checks the set again at every entry of target code, which the spec does not ask for.
+- **The call's check uses the agents its gate identified, and a commit or the receipt adds the agents current in its own transaction** (rule C41). A miss in the memo ends the transaction with no effect, and the call derives outside it and runs it again. The other choice holds a derivation that can wait inside a transaction.
+- **`DeclarationsPending` applies only to `queueTool`, the one synchronous member that stores crossed data** (rule C41). The other choice keeps the refusal on all six synchronous members, as fix round 2 of M3b-6b built it, at the cost of a divergence on five members that read no declarations.
 - **The deadline bounds a call as one span** (rule C42), so a message write ends at its deadline instead of at its next fence. The other choice bounds each wait of the runtime on its own, which is the site-by-site pattern that U4 came from.
-- **Target code under a crossing reads liveness from the store at each operation** (rule C44). The other choice relies on the 250 ms poll, so a hook can read its target's data for up to one poll after another process terminated the target.
+- **Target code under a crossing reads liveness from the store in each operation's own transaction** (rule C44). The other choice relies on the 250 ms poll, so a hook can read its target's data for up to one poll after another process terminated the target.
 
 ### Questions for the lead, answered on 2026-12-04
 
