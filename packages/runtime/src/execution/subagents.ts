@@ -6,7 +6,7 @@ import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
 import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
-import { classify, fullSetAt, within } from "#runtime/execution/call-context.ts"
+import { classify, classifyNow, fullSetAt, RETRIES, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { type EnvScope, loadThreadSecrets } from "#runtime/execution/env.ts"
@@ -25,7 +25,14 @@ import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } f
 import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { toJson, toPlainObject } from "#runtime/store/json.ts"
-import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
+import {
+  DeclarationsPending,
+  type FlowEnded,
+  type Thread,
+  type ThreadNotFound,
+  type ThreadTerminated,
+  type WriteOrigin,
+} from "#runtime/store/model.ts"
 import {
   classifiedAt,
   envRowsAt,
@@ -178,6 +185,9 @@ class ArgumentsClassified extends Data.TaggedError("ArgumentsClassified") {
   }
 }
 
+// Fix round 1, B6: a continuation's recipient whose declarations its transaction could not derive without waiting.
+class RecipientPending extends Data.TaggedError("RecipientPending")<{ readonly target: Thread }> {}
+
 type Lost = FlowEnded | ThreadTerminated | ThreadNotFound | SqlError
 const lost = new Set(["FlowEnded", "ThreadTerminated", "ThreadNotFound", "SqlError"])
 const isLost = (error: { readonly _tag: string }): error is Lost => lost.has(error._tag)
@@ -325,6 +335,7 @@ const commitChild = Effect.fnUntraced(function* (
   // Rules C40 and C41: a create a relayed invokeTool runs reads the call's full set in its own transaction, and redacts
   // every row it derives with it instead of refusing what was classified while it ran.
   const crossed = context.crossing?.call
+  const services = yield* Effect.context<Registry>()
   const row = (singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
       const full = crossed ? yield* fullSetAt(crossed, sql) : []
@@ -339,16 +350,24 @@ const commitChild = Effect.fnUntraced(function* (
       const changed = JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
       if ((changed && !crossed) || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
-      if (singleton !== undefined)
-        yield* Effect.flatMap(
-          ThreadStore.use((store) => store.getThread(singleton)),
-          (target) => classify(target, context.secrets.values),
-        ).pipe(Effect.orDie)
+      if (singleton !== undefined) {
+        const target = yield* Effect.orDie(ThreadStore.use((store) => store.getThread(singleton)))
+        if ((yield* Effect.orDie(classifyNow(services, target, context.secrets.values))) === undefined)
+          return yield* new RecipientPending({ target })
+      }
       // Decision D4: an ordinary field never shows a transferred value, whatever its display type.
       const secrets = new Set([...classified, ...context.secrets.values, ...transfers.map((row) => row.value)])
       return yield* childRow(call, relationship, child, name, given, files, secrets, transfers)
     })
-  const create = subagents.create(context.thread.id, row, origin, wait, continues)
+  // Rule C41 and fix round 1, B6: a transaction cannot wait for configuration. A recipient whose declarations would wait
+  // ends it with no effect, is classified outside it, and the create runs again, selecting and checking anew.
+  const create = subagents.create(context.thread.id, row, origin, wait, continues).pipe(
+    Effect.tapError((error) =>
+      error instanceof RecipientPending ? Effect.orDie(classify(error.target, context.secrets.values)) : Effect.void,
+    ),
+    Effect.retry({ times: RETRIES, while: (error) => error instanceof RecipientPending }),
+    Effect.catchTag("RecipientPending", () => Effect.fail(new DeclarationsPending())),
+  )
   const created = yield* Effect.result(crossed ? within(crossed, create) : create)
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success

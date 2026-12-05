@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
-import { ConfigProvider, Effect, Fiber, Layer } from "effect"
+import { ConfigProvider, Effect, Fiber, Layer, Option } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
@@ -11,7 +12,7 @@ import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -266,6 +267,96 @@ for (const caller of ["crossed", "local"] as const) {
             : { status: "error", error: expect.stringContaining("Call subagent_create again"), arguments: [] },
         )
       }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts })))
+    },
+  )
+}
+
+// A provider that waits everywhere makes the transaction miss, so the create derives outside it and runs again.
+for (const waits of ["in a transaction", "everywhere"] as const) {
+  it.effect(
+    `B6 C41: a singleton continuation derives its recipient outside the write transaction when configuration waits ${waits}`,
+    () => {
+      const { setup } = treeSetup()
+      const agents = (setup.agents ?? []).map((a) =>
+        a.name === "asker"
+          ? defineAgent({
+              ...a,
+              sideA: { prompt: "asker", subagents: [{ agent: "asker", blocking: true, maxInstances: 1 }] },
+            })
+          : a,
+      )
+      const prompts = (setup.prompts ?? []).map((p) =>
+        p.name === "notes"
+          ? definePrompt({
+              ...p,
+              variables: [{ name: "AUDIT_OPTION", type: "text", description: "Fixture setting", required: false }],
+            })
+          : p,
+      )
+      let inTransaction = Effect.succeed(false)
+      let armed = false
+      const entered = gate()
+      const release = gate()
+      let held = false
+      let created = 0
+      const stores = Layer.effect(
+        SubagentStore,
+        Effect.gen(function* () {
+          const children = yield* SubagentStore
+          return {
+            ...children,
+            create: <E, R>(...args: Parameters<typeof children.create<E, R>>) =>
+              Effect.tap(children.create(...args), () =>
+                Effect.sync(() => {
+                  created++
+                  entered.release()
+                }),
+              ),
+          }
+        }),
+      ).pipe(Layer.provideMerge(inMemory))
+      const config = ConfigProvider.make((path) =>
+        !armed || !path.includes("AUDIT_OPTION")
+          ? Effect.undefined
+          : Effect.flatMap(inTransaction, (inside) =>
+              inside
+                ? Effect.promise(async () => {
+                    held = true
+                    entered.release()
+                    await release.opened
+                    return undefined
+                  })
+                : waits === "everywhere"
+                  ? Effect.promise(async () => undefined)
+                  : Effect.undefined,
+            ),
+      )
+      return Effect.gen(function* () {
+        const { live, ref } = yield* family
+        const child = yield* seedChild(ref)
+        yield* ThreadStore.use((threads) => threads.setAgent(child.id, "notes", {}, external, null))
+        const sql = yield* SqlClient
+        inTransaction = Effect.map(Effect.serviceOption(sql.transactionService), Option.isSome)
+        armed = true
+        const pending = live.invokeTool("subagent_create", { agent: "asker", name: "item", arguments: {} })
+        try {
+          yield* Effect.promise(() => Promise.race([entered.opened, pending]))
+        } finally {
+          armed = false
+          release.release()
+          yield* ThreadSupervisor.use((supervisor) => supervisor.abort(ref))
+          yield* TestClock.adjust("251 millis")
+          yield* Effect.promise(() => pending)
+        }
+        expect({ held, created, children: (yield* SubagentStore.use((store) => store.list(ref))).length }).toEqual({
+          held: false,
+          created: 1,
+          children: 1,
+        })
+      }).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, config),
+        Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores })),
+      )
     },
   )
 }

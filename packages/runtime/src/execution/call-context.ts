@@ -63,13 +63,31 @@ const memoOf = Effect.gen(function* () {
 })
 const keyOf = ({ agentId, handoffEntry }: Identity) => JSON.stringify([agentId, handoffEntry])
 
+const classified = (target: Thread, declared: Declarations, values: Set<string>) =>
+  Effect.map(loadThreadSecrets(target.id, secretsOver(declared, values)), (secrets) => ({ secrets, env: declared.env }))
+
 // Rule C4: what a crossing learns of its target, every row it classifies and every value its agent declares, into the
 // source's live set. It also returns the agent's env, the scope an env read through the handle resolves in.
 export const classify = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
   const memo = yield* memoOf
   const declared = memo.get(keyOf(target)) ?? (yield* derive(target.id, target))
   memo.set(keyOf(target), declared)
-  return { secrets: yield* loadThreadSecrets(target.id, secretsOver(declared, values)), env: declared.env }
+  return yield* classified(target, declared, values)
+})
+
+// Rule C41 and fix round 1, B6: classify inside a transaction, which cannot wait. It derives with the services of the
+// code outside the transaction, and is undefined when that would wait, so the caller ends the transaction and classifies
+// outside it before it runs again.
+export const classifyNow = Effect.fnUntraced(function* (
+  services: Context.Context<Registry>,
+  target: Thread,
+  values: Set<string>,
+) {
+  const memo = yield* memoOf
+  const declared = memo.get(keyOf(target)) ?? derivedNow(services, target.id, target)
+  if (declared === undefined) return undefined
+  memo.set(keyOf(target), declared)
+  return yield* classified(target, declared, values)
 })
 
 export interface Call {
@@ -157,7 +175,7 @@ const Current = Context.Reference<Call | undefined>("spindle/Call", { defaultVal
 
 // Rule C41: a transaction that misses the memo ends with no effect, the call derives what it read outside any
 // transaction, and the transaction runs again. A few retries, then the refusal, bound a run of handoffs with no deadline.
-const RETRIES = 3
+export const RETRIES = 3
 
 // Fix round 1, B1: a refusal whose transaction already used its retries is final, so no enclosing retry runs the work
 // before that transaction again, such as a direct run's producer or a hook whose writes committed.
@@ -214,8 +232,8 @@ export const currentCall = Effect.flatMap(Current, (call) =>
 
 // Rule C41: a transaction cannot wait while it holds the connection. A derivation that completes without waiting runs in
 // place, and one that would wait leaves the identity missing.
-const derivedNow = (call: Call, threadId: string, identity: Identity) => {
-  const exit = Effect.runSyncExitWith(call.services)(derive(threadId, identity))
+const derivedNow = (services: Context.Context<Registry>, threadId: string, identity: Identity) => {
+  const exit = Effect.runSyncExitWith(services)(derive(threadId, identity))
   if (Exit.isSuccess(exit)) return exit.value
   const failure = Cause.squash(exit.cause)
   if (Cause.isAsyncFiberError(failure)) failure.fiber.interruptUnsafe()
@@ -229,7 +247,7 @@ export const fullSetAt = (call: Call, sql: SqlClient) =>
   Effect.gen(function* () {
     const threads = threadsOf(call.authority)
     for (const [threadId, identity] of yield* identitiesAt(sql, threads)) {
-      const declared = call.memo.get(keyOf(identity)) ?? derivedNow(call, threadId, identity)
+      const declared = call.memo.get(keyOf(identity)) ?? derivedNow(call.services, threadId, identity)
       if (declared === undefined) return yield* new DeclarationsPending()
       call.memo.set(keyOf(identity), declared)
       learn(call, threadId, declared)
