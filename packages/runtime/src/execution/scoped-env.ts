@@ -1,8 +1,7 @@
 import type { AgentDefinition, EnvValueType, SubagentRelationship } from "@standardagents/spec"
-import { Data, Effect, type Exit, Predicate } from "effect"
+import { Data, Effect, Predicate } from "effect"
 import {
   type EnvScope,
-  instanceEnv,
   learnRow,
   loadThreadSecrets,
   lookupEnv,
@@ -175,12 +174,11 @@ const lookupTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
-  instance?: typeof instanceEnv,
 ) {
   const transfers: Array<Transfer> = []
   const missing: Array<string> = []
   for (const name of transferredNames(declared)) {
-    const found = yield* lookupEnv(scope, name, secrets, undefined, instance)
+    const found = yield* lookupEnv(scope, name, secrets)
     if (found === undefined) missing.push(name)
     else transfers.push({ name, value: found.value, type: found.type })
   }
@@ -192,17 +190,8 @@ export const resolveTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
-  instance?: typeof instanceEnv,
 ) {
-  const { transfers, missing } = yield* lookupTransfers(declared, scope, secrets, instance)
+  const { transfers, missing } = yield* lookupTransfers(declared, scope, secrets)
   if (missing.length > 0) return yield* new SubagentEnvRequired({ relationship, missing })
   return transfers
-})
-
-// Fix round 2, recheck finding 5: the instance environment of a relationship's transfers, read where waiting is allowed,
-// so a transaction that resolves them again reads these and never waits for configuration.
-export const readInstances = Effect.fnUntraced(function* (declared: SubagentRelationship) {
-  const read = new Map<string, Exit.Exit<string | undefined, SetupError>>()
-  for (const name of transferredNames(declared)) read.set(name, yield* Effect.exit(instanceEnv(name)))
-  return (name: string) => read.get(name) ?? instanceEnv(name)
 })
