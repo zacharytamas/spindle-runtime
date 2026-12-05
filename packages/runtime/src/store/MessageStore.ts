@@ -1,6 +1,7 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
+import { holdsSecret } from "#runtime/execution/redact.ts"
 import { type Database, first, fullSetOf, json, pending, refuseHeld, unyielding } from "#runtime/store/database.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
@@ -11,6 +12,7 @@ import {
   MessageNotFound,
   originFlow,
   QueueEntryGone,
+  SecretInValue,
   type ThreadHistory,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
@@ -66,6 +68,8 @@ export const makeMessageStore = (db: Database) => {
         readonly atCommit?:
           | ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage)
           | undefined
+        // Fix round 2, T4: the id is a hook's choice, which that full set refuses and never redacts.
+        readonly chosenId?: boolean | undefined
       } = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
@@ -84,6 +88,7 @@ export const makeMessageStore = (db: Database) => {
           }
           const full = link.atCommit && (yield* fullSetOf(sql, origin))
           const message = full && link.atCommit ? link.atCommit(full)(given) : given
+          if (full && link.chosenId && holdsSecret(full, undefined, message.id)) return yield* new SecretInValue()
           // Message ids are unique across threads, so an id that another thread holds is taken too.
           if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
           const writer = { stored: link.stored, redact: link.redact ?? ((text: string) => text) }

@@ -206,7 +206,8 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
   const redacted = { ...hooked, ...replacements }
   const message = policy.finish ? policy.finish(redacted) : redacted
-  const unsafeId = hooked.id !== original.id && redact(hooked.id) !== hooked.id ? owner : undefined
+  const chooser = hooked.id !== original.id ? owner : undefined
+  const unsafeId = chooser !== undefined && redact(hooked.id) !== hooked.id ? chooser : undefined
   const typed = (policy.files ?? []).map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
   const insert = (id: string, stored: Message = message, files: ReadonlyArray<PendingFile> = typed) =>
     store.insertMessage(write.threadId, { ...stored, id }, write.origin, {
@@ -220,13 +221,14 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       stored: policy.stored?.flatMap((ref) => projectAttachment(ref, redact) ?? []),
       redact,
       atCommit: policy.atCommit,
+      chosenId: id === hooked.id && chooser !== undefined,
     })
   const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)
     yield* observeHooks(write.hooks, "after_create_message", [inserted.message], { depth })
     return inserted
   })
-  return { original, message, unsafeId, insert, after, redact, files: typed }
+  return { original, message, unsafeId, chooser, insert, after, redact, files: typed }
 })
 
 export const injectMessage = Effect.fn("injectMessage")(function* (
@@ -234,7 +236,7 @@ export const injectMessage = Effect.fn("injectMessage")(function* (
   draft: NewMessage,
   crossed: CrossedWrite<IdentifiedMessage> = {},
 ) {
-  const { message, unsafeId, insert, after } = yield* prepareWrite(
+  const { message, unsafeId, chooser, insert, after } = yield* prepareWrite(
     write,
     draft,
     { fields: ["content", "metadata"], atCommit: crossed.atCommit },
@@ -242,7 +244,17 @@ export const injectMessage = Effect.fn("injectMessage")(function* (
   )
   if (unsafeId !== undefined)
     return yield* new HookFailed({ hook: unsafeId, position: "before_create_message", problem: secretId })
-  return yield* after(yield* committed(insert(message.id), crossed, (row) => row.message))
+  // Fix round 2, T4: the full set the commit reads refuses the hook's id with the same error.
+  const insertion = insert(message.id).pipe(
+    Effect.catchTag("SecretInValue", (error) =>
+      Effect.fail(
+        chooser === undefined
+          ? error
+          : new HookFailed({ hook: chooser, position: "before_create_message", problem: secretId }),
+      ),
+    ),
+  )
+  return yield* after(yield* committed(insertion, crossed, (row) => row.message))
 })
 
 // Rule C38: the write and the note that it committed are one step, so an interruption cannot fall between them.
