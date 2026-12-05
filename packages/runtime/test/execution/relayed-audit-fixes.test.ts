@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Duration, Effect, Fiber, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -475,6 +475,87 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
           },
         ),
       ),
+    )
+  })
+}
+
+// Fix round 2 of the M3b-6c build: the recheck's probes for the findings it fixes.
+
+for (const position of [
+  "before_create_message",
+  "after_create_message",
+  "before_update_message",
+  "after_update_message",
+] as const) {
+  it.effect(`Recheck 1 B1 C38: a memo miss between two ${position} hooks preserves both deliveries`, () => {
+    const first = gate()
+    const resume = gate()
+    const record = (id: string) => {
+      let count = 0
+      const update = async (state: ThreadState) => {
+        await state.setValue(id, ++count)
+        if (id === "count") {
+          first.release()
+          await resume.opened
+        }
+      }
+      return position === "before_update_message"
+        ? defineHook({
+            id,
+            hook: position,
+            execute: async (state, _id, patch) => {
+              await update(state)
+              return patch
+            },
+          })
+        : defineHook({
+            id,
+            hook: position,
+            execute: async (state, message) => {
+              await update(state)
+              return message
+            },
+          })
+    }
+    const count = record("count")
+    const finish = record("finish")
+    const { setup } = treeSetup({}, { hooks: [count, finish] })
+    const project = withAgentHooks(setup, { asker: ["count", "finish"] })
+    const prompts = (project.prompts ?? []).map((p) =>
+      p.name === "notes"
+        ? definePrompt({
+            ...p,
+            variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
+          })
+        : p,
+    )
+    const config = ConfigProvider.make((path) =>
+      path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined,
+    )
+    return Effect.gen(function* () {
+      const { live, id, own } = yield* family
+      const seed = position.includes("update")
+        ? yield* Effect.promise(() => own.injectMessage({ role: "user", content: "initial message" }))
+        : undefined
+      const write = seed
+        ? live.updateMessage(seed.id, { content: "one message" })
+        : live.injectMessage({ role: "user", content: "one message" })
+      try {
+        yield* Effect.promise(() => reached(first, write, "first hook"))
+        yield* ThreadStore.use((t) => t.setAgent(id, "notes", {}, external, null))
+      } finally {
+        resume.release()
+      }
+      const reply = yield* Effect.promise(() => write)
+      expect({
+        content: reply.content,
+        rows: (yield* Effect.promise(() => own.getMessages())).messages.length,
+        first: yield* Effect.promise(() => own.getValue("count")),
+        second: yield* Effect.promise(() => own.getValue("finish")),
+      }).toEqual({ content: "one message", rows: 1, first: 1, second: 1 })
+    }).pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, config),
+      Effect.provide(makeLayer({ ...project, prompts })),
     )
   })
 }

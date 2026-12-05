@@ -22,6 +22,7 @@ import {
   currentCall,
   detachedUntil,
   dispatch,
+  fencedOrigin,
   originOf,
   spanned,
   transaction,
@@ -111,7 +112,8 @@ const targetWrite = (authority: Authority, control: ThreadControl, target: Threa
 
 // Rule C38: the member resolves if and only if its own commit committed. An abort of a flow of the chain, or the end of
 // the member's termination condition on the target (S2), interrupts the hook that runs. The guard watches from before the
-// precheck, so a termination committed after it still stops the write before its first hook.
+// precheck, so a termination committed after it still stops the write before its first hook. Fix round 2, recheck
+// finding 1: the guard checks liveness alone and the commit classifies, so a memo miss never ends the guard between hooks.
 const crossedWrite = <E, R>(
   authority: Authority,
   operation: "insert" | "write",
@@ -123,12 +125,10 @@ const crossedWrite = <E, R>(
 ) =>
   Effect.gen(function* () {
     const runs = yield* RunStore
-    const precheck = runs.precheck(
-      authority.target.id,
-      originOf(authority),
-      operation === "insert" ? "insert" : undefined,
-    )
-    const guard = targetGuard(runs, authority.target.id, authority.terminated, operation, precheck)
+    const insert = operation === "insert" ? "insert" : undefined
+    const precheck = runs.precheck(authority.target.id, originOf(authority), insert)
+    const alive = runs.precheck(authority.target.id, fencedOrigin(authority), insert)
+    const guard = targetGuard(runs, authority.target.id, authority.terminated, operation, alive)
     let committed: Message | undefined
     const work = write(
       {

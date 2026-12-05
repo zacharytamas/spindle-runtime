@@ -269,13 +269,20 @@ export const fullSetAt = (call: Call, sql: SqlClient) =>
   })
 
 // Rule C7: the origin the store fences a relayed write on. A relayed handle acts as an external caller (rule 28), so its
-// flow is null. Rule C19: it carries the termination snapshot that cross read. Its full set is its call's (rule C39).
+// flow is null. Rule C19: it carries the termination snapshot that cross read. Fix round 2, recheck finding 1: without
+// a full set it checks liveness alone, so a guard that reads it derives nothing and cannot miss the memo.
+export const fencedOrigin = (authority: Authority) =>
+  ({
+    kind: "handle",
+    flowId: null,
+    terminated: authority.terminated,
+    expired: () => chainExpired(authority.chain),
+    chain: authority.chain,
+  }) satisfies WriteOrigin
+
+// Rule C39: the origin of a relayed write, whose full set is its call's.
 export const originOf = (authority: Authority): WriteOrigin => ({
-  kind: "handle",
-  flowId: null,
-  terminated: authority.terminated,
-  expired: () => chainExpired(authority.chain),
-  chain: authority.chain,
+  ...fencedOrigin(authority),
   fullSet: (sql) =>
     Effect.flatMap(Current, (call) =>
       call?.authority === authority
@@ -286,11 +293,7 @@ export const originOf = (authority: Authority): WriteOrigin => ({
 
 // Decision D6: the origin of one call, passed explicitly where the call's work leaves the caller's fiber.
 export const callOrigin = (call: Call): WriteOrigin => ({
-  kind: "handle",
-  flowId: null,
-  terminated: call.authority.terminated,
-  expired: () => chainExpired(call.authority.chain),
-  chain: call.authority.chain,
+  ...fencedOrigin(call.authority),
   fullSet: (sql) => fullSetAt(call, sql),
 })
 
