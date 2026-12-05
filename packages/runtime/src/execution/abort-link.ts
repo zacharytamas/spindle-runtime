@@ -7,6 +7,7 @@ import {
   type ThreadNotFound,
   ThreadTerminated,
 } from "#runtime/store/model.ts"
+import type { RunStore } from "#runtime/store/RunStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note rules C24 and C29: the work a crossing starts on another thread lives no longer than the flows of its
@@ -43,19 +44,25 @@ export const onChainAbort = (chain: Chain, abort: () => void) => {
   return unlink
 }
 
-// Fix round 1, S2: the terminations this process commits, by thread, which end the target hooks that they govern.
-const terminations = new Map<string, Set<(terminated: ThreadTerminated) => void>>()
+// Fix round 1, S2: the terminations this process commits, by thread, which end the target hooks that they govern. Fix
+// round 2, T1: a notice names its database, by the store that committed it, and its thread, so it ends only the guards
+// of that durable thread. Another store on the same file is reached by the guard's poll instead (T2).
+type Database = RunStore["Service"]
+const terminations = new WeakMap<Database, Map<string, Set<(terminated: ThreadTerminated) => void>>>()
 
-export const announceTerminated = (threadId: string, at: number) => {
-  for (const end of [...(terminations.get(threadId) ?? [])]) end(new ThreadTerminated({ threadId, terminated: at }))
+export const announceTerminated = (database: Database, threadId: string, at: number) => {
+  const ends = terminations.get(database)?.get(threadId) ?? []
+  for (const end of [...ends]) end(new ThreadTerminated({ threadId, terminated: at }))
 }
 
-const onTerminated = (threadId: string, end: (terminated: ThreadTerminated) => void) => {
-  const ends = terminations.get(threadId) ?? new Set()
-  terminations.set(threadId, ends.add(end))
+const onTerminated = (database: Database, threadId: string, end: (terminated: ThreadTerminated) => void) => {
+  const threads = terminations.get(database) ?? new Map<string, Set<(terminated: ThreadTerminated) => void>>()
+  terminations.set(database, threads)
+  const ends = threads.get(threadId) ?? new Set()
+  threads.set(threadId, ends.add(end))
   return () => {
     ends.delete(end)
-    if (ends.size === 0 && terminations.get(threadId) === ends) terminations.delete(threadId)
+    if (ends.size === 0 && threads.get(threadId) === ends) threads.delete(threadId)
   }
 }
 
@@ -67,6 +74,7 @@ type Ended = HandleExpired | ThreadTerminated | SqlError | ThreadNotFound | Flow
 // checks the store (enter), and a termination this process commits ends the guard at once. Ending it interrupts the
 // write as an abort of the chain does.
 export const targetGuard = (
+  database: Database,
   threadId: string,
   terminated: number | null,
   operation: "insert" | "write",
@@ -91,7 +99,7 @@ export const targetGuard = (
   )
   const watch = (interrupt: () => void) => {
     stop = interrupt
-    const unlisten = onTerminated(threadId, end)
+    const unlisten = onTerminated(database, threadId, end)
     if (ended !== undefined) interrupt()
     return () => {
       stop = undefined

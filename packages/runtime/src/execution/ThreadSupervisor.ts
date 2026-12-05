@@ -379,8 +379,8 @@ const terminateTree =
         (id) => settled.add(id),
         (id, at) => ended.set(id, at),
       )
-      // Fix round 1, S2: after the commit, a target hook that a termination governs ends at once.
-      for (const [id, at] of ended) announceTerminated(id, at)
+      // Fix round 1, S2: after the commit, a target hook that a termination governs ends at once, in this database (T1).
+      for (const [id, at] of ended) announceTerminated(runStore, id, at)
       const cancelled = [...settled].flatMap((id) => live.get(id)?.cancel("displace") ?? [])
       wakeWaits()
       for (const settlement of cancelled) yield* Effect.exit(settlement.await)

@@ -110,7 +110,7 @@ const crossedWrite = <E, R>(
       originOf(authority),
       operation === "insert" ? "insert" : undefined,
     )
-    const guard = targetGuard(authority.target.id, authority.terminated, operation, precheck)
+    const guard = targetGuard(runs, authority.target.id, authority.terminated, operation, precheck)
     let committed: Message | undefined
     const work = write(
       {
