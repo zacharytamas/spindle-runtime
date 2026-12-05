@@ -197,7 +197,14 @@ export interface LinkRun {
   readonly track: (operation: string) => () => void
 }
 
-export type Chain = ReadonlyArray<{ readonly threadId: string; readonly origin: WriteOrigin; readonly run?: LinkRun }>
+// Fix round 1, S7: a link made by a crossing carries the names its thread declares secret, as far as the crossing knows
+// them, so every later crossing of the chain classifies that thread's text rows with them.
+export type Chain = ReadonlyArray<{
+  readonly threadId: string
+  readonly origin: WriteOrigin
+  readonly run?: LinkRun
+  readonly names?: ReadonlySet<string> | undefined
+}>
 
 export type WriteOrigin =
   | { readonly kind: "external" }

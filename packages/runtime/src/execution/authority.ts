@@ -170,14 +170,22 @@ export class Authority {
     const outer = source.authority
     const secrets = outer?.secrets ?? source.secrets
     const classified = yield* classify(target, secrets)
-    const names = new Map(outer?.names ?? [[source.threadId, source.names]])
-    names.set(target.id, classified.secrets.names)
     const chain: Chain = outer
-      ? [...outer.chain, { threadId: source.threadId, origin: held }]
+      ? [...outer.chain, { threadId: source.threadId, origin: held, names: outer.names.get(source.threadId) }]
       : [
           ...(source.chain ?? []),
-          { threadId: source.threadId, origin: source.origin, ...(source.run && { run: source.run }) },
+          {
+            threadId: source.threadId,
+            origin: source.origin,
+            names: source.names,
+            ...(source.run && { run: source.run }),
+          },
         ]
+    // Fix round 1, S7: the names travel with the chain, so a new writer keeps those of every earlier link.
+    const names = new Map<string, ReadonlySet<string>>()
+    for (const { threadId, names: known } of chain)
+      if (known) names.set(threadId, new Set([...(names.get(threadId) ?? []), ...known]))
+    names.set(target.id, classified.secrets.names)
     const writer = outer?.writer ?? {
       threadId: source.threadId,
       definition: source.definition,
