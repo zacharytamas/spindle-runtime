@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Exit, Fiber } from "effect"
 import { type Chain, HandleExpired } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -38,28 +38,23 @@ export const onChainAbort = (chain: Chain, abort: () => void) => {
 
 // Rules C23 and C38: target code that runs inside the caller's call is interrupted when a flow of the chain aborts. The
 // call then rejects with HandleExpired, unless its own commit already committed, when it resolves with what that commit
-// stored. The race waits for the work to stop, so a commit in progress has finished when committed is read.
+// stored. The work is awaited after its interruption, so a commit in progress has finished when committed is read.
 export const untilChainAbort = <A, E, R>(
   chain: Chain,
   work: Effect.Effect<A, E, R>,
   committed: () => A | undefined,
 ) => {
   if (runsOf(chain).length === 0) return work
-  let aborted = false
-  const abort = Effect.callback<never, HandleExpired>((resume) => {
+  return Effect.gen(function* () {
+    let aborted = false
+    const fiber = yield* Effect.forkChild(work, { startImmediately: true })
     const unlink = onChainAbort(chain, () => {
       aborted = true
-      resume(Effect.fail(new HandleExpired()))
+      fiber.interruptUnsafe()
     })
-    return Effect.sync(unlink)
+    const exit = yield* Effect.ensuring(Fiber.await(fiber), Effect.sync(unlink))
+    if (Exit.isSuccess(exit) || !aborted || !Exit.hasInterrupts(exit)) return yield* exit
+    const stored = committed()
+    return stored === undefined ? yield* new HandleExpired() : stored
   })
-  return Effect.raceFirst(work, abort).pipe(
-    Effect.catchIf(
-      () => aborted,
-      (error) => {
-        const stored = committed()
-        return stored === undefined ? Effect.fail(error) : Effect.succeed(stored)
-      },
-    ),
-  )
 }
