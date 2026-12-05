@@ -10,9 +10,9 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { classify, family, holdingConnection, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
-import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("C24: an idle target runs once and busy or terminated targets reject before entry", () => {
   const entered = gate(),
@@ -253,3 +253,59 @@ for (const boundary of ["argument validation", "tool execution"] as const) {
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["birth"] }))))
   })
 }
+
+// Fix round 1, S7: each link carries its thread's known declarations. A direct run on the middle thread is a new writer,
+// and its write to the root still classifies the first caller's text row by the name that caller declares secret.
+it.effect("C36: a new writer keeps the declared secret names of earlier chain links", () => {
+  const entered = gate(),
+    finish = gate()
+  const label = "classification-fixture",
+    setting = "CHILD_LABEL"
+  const post = defineTool({
+    description: "Send a notice to the root",
+    execute: async (s) => {
+      entered.release()
+      await finish.opened
+      const root = await s.getParentThread()
+      expect.assert(root)
+      await root.injectMessage({ role: "user", content: `notice ${label}` })
+      return ok("sent")
+    },
+  })
+  const relay = defineTool({
+    description: "Ask the parent to send a notice",
+    execute: async (s) => {
+      const middle = await s.getParentThread()
+      expect.assert(middle)
+      return middle.invokeTool("post", {})
+    },
+  })
+  const { setup } = treeSetup({}, { tools: { post, relay } })
+  const project = {
+    ...setup,
+    prompts: (setup.prompts ?? []).map((p) =>
+      p.name === "asker"
+        ? definePrompt({
+            ...p,
+            variables: [{ name: setting, type: "secret", required: false, description: "fixture label" }],
+          })
+        : p,
+    ),
+  }
+  return Effect.gen(function* () {
+    const { id, ref } = yield* family
+    const leaf = (yield* seedChild(ref)).id
+    const caller = yield* stateAtRest(leaf)
+    const separate = yield* stateAtRest(leaf)
+    const pending = caller.invokeTool("relay", {})
+    try {
+      yield* Effect.promise(() => reached(entered, pending, "middle writer"))
+      // Stored as text, so only the leaf's declared name classifies it.
+      yield* Effect.promise(() => separate.setEnv(setting, label, { type: "text" }))
+    } finally {
+      finish.release()
+    }
+    expect(yield* Effect.promise(() => pending)).toEqual(ok("sent"))
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["notice [redacted]"])
+  }).pipe(Effect.provide(makeLayer(project)))
+})
