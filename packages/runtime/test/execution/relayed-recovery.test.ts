@@ -3,24 +3,11 @@ import { defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
-import { PlatformLive } from "#platform"
-import { main, spawn } from "#runtime/test/cli/processes.ts"
+import { recover } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family, holdingConnection, recordAdmissions } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, invoke, row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-
-const recover = (filename: string, id: string) =>
-  Effect.gen(function* () {
-    const peer = yield* spawn(filename.slice(0, filename.lastIndexOf("/")), main, [
-      "recover",
-      id,
-      "--force",
-      "--db",
-      filename,
-    ]).pipe(Effect.provide(PlatformLive))
-    expect(yield* peer.exit, peer.err.join("\n")).toBe(0)
-  })
 
 const writes = (child: ThreadState, messageId: string) => ({
   setValue: attempt(() => child.setValue("after", 2)),

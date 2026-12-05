@@ -229,7 +229,7 @@ it.effect("rule 27 a parent flow lost during a relayed write refuses the write w
     yield* Fiber.await(run)
   }).pipe(Effect.provide(layer))
 })
-it.effect("rule C13 a create through a relayed handle is refused and creates nothing", () => {
+it.effect("C24: subagent_create through a child handle registers and starts a grandchild", () => {
   const base = treeSetup()
   const layer = makeLayer({
     ...base.setup,
@@ -244,19 +244,20 @@ it.effect("rule C13 a create through a relayed handle is refused and creates not
     const ref = yield* createChild(id, "asker")
     yield* settled(ref)
     const root = yield* stateAtRest(id)
-    const outcome = yield* Effect.promise(async () =>
-      attempt(async () =>
-        (await childHandle(root, ref)).invokeTool("subagent_create", {
-          agent: "researcher",
-          name: "g",
-          arguments: { topic: "hold" },
-        }),
-      ),
+    const result = yield* Effect.promise(async () =>
+      (await childHandle(root, ref)).invokeTool("subagent_create", {
+        agent: "researcher",
+        name: "g",
+        arguments: { topic: "hold" },
+      }),
     )
-    expect(outcome).toBe("RelayedHandleUnsupported")
+    expect(result, result.error).toMatchObject({ status: "success" })
+    const grand = JSON.parse(result.result ?? "{}").reference
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${ref}`).toEqual([])
-    expect(yield* sql`SELECT reference FROM subagents WHERE reference <> ${ref}`).toEqual([])
+    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${ref}`).toEqual([{ id: grand }])
+    expect(yield* sql`SELECT reference FROM subagents WHERE reference <> ${ref}`).toEqual([{ reference: grand }])
+    yield* settled(grand)
+    expect(yield* row(grand)).toMatchObject({ initialized_at: expect.any(Number) })
   }).pipe(Effect.provide(layer))
 })
 it.effect(
@@ -525,7 +526,7 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
     expect(observed).toEqual(["awaiting_human", "terminated"])
   }).pipe(Effect.provide(layer))
 })
-it.effect("rule C13 a handoff through a relayed handle is refused and leaves the target's agent", () => {
+it.effect("C24: invoking a handoff through a child handle changes the stored agent and arguments", () => {
   const base = treeSetup()
   const layer = makeLayer({
     ...base.setup,
@@ -556,19 +557,12 @@ it.effect("rule C13 a handoff through a relayed handle is refused and leaves the
     const { id } = yield* createThread("assistant")
     const ref = yield* createChild(id, "asker")
     yield* settled(ref)
-    const before = yield* row(ref)
     const root = yield* stateAtRest(id)
-    const outcomes = yield* Effect.promise(async () => {
-      const child = await childHandle(root, ref)
-      return [
-        await attempt(() => child.invokeTool("phase_worker", { phase: "next" })),
-        await attempt(() => child.runAgent("phase_worker")),
-      ]
-    })
-    // Rule C21: runAgent admits an agent entry and switches only the run's agent, so the stored agent stays.
-    expect(outcomes).toEqual(["RelayedHandleUnsupported", "done"])
-    yield* settled(ref)
-    expect(yield* row(ref)).toMatchObject({ agent_id: before?.agent_id, arguments: before?.arguments })
+    const result = yield* Effect.promise(async () =>
+      (await childHandle(root, ref)).invokeTool("phase_worker", { phase: "next" }),
+    )
+    expect(result, result.error).toMatchObject({ status: "success" })
+    expect(yield* row(ref)).toMatchObject({ agent_id: "phase_worker", arguments: JSON.stringify({ phase: "next" }) })
   }).pipe(Effect.provide(layer))
 })
 
