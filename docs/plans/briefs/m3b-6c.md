@@ -153,7 +153,7 @@ These checks stay:
 7. **Publication then receipt.** The publication redacts with its full set, and the receipt redacts again with its own. A committed publication stands, and nothing copies its files twice (C43, review problem 5).
 8. **A writable receiver only for a copy.** A publication that copies nothing keeps the tool's status and its drop note, whatever the receiver's state (C43, U7).
 9. **Target code's data comes from a live moment.** Each operation of target code under a crossing returns data only from a moment at which the call was live, in one process and across processes (C44, U6, review problem 6).
-10. **`DeclarationsPending` applies to `queueTool` alone.** It refuses until an awaited call has derived the declarations its admission needs, and admits nothing. The other synchronous members work while declarations are pending (C41).
+10. **Among synchronous members, `DeclarationsPending` applies to `queueTool` alone.** It refuses until an awaited call has derived the declarations its admission needs, and admits nothing. The other synchronous members work while declarations are pending. An awaited member raises it only after its transaction misses the memo on all three retries, under sustained identity churn (C41).
 11. **What was confirmed stays.** C38's own-commit receipt, T1, T3, T4, T5, T8, and the three regression controls hold. Every test in `test/execution/relayed-*.test.ts` passes unchanged, unless this brief names it. This brief names one: `relayed-direct.test.ts` > "C36: a newly classified argument is refused at ${boundary}" (both boundaries). It asserts that a classification made after the gate keeps a value from target code, which the narrowed C36 makes best effort. The build may delete it, or keep it if it still passes. It must not add a check only to keep it passing.
 
 ## Tests (Astra, written first)
@@ -270,8 +270,19 @@ Remove the three items from the list when the pull request merges.
 - **The inventory can miss a point.** The definition of rule C40 is the authority. Crossed data is stored by many commits and returned by several members, and the runtime's own output has several sinks. The audit should search for every place that crossed data reaches storage, a log, an operator callback, or the caller, rather than read only the sites listed here. It should not report what target code sees (rule C36).
 - **Best effort is a choice, not a gap.** A reviewer may report target code seeing a value classified after the call's check. Point to the principle of rule C36. It is a finding only if the value is then stored, logged, or returned through a transaction that did not check it.
 - **The memo is new shared state.** It is keyed by the registry, the identity, and the configuration, so a stale entry can serve only what it was derived from. A key that misses an input, such as the handoff entry, would reintroduce U2 in a new form. A definition changed in place is not seen, which is the known limit of section 6a. Test the memo as listed.
-- **A commit can retry.** A commit that misses the memo ends with no effect, derives, and runs again. Each retry reads the identities again, so a run of handoffs can repeat it. The deadline bounds it, and a call with no deadline is not bounded. The second benchmark should show one retry at most.
+- **A commit can retry.** A commit that misses the memo ends with no effect, derives, and runs again. Each retry reads the identities again, so a run of handoffs can repeat it. Only that transaction runs again, at most three times, and the deadline can end the retries sooner. Under sustained identity churn the fourth miss rejects with `DeclarationsPending`, from an awaited member too. The second benchmark should show one retry at most.
 - **The span changes when message writes fail.** They now reject at the deadline instead of at the next fence. A caller that awaited past its own deadline sees the rejection sooner. Existing tests that assert the old timing may need their assertion moved, and the pull request should name each one.
+
+## Known limits
+
+The build audit of `076d020e` reported these, and the lead judged them non-blocking under the decision of 2026-12-05: nothing is stored, logged, or returned unredacted, and writes stay fenced.
+
+- **B2. The receipt does not read the caller's durable flow.** The result is redacted at the receipt, and a displaced caller's writes are fenced. A takeover by another process between publication and receipt is the known limit of rule C43.
+- **B3. Some target reads lack a durable ownership check.** The first read of `children`, retained execution history, a producer's reads when its caller was at rest, and the async child or parent lookup are reads only, and writes stay fenced. Rule C44 names them.
+- **B4. The error screen and a nested lifecycle admission lose the gate's declarations.** Each sink still reads the current identities in its own transaction, so it screens with the current full set.
+- **B5. The declaration memo misses a live configuration provider that an embedder supplies.** Effect's default provider snapshots on its first read, so only an embedder's provider that changes values in place is affected.
+- **B7. A hook's own validation diagnostic is logged with the hook's set.** It is target code's own output, which rule C36 already accepts.
+- **B11. Hooks follow the agent current when they are prepared, not the gate's agent.** That matches the spec, where hooks belong to the thread's agent. Rules C32 and C41 say so.
 
 ## The design review of `e7e03c99`, and U1 to U7
 
