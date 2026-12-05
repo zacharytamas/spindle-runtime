@@ -167,107 +167,122 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
 }
 
 // Reads that a crossing makes: the read gate of a relayed handle and the root that keys a tree's settings.
-const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => ({
+const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
   // Design note rule C14 and review finding 7: a read through a handle checks its origin and every link of its chain in
   // the store, so a source flow that another process recovered ends the handle. A terminated target stays readable.
-  // Review finding 13: it returns the target's current agent and termination, which a handle reads on each access.
-  readGate: Effect.fn("RunStore.readGate")(
-    function* (threadId: string, origin: WriteOrigin) {
+  const held = (threadId: string, origin: WriteOrigin) =>
+    Effect.gen(function* () {
       const rows = yield* threadRows<RunRow & { agent_id: string }>(threadId, `${runColumns}, agent_id`)
       const run = yield* requireThread(threadId, rows)
       const refusal = yield* fence(threadId, run, origin)
       // Rule C14: a relayed origin has no flow, so a flow that ended is a link's, and the handle has expired.
       if (refusal?._tag === "FlowEnded") return yield* new HandleExpired()
       if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
-      // Rule C41: the gate reads the identity of every thread of the crossing, which gives the call's declarations.
-      const identities = yield* identitiesAt(
-        sql,
-        crossingThreads(threadId, (origin.kind === "handle" && origin.chain) || []),
-      )
-      return { agentId: run.agent_id, terminated: run.terminated_at, identities }
-    },
-    sql.withTransaction,
-    Effect.provideService(BeginTransaction, "BEGIN"),
-    unyielding,
-  ),
+      return run
+    })
+  return {
+    // Review finding 13: it returns the target's current agent and termination, which a handle reads on each access.
+    readGate: Effect.fn("RunStore.readGate")(
+      function* (threadId: string, origin: WriteOrigin) {
+        const run = yield* held(threadId, origin)
+        // Rule C41: the gate reads the identity of every thread of the crossing, which gives the call's declarations.
+        const identities = yield* identitiesAt(
+          sql,
+          crossingThreads(threadId, (origin.kind === "handle" && origin.chain) || []),
+        )
+        return { agentId: run.agent_id, terminated: run.terminated_at, identities }
+      },
+      sql.withTransaction,
+      Effect.provideService(BeginTransaction, "BEGIN"),
+      unyielding,
+    ),
 
-  // Design note rule C36: a crossing's identifier, refused with the full set before a synchronous member resolves it.
-  refuseHeld: Effect.fn("RunStore.refuseHeld")(
-    (origin: WriteOrigin, ...data: ReadonlyArray<unknown>) => refuseHeld(sql, origin, Effect.succeed(data)),
-    sql.withTransaction,
-    Effect.provideService(BeginTransaction, "BEGIN"),
-    unyielding,
-  ),
+    // Design note rule C44: the liveness target code reads after its read, the gate's check without the identities.
+    live: Effect.fn("RunStore.live")(
+      (threadId: string, origin: WriteOrigin) => Effect.asVoid(held(threadId, origin)),
+      sql.withTransaction,
+      Effect.provideService(BeginTransaction, "BEGIN"),
+      unyielding,
+    ),
 
-  // Design note rule C38: before a relayed message write runs a target hook, it checks against the store what the fence of
-  // its own commit checks. Rule C36: it returns the full set of the crossing, read in the same snapshot.
-  precheck: Effect.fn("RunStore.precheck")(
-    function* (threadId: string, origin: WriteOrigin, operation?: "insert") {
-      const refusal = yield* fence(threadId, yield* selectRun(threadId), origin, operation)
-      if (refusal) return yield* refusal
-      return (yield* fullSetOf(sql, origin)) ?? new Set<string>()
-    },
-    sql.withTransaction,
-    Effect.provideService(BeginTransaction, "BEGIN"),
-    unyielding,
-  ),
+    // Design note rule C36: a crossing's identifier, refused with the full set before a synchronous member resolves it.
+    refuseHeld: Effect.fn("RunStore.refuseHeld")(
+      (origin: WriteOrigin, ...data: ReadonlyArray<unknown>) => refuseHeld(sql, origin, Effect.succeed(data)),
+      sql.withTransaction,
+      Effect.provideService(BeginTransaction, "BEGIN"),
+      unyielding,
+    ),
 
-  // Design note rules C36 and C43: the full set of a crossing, read where a value is stored or returned.
-  fullSet: Effect.fn("RunStore.fullSet")(
-    function* (origin: WriteOrigin) {
-      return (yield* fullSetOf(sql, origin)) ?? new Set<string>()
-    },
-    sql.withTransaction,
-    Effect.provideService(BeginTransaction, "BEGIN"),
-    unyielding,
-  ),
+    // Design note rule C38: before a relayed message write runs a target hook, it checks against the store what the fence of
+    // its own commit checks. Rule C36: it returns the full set of the crossing, read in the same snapshot.
+    precheck: Effect.fn("RunStore.precheck")(
+      function* (threadId: string, origin: WriteOrigin, operation?: "insert") {
+        const refusal = yield* fence(threadId, yield* selectRun(threadId), origin, operation)
+        if (refusal) return yield* refusal
+        return (yield* fullSetOf(sql, origin)) ?? new Set<string>()
+      },
+      sql.withTransaction,
+      Effect.provideService(BeginTransaction, "BEGIN"),
+      unyielding,
+    ),
 
-  // Design note rule C37: a direct run's result crosses back to its writer's thread. Its text is redacted with the full set,
-  // and its references are copied. Fix round 1, S1: the return belongs to its producing flow, so the one transaction that
-  // publishes it requires, first and again last, that the flow still holds the run and every link of the chain holds,
-  // with or without attachments. Fix round 2, T9: a writable receiver is required only once there is a file to copy,
-  // before the first copy and again last.
-  returnResult: Effect.fn("RunStore.returnResult")(
-    function* (result: ToolResult, source: string, receiver: string, origin: WriteOrigin, flowId: string) {
-      let copies = false
-      const producer: WriteOrigin = origin.kind === "handle" ? { ...origin, flowId } : { kind: "flow", flowId }
-      const writable = Effect.gen(function* () {
-        return yield* fence(receiver, yield* selectRun(receiver), origin)
-      })
-      const refusal = Effect.gen(function* () {
-        const held = yield* fence(source, yield* selectRun(source), producer)
-        return held ?? (copies ? yield* writable : undefined)
-      })
-      const receive = Effect.gen(function* () {
-        copies = true
-        const refused = yield* writable
-        if (refused) return yield* refused
-      })
-      const fenced = yield* refusal
-      if (fenced) return yield* fenced
-      const full = (yield* fullSetOf(sql, origin)) ?? new Set<string>()
-      const crossed = yield* crossedResult(sql, result, source, receiver, full, receive)
-      const late = yield* refusal
-      if (late) return yield* late
-      return crossed
-    },
-    sql.withTransaction,
-    unyielding,
-  ),
+    // Design note rules C36 and C43: the full set of a crossing, read where a value is stored or returned.
+    fullSet: Effect.fn("RunStore.fullSet")(
+      function* (origin: WriteOrigin) {
+        return (yield* fullSetOf(sql, origin)) ?? new Set<string>()
+      },
+      sql.withTransaction,
+      Effect.provideService(BeginTransaction, "BEGIN"),
+      unyielding,
+    ),
 
-  // Design note rule C2: the root of the tree that holds threadId, which keys the tree's settings.
-  rootOf: Effect.fn("RunStore.rootOf")(
-    (threadId: string) =>
-      Effect.map(
-        sql<{ id: string }>`WITH RECURSIVE up(id, parent_id) AS (
+    // Design note rule C37: a direct run's result crosses back to its writer's thread. Its text is redacted with the full set,
+    // and its references are copied. Fix round 1, S1: the return belongs to its producing flow, so the one transaction that
+    // publishes it requires, first and again last, that the flow still holds the run and every link of the chain holds,
+    // with or without attachments. Fix round 2, T9: a writable receiver is required only once there is a file to copy,
+    // before the first copy and again last.
+    returnResult: Effect.fn("RunStore.returnResult")(
+      function* (result: ToolResult, source: string, receiver: string, origin: WriteOrigin, flowId: string) {
+        let copies = false
+        const producer: WriteOrigin = origin.kind === "handle" ? { ...origin, flowId } : { kind: "flow", flowId }
+        const writable = Effect.gen(function* () {
+          return yield* fence(receiver, yield* selectRun(receiver), origin)
+        })
+        const refusal = Effect.gen(function* () {
+          const held = yield* fence(source, yield* selectRun(source), producer)
+          return held ?? (copies ? yield* writable : undefined)
+        })
+        const receive = Effect.gen(function* () {
+          copies = true
+          const refused = yield* writable
+          if (refused) return yield* refused
+        })
+        const fenced = yield* refusal
+        if (fenced) return yield* fenced
+        const full = (yield* fullSetOf(sql, origin)) ?? new Set<string>()
+        const crossed = yield* crossedResult(sql, result, source, receiver, full, receive)
+        const late = yield* refusal
+        if (late) return yield* late
+        return crossed
+      },
+      sql.withTransaction,
+      unyielding,
+    ),
+
+    // Design note rule C2: the root of the tree that holds threadId, which keys the tree's settings.
+    rootOf: Effect.fn("RunStore.rootOf")(
+      (threadId: string) =>
+        Effect.map(
+          sql<{ id: string }>`WITH RECURSIVE up(id, parent_id) AS (
             SELECT id, parent_id FROM threads WHERE id = ${threadId}
             UNION SELECT t.id, t.parent_id FROM threads t JOIN up ON t.id = up.parent_id)
           SELECT id FROM up WHERE parent_id IS NULL`,
-        (rows) => rows[0]?.id ?? threadId,
-      ),
-    unyielding,
-  ),
-})
+          (rows) => rows[0]?.id ?? threadId,
+        ),
+      unyielding,
+    ),
+  }
+}
 
 // Review finding 6: a repeat terminate answers with the stored timestamp only when the fence refuses nothing but the
 // target's own termination, so an ended chain or an expired handle gets its refusal, as on any other call. Fix round 1

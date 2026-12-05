@@ -98,6 +98,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         treeObligations: runs.treeObligations(id),
         rootOf: runs.rootOf(id),
         readGate: runs.readGate(id, external),
+        live: runs.live(id, external),
         refuseHeld: runs.refuseHeld(crossing, "name"),
         precheck: runs.precheck(direct.id, crossing),
         fullSet: runs.fullSet(crossing),

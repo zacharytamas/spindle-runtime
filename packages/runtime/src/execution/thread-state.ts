@@ -12,7 +12,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { chainExpired } from "#runtime/execution/abort-link.ts"
 import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
 import { type Authority, type CrossingSource, cross, sourceOf } from "#runtime/execution/authority.ts"
-import { classification, open, originOf, within } from "#runtime/execution/call-context.ts"
+import { afterRead, classification, open, originOf, within } from "#runtime/execution/call-context.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
@@ -392,9 +392,11 @@ const stateBridge = (state: StateContext) => {
     return undefined
   }
   const awaitGate = () => run(Effect.void)
+  // Rule C44: a read under a chain the store checks returns its data only from a moment at which the call was live.
+  const read = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => run(afterRead(state.thread.id, origin, effect))
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
-  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, gateNow, awaitGate, authority }
+  return { check, origin, ownOrigin, relayed, run, read, runSync, runPromise, signal, gateNow, awaitGate, authority }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -426,7 +428,7 @@ function messageQuery(
 
 function messageMethods(
   state: StateContext,
-  { run, origin, relayed }: Bridge,
+  { run, read, origin, relayed }: Bridge,
 ): Pick<
   ThreadState,
   "getMessages" | "getMessage" | "injectMessage" | "updateMessage" | "deleteMessage" | "queueMessage"
@@ -451,9 +453,9 @@ function messageMethods(
   const writeFailure = (error: HookFailed) =>
     Effect.fail(state.callback?.pastDeadline || state.promptCallback?.pastDeadline ? new HandleExpired() : error)
   return {
-    getMessages: messageQuery(messageStore, threadId, run),
+    getMessages: messageQuery(messageStore, threadId, read),
     getMessage: (id) =>
-      typeof id === "string" ? run(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
+      typeof id === "string" ? read(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
       if (relayed) return run(relayed.injectMessage(input))
       if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
@@ -553,7 +555,7 @@ function definitions(state: StateContext, { run, check }: Bridge) {
 
 function environment(
   state: StateContext,
-  { run, origin }: Bridge,
+  { run, read, origin }: Bridge,
 ): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> {
   const { secrets } = state
   const store = Context.get(state.services, ThreadStore)
@@ -562,7 +564,7 @@ function environment(
   return {
     env: async (name) => {
       if (typeof name !== "string") return invalid("env takes a string name")
-      const found = await run(
+      const found = await read(
         Effect.flatMap(classified, (known) =>
           Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (found) => {
             if (found?.secret)
@@ -582,7 +584,7 @@ function environment(
     },
     envType: async (name) => {
       if (typeof name !== "string") return invalid("envType takes a string name")
-      return run(
+      return read(
         Effect.flatMap(classified, (known) =>
           Effect.map(store.getEnv(state.thread.id, name, origin), (row) =>
             row ? learnRow(known.secrets, row) : "secret",
@@ -871,7 +873,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
 // The members that act on the thread's session, its queue of agents, and its status.
 const sessionMembers = (
   state: StateContext,
-  { run, check, origin, relayed }: Bridge,
+  { run, read, check, origin, relayed }: Bridge,
 ): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
@@ -901,17 +903,20 @@ const sessionMembers = (
     if (typeof event !== "string") throw new InvalidArguments({ message: "emit takes a string event name" })
   },
   user: () => run(Effect.succeed(null)),
-  status: () => run(relayed?.status ?? state.control.status),
+  status: () => read(relayed?.status ?? state.control.status),
 })
 
 // The thread's key-value store. A relayed setValue refuses a secret of its source (rule C17).
-const valueMethods = (state: StateContext, { run, origin }: Bridge): Pick<ThreadState, "getValue" | "setValue"> => {
+const valueMethods = (
+  state: StateContext,
+  { run, read, origin }: Bridge,
+): Pick<ThreadState, "getValue" | "setValue"> => {
   const threadStore = Context.get(state.services, ThreadStore)
   const threadId = state.thread.id
   return {
     getValue: (key) =>
       typeof key === "string"
-        ? (run(threadStore.getValue(threadId, key)) as Promise<never>)
+        ? (read(threadStore.getValue(threadId, key)) as Promise<never>)
         : invalid("getValue takes a string key"),
     setValue: (key, value) =>
       typeof key !== "string"

@@ -7,10 +7,11 @@ import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execu
 import { isDeclaredAgent, lookupAssignedRaw } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { crossingThreads, type Identity, identitiesAt } from "#runtime/store/database.ts"
-import { DeclarationsPending, HandleExpired, type Thread, type WriteOrigin } from "#runtime/store/model.ts"
+import { DeclarationsPending, HandleExpired, originFlow, type Thread, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note rules C39 to C44: the context of one call through a relayed handle. Its gate makes it, and its check,
 // every commit, and its receipt read it. Nothing of it is stored on the handle, so no other call can change it.
@@ -269,6 +270,15 @@ export const dispatch = (call: Call, threadId: string, names: Iterable<string>) 
   call.names.set(threadId, known)
   for (const name of names) known.add(name)
 }
+
+// Rule C44: target code under a chain the store checks returns data only from a moment at which its call was live. A
+// call never becomes live again, so a read of liveness after the data is enough. A state with no such link reads none.
+const checked = (origin: WriteOrigin) =>
+  origin.kind === "handle" &&
+  someIndex(origin.chain ?? [], (link) => originFlow(link.origin) !== null || link.guards !== undefined)
+
+export const afterRead = <A, E, R>(threadId: string, origin: WriteOrigin, effect: Effect.Effect<A, E, R>) =>
+  checked(origin) ? Effect.tap(effect, () => RunStore.use((runs) => runs.live(threadId, origin))) : effect
 
 // Rule C18: an env read through the handle classifies with the declarations of the agent its call's gate identified.
 export const classification = (authority: Authority) =>
