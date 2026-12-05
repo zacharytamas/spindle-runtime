@@ -79,7 +79,6 @@ const classification = ({ secrets, env }: Effect.Success<ReturnType<typeof class
 // Fix round 2, T5: a synchronous member whose gate identified an agent whose declarations it could not read without
 // waiting. It refuses before any admission or diagnostic, and never falls back to the previous agent's.
 export class DeclarationsPending extends Data.TaggedError("DeclarationsPending") {
-  readonly code = "declarations_pending"
   override get message() {
     return "Spindle could not read the declarations of the thread's current agent without waiting, so it refused this call. Call it again after an await."
   }
