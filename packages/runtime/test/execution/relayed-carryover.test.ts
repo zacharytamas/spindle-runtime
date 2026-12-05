@@ -1,16 +1,18 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
-import { Effect, Result } from "effect"
+import { ConfigProvider, Effect, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, ok } from "#conformance/scenarios/harness.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { startRun } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { classify, family, recordAdmissions, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { row, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("C32: a retained file writer uses the new agent's declared secret names after handoff", () => {
   const { setup } = treeSetup()
@@ -148,3 +150,76 @@ it.effect("C36: queueTool refuses a classified name before formatting an invalid
     expect((yield* admissions(id)).filter((r) => r.kind === "tool")).toHaveLength(1)
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+// Fix round 2, T5: a synchronous member completes with the declarations of the agent its gate identified, or refuses
+// before any admission. Here the new agent's declarations need an asynchronous configuration read, so a synchronous
+// queueTool refuses and agentId reports the new agent. After an await the same call admits under the new policy.
+it.effect("C32: a synchronous member refuses when its gate's agent cannot be classified synchronously", () => {
+  const noop = defineTool({ description: "Acknowledge", execute: async () => ok("acknowledged") })
+  const { setup } = treeSetup({}, { tools: { noop } })
+  const project = {
+    ...setup,
+    agents: (setup.agents ?? []).map((agent) =>
+      agent.name === "notes" ? defineAgent({ ...agent, name: "successor", exposeAsTool: true }) : agent,
+    ),
+    prompts: (setup.prompts ?? []).map((p) =>
+      p.name === "notes"
+        ? definePrompt({
+            ...p,
+            variables: [
+              { name: "BANNER", type: "secret", required: false, description: "Optional heading" },
+              { name: "POLICY_SAMPLE", type: "secret", required: false, description: "Review fixture" },
+            ],
+          })
+        : p,
+    ),
+  }
+  let asynchronous = false,
+    reads = 0
+  const settings = ConfigProvider.make((path) => {
+    if (asynchronous && path.includes("BANNER")) {
+      reads++
+      return Effect.promise(() => Promise.resolve(undefined))
+    }
+    return Effect.undefined
+  })
+  const sample = "test-policy-membership"
+  let covered: boolean | undefined
+  const stores = Layer.effect(
+    RunStore,
+    Effect.gen(function* () {
+      const store = yield* RunStore
+      return {
+        ...store,
+        refuseHeld: (origin: Parameters<typeof store.refuseHeld>[0], ...data: ReadonlyArray<unknown>) =>
+          Effect.gen(function* () {
+            if (data[0] === "noop") covered = (yield* store.fullSet(origin)).has(sample)
+            yield* store.refuseHeld(origin, ...data)
+          }),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { ref, live, own } = yield* family
+    expect(yield* Effect.promise(() => own.invokeTool("successor", {}))).toMatchObject({ status: "success" })
+    expect((yield* row(ref))?.agent_id).toBe("successor")
+    const separate = yield* stateAtRest(ref)
+    yield* Effect.promise(() => separate.setEnv("POLICY_SAMPLE", sample, { type: "text" }))
+    asynchronous = true
+    const admissions = yield* recordAdmissions
+    const visible = live.agentId
+    expect(() => live.queueTool("noop", {})).toThrow(expect.objectContaining({ _tag: "DeclarationsPending" }))
+    expect({ reads: reads > 0, visible, covered, admitted: yield* admissions(ref) }).toEqual({
+      reads: true,
+      visible: "successor",
+      covered: undefined,
+      admitted: [],
+    })
+    yield* Effect.promise(() => live.getValue("after-an-await"))
+    live.queueTool("noop", {})
+    expect({ covered, admitted: (yield* admissions(ref)).length }).toEqual({ covered: true, admitted: 1 })
+  }).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, settings),
+    Effect.provide(makeLayer(project, { stores })),
+  )
+})
