@@ -194,8 +194,18 @@ export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path
 // awaited call derived them.
 export class DeclarationsPending extends Data.TaggedError("DeclarationsPending") {
   override get message() {
-    return "Spindle could not read the declarations of the thread's current agent without waiting, so it refused this call. Call it again after an await."
+    return afterTool.has(this)
+      ? "Spindle could not read the declarations of the thread's current agent without waiting, so it refused to return the result of a tool that already ran. Calling it again runs the tool again."
+      : "Spindle could not read the declarations of the thread's current agent without waiting, so it refused this call. Call it again after an await."
   }
+}
+
+// A WeakSet, not a field, so the refusal keeps its identity, which marks it final (call-context.ts).
+const afterTool = new WeakSet<DeclarationsPending>()
+
+// Final recheck blocker 1: a refusal after a relayed invokeTool's tool ran must not invite a retry that runs it again.
+export const refusedAfterTool = (error: unknown) => {
+  if (error instanceof DeclarationsPending) afterTool.add(error)
 }
 
 // A relayed handle's chain names each origin it was reached through, with the thread that origin wrote to.

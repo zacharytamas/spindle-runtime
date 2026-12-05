@@ -610,8 +610,20 @@ for (const exit of ["success", "rejection", "publication"] as const) {
       caller = id
       const input: Record<string, unknown> = {}
       if (exit === "rejection") input.loop = input
-      const result = yield* Effect.promise(() => attempt(() => live.invokeTool("worker", input)))
+      let message = ""
+      const result = yield* Effect.promise(() =>
+        attempt(() =>
+          live.invokeTool("worker", input).catch((error: Error) => {
+            message = error.message
+            throw error
+          }),
+        ),
+      )
       const target = yield* row(ref)
+      // Final recheck blocker 1: a refusal after the tool ran must not tell the caller to retry it.
+      expect(message).toContain(
+        exit === "rejection" ? "Call it again after an await" : "Calling it again runs the tool again",
+      )
       expect({ result, reads, calls, state: target?.run_state, reason: target?.run_reason }).toMatchObject({
         result: "DeclarationsPending",
         reads: 4,

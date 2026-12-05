@@ -55,6 +55,7 @@ import {
   InvalidArguments,
   MessageNotFound,
   type NewMessage,
+  refusedAfterTool,
   SecretInValue,
   type Thread,
   type ThreadNotFound,
@@ -287,6 +288,7 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
   // finding 3: so does the final refusal of a publication that used its retries, so the tool is not a fatal failure.
   const refuseReturn = (result: ToolResult) => (error: HandleExpired | ThreadTerminated | DeclarationsPending) =>
     Effect.sync(() => {
+      refusedAfterTool(error)
       refusal ??= error
       return result
     })
@@ -382,7 +384,10 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
     // wait of the span, so the caller is not left pending past its deadline.
     const read = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => spanned(authority.deadline, transaction(effect))
     if (Exit.isSuccess(exit)) {
-      const full = yield* read(runs.fullSet(origin))
+      // Final recheck blocker 1: a fulfilled result may follow the tool's effects, so its refusal invites no retry.
+      const full = yield* read(runs.fullSet(origin)).pipe(
+        Effect.tapError((e) => Effect.sync(() => refusedAfterTool(e))),
+      )
       if (ended()) return yield* new HandleExpired()
       return redactedResult(exit.value, full)
     }
