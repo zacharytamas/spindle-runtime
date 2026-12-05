@@ -3,7 +3,7 @@ import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import { Duration, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
@@ -160,6 +160,71 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
   }).pipe(
     Effect.provide(
       makeLayer(project, { stores, toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined) }),
+    ),
+  )
+})
+
+// Fix round 2, T7: the inherited deadline covers all of preparation, from the end of initialization to tool entry. The
+// target has already initialized, and its direct run's flow-scoped env read is suspended past the caller's deadline.
+// The claim is released then, so an independent caller runs the tool, and the first call never does.
+it.effect("C26: the direct run's setup releases the claim at the caller deadline", () => {
+  const entered = gate(),
+    finish = gate()
+  let target = "",
+    executions = 0
+  const work = defineTool({
+    description: "Answer",
+    execute: async () => {
+      executions++
+      return ok("received")
+    },
+  })
+  const relay = defineTool({
+    description: "Ask child",
+    execute: async (s) => (await firstChild(s)).invokeTool("work", {}),
+  })
+  const stores = Layer.effect(
+    ThreadStore,
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+      return {
+        ...store,
+        listEnv: (...args: Parameters<typeof store.listEnv>) =>
+          args[0] !== target || args[1]?.kind !== "flow"
+            ? store.listEnv(...args)
+            : Effect.andThen(
+                Effect.promise(async () => {
+                  entered.release()
+                  await finish.opened
+                }),
+                store.listEnv(...args),
+              ),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { ref, root, own } = yield* family
+    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("received"))
+    expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+    target = ref
+    const pending = root.invokeTool("relay", {})
+    try {
+      yield* Effect.promise(() => reached(entered, pending, "direct run setup"))
+      yield* TestClock.adjust("101 millis")
+      const state = (yield* row(ref))?.run_state
+      target = ""
+      const retry = yield* Effect.promise(() => attempt(() => own.invokeTool("work", {})))
+      expect({ state, retry, executions }).toEqual({ state: "idle", retry: "done", executions: 2 })
+    } finally {
+      finish.release()
+      yield* Effect.promise(() => pending)
+    }
+  }).pipe(
+    Effect.provide(
+      makeLayer(treeSetup({}, { tools: { work, relay } }).setup, {
+        stores,
+        toolTimeout: (name) => (name === "relay" ? Duration.millis(100) : undefined),
+      }),
     ),
   )
 })
