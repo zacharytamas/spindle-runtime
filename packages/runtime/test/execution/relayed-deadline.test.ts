@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, definePrompt, defineTool, type ToolResult } from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import { Duration, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
@@ -93,7 +93,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
   const entered = gate(),
     finish = gate()
   let childId = "",
-    receipt: ToolResult | undefined,
+    receipt: string | undefined,
     executions = 0
   const reader = defineTool({
     description: "Use a required setting",
@@ -106,8 +106,13 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
   const relay = defineTool({
     description: "Cross under a shorter limit",
     execute: async (s) => {
-      receipt = await (await firstChild(s)).invokeTool("reader", {})
-      return receipt
+      // The caller's own limit ends its link at the same deadline, so the call may reject with HandleExpired (rule C37).
+      const outcome = await (await firstChild(s)).invokeTool("reader", {}).then(
+        (result) => result.error ?? result.status,
+        (error) => String(error?._tag ?? error),
+      )
+      receipt = outcome
+      return ok(outcome)
     },
   })
   // The store read of the required variable waits at a point the test controls.
@@ -144,7 +149,9 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
       expect((yield* row(ref))?.run_state).toBe("running")
       yield* TestClock.adjust("2 millis")
       expect(yield* row(ref)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
-      expect(receipt).toMatchObject({ status: "error", error: expect.stringMatching(/timed out|deadline|expired/i) })
+      // The receipt settles on the caller's promise chain, which runs after the settlement commits.
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      expect(receipt).toMatch(/timed out|deadline|expired/i)
     } finally {
       finish.release()
     }
