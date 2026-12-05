@@ -453,7 +453,7 @@ it.effect("section 1 a failure masks the label and the next session clears it", 
     yield* verifyDelivery(parent, [])
   }).pipe(Effect.provide(env.layer))
 })
-it.effect("rule 28 a relayed handle refuses all three operations as acting on another thread", () => {
+it.effect("rules 28 and C25 a relayed handle refuses stopSession and signals the parent as the child", () => {
   const env = upwardSetup([])
   return Effect.gen(function* () {
     const parent = yield* env.park,
@@ -467,10 +467,13 @@ it.effect("rule 28 a relayed handle refuses all three operations as acting on an
         returned(() => handle.stopSession()),
       ]),
     )
-    for (const outcome of outcomes)
-      expect(outcome).toMatchObject({ _tag: "InvalidArguments", message: expect.stringContaining("another thread") })
-    expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
-    yield* verifyDelivery(parent, [])
+    expect(outcomes).toMatchObject([
+      null,
+      null,
+      { _tag: "InvalidArguments", message: expect.stringContaining("another thread") },
+    ])
+    expect(yield* label(parent.id, child)).toMatchObject({ statusText: "x" })
+    yield* verifyDelivery(parent, [delivery(child, "x")])
   }).pipe(Effect.provide(env.layer))
 })
 it.effect(

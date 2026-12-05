@@ -3,7 +3,7 @@ import { Context, Effect, Equal, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { type Database, json, nowMicros, refuseHeld, unyielding } from "#runtime/store/database.ts"
 import {
   ancestors,
   byteLength,
@@ -109,7 +109,14 @@ const chunkCount = (size: number) => Math.max(1, Math.ceil(size / chunkBytes))
 
 const refuse = (path: string, reason: string) => Effect.fail(new FileRefused({ path, reason }))
 
+// Design note section 1: refused before a transaction takes the write lock, and before a byte is read.
+export const tooLarge = (path: string, size: number) =>
+  refuse(path, `holds ${size} bytes, over the 256 MiB that one transaction may write`)
+
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+// Decision D12: a crossing's bytes are checked as UTF-8 text. A secret is valid UTF-8, so it survives the decoding. R3:
+// the stored bytes keep a leading U+FEFF, so the check keeps it too.
+const lenient = new TextDecoder("utf-8", { ignoreBOM: true })
 
 // Rule 16: lines end at \n and lose a trailing \r. A final \n does not start another line.
 const matchingLines = (text: string, pattern: RegExp) => {
@@ -131,11 +138,19 @@ const gates = ({ sql, selectRun, fence }: Database) => {
     )
 
   // Writes check the gate first and again as the last statement before commit, so an expired handle commits nothing.
-  const fenced = <A, E, R>(threadId: string, origin: WriteOrigin, body: Effect.Effect<A, E, R>) =>
+  // Design note rule C36: after the gate, a crossing's paths and data are refused when one holds a value of the full set.
+  // R2: the paths include each as the caller supplied it, beside its canonical form.
+  const fenced = <A, E, R>(
+    threadId: string,
+    origin: WriteOrigin,
+    held: () => ReadonlyArray<unknown>,
+    body: Effect.Effect<A, E, R>,
+  ) =>
     unyielding(
       sql.withTransaction(
         Effect.gen(function* () {
           yield* guard(threadId, origin)
+          yield* refuseHeld(sql, origin, Effect.sync(held))
           const result = yield* body
           yield* guard(threadId, origin)
           return result
@@ -413,18 +428,28 @@ const fileWrites = (q: FileQueries) => {
       mimeType: string,
       options: WriteFileOptions | undefined,
       origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
     ) {
-      // Refused before the transaction takes the write lock.
-      if (bytes.length > transactionBytes)
-        return yield* refuse(path, `holds ${bytes.length} bytes, over the 256 MiB that one transaction may write`)
-      const { record } = yield* fenced(threadId, origin, writePending(threadId, { path, bytes, mimeType, options }))
+      if (bytes.length > transactionBytes) return yield* tooLarge(path, bytes.length)
+      const { record } = yield* fenced(
+        threadId,
+        origin,
+        () => [...supplied, path, stored(mimeType), options?.metadata, lenient.decode(bytes)],
+        writePending(threadId, { path, bytes, mimeType, options }),
+      )
       return record
     }),
 
-    mkdirFile: Effect.fn("FileStore.mkdirFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {
+    mkdirFile: Effect.fn("FileStore.mkdirFile")(function* (
+      threadId: string,
+      path: FilePath,
+      origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
+    ) {
       return yield* fenced(
         threadId,
         origin,
+        () => [...supplied, path],
         Effect.gen(function* () {
           const existing = yield* directory(threadId, path)
           if (existing !== undefined) return toFileRecord(existing)
@@ -443,10 +468,16 @@ const fileRemovals = (q: FileQueries) => {
   const { sql, fenced, entry, directory, dropContent } = q
   const move = mover(q)
   return {
-    unlinkFile: Effect.fn("FileStore.unlinkFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {
+    unlinkFile: Effect.fn("FileStore.unlinkFile")(function* (
+      threadId: string,
+      path: FilePath,
+      origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
+    ) {
       yield* fenced(
         threadId,
         origin,
+        () => [...supplied, path],
         Effect.gen(function* () {
           const existing = yield* entry(threadId, path)
           if (existing === undefined) return
@@ -457,10 +488,16 @@ const fileRemovals = (q: FileQueries) => {
       )
     }),
 
-    rmdirFile: Effect.fn("FileStore.rmdirFile")(function* (threadId: string, path: FilePath, origin: WriteOrigin) {
+    rmdirFile: Effect.fn("FileStore.rmdirFile")(function* (
+      threadId: string,
+      path: FilePath,
+      origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
+    ) {
       yield* fenced(
         threadId,
         origin,
+        () => [...supplied, path],
         Effect.gen(function* () {
           // Path rule 3: the root always exists. move refuses the root already, as every destination is at or below it.
           if (path === root) return yield* refuse(path, "is the root directory, which cannot be removed")
@@ -477,8 +514,23 @@ const fileRemovals = (q: FileQueries) => {
       source: FilePath,
       destination: FilePath,
       origin: WriteOrigin,
+      supplied: ReadonlyArray<string> = [],
     ) {
-      return yield* fenced(threadId, origin, move(threadId, source, destination))
+      // Rule C36: each path that the move rewrote below its destination is an identifier too.
+      const moved = sql<{ path: string }>`SELECT path FROM files
+        WHERE thread_id = ${threadId} AND path > ${destination} || '/' AND path < ${destination} || '0'`
+      return yield* fenced(
+        threadId,
+        origin,
+        () => [...supplied, source, destination],
+        Effect.tap(move(threadId, source, destination), () =>
+          refuseHeld(
+            sql,
+            origin,
+            Effect.map(moved, (rows) => rows.map((row) => row.path)),
+          ),
+        ),
+      )
     }),
   }
 }

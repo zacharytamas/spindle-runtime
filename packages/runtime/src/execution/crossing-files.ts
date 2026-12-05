@@ -2,7 +2,7 @@ import type { AttachmentRef, QueueMessageInput } from "@standardagents/spec"
 import { Data, Effect, Equal, Predicate, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { type Provenance, plainFields, type Writer } from "#runtime/execution/admission.ts"
+import { attachmentFields, type Provenance, plainFields, type Writer } from "#runtime/execution/admission.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { AdmissionError, RelayedControl } from "#runtime/execution/thread-state.ts"
@@ -210,7 +210,7 @@ export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =
 // Decision D3: the writer is the head of the authority chain, the code that makes the write. cross always adds a link.
 export const writerOf = (authority: Authority): Writer => ({
   source: authority.chain[0]?.threadId ?? authority.target.id,
-  names: authority.names,
+  names: authority.writer.names,
 })
 
 // R2: a create copies the files its caller named, apart from the redacted arguments that the child's schema and the
@@ -250,12 +250,16 @@ export const relayedMessage = (
   const tags = provenance(metadata)
   if (Result.isFailure(tags)) return Effect.fail(tags.failure)
   const { provenance: given, ...tagged } = tags.success
+  // Rule C36: each attachment is taken in the call too, as a snapshot of its fields.
+  const taken = Array.isArray(attachments)
+    ? Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
+    : attachments
   const message = {
     role,
     content,
     ...(silent !== undefined && { silent }),
     ...tagged,
-    ...(attachments !== undefined && { attachments }),
+    ...(taken !== undefined && { attachments: taken }),
   }
-  return relayed.queueMessage(message, given)
+  return relayed.queueMessage(message, given, true)
 }

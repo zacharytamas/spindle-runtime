@@ -1,6 +1,6 @@
 # Subagents
 
-**Status.** Draft for milestone M3b, revised on 2026-12-01 after GPT-6.2 Astra's adversarial review of the first draft (`ac8f25a`), which found 14 blocking defects, again after its recheck of `0035aa5`, which found 8 of them partly fixed and 4 new defects, once more by the lead for the 7 edge cases its second recheck of `8e483ae` found, a fourth time for the operator's decisions of 2026-12-01, taken after GPT-6.2 Astra and Gemini 4 Neon each answered the open questions independently (section 15), and a fifth time for section 6a, after GPT-6.2 Astra's third recheck of the M3b-1 build at `6d495d5` found six defects of one class. It was revised a sixth time on 2026-12-02 for the operator's decision to narrow relayed handles (section 6a), after GPT-6.2 Astra's design review of `08f04af` found 16 blocking defects and a note. Written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 15 lists the choices the operator can overrule. How a parent's flow and a child's flow live and end together is in `docs/design/thread-ownership.md`, section "Decisions for M3b".
+**Status.** Draft for milestone M3b, revised on 2026-12-01 after GPT-6.2 Astra's adversarial review of the first draft (`ac8f25a`), which found 14 blocking defects, again after its recheck of `0035aa5`, which found 8 of them partly fixed and 4 new defects, once more by the lead for the 7 edge cases its second recheck of `8e483ae` found, a fourth time for the operator's decisions of 2026-12-01, taken after GPT-6.2 Astra and Gemini 4 Neon each answered the open questions independently (section 15), and a fifth time for section 6a, after GPT-6.2 Astra's third recheck of the M3b-1 build at `6d495d5` found six defects of one class. It was revised a sixth time on 2026-12-02 for the operator's decision to narrow relayed handles (section 6a), after GPT-6.2 Astra's design review of `08f04af` found 16 blocking defects and a note. It was revised a seventh time on 2026-12-04 for M3b-6, which widens relayed handles to match the spec (section 6a, from `main` at `8b865930`). Written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 15 lists the choices the operator can overrule. How a parent's flow and a child's flow live and end together is in `docs/design/thread-ownership.md`, section "Decisions for M3b".
 
 Today a thread has no children. `ThreadState.children` is an empty array, `getChildThread` and `getParentThread` return `null`, `setStatus` does nothing, and `notifyParent` rejects with "It arrives with M3". A side's `subagents` declarations pass the definition check and are then ignored. M3b makes a declared relationship spawn a child thread, gives the parent a registry and three lifecycle tools, routes the child's results back, and composes the child's required parent hooks.
 
@@ -24,7 +24,7 @@ Each fact has one home. Everything else is derived from it at read time.
 
 **Queue entries.** `queue` gains an integer `wake` column. An entry with `wake` set is a durable obligation to start its thread, and taking the entry discharges it (thread-ownership M3b decision 6). The obligation lives on the entry, not on the thread, so it exists exactly while the work it stands for is pending.
 
-**Blocking waits, a new `subagent_waits` table.** One row per waiting invocation. Columns are `wait_id` (a UUID made when the invocation starts), `child` (the reference), `origin` (the parent flow id, plus the sequence of the stored call message whenever the lifecycle call has one, which is true of a model call and of a `queueTool` call that the drain stored as a caller), `entry_seq` (the child queue entry the wait admitted), `session_id` (null until the child takes that entry, section 7), and the answer, `outcome`, `result`, and `attachments`, null until the session closes.
+**Blocking waits, a new `subagent_waits` table.** One row per waiting invocation. Columns are `wait_id` (a UUID made when the invocation starts), `child` (the reference), `origin` (the parent flow id, plus the sequence of the stored call message whenever the lifecycle call has one, which is true of a model call and of a `queueTool` call that the drain stored as a caller), `entry_seq` (the child queue entry the wait admitted), `session_id` (null until the child takes that entry, section 7), and the answer, `outcome`, `result`, and `attachments`, null until the session closes. M3b-6b adds `waiters`, the JSON list of the flow ids of the chain that the waiting call runs under, empty for a call with no chain (migration `0016`). A wait's waiters in rule C34 are `origin_flow` and these.
 
 **Messages.** `messages` gains a nullable `subagent_id` column. The other eight `subagent_*` fields of `Message` are projected from the registry row it names, and are null when there is none.
 
@@ -70,8 +70,8 @@ Spindle adds a runtime lifecycle tool to `Callable` in `turn.ts`, beside functio
 
 17. One transaction, fenced on the parent's origin, writes the child's `threads` row (`parent_id`, `agent_id`, `creation_arguments`, and `arguments` equal to it), the registry row, the child's transferred values (section 10), the copied attachments (section 11), and the child's first queue entry, with `wake` set. That entry is a `user` message whose content is `arguments[initUserMessageProperty]` when that is a string, else the JSON text of `arguments`. `initAgentNameProperty` names the field whose string becomes `thread_name`, else `name` does (`infrastructure:runtime:8e8fb06b`, `df77dcf4`). The origin is the lifecycle call's own, which carries a chain only when the call runs inside a direct run at rest. The first entry is a message from code under the admission policy of rule C9, so it is redacted with the caller's live set, as every value the create writes to the child is. The transaction applies that redaction to the title, the description, the arguments, the thread name, and the first entry after its fence, so a value the caller learns while the create waits for the connection is redacted too (recheck finding 11).
 18. The child's run starts from its first entry's `wake`, as thread-ownership M3b decision 6 defines. The child's first run calls `after_thread_created` before it takes any entry (decision 7).
-19. `after_subagent_created` runs on the parent after commit, with the parent's state and a relayed handle on the child (section 6). Each hook call gets its own handle, built by `cross` of that call, so it stops working when that hook call ends (rule C5). The handle offers what rule C1 allows. The hook can track the child, set its values, and queue its messages and tools, but it cannot seed the child's history or files (section 16 item 11). Its failure is logged and does not undo the create.
-20. A non-blocking create returns `{ reference, relationship, status }`. A blocking create returns the answer of its wait (section 7). A relationship option or argument that a later pull request builds (`blocking`, `scopedEnv`, `initAttachmentsProperty`, `immediate`, and the `attachments` of `subagent_message` and of a relayed `queueMessage`) is refused by the pull requests before it with an error that names the one that builds it, so no public operation ships ahead of what it needs (recheck finding 15). A method that rule C1 refuses on a relayed handle names no pull request (rule C13).
+19. `after_subagent_created` runs on the parent after commit, with the parent's state and a relayed handle on the child (section 6). Each hook call gets its own handle, built by `cross` of that call, so it stops working when that hook call ends (rule C5). The handle offers every member (rule C1). The hooks set no order on the child's start, so the child may already run when a hook reaches it (rule C33). Its failure is logged and does not undo the create.
+20. A non-blocking create returns `{ reference, relationship, status }`. A blocking create returns the answer of its wait (section 7). A relationship option or argument that a later pull request builds (`blocking`, `scopedEnv`, `initAttachmentsProperty`, `immediate`, and the `attachments` of `subagent_message` and of a relayed `queueMessage`) is refused by the pull requests before it with an error that names the one that builds it, so no public operation ships ahead of what it needs (recheck finding 15). Until M3b-6b, a method that a relayed handle still refuses names no pull request (rule C13).
 
 ## 5. Perspective and provenance
 
@@ -83,56 +83,99 @@ Spindle adds a runtime lifecycle tool to `Callable` in `turn.ts`, beside functio
 ## 6. `ThreadState` across threads
 
 25. `children` is the registry of this thread, read once per handle, on the first access, so a step that never reads it pays nothing (M3b-1 build: reading it when the handle was built cost a step 2.1 ms to 7.1 ms at 1000 children). It is a property in the package type, so it cannot query SQLite on every access. A handle built later sees later children.
-26. `getChildThread(reference)` returns a relayed handle on a child of this thread, else `null`. `getParentThread()` returns a relayed handle on the parent, or `null` on a root (`specification:threads:28e54701`). A relayed handle keeps every read, `queueMessage`, `queueTool`, `terminate`, and `setValue`, and refuses every method that would start a run on its target in its own call or run a hook of its target (rule C1). This is recorded in `DIVERGENCES.md` (section 16 item 11).
-27. **Authority is a chain.** Section 6a defines it for the crossings a relayed handle keeps. Every method checks the chain before it runs (rule C14). An admission, a `terminate`, and a `setValue` through a relayed handle commit only while every authority the handle was reached through still holds (rule C7). An admission ends the chain (rule C12, recheck new defect 3). A relayed handle runs no work on its target in its own call, so no write on the target outlives the call that asked for it.
-28. A relayed handle acts on its target as an external caller, because its origin has no flow (rule C4). It has `execution: null`. It cannot call `stopSession` or `notifyParent` for the target, because both act on the caller's own session. They reject as they do today, not with the error of rule C13.
+26. `getChildThread(reference)` returns a relayed handle on a child of this thread, else `null`. `getParentThread()` returns a relayed handle on the parent, or `null` on a root (`specification:threads:28e54701`). A relayed handle offers every member of `ThreadState` (rule C1). Section 16 item 11 says what is recorded in `DIVERGENCES.md`.
+27. **Authority is a chain.** Section 6a defines it. Every member checks the chain before it runs (rule C14). Every write through a relayed handle commits only while every authority the handle was reached through still holds (rule C7). Target code that a crossing runs is bounded by the same chain (rule C20), and a direct run on another thread is aborted when a flow of the chain is (rule C29). An admission ends the chain (rule C12, recheck new defect 3).
+28. A relayed handle acts on its target as an external caller, because its origin has no flow (rule C4). It has `execution: null`. So `stopSession` rejects, because the package documents it as throwing outside an active execution. `notifyParent` and `setStatus` follow rule C25.
 29. **Two argument objects, each with one reader.** `ThreadState.arguments` on a child is `creation_arguments`, on every run and through every handle (`specification:threads:ef0531e9`). `threads.arguments` holds the invocation arguments. A create writes it equal to `creation_arguments`, and a handoff inside a child replaces it with the handoff's own arguments, as M2b does on a root. A side prompt's `requiredSchema` validates `threads.arguments` alone, so a strict handoff target sees only the keys it was given. A nested prompt tool validates its own call's inputs, as today, and never thread arguments. The handoff rule is recorded in `DIVERGENCES.md`.
 30. **Interpolation on a child.** Both sides of a child render with the top-level keys of `creation_arguments`, then the keys of the validated `threads.arguments` that `creation_arguments` lacks, in every included prompt as well (`specification:subagents:3890a235`). Creation keys win, because Subagents section 5.1 makes them available on every activation for the life of the thread (recheck 2). A side with no `requiredSchema` renders the stored objects, which side A's schema validated at create. Today `assemble.ts` passes arguments to rendering only after a schema validates them, so side B of a child would see none (review finding 6).
 
 ## 6a. Crossings
 
-A crossing is a point where work for one thread acts on another thread. Three review rounds of M3b-1 found the same defect at a new site each time. A crossing kept the write fence and lost the source's secrets, or kept the secrets and lost the deadline, because the build threaded each fact through each call site by hand. The first version of this section (`08f04af`) put every fact in one value and kept every crossing. Its design review found 16 blocking defects and one note, most of them in crossings that run code on the other thread.
+A crossing is a point where work for one thread acts on another thread. Three review rounds of M3b-1 found the same defect at a new site each time. A crossing kept the write fence and lost the source's secrets, or kept the secrets and lost the deadline, because the build threaded each fact through each call site by hand. The first version of this section (`08f04af`) put every fact in one value and kept every crossing. Its design review found 16 blocking defects and a note, most of them in crossings that run code on the other thread. On 2026-12-02 the operator narrowed relayed handles for M3b-1. The handle refused every method that runs code of its target or changes what the target's later runs read. On 2026-12-04 the operator decided that Spindle matches the spec as closely as it can, and gave the widening to M3b-6.
 
-On 2026-12-02 the operator chose to narrow relayed handles (option B), after Claude Fable 5.2 and Gemini 4 Neon each answered the question independently. Both chose B. Both also corrected the lead on two points. Narrowing removes only 5 or 6 of the 16 findings. And it is only partly reversible, because a seam that nothing exercises misleads the next reader, and widening it later is a refactor. So this section builds only what the allowed crossings use.
+This is M3b-6's revision. A relayed handle offers every member that the package's `ThreadState` declares (rule C1). Each fact a crossing carries has one owner, which the table below names. A crossing runs target code in only two shapes:
+- for a message write, the target's hooks run inside the caller's call (rule C23);
+- for `invokeTool`, a direct run on the target serves the caller (rule C24).
 
-A relayed handle now does only what starts no run on the other thread in its own call and runs none of its hooks (rule C1). A refused method rejects with one error (rule C13). Each allowed crossing has its own rule, built on one value that holds only what those rules read. The section replaces rule 27, says where rule 43 applies, and extends ownership decisions 1, 5, 6, and 7. It leaves the local lifetime model as it is. Callback lifetimes, validation deadlines, and agent generations within one thread do not change in this pull request.
+Every finding of the reviews listed at the end of this section is answered by a rule here, or does not apply because the rule it attacked no longer exists.
 
-Rules C1 to C12 keep the numbers that the design review cites. C8, C10, and C11 are deleted, and C13 to C18 are new. The appendix at the end lists today's sites and the rule that covers each.
+Rules C1 to C18 keep the numbers that the reviews and the tests cite. C1, C13, C31, and C33 are rewritten. C8, C10, and C11 stay deleted, and their numbers are not reused. C19 to C38 are new. C34 to C38 answer the design review of `32f65aeb`. The appendix lists the sites M3b-6 opens and the rule that covers each.
+
+### Who owns each fact
+
+| Fact | Owner | How a crossing carries it | Where it ends |
+|---|---|---|---|
+| The source's live secret set | The execution of the code that took the outermost handle (rule C6), or the set of that code at rest | `Authority.secrets`, the same object and never a copy (C4) | At admission (C12). Target code redacts with a set linked over it (C28) |
+| The target's classification | The target's rows and its current agent's declarations | `cross` learns it into the source's set, and a call learns it again whenever the target's agent has changed (C4, C18, C32) | Never. It only widens the source's set |
+| The write fence | The origin of each link | `Authority.chain`, checked at every commit (C7) | At admission (C12). A link's end is the caller's expiry, never the target's loss (C30) |
+| The deadline | The callback of the code that took the outermost handle | `Authority.deadline` (C26) | At admission (C12) |
+| The hook write depth | The write call of that code | `Authority.depth` (C27) | At admission (C12) |
+| Generations | On the source side, the origin of each link, as today. On the target side, the target's current agent, read at each call | Not stored (C32) | A handoff in the source's run ends its link. A handoff on the target changes only which agent the next call runs |
+| The writer | The code that holds the handle | `Authority.writer`: its thread, its definition, its tool, and the names it classifies secret (C20) | Target code that a crossing runs is a new writer |
+| The target's termination | The target's row | `Authority.terminated`, the snapshot that `cross` read (C19) | Never. It decides only whether an injection may enter a terminated target |
+| The flow the work runs in | None, for every member but `invokeTool`. For `invokeTool`, the direct run's own flow on the target (C24) | The direct run's claim | The direct run's settlement |
+| What the caller waits on | The call. A direct run's call and a blocking wait each wait on a flow of another thread (C34) | `subagent_waits.waiters` for a blocking wait, and the chain for a direct run | When the call returns |
+| Initialization of the target | The target, whatever claimed it (C35) | Nothing. It borrows no fact of the authority | When `initialized_at` commits, or at a start failure of the target's own |
+| The data a member takes | The call, from before its first suspension (C36) | Inert data, checked against the full set at each disclosure and at commit | At the member's own commit (C38) |
+| A direct run's result | The run, until it crosses back (C37) | Redacted with the full set at return, with its references copied to the writer's thread | When the call returns it |
 
 ### The boundary and the value
 
-C1. **A relayed handle starts no run on its target and runs none of its hooks.** A relayed handle is one that `getChildThread` or `getParentThread` returns, on any state or handle, or that `after_subagent_created` receives.
+C1. **A relayed handle offers every member of `ThreadState`.** A relayed handle is one that `getChildThread` or `getParentThread` returns, on any state or handle, or that `after_subagent_created` receives. It acts on its target as an external caller (rule 28), so its `execution` is null. Each member belongs to one of six kinds, and each kind has its rule.
 
-- It keeps every read. That covers `getMessages`, `getMessage`, `getValue`, `children`, `arguments`, `terminated`, `status`, `user`, the definition loaders and lists, every file read, `getChildThread` and `getParentThread`, and `env`, `envType`, and `instanceEnv` (rule C18).
-- It keeps `queueMessage` and `queueTool`. Each admits one entry, which the target takes in its own run (rules C9, C12, and C15).
-- It keeps `terminate` (rule C16) and `setValue` (rule C17).
-- It refuses `invokeTool`, the lifecycle tools included, `injectMessage`, `updateMessage`, `deleteMessage`, `setEnv`, every file write (`writeFile`, `unlinkFile`, `mkdirFile`, `rmdirFile`, `moveFile`, and `renameFile`), and `runAgent` (rule C13). `invokeTool` runs a tool on the target inside the caller's call. The three message writes run the target's message hooks. `runAgent` hands off the target's agent, which changes the hooks and tools of every later run there. `setEnv` and a file write run no hook, but each changes what the target's later runs read, and neither has a policy for the source's secrets. A file's bytes pass through no redaction, and `setEnv` changes the target's classification and, from M3b-4, its descendants' values (rule 48).
-- It refuses `stopSession` and `notifyParent` as rule 28 says.
-- `emit` does nothing, as on every handle until M6.
+1. **Reads.** These are `getMessages`, `getMessage`, `getValue`, `children`, `arguments`, `terminated`, `status`, `user`, the definition loaders and lists, every file read, `getChildThread`, `getParentThread`, `env`, `envType`, and `instanceEnv`. A read writes nothing (rules C14 and C18).
+2. **Admissions.** These are `queueMessage`, `queueTool`, and `runAgent`. Each admits one entry, which the target takes in its own run (rules C9, C12, C15, and C21).
+3. **Data writes.** These are `setValue`, `setEnv`, every file write (`writeFile`, `unlinkFile`, `mkdirFile`, `rmdirFile`, `moveFile`, `renameFile`), `deleteMessage`, and `terminate`. Each is one fenced transaction that runs no code of the target (rules C16, C17, and C22).
+4. **Message writes.** These are `injectMessage` and `updateMessage`. Each runs the target's message hooks inside the caller's call (rule C23).
+5. **Direct invocation.** This is `invokeTool`, the lifecycle tools included. It starts a direct run on the target, which serves the caller (rule C24).
+6. **Session members.** `stopSession` rejects as rule 28 says, because the package documents it as throwing "if called outside an active execution context", and a relayed handle has no execution. `notifyParent` and `setStatus` act as the target toward its own parent (rule C25).
 
-**The value.** One value, `Authority`, carries what the allowed crossings read. It has three fields, and it also keeps the target thread that `cross` made it for, so a control bound to it cannot act on another thread (finding 9 of the design review of `56df693`).
+`emit` does nothing. The members that arrive with M4, M5, M7, and the Users page reject on a relayed handle as on every handle. A relayed handle offers what a handle at rest on its target offers. The rules of this section add the source's secrets, the caller's deadline and depth, and the chain.
 
-- `chain`, the write origins the handle was reached through, outermost first, each with its thread id. Its last link is the origin of the state that took the handle, so it also names the source thread. The fence of every allowed write reads it (rule C7). Every method checks it before it runs (rule C14). `queueMessage` takes its provenance from the last link (rule C12). `getChildThread` and `getParentThread` on the handle extend it.
-- `secrets`, the live secret set of the outermost source. It is that same object and never a copy, so a secret the source learns after it took the handle is still covered. Admission redacts or refuses with it (rule C9), `setValue` refuses with it (rule C17), and an `env` read adds to it (rule C18).
-- `caller`, the loaded definition of the tool whose state took the outermost handle, which carries the tool's package namespace. It is empty when a hook, a handler, or an endpoint took the handle. Only `queueTool` reads it (rule C15).
+**The value.** One value, `Authority`, carries what every crossing reads. `cross` makes it for one target, so a control bound to it cannot act on another thread (finding 9 of the design review of `56df693`). It holds these facts.
 
-The value of `08f04af` had six facts. Four are gone, and nothing replaces them.
+- `chain`, the write origins the handle was reached through, outermost first, each with its thread id. Its last link is the origin of the state or handle that crossed. The fence of every write through the handle reads it (rule C7), and every member checks it before it runs (rule C14).
+- `secrets`, the live secret set of the outermost source. It is that same object and never a copy, so a secret the source learns after it took the handle is still covered (rules C9, C17, C18, C22, and C28).
+- `writer`, the code that holds the handle: its thread, its definition, the tool whose state it is when it is a tool, and the names it classifies secret (rule C20).
+- `deadline`, the earliest deadline of the callback of the code that holds the handle, or none (rule C26).
+- `depth`, the hook write depth of that code's write call (rule C27).
+- `terminated`, the target's termination time as `cross` read it, or null (rule C19).
 
-- `flowId`. A handle acts on its target as an external caller (rule 28), so its flow is always null.
+The value of `08f04af` had six facts. Two of them are still left out.
+- `flowId`. A handle acts on its target as an external caller (rule 28), so its flow is always null. Only a direct run has a flow, and it is the run's own (rule C24).
 - `refusal`. A handle holds while every link of its chain holds, and each link's origin already answers that by today's rules (ownership decision 6).
-- `deadlineNanos` and `depth`. No allowed crossing runs code of the target in the call that makes it, so nothing on the target needs the caller's deadline or the hook write depth. Queued work runs with fresh budgets (rule C12).
 
-The value takes no termination snapshot either (finding 14). Ownership decision 9 lets only an explicit injected message into a terminated thread, and a relayed handle injects nothing. So every allowed write to a terminated target is refused, whatever the handle's age.
+`deadlineNanos` and `depth` come back as `deadline` and `depth`. They reach only the target code that a crossing runs, never a local boundary, and admission ends them (rule C12).
 
-C2. **The settings a run reports with are a fact of the tree, not of a handle.** The observer, `onHold`, the caps, the provider, the tool time limit, the printing secret set, and the loggers of the command that sent are held by the supervisor, one entry per tree, keyed by the tree's root thread. Every run the supervisor starts in a tree reads that entry as its claim commits, with no yield between them, and a sender's reclaim after a wait is such a claim. A run's warnings go to the loggers of the entry it claimed with, and to the console those loggers write to, which the entry also holds, because Effect's console loggers read it from the fiber that logs (recheck finding 9). The one exception is the claim a human send makes in its own admission, which reports with the send's settings (rule C3). `childOutput` labels the entry for the run's own thread. So a run that an admission through a relayed handle starts reports to the command that is current when it starts, not to the command whose run took the handle. A run learns into the printing set of the settings it claimed with, and its events, its errors, and its hold text go to that same entry's observer and `onHold`. So the set a run learns into is the set its output is redacted with (finding 11). The fence reads no setting, and no admitted text is redacted with one.
+C2. **The settings a run reports with are a fact of the tree, not of a handle.** The supervisor holds one entry per tree, keyed by the tree's root thread, with the settings of the command that sent:
+- the observer and `onHold`;
+- the caps, the provider, and the tool time limit;
+- the printing secret set;
+- the loggers, and the console those loggers write to.
 
-C3. **Only an admitted human send replaces a tree's settings, and it does so at its commit.** `send` passes its settings to its admission. The admission's transaction commits, and in the same step, with no yield and no interruption between them, the supervisor installs the settings as its tree's entry. So no other claim in this process reads the entry between the commit and the install. An entry is keyed by its send's queue sequence, and an install replaces only an entry with a lower one, so an older send never replaces a newer one (finding 10). A throw from `onAdmitted` is logged redacted with the send's printing set. The claim that the send makes in its own transaction reports with the send's settings, which are the ones just installed. The supervisor then attaches the claimed run, and only after that calls the send's `onAdmitted`. A throw from `onAdmitted` is logged and changes nothing, because the entry and the claim are durable and the run is attached (finding 10). A send that admission refuses, for an invalid option or a terminated thread, changes nothing. Only an admitted send clears the stop flag that a first Ctrl-C sets (ownership decision 5). Every other caller that opens a tree, a control, `stateAtRest`, or a takeover, registers the tree with the supervisor's defaults when it has no entry and never replaces one.
+Every run the supervisor starts in a tree reads that entry as its claim commits, with no yield between them, and a sender's reclaim after a wait is such a claim. A run's warnings go to the loggers of the entry it claimed with, and to the console those loggers write to, which the entry also holds, because Effect's console loggers read it from the fiber that logs (recheck finding 9). The one exception is the claim a human send makes in its own admission, which reports with the send's settings (rule C3). `childOutput` labels the entry for the run's own thread. So a run that an admission through a relayed handle starts reports to the command that is current when it starts, not to the command whose run took the handle. A direct run on another thread is such a claim too (rule C24). A run learns into the printing set of the settings it claimed with, and its events, its errors, and its hold text go to that same entry's observer and `onHold`. So the set a run learns into is the set its output is redacted with (finding 11). The fence reads no setting, and no admitted text is redacted with one.
+
+C3. **Only an admitted human send replaces a tree's settings, and it does so at its commit.** `send` passes its settings to its admission. The admission's transaction commits, and in the same step, with no yield and no interruption between them, the supervisor installs the settings as its tree's entry. So no other claim in this process reads the entry between the commit and the install. An entry is keyed by its send's queue sequence, and an install replaces only an entry with a lower one, so an older send never replaces a newer one (finding 10). The claim that the send makes in its own transaction reports with the send's settings, which are the ones just installed. The supervisor then attaches the claimed run, and only after that calls the send's `onAdmitted`. A throw from `onAdmitted` is logged, redacted with the send's printing set, and changes nothing, because the entry and the claim are durable and the run is attached (finding 10). A send that admission refuses, for an invalid option or a terminated thread, changes nothing. Only an admitted send clears the stop flag that a first Ctrl-C sets (ownership decision 5). Every other caller that opens a tree registers the tree with the supervisor's defaults when it has no entry, and never replaces one. These are a control, `stateAtRest`, and a takeover.
 
 ### Who builds it
 
-C4. **`execution/authority.ts` is the only module that makes an `Authority`, and it has one builder.** `cross(source, target)` takes the code that asks for a handle and the target thread. The source is a local state, a relayed handle, or a lifecycle call's tool context, and each of them has a thread, its own write origin, a chain when it has one, its live secret set, and its invoking tool. The new chain is the source's chain followed by the source's own link. The secret set and the caller are the source's. `cross` learns the target's classification into that set, meaning the target's thread secrets and the values and secret names its sides declare, so redaction through the handle only widens. It reads the definitions as loaded and prepares no side, so it converts no schema, and a tool or a model that no longer resolves drops no other declaration. A definition is the project's own code, as its module's top level is, so a getter in it may run here, with no deadline, as it would in a run of the target (known limit below). The registry's secrets are already in the set, because every source's own setup learned them (finding 5 of the design review of `56df693`). `originOf(authority)` makes the `WriteOrigin` the store reads. Its kind is `handle`, its flow and its termination snapshot are null, it has expired when any link of the chain has, and it carries the chain.
+C4. **`execution/authority.ts` is the only module that makes an `Authority`, and it has one builder.** `cross(source, target)` takes the code that asks for a handle and the target thread. The source is a local state, a relayed handle, or a lifecycle call's tool context. Each of them has:
+- a thread and its own write origin;
+- a chain, when it has one;
+- its live secret set;
+- its deadline and its write call;
+- its writer.
 
-`Authority` is a class whose fields are ECMAScript private fields. TypeScript types such a class nominally, and an object spread copies none of those fields. So a value that `cross` did not make, or a spread of one with a field replaced, does not type-check as an `Authority` (finding 12). The builders `root`, `external`, and `enter` of `08f04af` are not built. Each served a crossing that rule C1 refuses, or a local boundary whose lifetime stays as it is. No lint rule is added. The crossings probe lists every site that builds a chain, and review reads it.
+The new chain is the source's chain followed by the source's own link. When the source is a relayed handle, the secret set, the writer, the deadline, and the depth are the handle's. Otherwise they are the source code's own. `cross` reads the target's row once, for its termination (rule C19) and its agent. It learns the target's classification into the secret set, meaning the target's thread secrets and the values and secret names its sides declare, so redaction through the handle only widens. It reads the definitions as loaded and prepares no side, so it converts no schema, and a tool or a model that no longer resolves drops no other declaration. A definition is the project's own code, as its module's top level is, so a getter in it may run here, with no deadline, as it would in a run of the target (known limit below). The registry's secrets are already in the set, because every source's own setup learned them (finding 5 of the design review of `56df693`). `cross` resolves no hook and runs no code of the target. A hook resolves only when a write that runs it is made (rule C23).
+
+`originOf(authority)` makes the `WriteOrigin` the store reads:
+- its kind is `handle`;
+- its flow is null;
+- its termination snapshot is the authority's;
+- it has expired when any link of the chain has;
+- it carries the chain.
+
+`Authority` is a class whose fields are ECMAScript private fields. TypeScript types such a class nominally, and an object spread copies none of those fields. So a value that `cross` did not make, or a spread of one with a field replaced, does not type-check as an `Authority` (finding 12). A direct run on another thread takes its chain, set, deadline, depth, and writer from an `Authority`, never from loose fields (rule C24). The builders `root`, `external`, and `enter` of `08f04af` are not built. Each served a local boundary whose lifetime stays as it is. No lint rule is added. The crossings probe lists every site that builds a chain, and review reads it.
 
 C5. **Each crossing derives its value in one call.**
 
@@ -141,139 +184,437 @@ C5. **Each crossing derives its value in one call.**
 | `getChildThread` and `getParentThread`, on a state or a handle | `cross(state, target)` |
 | The child handle of `after_subagent_created` | `cross` of each hook call, so its last link ends with that hook call, and with the lifecycle call before it (rule 19) |
 | `subagent_message`, and a create-or-continue's message (rule 16) | `cross` of the lifecycle call's tool context, consumed by the admission (rule C9) |
+| A target hook that a relayed message write runs | None of its own. It gets a local state of the target, bounded by the handle's chain, with the target as its writer (rules C20 and C23) |
+| A direct run that a relayed `invokeTool` starts | The handle's authority, which the run's call takes whole (rule C24). The tool's state is a local state of the target, bounded by the chain, with the target as its writer (rule C20) |
 | A create's first entry (rule 17) | None. It commits in the create's transaction, fenced on the lifecycle call's own origin, under the admission policy of rule C9 |
-| A child's delivery, notification, or `status_text` (M3b-2) | None. The child run's settlement writes it under rule 43, with the admission policy of rule C9 and the child run's own set |
+| A child's delivery, notification, or `status_text` | None. The child run's settlement writes it under rule 43, with the admission policy of rule C9 and the child run's own set |
 | A human send, a CLI command, an endpoint | None. Each is external, as today |
 
-C6. **An execution owns one secret set, which its initialization shares.** The `Execution` holds the set. Its initialization, its steps or its direct tool, and every callback inside it redact with that one set. For a direct run at rest it is the direct call's set, as today. Otherwise it is the printing set of the settings the run claimed with, or a fresh set when they give none. So initialization and the run redact with one set, as they share one `state.context` (`docs/design/sides-and-turns.md` rule 6, third recheck finding 6). This is not a crossing. It stays in this section because the same review round found it in this pull request's own child start. Today `child-start.ts` and `step.ts` each make a fresh set when the settings give none, and `child-start.ts` ignores a direct call's set.
+C6. **An execution owns one secret set, which its initialization shares.** The `Execution` holds the set. Its initialization, its steps or its direct tool, and every callback inside it redact with that one set. For a direct run at rest, it is linked over the direct call's set and the printing set of the settings the run claimed with. That holds for a direct run on another thread too, where the call's set is the authority's (rule C28). Otherwise it is the printing set of the settings the run claimed with, or a fresh set when they give none. So initialization and the run redact with one set, as they share one `state.context` (`docs/design/sides-and-turns.md` rule 6, third recheck finding 6).
 
 ### Where it is applied
 
-C7. **The fence reads the chain.** Every store mutator that commits an effect user code asked for takes a `WriteOrigin`. For a write through a relayed handle, which is an admission, a `terminate`, or a `setValue`, that origin is `originOf(authority)`. `database.fence` checks the target and every link of the chain at commit, as it does today. A link whose flow no longer owns its thread, or whose origin has expired, refuses the commit, and the transaction changes nothing. The runtime's own transitions (claim, take, complete a turn, release, and recover) take a flow id and commit nothing user code asked for. A write within one thread takes its state's origin, as today.
+C7. **The fence reads the chain.** Every store mutator that commits an effect user code asked for takes a `WriteOrigin`. For a write through a relayed handle, which is any member of kinds 2 to 4 of rule C1 or of rule C25, that origin is `originOf(authority)`. For a write by target code that a crossing runs, it is that code's own origin, whose chain is the crossing's. `database.fence` checks the target and every link of the chain at commit. A link whose flow no longer owns its thread, or whose origin has expired, refuses the commit with `HandleExpired` (rule C30), and the transaction changes nothing. The runtime's own transitions commit nothing user code asked for, and take a flow id: claim, take, complete a turn, release, and recover. A write within one thread takes its state's origin, as today.
 
-C8. **Deleted.** It fenced a settlement's session action on the chain of a direct run that a relayed handle started. A relayed handle starts no direct run (rule C1), so every settlement is today's, with the one disposition of rule 1.
+C8. **Deleted.** It fenced a settlement's session action on the chain of a direct run that a relayed handle started. Rule C31 replaces it. A session action is checked when code asks for it, and no settlement reads the chain.
 
-C9. **Admission applies one policy per entry kind, at the admission boundary, to the payload the queue row stores.** One function applies the policy. The supervisor's admission (`admit` in `ThreadSupervisor.ts`) calls it below every `ThreadState` method and lifecycle call that admits, and from M3b-2 the settlement that writes a delivery calls it too. It takes the entry's kind, its payload, and the source's live set. It reads the payload once into inert data before the queue's transaction, and the transaction applies the policy to that data with the live set as it is at the commit, which is what the queue row stores. So no getter, class instance, or later change to the caller's object can make the stored entry differ from the checked one (finding 16). No path stores an entry without it.
+C9. **One policy per payload kind, applied where the payload crosses, to the payload the store keeps.** One function applies the policy. The supervisor's admission (`admit` in `ThreadSupervisor.ts`) calls it below every `ThreadState` method and lifecycle call that admits. The settlement that writes a delivery calls it too, as do the relayed members of rules C23 and C24. It takes the payload's kind, the payload, and the source's live set. It reads the payload once into inert data before the store's transaction, and a relayed member does so in the call itself, before its first suspension (rule C36). The transaction applies the policy to that data with the set as it is at the commit, and that result is what the store keeps. For a crossing, that set is the full set of rule C36: the live set joined with what the writer's thread and the target thread classify at the commit. So no getter, class instance, or later change to the caller's object can make what is stored differ from what was checked (finding 16). No path stores a crossed payload without it.
 
-- **A message from code.** These are `queueMessage` on any handle, `subagent_message`, a create's first entry, and from M3b-2 a delivery or a notification. Its content, its metadata, and the display fields of its attachments are redacted with the live set. Nothing is refused for a secret. This is today's `queuedMessage`, moved below the control.
+- **A message from code.** These are:
+  - `queueMessage` on any handle;
+  - `subagent_message`;
+  - a create's first entry;
+  - a delivery or a notification;
+  - the draft of a relayed `injectMessage` and the patch of a relayed `updateMessage` (rule C23).
+
+  Its content, its metadata, and the display fields of its attachments are redacted with the live set. Nothing is refused for a secret.
 - **A human's message.** `send` stores the text as the person typed it, because a canonical human message keeps its original text (`docs/design/secrets.md` section 3.5, rule 5). The final check redacts it from every request.
-- **A tool entry.** This is `queueTool` on any handle. The admission refuses with `SecretInArguments` when any string or key of the encoded arguments contains a value of the live set, and its message prints no value (ownership decision 10 of the M1-6 round). The package types `queueTool` as returning `void`, so it runs its admission in one synchronous step and the refusal throws synchronously.
-- **An agent entry.** This is `runAgent` on a thread's own handle. It holds only a qualified name that the registry resolved and no text from the caller, so no policy applies. A relayed handle cannot make one (rule C1).
+- **Tool arguments.** These are `queueTool` on any handle, and a relayed `invokeTool` (rule C24). The policy refuses with `SecretInArguments` when any string or key of the encoded arguments contains a value of the live set, and its message prints no value (ownership decision 10 of the M1-6 round). The package types `queueTool` as returning `void`, so it runs its admission in one synchronous step and the refusal throws synchronously.
+- **An agent entry.** This is `runAgent` on any handle. It holds only a qualified name that the registry resolved and no text from the caller, so no policy applies (rule C21).
+- **Data.** These are a relayed `setValue`, `setEnv`, and file write. The policy refuses with `SecretInValue` (rules C17 and C22).
+- **An identifier.** This is a key, an env name, a message id, or a file path that a relayed member takes, and every path the file store builds from one. Whatever the member's kind, an identifier that holds a secret is refused with `SecretInValue` and never redacted, because a redacted identifier names another object (rule C36).
 
 The upward texts of a close (rule 43) are messages from code, and their live set is the child run's.
 
-C10. **Deleted.** It gave every user-code boundary its deadline from an authority. No allowed crossing runs code of the target in the call that makes it, so each boundary keeps today's deadline, inherited within one thread (`docs/design/secrets.md` section 5.3).
+C10. **Deleted.** It gave every user-code boundary, local ones included, its deadline from an authority. Rule C26 gives a deadline only to the target code that a crossing runs. Every local boundary keeps today's deadline, inherited within one thread (`docs/design/secrets.md` section 5.3).
 
-C11. **Deleted.** It redefined when every authority ends, and so changed local runs. A handle lasts as long as every link of its chain, and ownership decision 6 already sets each link's lifetime (rule C14).
+C11. **Deleted.** It redefined when every authority ends, and so changed local runs. A handle lasts as long as every link of its chain, and ownership decision 6 already sets each link's lifetime (rule C14). Rule C29 adds the one thing a direct run on another thread needs beyond that: an abort of a flow in its chain aborts it.
 
-C12. **Admission ends every fact of the value.** An entry that a crossing admits is redacted or refused by rule C9 and fenced by rule C7 in the admission's transaction. Nothing of the authority is stored with it. The chain ends, so the flow that takes the entry is not bound by the handle. The secret set ends, so the run that takes the entry redacts with its own set (rule C6). Queued work runs with fresh budgets (`docs/design/secrets.md` section 5.2, the `queueMessage` row). The run reports with its tree's settings at its claim (rule C2). The entry keeps only data. That is its text, `wake`, and its provenance (rule 23), which names the chain's last link. That link is the thread whose handle admitted the entry, the immediate source and not an ancestor (finding 13). An admission through a relayed handle sets `wake`, as the runtime's own admissions in ownership decision 6 do.
+C12. **Admission ends every fact of the value.** An entry that a crossing admits is redacted or refused by rule C9 and fenced by rule C7 in the admission's transaction. Nothing of the authority is stored with it.
+- The chain ends, so the flow that takes the entry is not bound by the handle.
+- The secret set ends, so the run that takes the entry redacts with its own set (rule C6).
+- The deadline and the depth end, so queued work runs with fresh budgets at depth 0 (`docs/design/secrets.md` section 5.2, the `queueMessage` row).
+- The run reports with its tree's settings at its claim (rule C2).
 
-C13. **A refused method rejects with one tagged error.** Each method that rule C1 refuses stays on the handle, because the package's `ThreadState` declares it. Its promise rejects with `RelayedHandleUnsupported`, a tagged error with `code: "relayed_handle_unsupported"` and `method`, the method's name. Its message reads `ThreadState.<method> is not available on a handle to another thread in this version of Spindle.` and promises no release. The refusal comes before the method reads its arguments and before the chain check of rule C14, so the same call always gets the same answer. It registers nothing, as a call from an expired handle registers nothing (ownership M1c-4 decision 3), so no run waits for it.
+The entry keeps only data: its text, `wake`, and its provenance (rule 23). The provenance names the chain's last link. That link is the thread whose state or handle crossed, which is the immediate source and not an ancestor (finding 13, and rule C20). An admission through a relayed handle sets `wake`, as the runtime's own admissions in ownership decision 6 do.
 
-C14. **Every allowed method of a relayed handle checks its chain first.** A read or a write rejects with `HandleExpired` once any link of the chain has ended, as a local handle does once its callback ends (ownership decision 6). So a handle lasts as long as the callback that took it, and a handle taken through another handle lasts no longer than that one. A write checks the chain again at commit (rule C7). A method that returns a Promise waits for the store gate, so it waits out a connection that another transaction holds. A property, or a method the package declares synchronous, cannot wait. While another transaction in this process holds the connection, it stops the gate before the gate runs a statement and checks only the chain this process knows (recheck regression 1). The first read of `children` is itself a synchronous registry read on every handle, so while another transaction holds the connection it throws.
+C13. **Retired by M3b-6.** In M3b-1 every method that rule C1 refused rejected with `RelayedHandleUnsupported` (`code: "relayed_handle_unsupported"`). After M3b-6a only `invokeTool`, `injectMessage`, and `updateMessage` still do. M3b-6b deletes the error. The number is not reused.
 
-C15. **`queueTool` through a relayed handle checks `uses`.** Before it admits, `queueTool` checks the target against the `uses` list of the authority's `caller`, as `queueTool` on the caller's own thread does (Tools section 2.1, `queueTarget` in `tools.ts`). The tool name resolves on the target thread, in its agent's namespace, because the queued tool runs there. Each `uses` entry resolves in the caller's own namespace, which its loaded definition carries. A target outside the list throws `QueueRefused` synchronously and admits nothing. A handle that a hook, a handler, or an endpoint took has no caller, so no `uses` list applies, as on its own thread (finding 4).
+C14. **Every member of a relayed handle checks its chain first.** A member rejects with `HandleExpired` once any link of the chain has ended, as a local handle does once its callback ends (ownership decision 6). This covers every read and every write. Before it reads an argument, a member checks the chain that this process knows, in memory. So a handle lasts as long as the callback that took it, and a handle taken through another handle lasts no longer than that one. A write checks the chain again at commit (rule C7). A method that returns a Promise then reads its arguments into inert data (rule C36) and waits for the store gate, so it waits out a connection that another transaction holds. After the gate, it checks the chain in the store, which finds a link that another process recovered. An expiry found there discards what the call read. A property, or a method the package declares synchronous, cannot wait. While another transaction in this process holds the connection, it stops the gate before the gate runs a statement and checks only the chain this process knows (recheck regression 1). The first read of `children` is itself a synchronous registry read on every handle, so while another transaction holds the connection it throws.
 
-C16. **`terminate` through a relayed handle is fenced on its chain at commit.** It is an effect that user code asked for, not a runtime transition. `RunStore.terminate` checks `originOf(authority)` in the transaction that marks the thread, so a hook or a tool that ended before the commit terminates nothing (finding 12). A target that is already terminated returns its timestamp and writes nothing, after the same fence, so an ended chain gets its refusal. From M3b-3, the cascade of ownership decision 3 commits in the same transaction under the same fence. Cancelling the target's local run after commit is the runtime's.
+C15. **`queueTool` and `invokeTool` through a relayed handle check `uses`.** Before it admits or claims, each checks the target against the `uses` list of the writer's tool (rule C20), as on the writer's own thread (Tools section 2.1, `queueTarget` in `tools.ts`). The tool name resolves on the target thread, in its current agent's namespace, because the tool runs there. Each `uses` entry resolves in the writer's own namespace, which its loaded definition carries. A target outside the list makes `queueTool` throw `QueueRefused` synchronously and admit nothing. It makes `invokeTool` resolve to an error result and claim nothing, as a local `invokeTool` does (`DIVERGENCES.md`, "invokeTool and a target outside uses"). The direct run checks again, after its claim, against the very callable it dispatches, which its claim fixed (rule C32). So a handoff on the target between the call and the claim cannot dispatch a callable that the check did not see. A refusal there returns the same error result, and the run settles without entering a tool. A writer that is a hook, a handler, or an endpoint has no tool, so no `uses` list applies, as on its own thread (finding 4).
 
-C17. **`setValue` through a relayed handle refuses a value that holds a secret of the source.** Spindle encodes the value once, checks the key and every string and key of the encoding against the authority's live set, and writes that encoding, fenced on the chain at commit. When one of them contains a secret, it refuses with `SecretInValue`, whose message prints no value, and writes nothing. It refuses rather than redacts, for three reasons.
+C16. **`terminate` through a relayed handle is fenced on its chain at commit.** It is an effect that user code asked for, not a runtime transition. `RunStore.terminate` checks `originOf(authority)` in the transaction that marks the thread, so a hook or a tool that ended before the commit terminates nothing (finding 12). A target that is already terminated returns its timestamp and writes nothing, after the same fence, so an ended chain gets its refusal. The cascade of ownership decision 3 commits in the same transaction under the same fence. After the commit, the runtime cancels the target's local run, a direct run that serves another thread's code included (rule C29).
+
+C17. **`setValue` through a relayed handle refuses a value that holds a secret of the source.** Spindle encodes the value once, in the call, and checks the key and every string and key of the encoding against the full set at commit (rule C36). It writes that encoding, fenced on the chain at commit. When one of them contains a secret, it refuses with `SecretInValue`, whose message prints no value, and writes nothing. It refuses rather than redacts, for three reasons.
 
 - A key-value value is data that code reads back, as queued tool arguments are. A redacted value would change what the target's code acts on while the writer believes it wrote the value. Ownership decision 10 of the M1-6 round refused queued tool arguments for the same reason.
 - The spec's way to give a child a secret is `scopedEnv` (rule 46), which marks the value secret on the child. A key-value copy would carry the value with no mark, so the child would store it and send it in plain text.
 - A later version can relax a refusal into a write without breaking code. It could not turn a redaction into a refusal.
 
-The rule covers both directions. A child that reports through its parent's key-value store, as Subagents section 6.4 suggests, cannot carry one of its own secrets up with the result. A value with no matching string is written as it is. `setValue` on a thread's own handle is unchanged.
+The rule covers both directions. A child that reports through its parent's key-value store, as Subagents section 6.4 suggests, cannot carry one of its own secrets up with the result. A value with no matching string is written as it is. `setValue` on a thread's own handle is unchanged. Rule C22 applies the same policy to `setEnv` and the file writes.
 
-C18. **A value read with `env()` through a relayed handle joins the caller's live set.** `env`, `envType`, and `instanceEnv` resolve on the target with the classification of the target's current agent, which the handle reads again whenever the target's assignment has changed since it last classified. So after a handoff that declares a value secret, the next read through a retained handle learns it (finding 4 of the design review of `56df693`). A value the target classifies as secret is added to the authority's set before the read returns. So the code that read it redacts it afterwards in every text that passes through redaction: a message it writes or queues on its own thread, every admission, a tool result, and a log line. A key-value value and a file's bytes are stored as written on any thread, so a secret the reader copies into its own key-value store or files stays in plain text there. Only a `setValue` through a relayed handle refuses it (rule C17). A read writes nothing and is not fenced at commit, but it rejects once a link has ended (rule C14). It is a rule because the set must be the outermost source's own object, never a copy.
+C18. **A value read with `env()` through a relayed handle joins the caller's live set.** `env`, `envType`, and `instanceEnv` resolve on the target with the classification of the target's current agent. The handle reads that classification again whenever the target's assignment has changed since it last classified. So after a handoff that declares a value secret, the next read through a retained handle learns it (finding 4 of the design review of `56df693`). A value the target classifies as secret is added to the authority's set before the read returns. The code that read it then redacts it in every text that passes through redaction:
+- a message it writes or queues on its own thread;
+- every admission;
+- a tool result;
+- a log line.
+
+A key-value value and a file's bytes are stored as written on a thread's own handle, so a secret the reader copies into its own key-value store or files stays in plain text there. Through a relayed handle, rules C17 and C22 refuse it. A read writes nothing and is not fenced at commit, but it rejects once a link has ended (rule C14). It is a rule because the set must be the outermost source's own object, never a copy. Rule C28 extends it to every value that target code learns.
+
+### The new rules of M3b-6
+
+C19. **A relayed handle snapshots its target's termination.** `cross` reads the target's `terminated_at` with the row it crosses to, and `originOf` carries it as the origin's `terminated`. So ownership decision 9 holds through a handle as it holds on a local one. An `injectMessage` into a terminated target commits only through a handle whose snapshot equals the stored termination, which is a handle taken after the termination. A handle taken before it is refused with `ThreadTerminated`. Every other write to a terminated target is refused whatever the snapshot (finding 14).
+
+C20. **The writer is the code that holds the handle, and target code is a new writer.** M3b-1 read three facts from one chain. Each now has its own owner.
+
+- **The chain** is every origin whose end ends the authority, outermost first. The fence reads it (rule C7).
+- **The provenance source** is the chain's last link, the thread whose state or handle crossed. `forwarded_from` and `subagent_id` name it (rule C12).
+- **The writer** is the code that holds the handle: its thread, its definition, its tool when it is a tool, and the names it classifies secret. Its tree supplies the paths of attachments that cross (rule 50, M3b-4a decision D3). Its names classify what it writes (rule 43). Its definition resolves the agent of `runAgent` (rule C21). Its tool's `uses` list governs `queueTool` and `invokeTool` (rule C15).
+
+`cross` from a relayed handle keeps the handle's writer. `cross` from a local state takes that state's own. Target code that a crossing runs, a hook of a relayed message write or the tool of a direct run, gets a local state of the target. Its chain is the crossing's chain, so it ends with the caller (rules C7 and C29). Its writer is the target, because the code is the target's. So when that code crosses again, its attachments resolve in the target's tree and the target's names classify its text, while the fence still reads every link back to the first caller (finding 13).
+
+C21. **`runAgent` through a relayed handle admits an agent entry.** The name resolves in the namespace of the writer's definition, which `Authority.writer` carries for a tool, a hook, or a handler alike, as `runAgent` on the writer's own thread does (`DIVERGENCES.md`, "runAgent on a thread"), and the entry stores the qualified name. The admission works as follows:
+- it is fenced on the chain at commit (rule C7);
+- it holds no text, so no secret policy applies (rule C9);
+- it sets `wake` (rule C12).
+
+The caller never waits for code of the target:
+- An idle or failed target is claimed in the admission's transaction for its start obligation, as every admission claims (ownership decision 6). Its run is attached and runs in its own flow, which no fact of the authority bounds (rule C12).
+- A running target keeps its flow. That flow takes the entry in queue order and switches its run-scoped agent there (`docs/design/sides-and-turns.md` rules 56 to 59).
+
+The target's stored agent does not change. A terminated target refuses the entry with `ThreadTerminated` and stores nothing. Once the entry commits, the caller's abort, termination, or end does not touch it (note 17).
+
+C22. **A data write through a relayed handle stores no secret of the source as plain data.** `setValue` (rule C17), `setEnv`, and the file writes store data that the target's code reads back. Each reads its arguments into inert data in the call, before its first suspension (rule C36). Each checks them with the full set at commit (rule C36), and refuses with `SecretInValue`, printing no value and writing nothing. Every identifier is checked whatever the value's type (rule C36).
+
+- **`setEnv`.** The name is an identifier, stored in the `name` column of every row the walk writes, so it is always checked. The value is checked only when its row would be stored as `text`. That happens when the caller passed `type: "text"`, or passed no type for a key whose stored type is `text` (the package's `SetEnvOptions`). A value stored `secret` is written, and the target classifies it secret from then on. A value written as `secret` joins the authority's live set, as a local `setEnv` learns its row. The walk of rule 48 runs from the target, in the same transaction and under the same fence.
+- **File writes.**
+  - `writeFile` copies its bytes in the call, as a local `writeFile` does (`docs/design/thread-files.md`, writing rule 1). It checks its data, either a string or bytes read as UTF-8, its MIME type, and every string of its metadata.
+  - Every path is an identifier: the path of each of the six writes, the source and destination of `moveFile`, and the new name of `renameFile`. So are the paths that the store builds from them at commit: the canonical path, each parent directory it creates, and each path it rewrites below a moved directory.
+
+  Each write is one transaction of today's file store, fenced on the chain.
+- **`deleteMessage`.** Its message id is an identifier. It stores nothing else. It is fenced on the chain and keeps ownership decision 8, so a message that holds an open call of a running flow cannot be deleted.
+
+A terminated target refuses each of these writes (ownership decision 9).
+
+C23. **A message write through a relayed handle runs the target's hooks inside the caller's call, as an external write.** `injectMessage` and `updateMessage` keep the target's pipeline (Hooks sections 4.1 to 4.4) with four differences. Each is a fact the crossing carries.
+
+1. **Redacted before any target hook.** The draft's content and metadata, and an update's patch, are read once in the call and redacted with the full set (rule C36). This happens before the first `before_create_message` or `before_update_message` hook of the target sees them. An update's message id is an identifier, refused before any hook when it holds a secret (rule C36). The pipeline then runs as today, and redacts what the hooks return with the target code's set (rule C28). A thread's own writes keep today's order, so a thread's hooks still see its own text (finding 5, third recheck finding 1).
+2. **The target's agent hooks.** The hooks are the target's at-rest set, which is its current agent's `hooks` (rule 57, M3b-5 decision D2). The call reads them when it starts (rule C32), whether or not the target is running. The write joins no flow of the target. Its origin has a null flow (rule 28), as an endpoint's write would.
+3. **The caller's deadline and depth.** Each hook runs with the deadline of rule C26, at one more than the authority's depth (rule C27).
+4. **Provenance and role.** An injected message keeps the role the caller gave. It carries the provenance of rule 23 from the chain's last link, as a relayed `queueMessage` does (rule C12). An update adds no provenance. `InjectMessageInput` and `MessageUpdates` carry no attachments, so nothing crosses under rule 50.
+
+The write commits under `originOf(authority)`, with the termination snapshot of rule C19. Each hook's own writes are local writes of the target, bounded by the chain (rule C20). An abort of a flow in the chain interrupts the hook that is running, as it interrupts any callback of that flow. The call resolves if and only if its own insert or update committed, and every commit made before the abort stands (rule C38). The target's abort or settlement does not touch the write, because the write is not in the target's flow. A target terminated before the commit refuses it, unless rule C19 lets an injection through. When the termination is already stored, the refusal comes before any target hook runs (rule C38).
+
+C24. **`invokeTool` through a relayed handle starts a direct run on the target, which serves the caller.** The run is the direct run at rest of `docs/design/sides-and-turns.md` rules 41 to 53. It claims the target with `claimDirect`, and runs with the agent-level hooks and scope of the target's current agent (rule C32). It differs from a local direct run at rest only in what it takes from the authority.
+
+- **A claim never waits.** A running target rejects with `ThreadBusy`, and a terminated one with `ThreadTerminated`, before any code runs. Each hop claims one more thread, and a hop that would claim a held thread fails at once. Recursion through `invokeTool` is bounded by the number of threads, because no two direct runs in one chain can hold the same thread. Recursion through message hooks is bounded by rule C27. A blocking lifecycle call inside the run does wait, and rule C34 refuses one that would wait on its own caller.
+- **The arguments are tool arguments.** They are read once in the call (rule C36). They are refused with `SecretInArguments` before the claim when any string or key holds a value of the authority's live set (rule C9). After the claim they are checked again against the full set at the tool's disclosure, and at the commit of the `threads.arguments` that a handoff tool writes (rule C36). A refusal after the claim ends the run before its tool is entered, or before the handoff commits. The call fails as it would before the claim, and the run settles `idle` with `direct_tool`. So no secret of the source reaches a target tool or storage, even one classified while the run initialized or the handoff validated (finding 6).
+- **`uses`.** The target is checked against the writer's tool's `uses` list (rules C15 and C20).
+- **Lifecycle tools** run with the code view of the run's side on the target (rule 11). So a parent's code can create and message grandchildren through a child's handle. A blocking create inside the run keeps its wait in the run's flow. The run's settlement, recovery, or the call's own expiry deletes that wait (rules 35 and 37, ownership decision 2), so no wait is left without an owner (finding 8).
+- **Pending from the call.** The call is pending on the caller's flow, when the caller has one, from the call itself (M1c-4 decision 3). So the caller's settlement waits for the run (ownership decision 5), even when the caller did not await it.
+- **What it takes from the authority.**
+  - its deadline (rule C26);
+  - its write depth (rule C27);
+  - its chain, with the target as the writer of its code (rules C7 and C20);
+  - its secret set, linked over the authority's (rule C28).
+
+  An abort of a flow in its chain aborts it (rule C29).
+- **Initialization.** A target that still owes its initialization (ownership decision 7) is initialized by the run before its tool, as any claim of it would be. Initialization borrows nothing from the call (rule C35). It writes under the run's own flow and keeps its own `HookTimeout`. So a caller's expiry cannot become the target's start failure, and an abort from the chain ends it as an abort, which leaves the start obligation for the next claim. The call's chain, deadline, and depth start to apply once `initialized_at` commits. So a call can return after the caller's deadline by up to initialization's own limit.
+- **What returns.** The run's `ToolResult` crosses back under rule C37. Its text is redacted with the full set at return. Its references are copied into the caller's tree, and the caller gets references to the copies. An item that cannot cross is dropped with a note, and the result keeps its status.
+- **Settlement** is a direct run's.
+  - The run settles `idle` with `direct_tool` and releases its claim.
+  - Entries admitted above its watermark start afterward, and a start obligation it left pending is claimed again (ownership decision 6).
+  - It takes part in no session (rule 1), so it pauses none. It closes one only through a session-terminal action its own code asked for, and only at an owner settlement (rule C31).
+
+C25. **`notifyParent` and `setStatus` through a relayed handle act as the target toward its own parent.** A relayed `notifyParent(content)` queues the silent message of rule 40 on the target's parent, as the target, with `subagent_id` naming the target. A relayed `setStatus(status)` writes the target's `status_text` (rule 41). Each one:
+- is fenced on the chain at commit;
+- is redacted with the full set at commit (rule 43, rule C9, and rule C36);
+- is checked by the one `signalProblem` of rules 40 and 41.
+
+On a root target, each resolves and writes nothing. On 2026-12-02 the lead kept a relayed `setStatus` refused, because `status_text` is the child's own report. On 2026-12-04 the lead allowed both, to match the spec (question 1).
+
+C26. **A crossing's deadline is the deadline of the code that holds the handle.** `cross` takes the deadline from one of these sources:
+- the deadline of the source's callback: its hook call, its tool callback, or its prompt callback, whichever is earliest;
+- the handle's own deadline, when the source is a relayed handle;
+- none, when neither gives one.
+
+Every boundary of target code that a crossing runs takes the earlier of that deadline and its own limit, as a nested hook or tool does within one thread (`docs/design/secrets.md` section 5.3, rules 2 to 5). These boundaries are:
+- each target hook of a message write;
+- in a direct run, the tool's lookup, its required variables, its argument validation, the tool itself, and every hook and nested tool it starts.
+
+A boundary whose deadline has passed is not entered. Initialization keeps its own limit (rule C35). Admission ends the deadline (rule C12). No local boundary changes (finding 15, third recheck finding 5).
+
+C27. **The hook write depth crosses.** `cross` takes the write depth from one of these sources:
+- the write call of the source code;
+- the handle's depth, when the source is a relayed handle;
+- 0, when neither gives one.
+
+A target hook of a relayed message write runs at that depth plus one. The writes of a direct run's tool keep that depth, as a direct call from a hook does (`docs/design/sides-and-turns.md` rules 39 and 47). So `NestedWriteLimit` bounds a chain of hooks that write back and forth between threads, as it bounds one within a thread. Admission ends the depth (rule C12).
+
+C28. **Target code redacts with a set linked over the source's live set.** A crossing that runs target code gives that code one set, and a value either side learns joins both.
+
+- The hooks of a relayed message write take the authority's live set itself, with the target's names, and learn into it. The set already holds the target's classification (rules C4 and C32).
+- A direct run's one set (rule C6) is linked over two sets: the authority's live set, and the printing set of the tree's settings it claimed with. The run's setup learns the target's registry secrets, rows, and declarations into it, as a local direct run at rest links its call's set (`56df693` finding 6).
+
+So a secret the run reads is redacted in what it writes on the target and in what it prints (finding 11). The result is redacted at return (rule C37), so the caller does not depend on its set to protect a value the result holds. Redaction only widens. No crossing removes a value from any set.
+
+C29. **A direct run on another thread lives no longer than the flows of its chain.** An abort of any flow in its chain aborts the run, whatever caused it:
+- the supervisor's abort;
+- a terminate of that flow's thread;
+- an orderly exit.
+
+The run then follows ownership decision 5 and M1c-4 decision 4, as any aborted run does. Its deadline (rule C26) ends it, at the latest, when the code that holds the handle would have timed out. A link can also end because its callback returned without awaiting the call. Then the run's writes are refused at commit (rule C7), as rule 27 does for a local direct run at rest, and the caller's flow still waits for the run (rule C24). So a caller's abort never waits on a run it cannot reach (finding 1).
+
+C30. **A link's end is the caller's expiry, never the target's loss.** The fence reports a link whose flow no longer holds its thread, or whose origin has expired, as `HandleExpired`. `FlowEnded` names only the thread a write targets, when the writer's own flow lost that thread. So when a link refuses a direct run's write, the call fails the way an expired handle fails it. The run does not settle as a lost run, does not fail its prompt as lost, and does not skip its release. Recovery and the runtime's transitions read only the target's own flow (finding 2).
+
+C31. **A session action through a crossing is accepted when code asks for it, and the transaction that settles the run decides whether it commits.** Code that a direct run runs on the target may call its own state's `stopSession`, `notifyParent`, or `setStatus`, which act on the target's own session.
+
+- **Acceptance.** Each call checks its state's chain in the store when it is called, as a relayed member does after its gate (rule C14). So a link whose flow another process has recovered is found before this process polls. A call made after a link ended rejects with `HandleExpired` and records nothing. `notifyParent` and `setStatus` commit then, fenced on the chain (rule C25). An accepted `stopSession` is recorded on the run, once. A later expiry of the caller does not withdraw it, and nothing records it again. A state with no chain keeps today's check in memory.
+- **Two outcomes.** A direct run's end has two outcomes, each with its own rule. The **tool result** is what the caller's call returns. The **session disposition** is what the settling transaction writes to the target's session (rule 1). Neither is derived from the other.
+- **Who settles.** One transaction settles the run, and the disposition is computed from the facts that transaction holds.
+  - In an **owner settlement**, the run's own flow settles itself: it ends normally, it is aborted by its supervisor or by a flow of its chain (rule C29), or the process exits in order. That transaction carries the run's recorded action, so an accepted `stopSession` closes the session.
+  - In a **displacement**, another transaction settles the target first: a terminate, or a recovery after the run's process died or another process took the target's flow. That transaction has no access to the run's memory, so it carries no action. A direct run takes no part in a session (rule 1), so a displacement leaves the session as it was. Termination and recovery keep the dispositions and deliveries that ownership decisions 3 and 4 give them.
+
+| How the run ends | Tool result | Session disposition |
+|---|---|---|
+| The tool returns | The tool's result, crossed back by rule C37 | Owner settlement. An accepted `stopSession` closes the session. Otherwise it is unchanged |
+| The run is aborted by its supervisor, by a flow of its chain, or by an orderly exit | `notRun` before the tool entered, else the aborted error result. Settles `idle` with `aborted_by_user` or `aborted` | Owner settlement. An accepted `stopSession` closes the session |
+| The target is terminated | The terminated error result. Settles `idle` with `aborted` | Displacement. The session is unchanged. The thread reads `terminated` |
+| Another process takes over the target's flow | The lost error result. Settles `failed` with `execution_lost` | Displacement. Recovery closes nothing for a direct run |
+| The process dies | None. The caller ran in the same process and died with it | Displacement by the next recovery, `failed` with `execution_lost`. It closes nothing |
+
+The design review of `32f65aeb` ran both owner settlement and termination on Node and Bun, and found this split in today's code (its problem 10). An abort after an accepted close returned the aborted error result, settled `idle` with `aborted_by_user`, and closed the session. A terminate after the same close returned the terminated error result, settled `idle` with `aborted`, and kept the session. The table makes that the specified behavior. A settlement never reads the chain, so the end of a link changes neither outcome (finding 3, third recheck finding 4).
+
+C32. **A crossing reads its target's agent when each call starts.** A relayed handle is not bound to the target's agent. Each call that runs code reads the target's current agent and runs that agent's code. For a message write that is its hooks (rule C23). For a direct run it is the tool, the scope, and the hooks, which the run's claim fixes (rule C24). The classification learned into the source's set follows the same agent (rule C18). On the source side, a handoff in the run that took the handle ends that link, as today, and the handle ends with it (finding 9).
+
+C33. **`after_subagent_created` sets no order on its child's start.** The child's start obligation is durable from the creation commit (ownership decision 6), and any claim may take it from then on. That includes:
+- the wake that the creating process sends after the commit;
+- the control poll of any supervisor that has the tree open;
+- an admission that claims the idle child;
+- the restart that follows a direct run's settlement.
+
+The hook runs on the parent after the same commit, in the order M3b-1 built. A create wakes its child and then runs the parent's hooks. A root announces its immediate children and then wakes them. Neither order is a guarantee, because the poll can claim the child while the hook runs. So the hook's handle meets the child in whatever state it is in, and each member behaves as on any target (rule C1):
+- a data write or a message write lands whether or not the child runs;
+- `invokeTool` runs when the child is idle, and rejects with `ThreadBusy` when the child runs.
+
+**Initialization orders the child's own runs, not writes from outside them.** No run of the child takes an entry or a turn before `after_thread_created` (ownership decision 7), and a direct run initializes its target first (rule C35). A message write runs the child agent's at-rest hooks outside any run of the child (rule C23). So it can run before `after_thread_created`, as an external injection into an uninitialized child does today. Hooks section 1.1 places `after_thread_created` "before execution", and a message write is not an execution of the child.
+
+**Decision D13 is withdrawn.** It said that the hook runs before its child is woken. The design review of `32f65aeb` showed that the root path, which M3b-1 cited as already meeting it, does not (its problem 3). One control poll tick initialized the child while the root's announcement was still open. Holding the order would need these things:
+- a reservation that every claim path honours: the poll, an admission, the restart after a direct run, and the wake of each recursive child;
+- an exemption for the hook's own direct operation;
+- a rule for a hook that fails or times out, or whose process dies;
+- for a guarantee across processes, that reservation stored in SQLite.
+
+Hooks section 1.1 asks for none of it. The hook runs "on parent after child thread creation" to "track or initialize child relationships". The cost is that a hook cannot count on reaching the child before its first turn. A project that needs state in place before the first turn can pass it in the create's arguments or its `scopedEnv`, which commit with the child (rules 17 and 46).
+
+C34. **No call waits on a thread that already waits on the call.** Two kinds of call wait for a flow on another thread. A direct run's call waits for the run on its target (rule C24). A blocking lifecycle call waits for the session of its child that takes its entry (rule 16 and section 7). Three definitions decide when such a wait may begin.
+
+- The **waiters** of a call are the flow it runs in and every flow of its chain. None of them can settle before the call returns. The run's flow waits for its callbacks, and each link's flow waits for the call that is pending from it (rule C24). A link with no flow, such as a hook at rest, waits on nothing and holds nothing.
+- A thread **waits on** a flow F when the flow that holds the thread is F, or is a waiter of an unanswered blocking wait whose child waits on F. The holder of a thread is its `flow_id`. A blocking wait's row stores its waiters, so every process reads the same relation. An answered row is skipped, because its waiters are about to return.
+- A call may begin to wait on a thread only when that thread waits on none of the call's waiters. The check reads the rows of the transaction that establishes the wait, under the write lock, so two waits cannot each pass it by missing the other.
+
+Each call establishes its wait in one transaction.
+- **A direct run** establishes its wait with its claim. A claim takes only a thread that no flow holds, and such a thread waits on nothing, so the claim always passes the check. A held thread rejects with `ThreadBusy`, as before.
+- **A blocking wait** establishes its wait in the transaction of rule 31, which admits its entry and inserts its row. For create-or-continue, the thread is the live instance that this transaction selected (rule 16). A new child has no holder, so a fresh create always passes. When the check fails, the call returns an error result whose `error_code` is `subagent_wait_cycle` and whose text names the child and says that the child's flow is waiting on this call. The transaction commits nothing, neither the entry nor the wait row.
+
+The check is exact in the case that looks conservative. A flow that holds the child and takes entries in queue order would take the new entry. But the wait is answered only when the session that took its entry closes, at that flow's settlement, and that settlement waits for the call. So the wait could never be answered.
+
+The design review of `32f65aeb` found the cycle that a check at the claim alone misses (its problem 1). A persistent child's handler awaits `parent.invokeTool("subagent_create", …)`. The direct run on the idle parent continues the same child, and waits for a session that the child can open only after its handler returns. The child's flow is a waiter of that call, so rule C34 refuses the wait. A cycle can also pass through another blocking wait. For example, the child's flow waits on a grandchild. The grandchild's code reaches the parent through `getParentThread().getParentThread()` and starts the direct run, so the grandchild's flow is a waiter of the call. The relation follows the stored waiters of every unanswered row, so it finds that cycle too, in any process.
+
+C35. **Initialization belongs to the child, whatever claimed it.** A run that claims a child that still owes its initialization (ownership decision 7) initializes it first. That is `after_thread_created`, the announcement of the child's immediate children, and the write of `initialized_at`. The work runs under the run's own authority:
+- its writes, the marker included, are fenced on the run's own flow;
+- its hooks take their own `HookTimeout`, at write depth 0;
+- it redacts with the run's one set (rule C6).
+
+A claim can lend its run the chain of a direct run, the caller's deadline (rule C26), and the caller's depth (rule C27). None of them applies until `initialized_at` has committed. This holds for every claim: the child's own wake, the control poll, a local direct run at rest, and a direct run on another thread.
+
+So a start failure, which ownership decision 7 defines as a failure before the run takes an entry, is always the child's own. Its hook throws, fails to load, or times out on its own limit, or setup refuses its agent. A caller's expiry, the end of a link, or another process's takeover of a caller's flow cannot fail initialization, because initialization writes under no authority of the caller. An abort of the run is not a failure, whether it comes from its own supervisor or from a flow of its chain (rule C29). A displacement or a loss is not a failure either. Each of them leaves `initialized_at` and `start_failed_at` as they were. So the start obligation still holds, and the next claim runs the hook again, at least once, as ownership decision 7 says.
+
+This changes one local fact. In M3b-1, a local direct run at rest initialized under the call's chain. So a hook that returned without awaiting its `invokeTool` made the fenced marker fail with `HandleExpired`. That turned the child's healthy start into a durable start failure, which the design review of `32f65aeb` reproduced (its problem 2). A caller's deadline already did not shorten initialization (decision D8 of the brief). Now the caller's chain does not bound it either.
+
+C36. **Crossed data is taken at the call and checked against the full set wherever it leaves the caller.** Rules C9, C17, and C22 to C24 apply a policy to what crosses. This rule says what that data is, which set it is checked against, and when.
+
+- **Taking.** A relayed member reads its arguments into inert data in the call, before its first suspension: strings, the JSON encoding of a value, and a copy of every byte buffer. Only the in-memory chain check of rule C14 comes before it. After that the caller owns its objects again, and nothing it does to them changes the crossing. So a caller that refills a buffer just after `writeFile` returns its promise does not change the stored file. That holds even when the write then waits for the store gate (`docs/design/thread-files.md`, writing rule 1).
+- **The full set.** The full set of a crossing at a moment is the union of the authority's live set and every value classified, at that moment, on a thread of the crossing. The threads of a crossing are the threads its chain names and the target. The writer's thread is always among them (rule C20). A thread classifies its rows stored `secret` or transferred, and its text rows whose names its definitions declare secret, as far as the crossing knows those names. This is the definition that fix round 2 of #76 (F5) gave `pendingFiles` and that rule 43's upward writes use. It is taken over more threads.
+- **Where data leaves the caller.** Crossed data leaves the caller at each **disclosure**, where it reaches code of the target, and at its **commit**, the transaction that stores it.
+  - The disclosures are the first target hook of a message write and the start of a direct run's tool: its lookup, its argument validation, and its `execute`.
+  - The policy runs at each of these points against the full set read then. At a commit, the full set is read inside the transaction.
+  - A check before a claim reads the live set only, so it refuses an input that is already known as secret without claiming. It does not replace the later checks.
+  - So a value classified while the call waited, on any thread of the crossing and through any other handle, is redacted or refused before it is shown or stored. That covers the handoff preflight of rule C24 and the gate of rule C14. A refusal at a disclosure or at a commit is the payload's own refusal, `SecretInArguments` or `SecretInValue`, and nothing commits.
+- **Identifiers.** An identifier is a caller-supplied string that selects the object a member acts on. These are:
+  - a key, an env name, or a message id;
+  - a file path, and every path the file store builds from one at commit;
+  - a tool name.
+
+  An identifier is checked at the call, at each disclosure, and at commit, like any crossed string. Whatever the payload's kind, an identifier that holds a value of the full set is refused with `SecretInValue`, and never redacted, because a redacted identifier selects another object. So a classified `updateMessage` id is refused before `before_update_message` sees it, and a classified `setEnv` name is refused before any row is written.
+
+The live set alone missed two things, which the design review of `32f65aeb` found (its problems 6 and 7). It missed a value that another writer classified after the handle was taken. It also missed an identifier, which no policy read. And the async gate came before the copy of a buffer (its problem 8).
+
+C37. **A result crosses back to the code that called.** The `ToolResult` of a direct run on another thread is data that leaves the target. It is a crossing in the other direction, whose receiver is the writer's thread (rule C20). It reaches the caller only after two steps. Both run after the tool returns and before the run settles.
+
+- **Text.** Every string and key of the result except `status` and `attachments` is redacted with the full set at return (rule C36). That full set holds everything the run learned, because the run's set is linked over the authority's (rule C28). So the result holds no value classified on any thread of the crossing. Whichever code later consumes it is protected, whatever state that code writes through and whatever set that state holds. Values the run learned still join the caller's live set (rule C28), for what the caller derives from them.
+- **Files.** The result's `attachments` cross under the rules of section 11, as a close's result attachments do.
+  - An `AttachmentRef` is resolved by its version in the target's tree, copied into the receiver's `/attachments/<uuid>`, and its display fields are sanitized with the full set (rules 50 to 52).
+  - The receiver gets a reference that names its own copy. The copy commits in one transaction fenced on the chain (rule C7).
+  - Inline `ToolAttachment` bytes do not cross, as for every other crossing (`DIVERGENCES.md`, "No inline bytes cross to another thread").
+- **One result after the tool acted.** The tool's effects on the target stand whatever happens to its result. An item that cannot cross is dropped from the result. That is an inline item, a missing path, a changed version, a directory, or an item that is neither a reference nor a file. The result's text gains one note that names each dropped item, as a close's delivery degrades (rule 39). The result keeps its own `status` and is never turned into an error, never retried, and never run again. When the fence refuses the copy because a link of the chain ended, the call rejects with `HandleExpired`, as any write through the handle does. The target's effects stand then too, and the run settles as it would have, `idle` with `direct_tool`, because a link's end is not the run's failure (rule C30).
+
+A local `invokeTool` still returns its result as the tool produced it. A tool on the caller's own thread discloses nothing the thread does not already hold.
+
+The design review of `32f65aeb` found two problems with D5, which returned the result as the tool produced it (its problems 4 and 5). Its guarantee covered only a consumer that wrote through the very state whose set the run was linked to. A second state of the same parent stored a child's credential verbatim. And a returned path named a file in the child's tree, so the parent could attach a missing file, or another file at the same path. D5 is reversed.
+
+C38. **Cancellation keeps every commit made before it.** Every relayed member does its work as a sequence of steps. Each step is either a **commit**, one transaction fenced on the chain (rule C7), or a **run of target code**, a target hook or a target tool.
+
+- **Its own commit.** A member's own commit is the one that does what the member names: the entry an admission admits, the data a data write stores, or the message that a message write inserts, updates, or deletes. Every other commit in the sequence belongs to the target code that made it, a hook's own write or a write of a direct run's tool. A direct run has no own commit. Its tool's writes and its return (rule C37) are commits of the run.
+- **Cancellation.** A cancellation is the end of a link, an abort of a flow of the chain, a termination of the target, or a takeover of a flow. Each reaches the work at two kinds of point. It refuses each later commit at its fence, and it interrupts the target code that is running when it arrives (rules C23 and C29). Nothing undoes a commit. So every commit made before the cancellation stands, a hook's own writes included, and no commit is made after it.
+- **What the caller sees.** A member resolves if and only if its own commit committed, and it resolves with what that commit stored. `invokeTool` has no own commit, and rule C31's table says what its caller sees. A cancellation after the own commit ends the `after_*` hooks still running. The call still resolves, because its write happened, as a failing `after_*` hook leaves a local write in place. A cancellation or a refusal before the own commit rejects the call with its cause, which is `HandleExpired`, `ThreadTerminated`, or the abort. The target then holds none of the member's own write, but it may hold the commits of `before_*` hooks that ran. So a caller that sees a rejection knows that its write did not commit, and retrying it cannot duplicate a message.
+- **Refused before any target code runs.** After its gate (rule C14), and before it runs the first target hook, a member checks everything that the fence of its own commit checks, against the store. That covers the chain, the target's termination with the snapshot of rule C19, ownership decision 8 for a delete, and whether the object its identifier names exists. A member that its own commit would refuse on facts already stored is refused there, and no target hook runs. The fence runs again at commit for facts that changed while the hooks ran.
+
+The design review of `32f65aeb` found the table below promising "nothing commits" for a message write after its insert had committed (its problem 9). It also found a stale handle running target hooks before its known refusal.
+
+### What ends the work a crossing started
+
+Each cell applies rule C38. "Its own commit" is the member's own commit.
+
+| Event | An admission or a data write | A message write (target hooks in the call) | A direct run on the target |
+|---|---|---|---|
+| The caller's flow is aborted | Refused at commit if its own commit has not committed (rule C7), and the call rejects. A committed entry stays, and the call resolves | Before its own commit: the running `before_*` hook is interrupted, its own commit is refused, and the call rejects. After: the running `after_*` hook is interrupted, and the call resolves with the stored message. Commits that hooks made stand | Aborted (rule C29). Result and session as rule C31's table says |
+| The caller's callback returns, rejects, or times out | Refused at commit (rule C7) | Each later commit, its own and the hooks', is refused at its fence. Earlier commits stand. A timed-out call's hooks are discarded | Its writes and its return are refused (rule C7), and its deadline ends it (rule C26). The caller's flow waits for it (rule C24) |
+| The caller's thread is terminated | As an abort of the caller's flow | As an abort of the caller's flow | Aborted (rule C29). When the caller is the target's parent, the cascade terminates the target too, and rule C31's terminate row applies |
+| Another process takes over the caller's flow | Refused at commit with `HandleExpired` (rule C30) | As a callback's return, with `HandleExpired` | Its writes are refused with `HandleExpired` (rule C30), and it still settles and releases its own claim |
+| The target is aborted | Unaffected | Unaffected, because the write is not in the target's flow | Aborted as any run is. Rule C31's abort row |
+| The target is terminated | Refused with `ThreadTerminated`, before any commit when the termination is already stored | Refused before any target hook when the termination is already stored, else at its own commit, except an injection that rule C19 allows | Displaced. Rule C31's terminate row |
+| The process dies | Durable once committed | Every commit made before the death stands. The call has no caller left | Recovery settles the target `failed` with `execution_lost`. The run is never repeated (`docs/design/sides-and-turns.md` rule 53). Rule C31's last row |
 
 ### How it meets the rest
 
 - Rules 25, 29, and 30 read no fact of a crossing and are unchanged.
-- Rule 26. `getChildThread` and `getParentThread` build their handles with `cross` (rule C5), and the handle offers what rule C1 allows.
-- Rule 27 keeps its number as a pointer to rules C1, C7, C12, and C14.
-- Rule 28 is unchanged. The null flow of `originOf` is what makes the handle an external caller.
-- Rule 43 keeps its list of upward texts. Rule C9 says with which set they are redacted.
-- Section 7, built by M3b-3, writes waits. A lifecycle call reaches another thread only by admission (rule C9), and a relayed handle cannot invoke a lifecycle tool (rule C1). How a wait is cleaned up when the invocation that holds it ends is decided with section 7 (rule 35, review finding 8).
-- Ownership decision 1. A write from a parent's code to a child is an admission, a `terminate`, or a `setValue` through a relayed handle, fenced on its chain (rule C7).
-- Ownership decisions 2 to 4. Abort and recovery are runtime transitions under rule C7. A `terminate` that user code asked for is fenced on its chain (rule C16).
-- Ownership decision 5. A command waits for every run this supervisor started, whatever settings it reports with. The stop flag of a first Ctrl-C clears only on an admitted send (rule C3).
-- Ownership decision 6. A claim for a start obligation reads its tree's settings (rule C2).
-- Ownership decision 7. Initialization shares its run's one secret set (rule C6).
+- Rule 19. The hook's child handle is `cross` of each hook call (rule C5), it offers every member (rule C1), and the hook sets no order on its child's start (rule C33).
+- Rule 26. `getChildThread` and `getParentThread` build their handles with `cross` (rule C5), and the handle offers every member (rule C1).
+- Rule 27 keeps its number as a pointer to rules C1, C7, C12, C14, C24, and C29.
+- Rule 28 is unchanged. The null flow of `originOf` is what makes the handle an external caller. Only `invokeTool` gives the work a flow, and that flow is the direct run's own (rule C24).
+- Rule 35. A wait that a lifecycle call holds inside a direct run on another thread belongs to that run's flow (rule C24).
+- Rule 43 keeps its list of upward texts. Rule C9 says with which set they are redacted. A relayed message write from a child to its parent is a message from code, redacted with the child's live set before the parent's hooks see it (rule C23).
+- Rule 50. `InjectMessageInput` and `MessageUpdates` carry no attachments, so a relayed message write copies nothing. The writer whose tree supplies a path is the authority's writer (rule C20).
+- Ownership decision 1. A write from one thread's code to another thread takes one of four routes:
+  - an admission;
+  - a data write;
+  - a message write;
+  - a direct run.
 
-### What the build deletes
+  Each is fenced on its chain (rule C7). Only the direct run claims, and a claim never waits (rule C24). So a parent flow never waits for a child's claim. A blocking wait does wait on a flow, and rule C34 refuses one that would close a cycle, so no set of flows can deadlock.
+- Ownership decisions 2 to 4. Abort and recovery are runtime transitions under rule C7. A `terminate` that user code asked for is fenced on its chain (rule C16). An abort of a flow aborts every direct run whose chain holds it (rule C29).
+- Ownership decision 5. A command waits for every run this supervisor started, whatever settings it reports with. A caller's flow waits for a direct run that it started on another thread (rule C24). The stop flag of a first Ctrl-C clears only on an admitted send (rule C3).
+- Ownership decision 6. A claim for a start obligation reads its tree's settings (rule C2), and so does a direct run on another thread.
+- Ownership decision 7. Initialization shares its run's one secret set (rule C6). Whatever claims the child, initialization runs under the run's own flow and limit, and borrows nothing from the claim (rule C35). So only the child's own failure is a start failure.
+- Ownership decision 9. Rule C19 carries the termination snapshot through a handle.
+- `docs/design/sides-and-turns.md` sections 2.2 and 2.3. A relayed handle is a handle at rest on its target, so `invokeTool` and `runAgent` follow those rules, with rules C21 and C24.
 
-- The relayed branches of `injectMessage`, `updateMessage`, `deleteMessage`, `setEnv`, the file writes, `runAgent`, and `invokeTool` in `thread-state.ts` and `thread-files.ts`, and the `relayedAttachments` refusal for `injectMessage`. One helper makes every refused method of a relayed handle (rule C13).
-- The secret check in `toolMethods.queueTool`, and the control's call of `queuedMessage`. Both move into the admission (rule C9).
-- `StateContext.source`, and the `chain`, `source`, and `secrets` options that `relayedState` passes to `atRest`. A relayed state holds its `Authority` instead. A local state keeps `chain`, which only a direct run at rest sets.
-- `chainOf`, the links that `afterCreated` and `messageChild` build by hand in `subagents.ts`, and the `source` that `relayProvenance` reads. Each becomes `cross` and `originOf`.
-- The settings a `ThreadControl` captures, and the supervisor's per-thread `opened` map (rule C2).
+### What M3b-6 changes
 
-The build adds `execution/authority.ts` with `Authority`, `cross`, and `originOf`, the errors `RelayedHandleUnsupported` and `SecretInValue`, the admission policy of rule C9, the tree's settings map with its install at commit (rules C2 and C3), and the one secret set of rule C6. It changes no local lifetime, deadline, or generation.
+The split falls on whether the caller awaits code of the target. An admission may start a run of the target, which runs in its own flow and is not awaited.
+
+M3b-6a, the members whose call awaits no code of the target:
+- `runAgent` through a relayed handle (rule C21);
+- `setEnv`, the file writes, and `deleteMessage` (rule C22);
+- `notifyParent` and `setStatus` (rule C25);
+- for these members and the relayed admissions that M3b-1 built, the parts of rule C36 that apply where no target code runs. These are taking at the call, the full set at commit, and the refusal of a classified identifier;
+- `Authority` gains `writer`, with its thread, its definition, and its tool, and `caller` folds into it. A hook or a handler that holds a handle has no tool, and its definition still names the namespace of rule C21.
+
+`refusedMethods` keeps only `invokeTool`, `injectMessage`, and `updateMessage`.
+
+M3b-6b, the members that run code of the target, and everything they need:
+- `Authority` gains `deadline`, `depth`, and `terminated`. `writerOf` reads `writer`, not the chain's head (rules C19, C20, C26, and C27).
+- `RelayedControl` gains the direct run, whose call takes the authority whole (rules C4 and C24).
+- The fence reports a link's end as `HandleExpired` (rule C30).
+- The relayed message write: it redacts before the hooks, resolves the target's hooks when it is called, and applies the deadline and the depth (rule C23).
+- The direct run on another thread: its linked set, its abort from the flows of its chain, and its pending registration on the caller's flow (rules C24, C28, and C29).
+- The wait cycle check, and the `waiters` column of `subagent_waits` in migration `0016` (rule C34).
+- Initialization under the run's own flow and limit, for every claim (rule C35).
+- The disclosure checks of rule C36, and the return of rule C37.
+- The order of rule C38: a member's pre-check before its first target hook, and its outcome by its own commit.
+- `RelayedHandleUnsupported` is deleted (rule C13).
+
+Neither part changes a local deadline or generation. M3b-6b changes one local lifetime. A local direct run at rest no longer bounds initialization with the call's chain (rule C35). M3b-6b adds one migration, a column (rule C34).
 
 ### Findings 1 to 6 of the third recheck
 
-1. **Hooks see a secret before redaction.** Dissolved. Only a relayed `injectMessage` or `updateMessage` reached a target hook, and rule C1 refuses both.
+1. **Hooks see a secret before redaction.** Rule C23, item 1. A relayed draft or patch is redacted with the source's live set before the first target hook.
 2. **Takeover settings are keyed per thread.** Rule C2. Settings are keyed by the tree's root and read at claim, so a send to a child replaces the one entry that a takeover of its sibling reads.
 3. **A rejected send replaces the active settings.** Rule C3. Only an admission's commit installs settings.
-4. **A session close skips the chain.** Dissolved. A relayed handle starts no direct run (rule C1), and rule C8 is deleted.
-5. **No deadline through a relayed handle.** Dissolved. No allowed crossing runs code of the target in its call. The child argument validation fix of `3aab8c1` stays as built.
-6. **`state.context` leaks a secret across secret sets.** Rule C6.
+4. **A session close skips the chain.** Rule C31. A `stopSession` is checked against the chain when it is called, and the settlement that commits it is a runtime transition.
+5. **No deadline through a relayed handle.** Rule C26. Every target boundary a crossing runs takes the caller's deadline. The child argument validation fix of `3aab8c1` stays as built.
+6. **`state.context` leaks a secret across secret sets.** Rule C6, and rule C28 for a direct run on another thread.
 
 ### The design review of `08f04af`
 
-Each of the 16 blocking findings and the note is dissolved by the narrowing, fixed by a rule here, not applicable because the rule it attacked is deleted, or moved to M3b-3, which builds blocking waits and their recovery. Six are dissolved whole, as Fable and Neon predicted.
+Each line names the rule that answers the finding after M3b-6, or says why the finding no longer applies.
 
-1. **An abort cannot wake a direct run on another thread.** Dissolved. The deadlock needs `invokeTool` through a relayed handle, which rule C1 refuses. The rules it attacked, `root(run, through)` of C4 and C11, are deleted too.
-2. **Losing an ancestor is confused with losing the target.** Dissolved. Only a direct run that a relayed handle started had a chain link with a flow on another thread. A direct run at rest is reached only from a state with no flow, so its links hold no flow, and its fence can return `FlowEnded` only for its own target.
-3. **C8 can recreate a refused close.** Not applicable in part, and moved to M3b-3 in part. C8 is deleted, so no settlement drops a session action, and rule 1 still computes one disposition. Rule 1's participation check and its rule that a lost direct run on a parked child closes nothing stay as written. The rest is recovery in another process, which cannot use a live secret set that died with its holder, so a recovered answer needs a durable sanitized text or a fixed loss diagnostic. That answer belongs to a blocking wait, which M3b-3 builds (rule 20 refuses `blocking` until then), so section 7 settles it there.
-4. **A tool's `uses` restriction is lost through a child handle.** Fixed by rule C15 for `queueTool`. Dissolved for the direct path, because rule C1 refuses `invokeTool` through a relayed handle.
-5. **Hook arguments keep plain text.** Dissolved. Only a relayed `injectMessage` or `updateMessage` handed crossed text to a target hook, and rule C1 refuses both.
-6. **Direct arguments persist through a handoff.** Dissolved for direct calls, which rule C1 refuses. A queued handoff through a relayed handle is a tool entry, and rule C9 refuses it when its arguments hold a secret of the source, so no such secret reaches `threads.arguments`.
-7. **Inheriting the handler's `finished` breaks a supported nested delivery.** Not applicable. C4's `enter` and C11 are deleted, and the local callback lifetime stays as built.
-8. **Blocking-wait cleanup is ownerless.** Not applicable in part, and moved to M3b-3 in part. C5's lifecycle row and C12's binding no longer give a lifecycle call an authority. A relayed handle cannot invoke a lifecycle tool (rule C1), so only a call on the caller's own thread can hold a wait. Where its row is acknowledged, and how a hook's timeout cancels it, are section 7's, built in M3b-3 (rules 35 and 37).
-9. **A handoff needs a generation boundary.** Not applicable. C6's root authority and C10 are deleted. A relayed handle's last link is its source's origin, whose expiry already checks the generation, so a handle taken before a handoff ends with that generation, as a local handle does today.
-10. **A successful send can leave stale settings.** Fixed by rule C3. The install happens at commit with no yield between, the send's own claim uses its own settings, and `onAdmitted` runs last and cannot undo the attachment.
-11. **The printing secret set splits.** Dissolved in its stated form, because no direct run learns into a retained handle's set. Fixed for the rest by rule C2. A run learns into the printing set it claimed with, and its events, errors, and hold text go through that same entry.
-12. **Authority loss still type-checks.** Fixed by rule C4 for the type, through private fields, and by rule C16 for termination. Dissolved for direct claims, which a relayed handle no longer makes, and `root(run)` no longer exists.
-13. **Ancestry is confused with the current writer.** Dissolved. No relayed write runs a target hook, so no hook of the target inherits a crossed chain. Provenance names the chain's last link, the immediate source (rule C12).
-14. **A handle takes no termination snapshot.** Dissolved. Only an explicit `injectMessage` may insert into a terminated thread (ownership decision 9), and rule C1 refuses it on a relayed handle. Every allowed write refuses a terminated target whatever the handle's age.
-15. **A validation entry point takes no authority.** Not applicable. C10 is deleted, and validation keeps today's deadlines, the child argument fix of `3aab8c1` included.
-16. **Admission policy sits at the call site.** Fixed by rule C9.
+1. **An abort cannot wake a direct run on another thread.** Rule C29. An abort of any flow in the chain aborts the run, and the caller's deadline bounds it.
+2. **Losing an ancestor is confused with losing the target.** Rule C30. A link's end is `HandleExpired`, and `FlowEnded` names only the target.
+3. **C8 can recreate a refused close.** Rule C31. C8 stays deleted. A session action is accepted or refused when it is called, no settlement drops one, and a lost direct run closes nothing.
+4. **A tool's `uses` restriction is lost through a child handle.** Rule C15, for `queueTool` and `invokeTool`, read from the writer's tool (rule C20).
+5. **Hook arguments keep plain text.** Rule C23, item 1.
+6. **Direct arguments persist through a handoff.** Rule C24. A relayed `invokeTool` refuses arguments that hold a secret of the source, so none reaches `threads.arguments`.
+7. **Inheriting the handler's `finished` breaks a supported nested delivery.** Does not apply. `enter` is not built, and local callback lifetimes stay as built. Target code that a crossing runs gets its own callback, bounded by the chain as a local nested write is bound to its caller (rules C20 and C29).
+8. **Blocking-wait cleanup is ownerless.** Rule C24, with rules 35 and 37 as M3b-3 built them. A wait inside a direct run on another thread belongs to that run's flow.
+9. **A handoff needs a generation boundary.** Rule C32. On the source side a link ends with its generation, and on the target side each call reads the current agent.
+10. **A successful send can leave stale settings.** Rule C3.
+11. **The printing secret set splits.** Rules C2 and C28. A direct run on another thread learns into one set, linked over the authority's set and its tree's printing set.
+12. **Authority loss still type-checks.** Rule C4, through private fields, and the direct run takes its facts from an `Authority` (rule C24). Rule C16 covers `terminate`.
+13. **Ancestry is confused with the current writer.** Rule C20. The chain, the provenance source, and the writer are three facts, and target code is a new writer.
+14. **A handle takes no termination snapshot.** Rule C19.
+15. **A validation entry point takes no authority.** Rule C26. A direct run's lookup, required variables, and argument validation run under the crossing's deadline.
+16. **Admission policy sits at the call site.** Rule C9, which now also covers the payloads of relayed message writes and `invokeTool`.
 
-**Note 17. The probe missed a relayed `runAgent`.** Dissolved, because rule C1 refuses `runAgent` on a relayed handle, so no relayed trigger waits without `wake`. A local `runAgent` keeps today's behavior. The probe now treats a site inside a member that a relayed handle shares as a crossing, and labels it refused when rule C1 refuses that member.
+**Note 17. The probe missed a relayed `runAgent`.** Rule C21. A relayed `runAgent` admits with `wake`. The probe now labels every member of a relayed handle as allowed.
 
 ### The design review of `56df693`
 
-GPT-6.2 Astra reviewed this section at `56df693` and found 11 blocking defects and a note. The build fixes the first nine, each with a test that failed before its fix, and leaves findings 10 and 11 to M3b-2 and M3b-4 (section 18).
+GPT-6.2 Astra reviewed this section at `56df693` and found 11 blocking defects and a note. The M3b-1 build fixed the first nine, each with a test that failed before its fix. M3b-2 and M3b-4a took findings 10 and 11. Each line names the rule that holds after M3b-6.
 
-1. **`uses` compared spelling.** A `uses` entry resolves in the caller's namespace and must name the very callable, or the lifecycle tool, that the target resolved to. A relayed `queueTool` resolves its name in the target's current agent (rule C15).
-2. **A local create showed raw arguments to the child's validator.** The validator sees the arguments redacted with the caller's live set, which is what the create stores. A secret learned while it runs refuses the create, and the first entry goes through the code-message policy of rule C9 (rules 13 and 17).
-3. **`after_subagent_created` had two handle paths.** The hooks run with the creating call's inherited deadline, each hook's state writes under the lifecycle call's origin, and the child argument is `cross` of that hook's own state, the same crossing as a lookup through it (rule 19).
-4. **A retained handle kept its first classification.** An `env` read classifies by the target's current agent (rule C18).
-5. **A lookup ran authored code.** `cross` converts no schema and resolves no hook, and a relayed state is built without the target's hooks (rules C1 and C4). The copy of each definition that this fix and the next round added was removed by the operator's decision of 2026-12-02 (known limit below).
-6. **A retained local state's direct run learned into one set and printed with another.** The run's one set is linked over its call's set and its tree's printing set, so a value it learns joins both at once (rules C2 and C6).
-7. **Termination and key-value writes fenced too early, and reads trusted memory.** Expiry is checked last before the commit, after the flows were fenced under the same lock. Every call and property through a relayed handle checks its chain in the store first, and a terminated target no longer lets the fence skip its chain (rules C7, C14, C16, and C17).
-8. **Admission could not tell authorship apart.** The caller passes who wrote a message as a trusted fact. A relayed `setValue` checks its key before it encodes the value, and redacts the path and finding of an encoding error (rules C9 and C17).
-9. **A mismatched authority type-checked.** `ThreadControl.relayed(authority)` returns a control bound to the authority's target, origin, and secret set, which takes neither an origin nor a set from its caller (rule C4).
+1. **`uses` compared spelling.** Rule C15, now for `invokeTool` too. A `uses` entry must name the very callable that the target resolved to.
+2. **A local create showed raw arguments to the child's validator.** Rules 13 and 17, unchanged.
+3. **`after_subagent_created` had two handle paths.** Rules 19 and C5. There is one handle path, `cross` of each hook call. Rule C33 sets no order on the child's start.
+4. **A retained handle kept its first classification.** Rules C18 and C32, for every call that runs target code as well as for `env`.
+5. **A lookup ran authored code.** Rule C4. `cross` still runs no target code. Hooks resolve only when a write that runs them is made (rule C23).
+6. **A retained local state's direct run learned into one set and printed with another.** Rules C6 and C28, for a direct run on another thread as well.
+7. **Termination and key-value writes fenced too early, and reads trusted memory.** Rules C7, C14, C16, C17, and C22. Every new data write checks expiry last before commit.
+8. **Admission could not tell authorship apart.** Rule C9. The caller passes who wrote a message as a trusted fact, and a relayed message write passes "code".
+9. **A mismatched authority type-checked.** Rule C4. `ThreadControl.relayed(authority)` binds the target, the origin, and the set once, and its direct run takes the authority whole.
+10. **An implicit child lost in another process, and the timing of standalone `notifyParent` and `setStatus`.** M3b-2 built rule 40 and rule 41 as written. A relayed `notifyParent` or `setStatus` follows them (rule C25).
+11. **Relayed attachments and inline bytes.** M3b-4a built them (`DIVERGENCES.md`, "No inline bytes cross to another thread"). A relayed message write carries no attachments (rule C23).
 
 ### The review of the narrowed build at `55e9aa9`
 
-GPT-6.2 Astra reviewed the build at `55e9aa9` and found 14 blocking defects. Each has a test that failed at that commit, and the build fixes all 14. They had four causes.
+GPT-6.2 Astra found 14 blocking defects at `55e9aa9`, with four causes. The build fixed all 14, each with a test that failed at that commit. Each line below covers the findings of one cause, and names the rule that every member opened by M3b-6 also follows.
 
-- **An untrusted value was read more than once (findings 1, 2, 10).** Admission reads a payload once into inert data, and the queue's or the key-value write's transaction applies the policy to it (rules C9 and C17). A relayed `setValue` checks its key after it reads the value, on both paths. Every encoding error is redacted with the live set, its path included.
-- **Settings were chosen outside their commits (findings 7, 8, 9).** Rules C2 and C3 above.
-- **A relayed handle read facts it had not gated, or that had gone stale (findings 3, 5, 6, 13).** Every allowed method passes the store gate before it reads an argument (rule C14). `agentId` and `terminated` come from the target's current row on each read. Classification collects a prompt's declarations without preparing its side, so a tool or a model that no longer resolves drops none (rule C4). This round also copied each definition a handle read. The operator removed the copy after the recheck of `abbe7ec`, because it dropped accessor-backed defaults and declarations and lost a schema's metadata (known limit below).
-- **Separate defects (findings 4, 11, 12, 14).** Each set of a direct run's linked set starts with what the other held. A create redacts the relationship's description and the child's title. A create stores the schema's output (rule 13). The session test of `specification:subagents:c78e83fa` asserts the parked status.
+- **Findings 1, 2, and 10: an untrusted value was read more than once.** Rule C9. Every payload is read once into inert data. That includes the drafts and patches of rule C23, the arguments of rule C24, and the data of rule C22.
+- **Findings 7, 8, and 9: settings were chosen outside their commits.** Rules C2 and C3. A direct run on another thread claims with its tree's settings.
+- **Findings 3, 5, 6, and 13: a relayed handle read facts it had not gated, or that had gone stale.** Rules C14 and C32. Every member passes the gate before it reads an argument, and every call reads the target's current agent.
+- **Findings 4, 11, 12, and 14: separate defects.** These are the linked set of a direct run (rule C28, finding 4), the create's redaction of its description and title (finding 11), the schema's output (rule 13, finding 12), and the parked status test (finding 14). M3b-6 does not change them.
 
 ### The recheck of `abbe7ec`
 
-GPT-6.2 Astra rechecked the build at `abbe7ec`. It found five of the 14 findings open and three regressions. The operator removed the definition copy, which settles regressions 2 and 3 and finding 5 (known limit below), and keeps finding 3's classification without preparing a side. Regression 1 and findings 9, 10, and 11 each have a test that fails at `abbe7ec`.
+- **Regression 1.** Rule C14. A member that returns a Promise awaits the store gate, and a synchronous member never waits for it. Every member M3b-6 opens returns a Promise.
+- **Regressions 2 and 3, and finding 5.** The operator removed the definition copy (known limit below), and M3b-6 adds none.
+- **Finding 9.** Rule C2. A send's settings hold its command's console with its loggers.
+- **Finding 10.** Rule C9. A relayed message's fields and metadata are read once into plain data, so a getter's error reaches the caller only as the redacted `ValueNotJson`. The relayed message writes of rule C23 read their drafts the same way.
+- **A synchronous `queueTool` under contention.** Rule C14. The admission stops before it writes, so the throw means that nothing was queued.
+- **Finding 11.** Rule 17. The create's transaction redacts its rows after its fence.
 
-- **Regression 1.** A relayed method that returns a Promise awaits the store gate. A synchronous member never waits for it (rule C14).
-- **Finding 9.** A send's settings hold its command's console with its loggers (rule C2).
-- **Finding 10.** A relayed message's own fields are read once, and its metadata is read once into plain data before its provenance is added, so a getter's error at either level reaches the caller only as the redacted `ValueNotJson` (rule C9). The narrow recheck of `c2d6a0e` found the first read missing for the message's own fields, and `plainFields` adds it.
-- **A synchronous `queueTool` under contention.** When the admission would wait for the connection, `runSync` stops it before it writes, so the throw means nothing was queued. Before the narrow recheck of `c2d6a0e`, the admission resumed after the throw and its tool ran, so a caller that retried ran it twice.
-- **Finding 11.** The create's transaction redacts its rows after its fence (rule 17).
+### The design review of `32f65aeb`
+
+GPT-6.2 Astra reviewed this section at `32f65aeb` and found ten problems and three notes, with five probes on Node and Bun. Several problems had one root, so five new rules and two rewritten ones answer them. Each rule is a definition, not a list of cases.
+
+| # | Problem | Rule that answers it |
+|---|---|---|
+| 1 | A blocking lifecycle call can wait on its own caller | C34. A call may begin to wait on a thread only when that thread waits on none of the call's waiters. The check runs in the transaction that establishes the wait, against the stored waiters of every unanswered wait |
+| 2 | A caller's expiry becomes the child's durable start failure | C35. Initialization belongs to the child and runs under the run's own flow and limit, whatever claimed it. So only the child's own failure is a start failure |
+| 3 | D13's order does not hold on the poll, admission, or restart paths | C33, rewritten. D13 is withdrawn, and M3b-1's order stays. The hook sets no order on its child's start, and initialization orders only the child's own runs |
+| 4 | D5's raw result is protected only through the state whose set was linked | C37. A result crosses back and is redacted with the full set at return. D5 is reversed |
+| 5 | A returned attachment path names a file in the child's tree | C37. Its references are version-checked, copied to the receiver under section 11, and made local to it. Inline bytes do not cross, and one result stands after the tool acted |
+| 6 | A classification made after lookup or admission is missed | C36. The full set, every value classified on a thread of the crossing joined with the live set, is read at each disclosure and at commit. This is F5's definition, taken over more threads |
+| 7 | Env names and message ids carry a secret outside the policy | C36. An identifier is checked like any crossed string and refused, never redacted |
+| 8 | File bytes are read after the async gate | C36. A member takes its data before its first suspension. C14 now orders the in-memory chain check, the taking, the gate, and the store's chain check |
+| 9 | The cancellation table promises rollback after a commit | C38. Cancellation keeps every commit made before it. A call resolves if and only if its own commit committed, and a refusal known from the store comes before any target hook |
+| 10 | Owner settlement and displacement give different session states | C31, rewritten. The tool result and the session disposition are two outcomes. The settling transaction decides the disposition: an owner settlement commits an accepted close, and a displacement carries none. Acceptance checks the chain in the store |
+
+The three notes:
+- **The pull request boundary.** The split now falls on whether the caller awaits code of the target. `Authority.writer`, with its definition, moves to M3b-6a, because rule C21 needs the namespace of a hook or a handler too. C21 no longer says that admission never claims.
+- **The C32 test.** It uses a durable handoff on the target, not a `runAgent` switch, which changes only the run's agent. A separate case checks that an active `runAgent` leaves at-rest hooks on the stored agent. Rule C15's `uses` check reads the callable that the claimed run dispatches.
+- **Deadlines and abort.** Initialization keeps its own limit, so a call can return after the caller's deadline by up to that limit (rule C24). The hanging-child test separates a tool that waits on its abort signal from one that ignores it and holds its run, as ownership decision 5 already allows.
 
 ### Known limit: definitions are module code
 
@@ -287,112 +628,85 @@ On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to
 
 ### The divergence and the ledger
 
-The build adds this entry to `packages/conformance/DIVERGENCES.md`.
+**M3b-6a** edits the entry "A relayed handle starts no work on the other thread". The handle now refuses only `invokeTool`, `injectMessage`, and `updateMessage`. The two ledger entries stay `partial`.
 
-> ## A relayed handle starts no work on the other thread
+**M3b-6b** makes these changes.
+- It deletes that entry.
+- It edits "invokeTool at rest" to say that a relayed handle is a handle at rest on its target, so a running target rejects with `ThreadBusy`.
+- It edits "runAgent on a thread" to say that the writer's namespace resolves the name through a relayed handle too.
+- It adds an entry for `subagent_wait_cycle` (section 16 item 12). Subagents section 6.3 says a blocking create waits for the child's session, and says nothing of a child whose flow waits on the caller.
+- It adds this entry, because the spec gives these methods no policy for another thread's secrets.
+
+> ## A write through a handle on another thread refuses a secret of the writer
 >
-> - **Spec.** Threads section 1.2 calls `ThreadState` "the unified interface for all thread operations", and section 9 returns one from `getChildThread` and `getParentThread` (`infrastructure:runtime:fc8cb7d6`). Subagents section 6.4 lets an `explicit` child deliver its results through another channel, and names the parent's key-value store as one. Hooks section 1.1 gives `after_subagent_created` the purpose "Track or initialize child relationships" (`specification:hooks:118d0ec4`).
-> - **Package.** `ThreadState` in `@standardagents/spec` 0.45.13 declares every method on every handle, and `getChildThread` and `getParentThread` return `Promise<ThreadState | null>`.
-> - **Disagreement.** None between the two. Both imply that a handle on another thread offers every operation, and Spindle offers fewer in this version.
-> - **Spindle.** A handle from `getChildThread`, `getParentThread`, or `after_subagent_created` keeps every read, `queueMessage`, `queueTool`, `terminate`, and `setValue`. It refuses `invokeTool`, the lifecycle tools included, `injectMessage`, `updateMessage`, `deleteMessage`, `setEnv`, every file write, and `runAgent`, each with `RelayedHandleUnsupported` and `code: "relayed_handle_unsupported"`, and it refuses `stopSession` and `notifyParent` as before. So forwarding to a child with `queueMessage` works, and so does the key-value pattern of Subagents section 6.4, through `setValue` on the parent's handle, except that a value holding a secret of the writer is refused with `SecretInValue`. An `after_subagent_created` hook can track a child, set its values, and queue its messages and tools, but it cannot seed the child's history or files (design note section 6a, rules C1, C13, and C17, and section 16 item 11). `<the build names the test>` shows it.
+> - **Spec.** Threads section 1.2 makes `ThreadState` "the unified interface for all thread operations", and section 9 returns one from `getChildThread` and `getParentThread`. Neither says how a value one thread knows as secret reaches another thread's data.
+> - **Package.** `setValue`, `setEnv`, `writeFile`, and `invokeTool` in `@standardagents/spec` 0.45.13 accept any value.
+> - **Disagreement.** None between the two. Both are silent.
+> - **Spindle.** Through a handle from `getChildThread`, `getParentThread`, or `after_subagent_created`, a value that holds a secret of the writer is refused, and nothing is written:
+>   - `setValue`, a `setEnv` stored as `text`, and a file write refuse it with `SecretInValue`;
+>   - `invokeTool`'s arguments refuse it with `SecretInArguments`, as `queueTool`'s do on any handle.
+>
+>   Each error prints no value. A `setEnv` stored as `secret` is written. An identifier that holds such a secret, a key, an env name, a message id, or a path, is refused whatever the member. The result of `invokeTool` returns with every value classified on either thread redacted, and its file references are copied into the caller's tree (Threads section 9.1). A local `invokeTool` returns its result unchanged. Design note section 6a, rules C17, C22, C24, C36, and C37. `<the build names the tests>` show it.
 
-These ledger statements move from `covered` to `partial`. The build edits `ledger.json`.
+It moves two entries to `covered`, each naming an M3b-6b test:
+- `infrastructure:runtime:fc8cb7d6` (Runtime section 7.1, "expose parent/child lookup through `ThreadState`"). Its test is a handle from each lookup on which every member works.
+- `specification:hooks:118d0ec4` (Hooks section 1.1, `after_subagent_created`, "Track or initialize child relationships"). Its test is a hook that tracks the child on the parent and initializes it through the handle. It writes the child's values, env, and files, and injects a message, while the child's first turn is held. Then it checks that the child's next turn reads them. It does not assert an order between the hook and the child's start (rule C33).
 
-- `infrastructure:runtime:fc8cb7d6` (Runtime section 7.1, "expose parent/child lookup through `ThreadState`"). Lookup works, and the handle it returns refuses the methods of rule C1.
-- `specification:hooks:118d0ec4` (Hooks section 1.1, `after_subagent_created` "Track or initialize child relationships"). The hook can track and partly initialize a child, but not seed its history or files.
+Both keep milestone `M3b`, the milestone that covers them.
 
-These statements stay `covered`, but a test they name calls a refused method through a handle, so the build rewrites that test and renames it in the entry.
-
-- `specification:subagents:6900ef7a` and `specification:threads/messages:4f934f65` name `thread-state-tree.test.ts > rules 20, 27 and 28 relayed calls write the target with the caller role and provenance and refuse session and attachment operations`, which uses a relayed `injectMessage`. The rewrite uses `queueMessage`. Other tests back both statements too.
-- `specification:subagents:c78e83fa` names `sessions.test.ts > rule 2 an answered child reads running through its parent's handle before the answering turn ends`, which calls `invokeTool("subagents")` through the parent's handle. The rewrite reads the handle's `children`.
-
-The DIVERGENCES entry "A hook's values for the projected subagent fields" names `thread-state-tree.test.ts > rule 24 every message a caller or a hook receives carries the projection as of that read`, which uses a relayed `injectMessage`, so the build updates that entry with the test. The other tests that call a refused method through a handle (`relayed-lifetimes.test.ts`, and the rule 27 tests of `thread-state-tree.test.ts` on a relayed write, create, and handoff) back no ledger entry. The build rewrites each to assert `relayed_handle_unsupported`, or moves it to an allowed crossing that still exercises the same fence.
-
-The statements for `invokeTool`, the message writes, `setEnv`, the file writes, and `runAgent` on a thread's own `ThreadState` stay `covered`. Threads section 1.3 names tools, hooks, and endpoints as the contexts that receive a `ThreadState`, and each still gets the full surface. The narrowing is recorded against the two statements about relayed handles.
+M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:threads/messages:4f934f65`, and `specification:subagents:c78e83fa`. Those entries are `covered` by those tests, so M3b-6 leaves them alone. M3b-6b deletes or inverts the M3b-1 tests that assert `relayed_handle_unsupported`, in `relayed-handles.test.ts` and `thread-state-tree.test.ts`. None of them backs a ledger entry.
 
 ### Choices the lead can overrule
 
-- **`setValue` refuses a value with a secret** (rule C17), rather than redacting it.
+- **A relayed data write refuses a value with a secret of the source** (rules C17 and C22), rather than redacting it. `setEnv` refuses only a value it would store as `text`.
 - **`setValue`'s check covers the key and every nested string**, not only a value that is itself a string, because a nested string carries the same secret.
-- **A refused method refuses before the chain check** (rule C13), so an expired handle still reports `relayed_handle_unsupported` for a refused method.
-- **A relayed `queueTool` resolves its tool name in the target agent's namespace and its `uses` entries in the caller's** (rule C15). This is today's resolution. The other choice resolves the name in the caller's namespace, which would let a parent queue its own package's tool on a child whose agent does not have it.
+- **A tool's name resolves in the target agent's namespace, and its `uses` entries in the writer's** (rules C15 and C24). That is today's resolution for `queueTool`.
+- **An agent's name resolves in the writer's namespace** (rule C21), unlike a tool's name. An agent runs from the registry, not from the target's tool list, and code that names an agent means the one its own namespace names, as it does on its own thread.
+- **A running target rejects a relayed `invokeTool` with `ThreadBusy`** (rule C24), as it rejects a handle at rest. The other choice waits for the target, and a wait between two threads' claims can deadlock.
+- **A relayed `invokeTool` refuses arguments that hold a secret of the source** (rule C24). The `08f04af` draft passed them, and its finding 6 showed them persisting through a handoff.
+- **A `ToolResult` from another thread is redacted at return, and its references are copied into the caller's tree** (rule C37). This reverses D5. The other choice returned it raw and relied on the caller's set. The design review of `32f65aeb` showed that no set reaches every consumer of a result. The cost is that the caller's code acts on `[redacted]` where the tool returned a value classified on the target. `env()` through a handle still returns the raw value (rule C18), because reading a secret is its purpose.
+- **A relayed message write on a running target runs the target agent's hooks and joins no flow** (rule C23), as an endpoint's write will in M4. The other choice queues it for the running flow, which is `queueMessage`.
+- **The write depth crosses** (rule C27).
+- **A blocking wait that would close a cycle is refused with `subagent_wait_cycle`** (rule C34). The other choice lets the wait hold until an abort, which the spec's blocking semantics allow, but nothing could ever answer it.
+- **Initialization borrows nothing from the claim that runs it** (rule C35). The other choice bounds it with the caller's chain and needs a rule that tells a caller's expiry from the child's own failure.
+- **An identifier that holds a secret is refused, never redacted** (rule C36), because a redacted identifier names another object.
+- **Inline bytes in a returned result are dropped with a note, and the result keeps its status** (rule C37), as a close degrades. The other choice stores them as a new file in the caller's tree, as a local tool result does.
+- **`after_subagent_created` sets no order on its child's start** (rule C33). The other choice reserves the child for the hook on every claim path, and across processes in SQLite.
 
-### Questions for the lead
+### Questions for the lead, answered on 2026-12-04
 
-1. **`setStatus` through a relayed handle, in M3b-2.** Rule C1's line allows it, because it starts no run and runs no hook. Allowed, a parent's code can relabel its child's registry entry, and a child's code can relabel its parent's entry in the grandparent's registry. Refused with rule 28's error, it stays what Threads section 9.3 and Subagents section 6.3 show, a child reporting on itself. Users would notice either way. This note recommends refusing it with rule 28's error, because `status_text` is the child's own report.
-2. **Ledger strictness.** Section 6a moves two statements to `partial` and keeps the per-method statements `covered`, because every access context of Threads section 1.3 keeps the full surface. A stricter reading moves every statement whose method a relayed handle refuses. Which reading does the operator want?
-3. **Provenance on a handle of a handle.** `forwarded_from` and `subagent_id` name the chain's last link, the immediate source (rule C12, as finding 13 asks). So a message that a root's code queues through `child.getChildThread(grandchild)` says it came from the child. Subagents section 6.5 calls `forwarded_from` "the origin thread/message of forwarded content", which can be read as the root. Users who read metadata would notice. This note recommends the immediate source, which is today's behavior and matches the relationship that decides the role (rule 22).
+1. **`notifyParent` and `setStatus` through a relayed handle** (rule C25). On 2026-12-02 the lead kept a relayed `setStatus` refused, because `status_text` is the child's own report. Since 2026-12-04, Spindle matches the spec where it can. Threads section 1.2 makes `ThreadState` one interface, and section 9.3 gives `setStatus` the effect "Update this thread's status in the parent registry" with no limit on who calls it. Allowing both would let a parent's code relabel its child's registry entry and send a notification as the child. Users who read the registry would notice either way, and allowing them cannot be taken back without breaking code. **Answered: allowed under rule C25,** to match the spec.
+2. **Provenance on a handle of a handle,** carried over from M3b-1, where this note found no answer. `forwarded_from` and `subagent_id` name the chain's last link, the immediate source (rules C12 and C20). So a message that a root's code writes through `child.getChildThread(grandchild)` says it came from the child. Subagents section 6.5 calls `forwarded_from` "the origin thread/message of forwarded content", which can be read as the root. M3b-6 extends the question to `injectMessage`. **Answered: the immediate source,** which is today's behavior and matches the relationship that decides the role (rule 22).
 
 ### Appendix. The crossings inventory
 
-`node packages/runtime/scripts/crossings.ts` lists every site that builds or passes a write origin, a chain, a secret set, a deadline, or a run's settings, in an expression that names another thread, a chain, a relayed handle, or a tree, or inside a member that a relayed handle shares. It labels a site `refused` when it sits inside a member that rule C1 refuses, or inside the control's `direct` or `directExecution`, which only `invokeTool` reaches from a handle. At `4df8036`, over runtime code unchanged since `6d495d5`, it finds 77 allowed crossing sites, 30 refused crossing sites, and 86 local sites. It reads text, not types, so the lists after it name the sites it labels wrongly or misses. Each line gives the site, the facts, and the rule that covers it after the build.
+`node packages/runtime/scripts/crossings.ts` lists every site that builds or passes a write origin, a chain, a secret set, a deadline, or a run's settings. It lists a site whose expression names another thread, a chain, a relayed handle, or a tree, and a site inside a member that a relayed handle shares. It labels a site `refused` when it sits inside a member that rule C1 refused in M3b-1, or inside the control's `direct` or `directExecution`, which only `invokeTool` reaches from a handle. At `8b865930` it finds 107 allowed crossing sites, 32 refused crossing sites, and 142 local sites. It reads text, not types.
 
-Allowed, a crossing that stays.
+M3b-6 opens every refused site. Each line gives the site at `8b865930`, the facts it passes, and the rule that covers it.
 
-- `execution/ThreadSupervisor.ts:176` settings. C2 and C3, one entry per tree, installed at an admission's commit.
-- `execution/ThreadSupervisor.ts:240`, `:241` settings. C2, a claim for a start obligation reads the tree's entry.
-- `execution/ThreadSupervisor.ts:304` chain, settings. C2 and C6. The chain comes only from a direct run at rest and stays local.
-- `execution/ThreadSupervisor.ts:311`, `:324` settings. C2.
-- `execution/ThreadSupervisor.ts:342` origin. C7, the admission recovers a lost holder before it fences.
-- `execution/ThreadSupervisor.ts:346`, `:359` settings. C2 and C3, the send's own claim uses its settings, and every other claim reads the tree's entry.
-- `execution/ThreadSupervisor.ts:368` origin. C16.
-- `execution/ThreadSupervisor.ts:375`, `:376`, `:380`, `:381` settings. C2 and C3, a control registers the tree and captures no settings.
-- `execution/ThreadSupervisor.ts:397` secrets. C9, the control passes the live set to the admission's policy.
-- `execution/ThreadSupervisor.ts:418` origin. C16.
-- `execution/ThreadSupervisor.ts:433` origin. C7, a runtime transition.
-- `execution/ThreadSupervisor.ts:537` settings. C3, installed only at the admission's commit (third recheck finding 3).
-- `execution/ThreadSupervisor.ts:542` origin. C9, a human's message, and C3.
-- `execution/child-start.ts:31`, `:33`, `:35` secrets. C6 (third recheck finding 6).
-- `execution/child-start.ts:40` to `:43` origin. C6 and C7. The chain comes only from a direct run at rest and stays local.
-- `execution/handoff.ts:99`, `:106`. Local. A handoff stays in its thread.
-- `execution/subagents.ts:131` chain. C4, deleted.
-- `execution/subagents.ts:177` to `:182` origin, chain, handle. C4 and C5, `cross` of each `after_subagent_created` hook call.
-- `execution/subagents.ts:241` handle. C2, the child's start claim reads the tree's entry.
-- `execution/subagents.ts:255` secrets. Not a crossing. A fresh set for a boolean flag read, with which no text is redacted.
-- `execution/subagents.ts:278`, `:283` origin, chain. C4 and C5, `cross` of the lifecycle call.
-- `execution/subagents.ts:287` secrets, handle. C9 and C12.
-- `execution/thread-files.ts:184`, `:185`, `:187`, `:195`, `:202`, `:212`, `:221`, `:231` origin. C14, a file read checks the chain and writes nothing.
-- `execution/thread-state.ts:303` origin. C4 and C14, a relayed state's origin is `originOf` its authority, and a local state's is today's.
-- `execution/thread-state.ts:438`, `:447` secrets, handle. C9, C12, and provenance from the chain's last link.
-- `execution/thread-state.ts:505`, `:518`, `:519`. C18.
-- `execution/thread-state.ts:567` secrets. C9, the check moves into the admission (finding 16).
-- `execution/thread-state.ts:577` handle. C9, C12, and C15 (finding 4).
-- `execution/thread-state.ts:703`, `:705` chain, secrets, handle. C4, `cross`.
-- `execution/thread-state.ts:807` origin. C16.
-- `execution/thread-state.ts:821` origin. C17.
-- `execution/thread-state.ts:848`, `:851`, `:867`, `:874`, `:888` secrets, chain. C4. `cross` learns the target's classification into the source's set, and `relayedState` takes the authority.
-- `execution/tool-scope.ts:31`, `:63`, `:68`. Local. A run's tool scope takes its own set, its own deadline, and, inside a direct run at rest, today's chain.
-- `execution/tools.ts:289`, `:295` origin, chain. Local, as today. A lifecycle call's own writes take its context's origin, and C5 crosses from it.
-- `execution/tools.ts:304` secrets. Not a crossing. The side's own flags, read with its own set.
-- `execution/Execution.ts:316` origin. Local. Settlement is today's (C8 deleted).
-- `store/RunStore.ts:219` origin. C16.
-- `store/RunStore.ts:242`, `:273` origin. C7, the admission's fence.
-- `store/RunStore.ts:367` origin. C6 and C7, initialization's write.
-- `store/SubagentStore.ts:168`, `:204` origin. Rule 17. A create writes the child in one transaction fenced on the lifecycle call's own origin.
-- `store/ThreadStore.ts:139` origin. C17.
+- `execution/ThreadSupervisor.ts:619`, `:625`, `:628`, `:629` (origin, secrets, settings). Rules C2, C24, and C28. A direct run on another thread claims with `claimDirect`, takes its chain and set from the authority, and claims with its tree's settings.
+- `execution/ThreadSupervisor.ts:634`, `:635` (origin). Rule C21. The relayed control's `runAgent` admits under `originOf(authority)` with `wake`.
+- `execution/direct.ts:35`, `:37`, `:54` (secrets). Rule C28. The run's set is linked over the authority's set and the tree's printing set.
+- `execution/direct.ts:49` (chain). Rules C7, C20, and C29. The authority's chain bounds the run's code, and the target is its writer.
+- `execution/direct.ts:61` (deadline). Rule C26.
+- `execution/messages.ts:285`, `:286` (secrets, write). Rule C23. A relayed patch was already redacted with the source's set before the hooks, and is redacted again with the target code's set.
+- `execution/thread-files.ts:138`, `:143`, `:144`, `:145`, `:150`, `:161` (origin). Rule C22.
+- `execution/thread-state.ts:460`, `:478` (write). Rule C23, through one call to the relayed message-write module.
+- `execution/thread-state.ts:483` (origin). Rule C22.
+- `execution/thread-state.ts:593`, `:594` (origin, secrets). Rule C22. A value stored `secret` joins the authority's set.
+- `execution/thread-state.ts:658`, `:663`, `:665`, `:683` (handle, deadline, secrets). Rules C24, C26, and C28. Line 683 is the nested call within an execution, which a relayed handle never reaches.
+- `execution/thread-state.ts:876` (origin, handle). Rule C21.
+- `execution/tools.ts:417` (secrets). Rule C24. A lifecycle tool in a direct run on another thread takes the run's linked set.
+- `store/MessageStore.ts:209`, `:232` (origin). Rules C7, C19, C22, and C23. The relayed origin carries the chain and the termination snapshot.
 
-Refused, a crossing that rule C1 or C13 removes. The local path through each site is unchanged.
+M3b-6 changes these allowed sites:
 
-- `execution/ThreadSupervisor.ts:382`, `:389`, `:391`. C13 for `invokeTool`. The control's `direct` is reached only from a state at rest.
-- `execution/ThreadSupervisor.ts:396`. C13 for `runAgent` (note 17).
-- `execution/direct.ts:35`, `:37`, `:56`, `:62`, `:67`. C13 for `invokeTool`. A direct run at rest keeps today's set, chain, and deadline.
-- `execution/messages.ts:298`, `:299`. C13 for `updateMessage` (finding 5).
-- `execution/thread-files.ts:138`, `:143`, `:144`, `:145`, `:150`, `:161`. C13 for the file writes.
-- `execution/thread-state.ts:407`, `:425`, `:430`. C13 for the message writes (findings 5 and 14).
-- `execution/thread-state.ts:529`, `:530`. C13 for `setEnv`.
-- `execution/thread-state.ts:596`, `:601`, `:603`, `:621`. C13 for `invokeTool` (findings 1, 4, and 6). Line 621 is the nested call within an execution, which a relayed handle never reaches.
-- `execution/thread-state.ts:784`. C13 for `runAgent` (note 17).
-- `store/MessageStore.ts:193`, `:216`. C13 for `updateMessage` and `deleteMessage`.
-- `store/ThreadStore.ts:110`. C13 for `setEnv`.
+- `execution/authority.ts:25` to `:114`. Rules C4, C19, C20, C26, and C27. `cross` takes the writer, the deadline, the depth, and the termination snapshot.
+- `execution/crossing-files.ts`, `writerOf`. Rule C20. The writer comes from the authority, not the chain's head.
+- `execution/ThreadSupervisor.ts:406` and the relayed control around it. Rules C21 and C24.
+- `store/database.ts`, `fence`. Rule C30.
 
-Local to the probe, but reached by a relayed handle today.
-
-- `execution/messages.ts:162`, the redaction of `injectMessage`'s pipeline. C13 removes the relayed path (finding 5).
-- `execution/thread-state.ts:383`, the write context of a handle. C13 removes the relayed path.
-- `execution/thread-files.ts:177`, a chunk read of `readFileStream`. C14.
-- `execution/hooks.ts:432`, `execution/tools.ts:217` and `:232`, and `execution/subagents.ts:103`. Local, as today (C10 deleted).
-
-The other local sites build a classification over the run's live set (`registry-secrets.ts`, `prepare-sides.ts`, and `learnToolVariables` in `tools.ts` and `drain.ts`), are the CLI's own printing set (`cli/shared.ts`), or are the store's runtime checks against a flow. None of them crosses.
+Every other allowed site keeps the rule that the M3b-1 inventory gave it (`git show 8b865930:docs/design/subagents.md`). The build runs the probe again after M3b-6b and puts its counts in the pull request. The probe's `refused` label then marks nothing, and the build deletes it.
 
 ## 7. Blocking waits
 
@@ -400,7 +714,7 @@ The other local sites build a classification over the run's live set (`registry-
 32. The transaction that delivers entry `entry_seq` to the child writes the child's current `session_id` (rule 2 opens one if none is open) into every wait with that `entry_seq`. A wait whose entry has not been taken has no session, so a close of an earlier session cannot answer it.
 33. A closing settlement writes `outcome`, `result`, and the copied result attachments into every wait bound to its `session_id`.
 34. The waiting invocation observes its row in SQLite. The supervisor's 250 ms tick wakes it, and an in-process signal wakes it at once when the child ran locally. The child can settle in another process.
-35. **Acknowledgement is atomic with the tool result.** The parent's transaction that stores the lifecycle call's result also deletes the wait row, answered or not. A wait from a handler's or a hook's `invokeTool` has no stored result, so the invocation deletes its row in a fenced transaction before it returns the answer to user code (review finding 3). Such an `invokeTool` runs on the caller's own thread, because a relayed handle refuses `invokeTool` (rule C1). The design review of `08f04af` found this cleanup ownerless when the hook's time limit ends while the wait polls, or when the result is stored after the invocation's authority ended (its finding 8). M3b-3 settles it with the rest of section 7, binding the acknowledgement to the wait id and the parent flow, and keeping rule 37's wait outside the tool time limit.
+35. **Acknowledgement is atomic with the tool result.** The parent's transaction that stores the lifecycle call's result also deletes the wait row, answered or not. A wait from a handler's or a hook's `invokeTool` has no stored result, so the invocation deletes its row in a fenced transaction before it returns the answer to user code (review finding 3). An `invokeTool` through a relayed handle runs in a direct run on the handle's target, and a wait it holds belongs to that run's flow (rule C24). Its row also stores the flows of the run's chain, the wait's waiters, and the transaction of rule 31 refuses a wait that would close a cycle (rule C34). The design review of `08f04af` found this cleanup ownerless when the hook's time limit ends while the wait polls, or when the result is stored after the invocation's authority ended (its finding 8). M3b-3 settles it with the rest of section 7, binding the acknowledgement to the wait id and the parent flow, and keeping rule 37's wait outside the tool time limit.
 36. **An answered wait returns its answer.** A committed answer wins over everything below, as it does in recovery, so a child that answers and is then terminated still delivers that answer (recheck 3 item, GPT-6.2 Astra). **An unanswered wait holds** until its entry is taken, and after that while its bound session is open and the child's **subtree is live**. The subtree is the child and every descendant that is not terminated. It is live when any thread of it runs, holds a start obligation (ownership decision 6), or awaits a human (a `session_due` on a human-backed side). A child that waits on its own children's results is therefore not stalled (operator decision 1, from Gemini 4 Neon). **An unanswered wait ends without an answer** when any of these holds. The child is terminated. The wait's entry became a failed delivery. Or its entry has been taken, its bound session is open, and its subtree is not live. In each, nothing will move the child except a new message, so the invocation returns an error result that names the child's state and says the child stays addressable with `subagent_message`. A continuation admitted behind a paused session keeps its wait until the child takes it (recheck new defect 1).
 37. The wait has no time limit. A lifecycle tool is not user code, so the tool time limit does not apply. Abort, terminate, and recovery end it (thread-ownership M3b decisions 2 to 4).
 
@@ -442,10 +756,10 @@ Waits are answered by rule 33 in every row, whatever the mode. A wait answered b
 
 ## 11. Files across threads
 
-50. **One rule for every crossing.** When a write names attachments and its target thread is not the thread the paths belong to, Spindle copies each file into the target's `/attachments/<uuid>` in the write's transaction, and the stored reference names the target-local path. The crossings are `initAttachmentsProperty`, `subagent_message` attachments, `queueMessage` through a relayed handle, and a close's result attachments. A relayed `injectMessage` is refused (rule C1), so it copies nothing.
+50. **One rule for every crossing.** When a write names attachments and its target thread is not the thread the paths belong to, Spindle copies each file into the target's `/attachments/<uuid>` in the write's transaction, and the stored reference names the target-local path. The crossings are `initAttachmentsProperty`, `subagent_message` attachments, `queueMessage` through a relayed handle, a close's result attachments, and the result of a relayed `invokeTool` (rule C37). `InjectMessageInput` and `MessageUpdates` carry no attachments, so a relayed message write copies nothing (rule C23). The writer whose tree supplies a path is the authority's writer (rule C20).
 51. A reference names a version. An `AttachmentRef` carries the `id` that names one version of the file (`docs/design/thread-files.md` section 1). The copy checks that the source path still holds that `id`. A path alone, from a tool argument, names the file the path holds when the write runs.
 52. A copy inserts one `files` row naming the source's `content_id`, so no bytes are copied and the 256 MiB transaction limit does not count it. It keeps `name` (redacted by rule 43 when crossing upward), `mime_type` (replaced by `application/octet-stream` when it holds a child's secret, as `tools.ts` does for a new attachment), `size`, `metadata`, `width`, and `height`.
-53. Outside a close, a missing path, a changed version, or a directory fails the write and copies nothing. Inside a close, rule 39 applies.
+53. Outside a close, a missing path, a changed version, or a directory fails the write and copies nothing. Inside a close, rule 39 applies. In the result of a relayed `invokeTool`, rule C37 applies: the tool has already acted, so the item is dropped with a note.
 
 ## 12. Parent hooks
 
@@ -482,17 +796,27 @@ Each row names what the model, the network, user code, or the process can do wro
 | A child stalls without closing its session | Blocking wait | The wait ends with an error result once the child's subtree is not live (rule 36). |
 | A child is answered and then terminated before the parent reads the answer | Blocking wait | The committed answer wins (rule 36). |
 | A setup error or a setup refusal stops a run before it takes its entry | Start | `start_failed_at` is set, the entry stops waking the thread, waits on it end, and an `implicit` parent hears once (ownership decision 7, rule 38). |
+| The caller of a direct run expires, is taken over, or is aborted while the run initializes its target | Start | Initialization writes under the run's own flow, so it completes or ends as an abort. The start obligation holds, and `start_failed_at` stays null (rule C35). |
 | A child hits its turn limit | Close | The parent hears that the limit was reached without a result, with the last reply labelled, and a blocking call gets an error result (rules 5 and 38). |
 | A child awaits a human who never answers | Blocking wait | The wait holds. Abort, terminate, or answer the child. |
 | A result attachment was deleted or replaced before the close | Close | The delivery degrades to text with a note, and the close commits (rule 39). |
 | The parent is terminated when the child closes | Close | The queue entry is dropped, and the close commits. |
 | A child's secret reaches a result, an error, a notification, a label, or a file name | Upward crossing | Redacted with the child's secrets before admission (rule 43). |
 | A hook returns a free-text `subagent_id` | `before_create_message` | The hook fails (rule 24). |
-| Code calls `invokeTool`, a message write, `setEnv`, a file write, or `runAgent` through a handle on another thread | Relayed handle | The promise rejects with `RelayedHandleUnsupported`, code `relayed_handle_unsupported`, and nothing runs or registers on either thread (rules C1 and C13). |
-| A parent's hook queues work on a child, or terminates it, and expires before the commit | Relayed write | The fence reads the chain at commit and refuses, and nothing is admitted or marked (rules C7 and C16). |
-| A tool with a `uses` list queues a tool on a child through a handle | Relayed admission | The target is checked against the caller's `uses` before admission, and a target outside it throws (rule C15). |
-| Queued tool arguments, or a value written with `setValue` through a handle, hold a secret of the source | Admission, key-value write | The call throws, prints no value, and writes nothing (rules C9 and C17). |
+| A parent's hook writes to a child, or terminates it, and expires before the commit | Relayed write | The fence reads the chain at commit and refuses with `HandleExpired`, and nothing is admitted, written, or marked (rules C7, C16, and C30). |
+| A tool with a `uses` list queues or invokes a tool on a child through a handle | Relayed admission, direct run | The target is checked against the writer's `uses` first. A target outside it makes `queueTool` throw and `invokeTool` return an error result, and nothing is admitted or claimed (rule C15). |
+| Queued or invoked tool arguments, or a value written through a handle with `setValue`, `setEnv` as text, or a file write, hold a secret of the source | Admission, direct run, data write | The call fails, prints no value, and writes nothing (rules C9, C17, C22, and C24). |
+| A parent's code injects or updates a message on a child whose hooks would see a secret of the parent | Relayed message write | The draft is redacted with the full set before the child's first hook (rules C23 and C36). |
+| A parent's tool invokes a tool on a child that hangs, and the parent is aborted | Direct run on another thread | The abort reaches the child's direct run, which settles, so the parent's abort does not wait forever (rule C29). |
+| A parent's code invokes a tool on a child that is running | Direct run on another thread | `ThreadBusy`, before any code runs (rule C24). |
+| A child's handler makes a blocking create-or-continue on its parent that selects the child itself, or a cycle closes through another blocking wait | Blocking wait | `subagent_wait_cycle`, and no entry or wait row commits (rule C34). |
+| The parent's flow is taken over by another process while a child's direct run writes for it | Direct run on another thread | The write is refused with `HandleExpired`, and the child's run still settles and releases its claim (rule C30). |
+| Two threads' hooks write to each other through handles | Relayed message write | The write depth crosses, so `NestedWriteLimit` stops the chain (rule C27). |
 | A secret is read with `env()` through a handle, then written on the reader's own thread | Relayed read | The value joined the reader's live set at the read, so the write redacts it (rule C18). |
+| Another handle classifies a value after this handle took its set, or while its call waits for the gate, a claim, or a handoff preflight | Every relayed write, direct run | Each disclosure and each commit reads the full set of every thread of the crossing then (rule C36). |
+| A relayed `setEnv` name, `updateMessage` or `deleteMessage` id, or file path holds a secret | Relayed write | Refused with `SecretInValue` before any hook or write, never redacted (rule C36). |
+| A caller reuses its buffer while a relayed `writeFile` waits for the store gate | Relayed data write | The bytes were copied in the call, so the stored file is the one the caller passed (rule C36). |
+| A child's tool returns a value the child classifies, or a reference to a file in its own tree, through a relayed `invokeTool` | Direct run on another thread | The text is redacted at return. The reference is copied into the caller's tree, or dropped with a note, and the result keeps its status (rule C37). |
 | A required parent hook fails to load | Hook resolution | `fatal_error` naming the relationship and the hook, or a refused creation for `after_thread_created` (rules 58 and 59). |
 | `setEnv` meets a terminated descendant or a scoped declaration | Propagation | It skips the terminated one, and stops the walk at the declarer (rule 48). |
 | A transferred `text` value is named in a child's prompt | Interpolation | Refused, because the `transfer` mark decides (rule 47). |
@@ -534,7 +858,8 @@ The operator decided these on 2026-12-01, after GPT-6.2 Astra and Gemini 4 Neon 
 8. On a child, a handoff does not change `ThreadState.arguments`, and creation keys win over handoff keys in interpolation (rules 29 and 30).
 9. Rows 3 to 5 of rule 38's table, and the start-failure message. Row 5 follows Runtime section 8.3 over the package's documentation of `StopSessionOptions.result`.
 10. `subagent_max_instances` as an `error_code`.
-11. A relayed handle starts no work on the other thread (rules C1, C13, and C17). Section 6a, "The divergence and the ledger", holds the entry's text.
+11. M3b-1 recorded "A relayed handle starts no work on the other thread" (rules C1, C13, and C17). M3b-6a narrows it, and M3b-6b deletes it and records "A write through a handle on another thread refuses a secret of the writer" (rules C17, C22, C24, C36, and C37). Section 6a, "The divergence and the ledger", holds the texts.
+12. `subagent_wait_cycle` as an `error_code`, and the refusal of a blocking wait that would close a cycle (rule C34).
 
 ## 17. Not in M3b
 
@@ -564,5 +889,6 @@ The pull requests and what each builds:
 - **M3b-3, blocking waits and the tree's lifetime.** Section 7 and thread-ownership M3b decisions 2 to 4, with the CLI's human answer.
 - **M3b-4, files, values, and immediate spawning.** Sections 10, 11, and 13. The design review of `56df693` raised a finding that belongs here, and M3b-1 leaves it to this pull request. Its finding 11 reads: "M3b-4 relayed messages accept attachments. The package permits inline bytes as well as references, so forwarding to ordinary admission can create target files directly. Specify inline-byte refusal or an explicit byte policy and sanitize copied file metadata before insertion in either direction. For a multi-hop handle, specify which source tree supplies the path and verify its version there. Exempt intentionally transferred, classified `scopedEnv` values from rule 17's blanket redaction." M3b-4 decides whether a relayed attachment may carry inline bytes, sanitizes copied file metadata in both directions, names the tree a multi-hop handle's path resolves in and checks its version there, and keeps a classified `scopedEnv` value out of rule 17's redaction.
 - **M3b-5, parent hooks.** Section 12.
+- **M3b-6, relayed handles that match the spec.** Section 6a as revised on 2026-12-04, in two pull requests. M3b-6a opens the members whose call awaits no code of the target: `runAgent`, `setEnv`, the file writes, `deleteMessage`, `notifyParent`, and `setStatus`, with the data parts of rule C36 and `Authority.writer`. M3b-6b opens `injectMessage`, `updateMessage`, and `invokeTool`, and builds rules C34 to C38. It covers `infrastructure:runtime:fc8cb7d6` and `specification:hooks:118d0ec4`. `docs/plans/briefs/m3b-6.md` is the brief.
 
 Each build reads the Subagents page and Runtime sections 7, 8, and 10 for statements that carry no keyword, and adds the ones it finds to `requirements.extra.json`.

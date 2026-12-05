@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { TestClock } from "effect/testing"
 import { admitEntry, appendMessages, drainEntries, settleRun } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external } from "#runtime/store/model.ts"
+import { external, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -386,6 +386,25 @@ describe("ThreadStore", () => {
         expect(yield* messageStore.deleteMessage(thread.id, second?.id ?? "", external)).toBe(true)
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
         expect(left.messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual(["outer result"])
+      }).pipe(Effect.provide(inMemory)),
+    )
+
+    // M3b-6a fix round 1, R4: a deadline that passes while the delete works rolls back the message and its results.
+    it.effect("deleteMessage commits nothing when its origin expires after the first fence", () =>
+      Effect.gen(function* () {
+        const threadStore = yield* ThreadStore
+        const messageStore = yield* MessageStore
+        const thread = yield* threadStore.createThread({ agentId: "assistant" })
+        const [assistant] = yield* appendMessages(thread.id, [
+          { role: "assistant", content: null, tool_calls: toolCalls("call-1") },
+          { role: "tool", content: "1", tool_call_id: "call-1" },
+        ])
+        let checks = 0
+        const origin: WriteOrigin = { kind: "handle", flowId: null, terminated: null, expired: () => checks++ > 0 }
+        const outcome = yield* Effect.result(messageStore.deleteMessage(thread.id, assistant?.id ?? "", origin))
+        expect(Result.isFailure(outcome) ? outcome.failure._tag : outcome.success).toBe("HandleExpired")
+        const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
+        expect(left.messages.map((m) => m.role)).toEqual(["assistant", "tool"])
       }).pipe(Effect.provide(inMemory)),
     )
 

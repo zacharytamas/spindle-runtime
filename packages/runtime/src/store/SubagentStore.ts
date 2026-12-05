@@ -5,7 +5,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
+import { type Database, fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import {
   stored,
@@ -333,7 +333,9 @@ const setStatusText = ({ sql, selectRun, fence }: Database) =>
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      yield* writeStatusText(sql)(threadId, text, yield* classifiedAt(sql, threadId, secrets))
+      // Rule C25: through a relayed handle, the full set of the crossing (rule C36).
+      const known = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, threadId, secrets))
+      yield* writeStatusText(sql)(threadId, text, known)
       const late = yield* fence(threadId, row, origin)
       if (late) return yield* late
     },

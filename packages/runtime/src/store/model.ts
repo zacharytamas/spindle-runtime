@@ -1,5 +1,6 @@
 import type { EnvValueType, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
 import { Data, type Effect } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 
 export interface Thread {
@@ -117,7 +118,7 @@ export class InvalidMessagesQuery extends Data.TaggedError("InvalidMessagesQuery
 // Design note rule C17: a value written through a handle on another thread holds a secret of the writer.
 export class SecretInValue extends Data.TaggedError("SecretInValue") {
   override get message() {
-    return "setValue through a handle on another thread holds a secret of the caller, so Spindle wrote nothing"
+    return "A write through a handle on another thread holds a secret of the caller, so Spindle wrote nothing"
   }
 }
 
@@ -200,6 +201,9 @@ export type WriteOrigin =
       readonly terminated: number | null
       readonly expired: () => boolean
       readonly chain?: Chain
+      // Design note rule C36: set on a write through a relayed handle. The full set of its crossing, read in the
+      // caller's transaction: the live set joined with what every thread of the crossing classifies then.
+      readonly fullSet?: (sql: SqlClient) => Effect.Effect<ReadonlySet<string>, SqlError>
     }
 
 export const external = { kind: "external" } satisfies WriteOrigin

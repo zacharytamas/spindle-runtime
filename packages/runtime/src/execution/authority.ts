@@ -1,8 +1,11 @@
 import { Effect } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { type FunctionTool, isDeclaredAgent, type Loaded, lookupAssignedRaw } from "#runtime/execution/turn.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
 import type { Chain, Thread, WriteOrigin } from "#runtime/store/model.ts"
+import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // The code that asks for a handle on another thread: a local state, a relayed handle, or a lifecycle call's context.
@@ -17,8 +20,20 @@ export interface CrossingSource {
   // The names the source's definitions declare secret, which classify a text row of its thread (rule 43).
   readonly names: ReadonlySet<string>
   readonly caller?: Loaded<FunctionTool> | undefined
+  // The definition of the source's code, whose namespace resolves a name it gives (rule C21).
+  readonly definition?: Definition | undefined
   // Set when the source is itself a relayed handle.
   readonly authority?: Authority | undefined
+}
+
+// Design note rule C20: the code that holds the handle. Its definition resolves runAgent (rule C21), its tool's uses list
+// governs queueTool (rule C15), and its names classify a text row of its own thread (rule C36, R1).
+interface HandleWriter {
+  readonly threadId: string
+  readonly definition: Definition | undefined
+  // A hook, a handler, or code at rest has no tool.
+  readonly tool: Loaded<FunctionTool> | undefined
+  readonly names: ReadonlySet<string>
 }
 
 // A relayed handle's own link adds no expiry of its own. Its prefix already holds every expiry it has.
@@ -48,23 +63,23 @@ export class Authority {
   readonly #chain: Chain
   // The outermost source's live secret set.
   readonly #secrets: Set<string>
-  // The names the outermost source's definitions declare secret.
-  readonly #names: ReadonlySet<string>
-  // The tool whose state took the outermost handle. Only queueTool reads it (rule C15).
-  readonly #caller: Loaded<FunctionTool> | undefined
+  // The code that took the outermost handle (rule C20).
+  readonly #writer: HandleWriter
+  // Fix round 1, R1: each thread of the crossing, with the names its own definitions declare secret.
+  readonly #names: ReadonlyMap<string, ReadonlySet<string>>
 
   private constructor(
     target: Thread,
     chain: Chain,
     secrets: Set<string>,
-    names: ReadonlySet<string>,
-    caller: Loaded<FunctionTool> | undefined,
+    writer: HandleWriter,
+    names: ReadonlyMap<string, ReadonlySet<string>>,
   ) {
     this.#target = target
     this.#chain = chain
     this.#secrets = secrets
+    this.#writer = writer
     this.#names = names
-    this.#caller = caller
   }
 
   get target() {
@@ -79,23 +94,31 @@ export class Authority {
     return this.#secrets
   }
 
-  get names() {
-    return this.#names
+  get writer() {
+    return this.#writer
   }
 
-  get caller() {
-    return this.#caller
+  get names() {
+    return this.#names
   }
 
   // Rule C4, the one builder. The new chain is the source's chain followed by the source's own link.
   static readonly cross = Effect.fnUntraced(function* (source: CrossingSource, target: Thread) {
     const outer = source.authority
     const secrets = outer?.secrets ?? source.secrets
-    yield* classify(target, secrets)
+    const classified = yield* classify(target, secrets)
+    const names = new Map(outer?.names ?? [[source.threadId, source.names]])
+    names.set(target.id, classified.secrets.names)
     const chain: Chain = outer
       ? [...outer.chain, { threadId: source.threadId, origin: held }]
       : [...(source.chain ?? []), { threadId: source.threadId, origin: source.origin }]
-    return new Authority(target, chain, secrets, outer?.names ?? source.names, outer ? outer.caller : source.caller)
+    const writer = outer?.writer ?? {
+      threadId: source.threadId,
+      definition: source.definition,
+      tool: source.caller,
+      names: source.names,
+    }
+    return new Authority(target, chain, secrets, writer, names)
   })
 }
 
@@ -104,14 +127,29 @@ export const cross = Authority.cross
 export const chainExpired = (chain: Chain) =>
   someIndex(chain, (link) => link.origin.kind === "handle" && link.origin.expired())
 
+// Rule C36: the full set of a crossing, the live set joined with what every thread of it classifies in the caller's
+// transaction. Its threads are every link of the chain, the writer's among them, and the target. R1: each thread's text
+// rows are classified by its own declared names. A link whose names no crossing learned classifies by type alone.
+const fullSet = (authority: Authority) => {
+  const threads = [...new Set([...authority.chain.map((link) => link.threadId), authority.target.id])]
+  const none: ReadonlySet<string> = new Set()
+  const known = (threadId: string) => ({ values: authority.secrets, names: authority.names.get(threadId) ?? none })
+  return (sql: SqlClient) =>
+    Effect.map(
+      Effect.forEach(threads, (threadId) => classifiedAt(sql, threadId, known(threadId)), { concurrency: 1 }),
+      (sets) => new Set(sets.flatMap((set) => [...set])),
+    )
+}
+
 // Rule C7: the origin the store fences a relayed write on. A relayed handle acts as an external caller (rule 28), so its
-// flow and its termination snapshot are null.
+// flow and its termination snapshot are null. Every write through it checks its data with the full set (rule C36).
 export const originOf = (authority: Authority): WriteOrigin => ({
   kind: "handle",
   flowId: null,
   terminated: null,
   expired: () => chainExpired(authority.chain),
   chain: authority.chain,
+  fullSet: fullSet(authority),
 })
 
 // Rule C12: an admission's provenance names the chain's last link, the immediate source.

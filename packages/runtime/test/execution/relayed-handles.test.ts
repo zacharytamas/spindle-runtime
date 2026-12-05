@@ -7,8 +7,8 @@ import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { childHandle, createChild, invoke, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
-// Design note section 6a, rules C1 and C13: a handle on another thread refuses every method that would start a run on
-// its target in the caller's call, run a target hook, or change what the target's later runs read.
+// Design note section 6a, rules C1 and C13: after M3b-6a a handle on another thread refuses only the methods that run
+// code of its target in the caller's call, which M3b-6b opens. The members M3b-6a opened have their own suites.
 
 // Every row a refused method could write, on the target and on the caller's own thread.
 const footprint = (...threadIds: ReadonlyArray<string>) =>
@@ -31,15 +31,6 @@ const calls = (messageId: string): Record<string, (handle: ThreadState) => Promi
   invokeTool: (handle) => handle.invokeTool("subagents", {}),
   injectMessage: (handle) => handle.injectMessage({ role: "user", content: "down" }),
   updateMessage: (handle) => handle.updateMessage(messageId, { content: "changed" }),
-  deleteMessage: (handle) => handle.deleteMessage(messageId),
-  setEnv: (handle) => handle.setEnv("RELAYED", "value", { type: "text" }),
-  writeFile: (handle) => handle.writeFile("/a.txt", "bytes", "text/plain"),
-  unlinkFile: (handle) => handle.unlinkFile("/a.txt"),
-  mkdirFile: (handle) => handle.mkdirFile("/dir"),
-  rmdirFile: (handle) => handle.rmdirFile("/dir"),
-  moveFile: (handle) => handle.moveFile("/a.txt", "/b.txt"),
-  renameFile: (handle) => handle.renameFile("/a.txt", "b.txt"),
-  runAgent: (handle) => handle.runAgent("notes"),
 })
 
 const refusal = (call: () => Promise<unknown>) =>

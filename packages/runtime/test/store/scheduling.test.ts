@@ -81,6 +81,16 @@ it.effect("every store operation prevents scheduler yields while using the conne
         treeObligations: runs.treeObligations(id),
         rootOf: runs.rootOf(id),
         readGate: runs.readGate(id, external),
+        refuseHeld: runs.refuseHeld(
+          {
+            kind: "handle",
+            flowId: null,
+            terminated: null,
+            expired: () => false,
+            fullSet: (sql) => Effect.as(sql`SELECT 1`, new Set<string>()),
+          },
+          "name",
+        ),
         subtreeBusy: runs.subtreeBusy(id),
         markInitialized: runs.markInitialized(agentRun.id, { kind: "flow", flowId: claim.flowId }),
         notifyParent: runs.notifyParent(direct.id, "note", external, { values: new Set(), names: new Set() }),

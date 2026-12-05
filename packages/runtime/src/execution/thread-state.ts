@@ -9,13 +9,7 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import {
-  type Provenance,
-  plainFields,
-  plainMetadata,
-  relayedValue,
-  type SecretInArguments,
-} from "#runtime/execution/admission.ts"
+import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
 import {
   type Authority,
   type CrossingSource,
@@ -53,6 +47,7 @@ import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
 import { gateFirst, refusedMethods } from "#runtime/execution/relayed-gate.ts"
+import { relayedAgent, relayedTarget, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
@@ -84,6 +79,7 @@ import {
   HandleExpired,
   InvalidArguments,
   invalid,
+  type SecretInValue,
   type Thread,
   type ThreadBusy,
   type ThreadNotFound,
@@ -114,6 +110,7 @@ export type AdmissionError =
   | FileRefused
   | QueueRefused
   | SecretInArguments
+  | SecretInValue
   | AttachmentRefused
 
 export interface DirectCall {
@@ -165,11 +162,17 @@ export interface RelayedControl {
   readonly queueMessage: (
     input: unknown,
     provenance?: Provenance,
+    // Set by a relayed member, whose attachment selectors are identifiers (rule C36).
+    identifiers?: boolean,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
     args: unknown,
+    // The name as the caller gave it. Without one, the resolved name is the only identifier (rule C36).
+    toolName?: string,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  // Rule C21: an agent entry with the qualified name the writer's namespace resolved.
+  readonly runAgent: (agentName: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly terminate: Effect.Effect<number, WriteError>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
 }
@@ -591,23 +594,18 @@ function environment(
         return invalid("setEnv type must be text or secret")
       await run(
         Effect.map(setEnvInherited(state.thread.id, name, value, type, origin), (row) => {
-          learnRow(secrets, row, value)
+          // Fix round 2, R6: a value the crossing's full set classifies joins the writer's live set, as rule C18 learns one.
+          learnRow(secrets, row.classified ? { ...row, type: "secret" } : row, value)
         }),
       )
     },
   }
 }
 
-// Rule C15 and review finding 1: a relayed queueTool resolves its target in the target's current agent, because the
-// queued tool runs there, and checks the uses list of the tool whose state took the outermost handle.
+// Rule C15 and review finding 1: a relayed queueTool resolves its target as relayedTarget says.
 const queueTargetOf = (state: StateContext, toolName: string) =>
   Effect.gen(function* () {
-    if (state.authority) {
-      const { agentId } = yield* (yield* ThreadStore).getThread(state.thread.id)
-      const agent = yield* assignedAgent(agentId)
-      const declares = yield* agentDeclares(agentId)
-      return yield* queueTarget(state.authority.caller, agent, toolName, state.thread.id, undefined, declares)
-    }
+    if (state.authority) return yield* relayedTarget(state.authority, toolName)
     const declares = state.execution
       ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
       : yield* agentDeclares(state.thread.agentId)
@@ -640,7 +638,7 @@ function toolMethods(
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
           const target = yield* queueTargetOf(state, toolName)
-          if (relayed) return yield* relayed.queueTool(target, given)
+          if (relayed) return yield* relayed.queueTool(target, given, toolName)
           const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
         }),
@@ -804,9 +802,10 @@ const sessionOptions = (state: StateContext, options: unknown) => {
   }
 }
 
-const ownSession = (bridge: Bridge, member: string) => async () => {
+// Rule C1: stopSession acts on the caller's own execution, which a relayed handle does not have (rule 28).
+const ownSession = (bridge: Bridge) => async () => {
   bridge.check()
-  return invalid(`${member} acts on the caller's own session, so a handle on another thread cannot call it`)
+  return invalid("stopSession acts on the caller's own session, so a handle on another thread cannot call it")
 }
 
 // Rules 25 to 28 and brief answer 9: the registry snapshot, the relayed handles, and the members a child or a relayed
@@ -818,6 +817,7 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   secrets: state.secrets.values,
   names: state.secrets.names,
   caller: state.caller,
+  definition: state.from,
   authority: state.authority,
 })
 
@@ -852,13 +852,9 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
           ),
     getParentThread: () =>
       bridge.run(parentId === null ? Effect.succeed(null) : Effect.flatMap(threads.getThread(parentId), relay)),
-    ...(state.authority === undefined
-      ? parentSignals(state, bridge)
-      : {
-          stopSession: ownSession(bridge, "stopSession"),
-          notifyParent: ownSession(bridge, "notifyParent"),
-          setStatus: ownSession(bridge, "setStatus"),
-        }),
+    // Rule C25: through a relayed handle they act as the target toward its own parent.
+    ...parentSignals(state, bridge),
+    ...(state.authority !== undefined && { stopSession: ownSession(bridge) }),
   }
 }
 
@@ -869,6 +865,7 @@ const sessionMembers = (
 ): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
+    if (relayed && state.authority) return run(relayedAgent(state.authority, relayed, name))
     return run(
       Effect.gen(function* () {
         const agent = yield* lookup("agent", name, state.from)
@@ -910,8 +907,8 @@ const valueMethods = (state: StateContext, { run, origin }: Bridge): Pick<Thread
         ? invalid("setValue takes a string key")
         : run(
             state.authority
-              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), ({ plain, check }) =>
-                  threadStore.setValue(threadId, key, plain, origin, check),
+              ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
+                  threadStore.setValue(threadId, key, plain, origin),
                 )
               : threadStore.setValue(threadId, key, value, origin),
           ),

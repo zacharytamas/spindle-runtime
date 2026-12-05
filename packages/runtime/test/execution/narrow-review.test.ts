@@ -340,7 +340,7 @@ it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of th
 })
 
 it.effect(
-  "finding 6 rule C14 every allowed method of a relayed handle passes the store gate before its arguments",
+  "finding 6 rules C14 and C36 a relayed read passes the store gate before its arguments and a write takes them first",
   () => {
     let gates = 0
     const counted = Effect.updateService(RunStore, (store) => ({
@@ -372,6 +372,7 @@ it.effect(
       }
       // The gate count each argument getter sees when the method reads it.
       const atRead: Record<string, boolean> = {}
+      let gatedAfterTaking = false
       yield* Effect.promise(async () => {
         let before = gates
         await child.getMessages({
@@ -388,11 +389,15 @@ it.effect(
             return "ordinary text"
           },
         })
+        gatedAfterTaking = gates > before
       })
       yield* settled(ref)
-      expect({ lists, atRead }).toEqual({
+      expect({ lists, atRead, gatedAfterTaking }).toEqual({
         lists: { getAgentNames: true, getModelNames: true, getPromptNames: true, emit: true },
-        atRead: { getMessages: true, queueMessage: true },
+        // Rule C36: queueMessage takes its arguments after the chain check this process knows and before the gate.
+        atRead: { getMessages: true, queueMessage: false },
+        // Fix round 1: it then passes the gate, so a member without its gate fails here.
+        gatedAfterTaking: true,
       })
     }).pipe(counted, Effect.provide(treeSetup().layer))
   },

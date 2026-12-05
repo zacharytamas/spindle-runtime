@@ -1,7 +1,7 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
-import { type Database, first, json, pending, unyielding } from "#runtime/store/database.ts"
+import { type Database, first, json, pending, refuseHeld, unyielding } from "#runtime/store/database.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
@@ -230,6 +230,8 @@ export const makeMessageStore = (db: Database) => {
     deleteMessage: Effect.fn("MessageStore.deleteMessage")(
       function* (threadId: string, messageId: string, origin: WriteOrigin) {
         const run = yield* guardWrite(threadId, origin)
+        // Design note rule C36: a crossing's message id is an identifier.
+        yield* refuseHeld(sql, origin, Effect.succeed([messageId]))
         const [active] = yield* sql<{ seq: number; tool_calls: string }>`
               SELECT seq,tool_calls FROM messages WHERE thread_id = ${threadId} AND id = ${messageId} AND flow_id = ${run?.flow_id ?? null} AND tool_calls IS NOT NULL`
         if (active && (yield* openCalls(active)).length) return yield* new CallerHasOpenCalls({ messageId })
@@ -256,6 +258,8 @@ export const makeMessageStore = (db: Database) => {
                   AND later.seq > ${parent.seq} AND later.seq < result.seq
                   AND CASE WHEN json_each.type = 'object' THEN json_extract(json_each.value, '$.id') END = result.tool_call_id)`
         }
+        // R4: a deadline can pass during the scan and the deletes, so the origin is checked again last, before the commit.
+        yield* guardWrite(threadId, origin)
         return true
       },
       sql.withTransaction,

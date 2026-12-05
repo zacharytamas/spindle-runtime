@@ -1,3 +1,5 @@
+import { someIndex } from "#runtime/untrusted.ts"
+
 const REDACTED = "[redacted]"
 
 const eligible = (secret: string) => secret.trim() !== "" && [...secret].length >= 8
@@ -12,7 +14,7 @@ export const sanitize = (value: string) => {
   return clean
 }
 
-export const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => {
+const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => {
   const patterns = new Set<string>()
   for (const secret of secrets) {
     if (!eligible(secret)) continue
@@ -55,4 +57,18 @@ export const mapStrings = <A>(
     return copy
   }
   return walk(value, new Set()) as A
+}
+
+// True when any of the texts, or any string or key inside the plain value, contains a value of the set.
+export const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: ReadonlyArray<string>) => {
+  const patterns = secretPatterns(secrets)
+  if (!patterns.length) return false
+  let found = false
+  const check = (text: string) => {
+    if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
+    return text
+  }
+  for (const text of texts) check(text)
+  mapStrings(plain, check, check)
+  return found
 }
