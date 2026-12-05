@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-With M3b-6b, the ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M3b-6c changes no ledger entry. After fix round 1 of its build, 1906 tests run on its branch on Node and on Bun, and all pass.
+With M3b-6b, the ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M3b-6c changes no ledger entry. After fix round 2 of its build, 1915 tests in 121 files run on its branch on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
