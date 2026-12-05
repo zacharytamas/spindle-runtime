@@ -1,11 +1,12 @@
 import { expect, it } from "@effect/vitest"
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
-import { PlatformLive } from "#platform"
+import { PlatformLive, SqliteLive } from "#platform"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { type Chain, external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -15,6 +16,69 @@ import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+
+it.effect("C44: a message query spanning two snapshots never supplies the expired snapshot's message", () =>
+  withDatabaseFile((filename) => {
+    const atQuery = gate(),
+      proceed = gate()
+    const stores = Layer.effect(
+      MessageStore,
+      Effect.gen(function* () {
+        const messages = yield* MessageStore
+        return {
+          ...messages,
+          getMessages: (...args: Parameters<typeof messages.getMessages>) =>
+            Effect.gen(function* () {
+              atQuery.release()
+              yield* Effect.promise(() => proceed.opened)
+              return yield* messages.getMessages(...args)
+            }),
+        }
+      }),
+    ).pipe(Layer.provideMerge(storeAt(filename)))
+    return Effect.gen(function* () {
+      const target = yield* ThreadStore.use((s) => s.createThread({ agentId: "asker" }))
+      const supervisor = yield* ThreadSupervisor
+      const origin = { kind: "handle", flowId: null, terminated: null, expired: () => false } as const
+      const chain: Chain = [{ threadId: target.id, origin, guards: "insert" }]
+      const { state } = yield* atRest(target, supervisor.control(target.id), { learn: false, chain })
+      const sql = yield* SqlClient
+      // A single fixture bit publishes termination and the new message atomically to this reader.
+      yield* sql`CREATE TABLE snapshot (ended INTEGER NOT NULL)`
+      yield* sql`INSERT INTO snapshot VALUES (0)`
+      yield* sql`CREATE TEMP TABLE ended_threads AS SELECT * FROM main.threads`
+      yield* sql`UPDATE ended_threads SET terminated_at=1 WHERE id=${target.id}`
+      yield* sql`CREATE TEMP VIEW threads AS
+        SELECT * FROM main.threads WHERE (SELECT ended FROM snapshot)=0
+        UNION ALL SELECT * FROM ended_threads WHERE (SELECT ended FROM snapshot)=1`
+      yield* sql`CREATE TEMP TABLE new_messages AS SELECT * FROM main.messages WHERE 0`
+      yield* sql`INSERT INTO new_messages (thread_id,id,seq,role,content,metadata,created_at,depth,silent)
+        VALUES (${target.id},'later-message',1,'user','synthetic message','{}',1,0,0)`
+      yield* sql`CREATE TEMP VIEW messages AS SELECT * FROM new_messages WHERE (SELECT ended FROM snapshot)=1`
+
+      let ids: string[] = []
+      const query = attempt(async () => {
+        ids = (await state.getMessages()).messages.map((m) => m.id)
+      })
+      try {
+        yield* Effect.promise(() => reached(atQuery, query, "message query after admission"))
+        yield* SqlClient.use((peer) =>
+          Effect.gen(function* () {
+            yield* peer`PRAGMA busy_timeout=0`
+            const change = yield* Effect.result(peer`UPDATE snapshot SET ended=1`)
+            // A transaction holding the write lock serializes the change after the read.
+            if (Result.isFailure(change)) expect(change.failure.reason._tag).toBe("LockTimeoutError")
+          }),
+        ).pipe(Effect.provide(SqliteLive({ filename })))
+      } finally {
+        proceed.release()
+      }
+      const outcome = yield* Effect.promise(() => query)
+      expect(["done", "HandleExpired"]).toContain(outcome)
+      expect(ids).toEqual([])
+    }).pipe(Effect.provide(makeLayer(treeSetup().setup, { stores })))
+  }),
+)
 
 for (const peer of ["second store", "second process"] as const) {
   it.effect(`C44: a state read honors its guard's termination by a ${peer}`, () =>
