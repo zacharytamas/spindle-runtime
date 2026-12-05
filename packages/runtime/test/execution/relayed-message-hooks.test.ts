@@ -1,5 +1,12 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, defineTool, type Message, type ThreadState } from "@standardagents/spec"
+import {
+  type AttachmentRef,
+  defineAgent,
+  defineHook,
+  defineTool,
+  type Message,
+  type ThreadState,
+} from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -7,6 +14,9 @@ import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { NestedWriteLimit } from "#runtime/execution/hooks.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { parseFilePath } from "#runtime/store/file-path.ts"
+import { external } from "#runtime/store/model.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { classify, family, holdingConnection, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, row, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -342,6 +352,69 @@ for (const phase of ["before", "after"] as const) {
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["hold"] }))))
   })
 }
+
+// Fix round 1, S5: the commit redacts every persisted text field a hook can write, not only content and metadata, and
+// keeps the runtime's provenance.
+it.effect("C36: a message commit redacts every text field a target hook wrote and keeps provenance", () => {
+  const entered = gate(),
+    finish = gate()
+  const label = "audit-fixture-label"
+  let file: AttachmentRef | undefined
+  const tag = defineHook({
+    id: "tag",
+    hook: "before_create_message",
+    execute: async (_, m) => {
+      entered.release()
+      await finish.opened
+      expect.assert(file)
+      const text = m.content ?? ""
+      return {
+        ...m,
+        name: text,
+        tool_call_id: text,
+        reasoning_content: text,
+        reasoning_details: text,
+        prompt: text,
+        metadata: { ...m.metadata, [text]: text, subagent_id: text },
+        attachments: [{ ...file, name: text, description: text }],
+      }
+    },
+  })
+  const { setup } = treeSetup({}, { hooks: [tag], agent: { hooks: ["tag"] } })
+  return Effect.gen(function* () {
+    const { id, ref, own, root } = yield* family
+    yield* Effect.promise(() => root.writeFile("/doc", "parent file", "text/plain"))
+    file = yield* FileStore.use((s) => s.attachmentRef(id, parseFilePath("/doc"), external))
+    const separate = yield* stateAtRest(ref)
+    const parent = yield* Effect.promise(() => own.getParentThread())
+    expect.assert(parent)
+    const pending = parent.injectMessage({ role: "assistant", content: label })
+    try {
+      yield* Effect.promise(() => reached(entered, pending, "draft"))
+      yield* Effect.promise(() => separate.setEnv("FIXTURE", label, { type: "secret" }))
+    } finally {
+      finish.release()
+    }
+    const message = yield* Effect.promise(() => pending)
+    const sql = yield* SqlClient
+    const [stored] = yield* sql<
+      Record<string, unknown>
+    >`SELECT * FROM messages WHERE thread_id=${id} AND id=${message.id}`
+    expect(JSON.stringify(stored)).not.toContain(label)
+    expect(stored).toMatchObject({
+      name: "[redacted]",
+      tool_call_id: "[redacted]",
+      reasoning_content: "[redacted]",
+      reasoning_details: "[redacted]",
+      prompt: "[redacted]",
+      subagent_id: ref,
+    })
+    expect(JSON.parse(String(stored?.metadata))).toEqual({ "[redacted]": "[redacted]", subagent_id: ref })
+    expect(JSON.parse(String(stored?.attachments))).toMatchObject([
+      { id: file?.id, path: "/doc", name: "[redacted]", description: "[redacted]" },
+    ])
+  }).pipe(Effect.provide(makeLayer(setup)))
+})
 
 it.effect("C36: a message commit redacts a classification made while its target hook was running", () => {
   const entered = gate(),
