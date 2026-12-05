@@ -6,6 +6,7 @@ import { attachmentFields, type Provenance, plainFields, type Writer } from "#ru
 import type { Authority } from "#runtime/execution/authority.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { AdmissionError, RelayedControl } from "#runtime/execution/thread-state.ts"
+import { projectAttachment } from "#runtime/execution/tools.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
 import { nowMicros } from "#runtime/store/database.ts"
@@ -259,12 +260,14 @@ const returnedFiles = (
   })
 
 // Fix round 1, S9: what the caller sees is redacted last. Every string and key of a result, except its status and its
-// attachments, is redacted with the full set once its text is final.
+// attachments, is redacted with the full set once its text is final. Fix round 2, T8: so is every display field of each
+// attachment. A copied reference keeps its version and its path in the receiver's tree.
 export const redactedResult = (result: ToolResult, full: ReadonlySet<string>): ToolResult => {
   const redact = redactor(full)
   const { status, attachments, ...rest } = result
   const text = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
-  return { status, ...text, ...(attachments !== undefined && { attachments }) }
+  const shown = attachments?.flatMap((ref) => projectAttachment(ref, redact) ?? [])
+  return { status, ...text, ...(shown !== undefined && { attachments: shown }) }
 }
 
 // Design note rule C37: a direct run's attachments cross as returnedFiles says. The result keeps its status, and its
