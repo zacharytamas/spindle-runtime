@@ -27,7 +27,7 @@ import { atRest, type DirectCall, type ThreadControl } from "#runtime/execution/
 import { callTarget, failed } from "#runtime/execution/tools.ts"
 import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { toPlain } from "#runtime/store/json.ts"
+import { toPlainObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type FlowEnded,
@@ -322,10 +322,10 @@ export const relayedInvoke = (
 ): Promise<ToolResult> => {
   if (typeof name !== "string") return run(Effect.fromResult(invalidInput("invokeTool takes a string name")))
   if (!Predicate.isObject(input)) return run(Effect.fromResult(invalidInput("invokeTool takes an object of arguments")))
-  const plain = toPlain(input)
+  const plain = toPlainObject(input)
   if (Result.isFailure(plain))
     return run(Effect.fail(notJson("the invokeTool arguments", plain.failure, authority.secrets)))
-  const args = plain.success as Record<string, unknown>
+  const args = plain.success
   const release = pendingOn(authority.chain, `tool ${name} on thread ${authority.target.id}`)
   const call = Effect.gen(function* () {
     if (holdsSecret(authority.secrets, args)) return yield* new SecretInArguments()

@@ -111,7 +111,7 @@ const nonObjectKind = (text: string): string => {
 
 // The one boundary where a value from user code becomes inert data. toJson reads each property once and describes a
 // throw with describeCause, and every later step, a policy check included, reads only the parsed copy.
-export const toPlain = (value: unknown): Result.Result<unknown, NotJson> => {
+export const toPlain = (value: unknown): Result.Result<JsonValue, NotJson> => {
   const text = toJson(value)
   return typeof text === "string" ? Result.succeed(JSON.parse(text)) : Result.fail(text)
 }

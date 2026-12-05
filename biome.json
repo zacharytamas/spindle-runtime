@@ -39,6 +39,10 @@
       ]
     },
     {
+      "includes": ["packages/runtime/src/**"],
+      "plugins": ["./packages/runtime/lint/no-unsafe-cast.grit"]
+    },
+    {
       "includes": ["**", "!packages/conformance/fixtures/**"],
       "linter": {
         "rules": {

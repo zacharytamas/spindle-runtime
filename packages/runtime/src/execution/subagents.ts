@@ -23,7 +23,7 @@ import { resolveTransfers, SubagentEnvRequired, type Transfer } from "#runtime/e
 import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { toJson, toPlain } from "#runtime/store/json.ts"
+import { toJson, toPlainObject } from "#runtime/store/json.ts"
 import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
 import {
   classifiedAt,
@@ -96,12 +96,10 @@ const valueAt = (value: unknown, path: ReadonlyArray<PropertyKey>) => {
 
 // Rule 13 and review finding 12: the child keeps the schema's output (Subagents section 5.1). It comes from user code,
 // so it is read once into inert data, and an output that is not a plain JSON object fails the call.
-const validatedOf = (output: unknown, name: string) => {
-  const plain = toPlain(output)
-  return Result.isSuccess(plain) && Predicate.isObject(plain.success) && !Array.isArray(plain.success)
-    ? Result.succeed(plain.success as Record<string, unknown>)
-    : Result.fail(toolFailure(`The validated arguments for relationship ${name} are not a plain JSON object`))
-}
+const validatedOf = (output: unknown, name: string) =>
+  Result.mapError(toPlainObject(output), () =>
+    toolFailure(`The validated arguments for relationship ${name} are not a plain JSON object`),
+  )
 
 // Rule 13: arguments are checked against the child's side A requiredSchema when the call runs. The schema is user code,
 // so it runs under the tool time limit and the inherited deadline, as an ordinary tool's validation does.

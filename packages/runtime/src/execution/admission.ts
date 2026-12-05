@@ -5,7 +5,7 @@ import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, QueueRefused, REF_FIELDS } from "#runtime/execution/tools.ts"
 import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
-import { type NotJson, toPlain } from "#runtime/store/json.ts"
+import { type NotJson, toPlainObject } from "#runtime/store/json.ts"
 import { type QueuedMessage, type QueueEntry, SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -61,9 +61,7 @@ export const notJson = (field: string, found: NotJson, secrets: ReadonlySet<stri
 // Recheck finding 10: a relayed message's metadata, read once into plain data before its provenance is added. A getter's
 // error leaves as the admission's own redacted error.
 export const plainMetadata = (metadata: object, secrets: ReadonlySet<string>) =>
-  Result.mapError(toPlain(metadata) as Result.Result<Record<string, unknown>, NotJson>, (found) =>
-    notJson("queued metadata", found, secrets),
-  )
+  Result.mapError(toPlainObject(metadata), (found) => notJson("queued metadata", found, secrets))
 
 // Narrow recheck finding 2: a relayed message's own fields are read once, and a getter's error leaves redacted.
 export const plainFields = (input: object, keys: ReadonlyArray<string>, secrets: ReadonlySet<string>) => {
@@ -117,10 +115,10 @@ const codeSnapshot = (input: unknown, secrets: ReadonlySet<string>) =>
     if (silent !== undefined && typeof silent !== "boolean") return yield* queueRefused("takes silent as a boolean")
     if (metadata !== undefined && !isRecord(metadata)) return yield* queueRefused("takes metadata as an object")
     if (!Array.isArray(attachments)) return yield* queueRefused("takes attachments as an array")
-    const plain = metadata === undefined ? Result.succeed(undefined) : toPlain(metadata)
+    const plain = metadata === undefined ? Result.succeed(undefined) : toPlainObject(metadata)
     if (Result.isFailure(plain)) return yield* notJson("queued metadata", plain.failure, secrets)
     const items = Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
-    const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success as CodeSnapshot["metadata"] }
+    const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success }
     return { snapshot, items }
   })
 
@@ -219,9 +217,9 @@ const codePolicy = (
 // The arguments are read once here, and the returned policy checks that data when the queue's transaction runs it.
 const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: ReadonlySet<string>) =>
   Effect.gen(function* () {
-    const plain = toPlain(admission.args === undefined ? {} : admission.args)
+    const plain = toPlainObject(admission.args === undefined ? {} : admission.args)
     if (Result.isFailure(plain)) return yield* notJson("queued arguments", plain.failure, secrets)
-    const args = plain.success as Record<string, unknown>
+    const args = plain.success
     const { target, side, toolName = target.qualifiedName } = admission
     const entry = { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side } as const
     // Rule C36 and R2: only a crossing's transaction reads a full set. It checks the name as given and as resolved first.
