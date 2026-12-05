@@ -16,6 +16,7 @@ import { z } from "zod"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
@@ -934,6 +935,78 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
       }).pipe(Effect.provide(makeLayer(setup, { stores })))
     })
   }
+}
+
+for (const timing of ["before the gate", "before the commit"] as const) {
+  it.effect(`C41: retained and fresh handles apply the source handoff ${timing}`, () => {
+    const marker = "source declaration sample"
+    const atWrite = gate(),
+      proceed = gate()
+    const base = treeSetup().setup
+    const setup = {
+      ...base,
+      agents: (base.agents ?? []).map((a) =>
+        a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
+      ),
+      prompts: (base.prompts ?? []).map((p) =>
+        p.name === "notes"
+          ? definePrompt({
+              ...p,
+              variables: [{ name: "REVIEW_LABEL", type: "secret", required: false, description: "Source label" }],
+            })
+          : p,
+      ),
+    }
+    // Ask the write's own policy for its verdict. Neither call sends the marker to the child.
+    const stores = Layer.effect(
+      ThreadStore,
+      Effect.gen(function* () {
+        const threads = yield* ThreadStore
+        const runs = yield* RunStore
+        return {
+          ...threads,
+          setValue: (...args: Parameters<typeof threads.setValue>) =>
+            Effect.gen(function* () {
+              if (args[1] === "retained") {
+                atWrite.release()
+                yield* Effect.promise(() => proceed.opened)
+              }
+              return yield* threads.transaction(
+                Effect.andThen(runs.refuseHeld(args[3], marker), threads.setValue(...args)),
+              )
+            }),
+        }
+      }),
+    ).pipe(Layer.provideMerge(inMemory))
+    return Effect.gen(function* () {
+      const { id, ref, root, own, live } = yield* family
+      const handoff = Effect.gen(function* () {
+        expect(yield* Effect.promise(() => root.invokeTool("successor", {}))).toMatchObject({ status: "success" })
+        expect((yield* row(id))?.agent_id).toBe("successor")
+        const current = yield* stateAtRest(id)
+        yield* Effect.promise(() => current.setEnv("REVIEW_LABEL", marker, { type: "text" }))
+      })
+      if (timing === "before the gate") yield* handoff
+      const retained = attempt(() => live.setValue("retained", "acknowledged"))
+      try {
+        yield* Effect.promise(() => reached(atWrite, retained, "retained write"))
+        if (timing === "before the commit") yield* handoff
+      } finally {
+        proceed.release()
+      }
+      const retainedOutcome = yield* Effect.promise(() => retained)
+      const current = yield* stateAtRest(id)
+      const fresh = yield* Effect.promise(() => current.getChildThread(ref))
+      expect.assert(fresh)
+      const freshOutcome = yield* Effect.promise(() => attempt(() => fresh.setValue("fresh", "acknowledged")))
+      const stored = yield* Effect.promise(() => Promise.all([own.getValue("retained"), own.getValue("fresh")]))
+      expect({ retainedOutcome, freshOutcome, stored }).toEqual({
+        retainedOutcome: "SecretInValue",
+        freshOutcome: "SecretInValue",
+        stored: [null, null],
+      })
+    }).pipe(Effect.provide(makeLayer(setup, { stores })))
+  })
 }
 
 it.effect("control C41: same-named agents in separate registries apply their own declarations", () => {
