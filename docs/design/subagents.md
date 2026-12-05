@@ -1,6 +1,6 @@
 # Subagents
 
-**Status.** Draft for milestone M3b, revised on 2026-12-01 after GPT-6.2 Astra's adversarial review of the first draft (`ac8f25a`), which found 14 blocking defects, again after its recheck of `0035aa5`, which found 8 of them partly fixed and 4 new defects, once more by the lead for the 7 edge cases its second recheck of `8e483ae` found, a fourth time for the operator's decisions of 2026-12-01, taken after GPT-6.2 Astra and Gemini 4 Neon each answered the open questions independently (section 15), and a fifth time for section 6a, after GPT-6.2 Astra's third recheck of the M3b-1 build at `6d495d5` found six defects of one class. It was revised a sixth time on 2026-12-02 for the operator's decision to narrow relayed handles (section 6a), after GPT-6.2 Astra's design review of `08f04af` found 16 blocking defects and a note. It was revised a seventh time on 2026-12-04 for M3b-6, which widens relayed handles to match the spec (section 6a, from `main` at `8b865930`). Written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 15 lists the choices the operator can overrule. How a parent's flow and a child's flow live and end together is in `docs/design/thread-ownership.md`, section "Decisions for M3b".
+**Status.** Draft for milestone M3b, revised on 2026-12-01 after GPT-6.2 Astra's adversarial review of the first draft (`ac8f25a`), which found 14 blocking defects, again after its recheck of `0035aa5`, which found 8 of them partly fixed and 4 new defects, once more by the lead for the 7 edge cases its second recheck of `8e483ae` found, a fourth time for the operator's decisions of 2026-12-01, taken after GPT-6.2 Astra and Gemini 4 Neon each answered the open questions independently (section 15), and a fifth time for section 6a, after GPT-6.2 Astra's third recheck of the M3b-1 build at `6d495d5` found six defects of one class. It was revised a sixth time on 2026-12-02 for the operator's decision to narrow relayed handles (section 6a), after GPT-6.2 Astra's design review of `08f04af` found 16 blocking defects and a note. It was revised a seventh time on 2026-12-04 for M3b-6, which widens relayed handles to match the spec (section 6a, from `main` at `8b865930`), and an eighth time on 2026-12-05 for M3b-6c, which moves every fact a call can change from the handle to a per-call context (section 6a, rules C39 to C44, from `main` at `37d1300f`). Written from Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` as installed, and Spindle at `c576279`. Section 15 lists the choices the operator can overrule. How a parent's flow and a child's flow live and end together is in `docs/design/thread-ownership.md`, section "Decisions for M3b".
 
 Today a thread has no children. `ThreadState.children` is an empty array, `getChildThread` and `getParentThread` return `null`, `setStatus` does nothing, and `notifyParent` rejects with "It arrives with M3". A side's `subagents` declarations pass the definition check and are then ignored. M3b makes a declared relationship spawn a child thread, gives the parent a registry and three lifecycle tools, routes the child's results back, and composes the child's required parent hooks.
 
@@ -100,6 +100,8 @@ This is M3b-6's revision. A relayed handle offers every member that the package'
 Every finding of the reviews listed at the end of this section is answered by a rule here, or does not apply because the rule it attacked no longer exists.
 
 Rules C1 to C18 keep the numbers that the reviews and the tests cite. C1, C13, C31, and C33 are rewritten. C8, C10, and C11 stay deleted, and their numbers are not reused. C19 to C38 are new. C34 to C38 answer the design review of `32f65aeb`. The appendix lists the sites M3b-6 opens and the rule that covers each.
+
+M3b-6c adds rules C39 to C44, "The call context". M3b-6b kept on the handle the facts that change while a call runs, and its fix rounds applied each rule at the sites a review found. The final recheck of `45746682` still found seven problems of four kinds. C39 to C44 give those facts to the call, and define each kind once. They change what C14, C18, C23, C24, C26, C32, C36, C37, and C38 say about those facts, and each of those rules now points to them.
 
 ### Who owns each fact
 
@@ -462,6 +464,78 @@ C38. **Cancellation keeps every commit made before it.** Every relayed member do
 - **Refused before any target code runs.** After its gate (rule C14), and before it runs the first target hook, a member checks everything that the fence of its own commit checks, against the store. That covers the chain, the target's termination with the snapshot of rule C19, ownership decision 8 for a delete, and whether the object its identifier names exists. A member that its own commit would refuse on facts already stored is refused there, and no target hook runs. The fence runs again at commit for facts that changed while the hooks ran.
 
 The design review of `32f65aeb` found the table below promising "nothing commits" for a message write after its insert had committed (its problem 9). It also found a stale handle running target hooks before its known refusal.
+
+### The call context
+
+M3b-6b gave each fact of a crossing an owner. For the facts that change while a call runs, that owner was the handle, `Authority`, which every call through the handle shares. The final recheck of `45746682` found seven problems, U1 to U7, and a Codex thread on #79 found one more case of U1 in a handoff. Each is one of four kinds:
+- a value checked at one point and used at a later one (U1, U6, and the handoff case);
+- declarations that one call read and another call replaced (U2 and U3);
+- a wait of the runtime outside the deadline (U4);
+- a return that skipped its fence (U5 and U7).
+
+Rules C39 to C44 move every fact that can change during a call from the handle to the call, and define each of the four kinds once.
+
+C39. **Each call through a relayed handle has one context, and every check of the call reads it.** A **call** is one invocation of a member of a relayed handle, from its gate (rule C14) until it resolves or rejects. The gate makes the call's context. Nothing of it outlives the call except what the call committed and what its live set learned. The context holds:
+- the handle's `Authority`. It now holds only facts that no call changes: the target, the chain, the writer, the deadline, the write call, the termination snapshot, and the live set, which is one object that only widens (rules C4 and C28);
+- the agent of each thread of the crossing as the gate read it, and the declarations derived from those agents (rule C41);
+- the call's liveness: its chain, a message write's termination condition on the target, and a direct run's producing flow (rule C44);
+- the call's deadline span (rule C42).
+
+Each disclosure (rule C40), each commit, and the receipt (rule C43) of the call reads the context, and nothing on the handle that another call can change. The origin a call commits under is made from its context, so a store's check at commit classifies with the call's declarations. Target code that the call runs, a hook of a message write or a direct run with everything its tool starts, gets the call's chain and deadline, so its liveness and its time limit are the call's.
+
+No fact of a call is stored on the handle, so no other call, concurrent or later, can change it. A thread's own state has no context, and every local rule stays as it is.
+
+C40. **Each disclosure reads its set at the handover.** A **disclosure point** is a point where the runtime hands crossed data to something other than the runtime: to code of the target, to storage, or to the caller. Crossed data is what a member took at the call (rule C36), and a result on its way back. At a disclosure point the call's context runs one transaction. That transaction checks the call's liveness (rule C44), reads the full set with the call's declarations (rules C36 and C41), and applies the payload's policy (rule C9). What it returns is what is handed over, and nothing the runtime waits for comes between it and the handover. So the set that governs a handover is the last set the runtime read before it. An earlier read may refuse early. It never decides what is handed over.
+
+The disclosure points follow from the definition.
+- **The entry of every target hook.** Each `before_*` and `after_*` hook of a relayed message write receives its arguments from the disclosure at its own entry. An update's message id is an identifier, so a classified id prevents the hook's entry (rule C36). A refusal or a loss of liveness at an `after_*` hook's entry skips the hooks that are left, and the call resolves with its own commit (rule C38).
+- **Every target code that a direct run hands the arguments to.** These are the entry of the tool's argument schema and of its `execute`, a handoff target's `requiredSchema`, and a lifecycle call's child `requiredSchema`. A prompt tool cannot be reached through a crossing today, because a direct invocation has no stored caller (`DIVERGENCES.md`, "Prompt tools"). When it can be, its schema and its first request become disclosure points.
+- **Every commit of crossed data.** These are a member's own commit, a handoff's commit of `threads.arguments`, and a lifecycle call's create or message.
+- **What the caller is told.** This is the receipt of `invokeTool` (rule C43), and every error a member rejects with (fix round 2 of M3b-6a, R5).
+
+Target code that has received crossed data holds it as the target's own. What that code then writes or sends is the target's act under the target's rules, and not a disclosure of the call. A check before a claim, such as the live-set check of rule C24 or the identifier check of a relayed `queueTool`, refuses early and is not a disclosure point.
+
+C41. **A call classifies with the declarations its gate fixed.** In the transaction of rule C14, the gate reads the current agent of every thread of the crossing. Those threads are every thread its chain names, and the target (rule C36). For each thread, the call's **declarations** are the names that every link of the chain carries for that thread (S7 and T6), joined with the declarations of the agent the gate read for it. So every thread of the crossing contributes its current agent's declarations, not only the target. Every check of the call classifies text rows with them: each disclosure, each commit, and each diagnostic.
+- **They belong to the call.** No other call reads or changes them. A slower call that finishes later cannot replace them, and a call never falls back to the declarations of an agent its gate did not identify.
+- **Declarations are fixed at the gate, and values at each disclosure.** A handoff on a thread of the crossing after the gate changes what the next call classifies with. The call that is running keeps the agents it identified, whose hooks and tool it runs (rule C32).
+- **A memo keyed by its inputs.** Deriving an agent's declarations reads its definition and the handoff entry that scoped it, and it can read the process's configuration, which can wait. The context may take the declarations from a process-wide memo keyed by every input of that derivation. So a memo entry stands only for the agent and entry it was derived for, and a late derivation cannot stand in for another agent. A value the derivation learns joins the live set, which only widens (rule C28).
+- **`DeclarationsPending`.** A synchronous member cannot wait. Suppose it discloses crossed data, which today only `queueTool` does, and the declarations of an agent its gate identified are not in the memo and cannot be derived without waiting. Then it throws `DeclarationsPending` before any admission or diagnostic, and never falls back to the previous agent's declarations (T5). A synchronous member that discloses nothing reads no declarations and never throws it. These are `emit`, `getAgentNames`, `getModelNames`, `getPromptNames`, and `runCode`, and the property `agentId`. The refusal ends once an awaited call in the process has derived that agent's declarations, for example any awaited member of the same handle. `DIVERGENCES.md` records it (below).
+
+C42. **The deadline bounds the call as one span.** The deadline of rule C26 is absolute. A call's **span** runs from its gate until the call has its result. A direct run's span starts when its initialization has committed `initialized_at` (rule C35). Two kinds of work happen in the span:
+- **user callbacks**: hooks, schemas, and tools, and synchronous user code that the runtime runs, such as a Zod default factory;
+- **waits the runtime owns**: the gate, every store read and transaction, every registry and configuration read, every disclosure, the publication of a result, and the receipt.
+
+The span bounds them as a whole, not one wait at a time. When the deadline passes, three things follow.
+- A call with no user callback outstanding ends at once, whatever wait of the runtime is still suspended. A direct run returns the timeout result, which passes the receipt (rule C43), and settles `idle` with `direct_tool`, which releases its claim. A message write rejects with `HandleExpired`, unless its own commit committed (rule C38).
+- A call with a user callback outstanding ends the same way, except that a direct run's settlement waits for that callback, as ownership decision 5 requires. The claim is released when the callback returns.
+- Each user callback is also bounded by the earlier of the deadline and its own limit (rule C26).
+
+Synchronous user code cannot be outstanding at a point where the runtime observes the deadline. The setup of every direct run calls `prepareSides`, which converts each exposed tool's schema with `toJSONSchema`. That conversion runs a Zod default factory (the final recheck of `45746682`, note 4). The factory runs to completion inside the span. It can delay the observation of an expiry until it returns, and it holds nothing afterward. A factory that never returns blocks the process, as any synchronous user code does, and no deadline can stop it. Initialization is outside the span, under its own limit (rule C35).
+
+C43. **Every result of `invokeTool` passes one receipt.** A relayed `invokeTool` has no own commit (rule C38). Its **receipt** takes that place. The receipt is one transaction, which the caller's member runs once it has the call's result, whatever produced that result:
+- the tool;
+- a refusal before the claim, or at a disclosure;
+- a timeout in preparation or in the tool;
+- the aborted, terminated, or lost result of rule C31's table.
+
+The receipt checks every link of the caller's chain (rule C44). It reads the full set with the call's declarations, and with it redacts every string and key the caller sees, each attachment's display fields included (T8). The call resolves with what the receipt returns, and with nothing else. When a link has ended, the call rejects with `HandleExpired`, whatever the run produced. So no path of the run reaches a caller whose chain has ended (U5).
+
+The run's **publication** comes before the receipt, inside the run, before it settles (rule C37). It needs the producing flow, so it stays in the run, as one transaction fenced on the producer's flow and the chain (S1). It copies the returned files into the receiver. The receiver must be writable exactly when the publication would change it (U7). So the transaction first decides by reads which items can be copied, and drops the others with a note:
+- an item that is not a versioned reference, or that no longer resolves in the producer's tree (S10);
+- every item, when the receiver's `/attachments` is held by something that is not a directory.
+
+Only when an item is left does the transaction require a writable receiver, then create the directory and copy. A publication that copies nothing keeps the tool's status and its drop note (T9).
+
+C44. **Liveness is read from the store, and memory only refuses.** A call is **live** while three things hold:
+- every link of its chain holds, which means each link's flow still holds its thread and its origin has not expired (rules C7 and C30);
+- for a message write, the target's termination still meets the member's condition (rule C19 and S2);
+- for a direct run, its producing flow still holds the target (S1).
+
+The context may answer "not live" from memory: a link that this process saw end, a termination that this database announced (T1), or an abort of a flow of the chain (rule C29). It answers "live" only from a store read. A disclosure, a commit, and the receipt each read liveness in their own transaction. Every other operation reads it at its gate, just before the operation. That includes every state operation of target code that the call runs, before it shows a value or commits (U6). That code's state has the call's chain, which for a message write ends with the target's guard (rule C20 and S2). It passes the same store gate as a relayed handle, over that chain.
+
+A store read is the only way one process learns what another committed. So the target code of a call pays one indexed read of each thread of its chain for each of its operations. The poll of T2 and the notice of T1 only make a waiting member settle sooner. Neither decides a handover.
+
+A property or a synchronous member cannot wait. While another transaction in this process holds the connection, it checks only memory (rule C14). Until that code's next awaited operation, it can then show target code the target's own data after another process terminated the target. It never discloses crossed data that way, because a disclosure is a transaction.
 
 ### What ends the work a crossing started
 
