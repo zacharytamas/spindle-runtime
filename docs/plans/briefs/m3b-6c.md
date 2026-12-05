@@ -11,13 +11,32 @@
 
 Read them with `ThreadState` in `@standardagents/spec` 0.45.13.
 
-**Rules this work builds.** Section 6a of `docs/design/subagents.md`, as revised on 2026-12-05: rules C39 to C44, "The call context", and the lines of C14, C18, C23, C24, C26, C32, C36, C37, and C38 that now point to them. It keeps everything the final recheck of `45746682` confirmed: C38's own-commit receipt, T1, T3, T4, T5, and T8, and three regression controls. Those controls are a source abort around the member's own commit, a forced recovery of the caller that clears a wait the target owns, and an abort of the middle of three links.
+**Rules this work builds.** Section 6a of `docs/design/subagents.md`, as revised on 2026-12-05 after the design review of `e7e03c99`: rule C36 as narrowed, rules C39 to C44, "The call context", and the lines of C9, C14, C23, C24, C26, C32, C37, and C38 that now point to them. It keeps everything the final recheck of `45746682` confirmed: C38's own-commit receipt, T1, T3, T4, T5, and T8, and three regression controls. Those controls are a source abort around the member's own commit, a forced recovery of the caller that clears a wait the target owns, and an abort of the middle of three links.
 
 **Scope.**
-- U1 to U7 of `docs/plans/briefs/m3b-6.md`, "After fix round 2", and the Codex thread on #79 that found U1 in a handoff;
+- U1 to U7 of `docs/plans/briefs/m3b-6.md`, "After fix round 2", and the Codex thread on #79 that found U1 in a handoff, as the table at the end maps them;
+- the ten problems of the design review of `e7e03c99`, as the same table maps them;
 - follow-up items 8, 9, and 10 of `docs/plans/milestones.md`.
 
 Nothing else from the follow-up list.
+
+## The operator's decision on 2026-12-05: a narrower secret guarantee
+
+Rule C36 promised that no value classified secret on any thread of the crossing reaches target code at any disclosure, including a value classified partway through a call. The operator narrowed it.
+
+**What the spec asks.** Threads section 2.3, on `envType`: "Values marked `secret` should be redacted from tool output and logs; values marked `text` may be displayed." It asks nothing about code that runs in the process.
+
+**Why.**
+- Code on one thread can already read the other thread's env in plain text through a relayed handle (rule C18).
+- `CLAUDE.md` and rule 4 treat in-process code as trusted. It may have bugs, but it is not an attacker.
+- Chasing values classified partway through a call into every entry of target code gave blocking counts of 10, 9, and 7 on #79, and 10 in the design review of this brief.
+
+**The new guarantee.**
+1. **Storage, logs, and returns are guaranteed.** A secret is never stored, logged, or returned to a caller unredacted. Each happens in one transaction, a commit or the receipt of rule C43. That transaction reads the full set inside itself. Where it needs an agent's declarations, it reads that agent inside itself too, for example a handoff's commit under its recipient. The refusals of identifiers and data writes stay (rules C17 and C22, `SecretInValue`).
+2. **Target code during a call is best effort.** Hooks, schemas, `execute`, `requiredSchema`, and a child's `requiredSchema` receive crossed data as the call's check projected it once, with the set and declarations of the call's gate, and what the call has learned since. Nothing reads the set again for each hook. Nothing is promised about a value classified by someone else after the check.
+3. **The principle for reviews.** In-process code seeing a value is not a leak. Storing, logging, or returning it unredacted is.
+
+**What it changes here.** The per-entry disclosures of the first draft go. The checks at commits, the receipt, logs, and errors stay, and a commit and the receipt now read the agents current in their own transaction. Every correctness problem of the review is fixed in full: lost results, expired callers, work past the deadline, termination, snapshots, and the receipt's authority.
 
 **Who does what.**
 - **Failing tests first:** GPT-6.2 Astra, before the build.
@@ -28,14 +47,15 @@ Rule 4 of `docs/plans/milestones.md` decides what blocks. This is one pull reque
 
 ## Why one structure
 
-The fix rounds of #79 found 10, then 9, then 7 blocking problems. Each round fixed the sites a review found, and the next review found the same rule missing at the next site. All seven open problems are cases of four ideas, which the code applied one site at a time:
+The fix rounds of #79 found 10, then 9, then 7 blocking problems. Each round fixed the sites a review found, and the next review found the same rule missing at the next site. The open problems, with the design review's, are cases of five ideas, which the code applied one site at a time:
 
 | Idea | Problems | Rule |
 |---|---|---|
-| A value is checked at one point and used at a later one | U1, U6, the handoff case | C40 and C44 |
+| A value is checked at one point and stored or returned at a later one | The handoff case, review problems 1 to 5 and 9 | C36, C40, and C41 |
 | Declarations belong to a call | U2 and U3 | C39 and C41 |
-| The deadline covers every wait the runtime owns | U4 | C42 |
-| Every return passes one fence | U5 and U7 | C43 |
+| The deadline covers every wait the runtime owns | U4, review problem 7 | C42 |
+| Every outcome passes one fence | U5 and U7, review problem 8 | C43 |
+| Target code reads liveness with its data | U6, review problems 6 and 10 | C38 and C44 |
 
 The root they share is that the facts that change during a call lived on `Authority`, which every call through a handle shares. This work gives each call one context, and every check of the call reads it.
 
@@ -45,8 +65,8 @@ These are the rules of `docs/plans/briefs/m3b-3.md`, "Rules every agent follows"
 - **Do not stage** `pnpm-lock.yaml`, `pnpm-workspace.yaml`, or anything under `.claude/`. In a worktree with a local lockfile edit, call the tool directly instead of through `pnpm`.
 - **Hotspots.** `execution/thread-state.ts` gets at most one changed line per site, a call into the new module. `execution/assemble.ts` gets no edit.
 - **Delete before you add.** Each check that the section "Checks this deletes" names goes in this pull request. A new check at a site that already has one replaces it. The audit reads the diff for a check that the context made redundant and that is still there.
-- **Trust boundary.** A getter, a proxy, or a prototype trick in a payload is not a finding.
-- **The definitions decide.** Rule C40 defines the disclosure points, and the list below is the inventory at `37d1300f`. A handover of crossed data that the list misses is still a disclosure point, and gets a test.
+- **Trust boundary.** A getter, a proxy, or a prototype trick in a payload is not a finding. Neither is target code seeing a classified value partway through a call (rule C36). A finding is a value that is stored, logged, or returned unredacted.
+- **The definitions decide.** Rule C40 defines where crossed data is stored, logged, or returned, and the list below is the inventory at `37d1300f`. A point that the list misses is still a point, and gets a test.
 
 ## Files
 
