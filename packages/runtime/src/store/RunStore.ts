@@ -218,18 +218,28 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => ({
   // Design note rule C37: a direct run's result crosses back to its writer's thread. Its text is redacted with the full set,
   // and its references are copied. Fix round 1, S1: the return belongs to its producing flow, so the one transaction that
   // publishes it requires, first and again last, that the flow still holds the run and every link of the chain holds,
-  // with or without attachments. A copy also requires a receiver that can be written.
+  // with or without attachments. Fix round 2, T9: a writable receiver is required only once there is a file to copy,
+  // before the first copy and again last.
   returnResult: Effect.fn("RunStore.returnResult")(
     function* (result: ToolResult, source: string, receiver: string, origin: WriteOrigin, flowId: string) {
-      const copies = (result.attachments?.length ?? 0) > 0
+      let copies = false
       const producer: WriteOrigin = origin.kind === "handle" ? { ...origin, flowId } : { kind: "flow", flowId }
+      const writable = Effect.gen(function* () {
+        return yield* fence(receiver, yield* selectRun(receiver), origin)
+      })
       const refusal = Effect.gen(function* () {
         const held = yield* fence(source, yield* selectRun(source), producer)
-        return held ?? (copies ? yield* fence(receiver, yield* selectRun(receiver), origin) : undefined)
+        return held ?? (copies ? yield* writable : undefined)
+      })
+      const receive = Effect.gen(function* () {
+        copies = true
+        const refused = yield* writable
+        if (refused) return yield* refused
       })
       const fenced = yield* refusal
       if (fenced) return yield* fenced
-      const crossed = yield* crossedResult(sql, result, source, receiver, (yield* fullSetOf(sql, origin)) ?? new Set())
+      const full = (yield* fullSetOf(sql, origin)) ?? new Set<string>()
+      const crossed = yield* crossedResult(sql, result, source, receiver, full, receive)
       const late = yield* refusal
       if (late) return yield* late
       return crossed

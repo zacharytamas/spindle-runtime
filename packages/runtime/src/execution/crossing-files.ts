@@ -222,13 +222,15 @@ export const writerOf = (authority: Authority): Writer => ({
 })
 
 // Design note rule C37: each reference of a returned result whose version the target's tree still holds is copied into
-// the receiver's /attachments. Every other item is dropped and named, because the tool has already acted.
-const returnedFiles = (
+// the receiver's /attachments. Every other item is dropped and named, because the tool has already acted. Fix round 2,
+// T9: receive runs before the first copy, so only a return with a file to copy requires a writable receiver.
+const returnedFiles = <E>(
   sql: SqlClient,
   source: string,
   receiver: string,
   items: ReadonlyArray<unknown>,
   redact: Redact,
+  receive: Effect.Effect<void, E>,
 ) =>
   Effect.gen(function* () {
     const dropped: Array<string> = []
@@ -241,6 +243,7 @@ const returnedFiles = (
     }
     const refs: Array<AttachmentRef> = []
     if (resolved.length === 0) return { refs, dropped }
+    yield* receive
     const now = yield* nowMicros
     const occupied = yield* ensureAttachmentsDir(sql, receiver, now).pipe(
       Effect.as(undefined),
@@ -272,17 +275,18 @@ export const redactedResult = (result: ToolResult, full: ReadonlySet<string>): T
 
 // Design note rule C37: a direct run's attachments cross as returnedFiles says. The result keeps its status, and its
 // text gains one note that names each dropped item before the whole result is redacted with the full set at return.
-export const crossedResult = (
+export const crossedResult = <E = never>(
   sql: SqlClient,
   result: ToolResult,
   source: string,
   receiver: string,
   full: ReadonlySet<string>,
+  receive: Effect.Effect<void, E> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const { attachments, ...rest } = result
     if (attachments === undefined) return redactedResult(rest, full)
-    const { refs, dropped } = yield* returnedFiles(sql, source, receiver, attachments, redactor(full))
+    const { refs, dropped } = yield* returnedFiles(sql, source, receiver, attachments, redactor(full), receive)
     const note = dropped.length === 0 ? "" : `\n\nSpindle did not copy ${dropped.join("; ")}.`
     const assembled = { ...rest, ...(note !== "" && { result: `${rest.result ?? ""}${note}` }) }
     return { ...redactedResult(assembled, full), ...(refs.length > 0 && { attachments: refs }) } satisfies ToolResult
