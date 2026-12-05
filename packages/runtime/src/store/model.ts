@@ -190,7 +190,14 @@ export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path
 }
 
 // A relayed handle's chain names each origin it was reached through, with the thread that origin wrote to.
-export type Chain = ReadonlyArray<{ readonly threadId: string; readonly origin: WriteOrigin }>
+// Design note rules C24 and C29: the execution that holds a link's flow, when the link's code runs in one. A direct run on
+// another thread is pending on it from the call, and ends when its signal aborts.
+export interface LinkRun {
+  readonly signal: AbortSignal
+  readonly track: (operation: string) => () => void
+}
+
+export type Chain = ReadonlyArray<{ readonly threadId: string; readonly origin: WriteOrigin; readonly run?: LinkRun }>
 
 export type WriteOrigin =
   | { readonly kind: "external" }

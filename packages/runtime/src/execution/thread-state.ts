@@ -14,7 +14,6 @@ import {
   type Authority,
   type CrossingSource,
   chainExpired,
-  classify,
   cross,
   originOf,
   sourceOf,
@@ -234,7 +233,7 @@ export interface StateContext {
   readonly authority?: Authority | undefined
   // A relayed handle's classification of its target and the scope its env reads resolve in, read when an env read needs
   // them (rule C18).
-  readonly classification?: Effect.Effect<Classification, ClassificationError, Registry | Stores>
+  readonly classification?: ReturnType<Authority["follow"]>
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -345,7 +344,13 @@ const stateBridge = (state: StateContext) => {
   // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
   // another process recovered ends the handle before this process notices.
   const gate = authority && Context.get(services, RunStore).readGate(state.thread.id, origin)
-  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => (gate ? Effect.andThen(gate, effect) : effect)
+  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) =>
+    gate
+      ? Effect.andThen(
+          Effect.flatMap(gate, (row) => (authority ? authority.follow(row.agentId) : Effect.void)),
+          effect,
+        )
+      : effect
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
     if (refused) return Promise.reject(refused)
@@ -817,6 +822,9 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   caller: state.caller,
   definition: state.from,
   authority: state.authority,
+  deadlineNanos: (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos,
+  writeCall: state.call ?? state.writeCall,
+  run: state.execution?.run,
 })
 
 // Review finding 3: the crossing each state's own lookups make, so an after_subagent_created hook's child argument is
@@ -1050,26 +1058,6 @@ const relayedState = (authority: Authority, control: ThreadControl) =>
       hooks,
       control: control.of(target.id),
       authority,
-      classification: currentClassification(authority),
+      classification: authority.follow(),
     })
   })
-
-interface Classification {
-  readonly secrets: Secrets
-  readonly scope: EnvScope
-}
-type ClassificationError = Effect.Error<ReturnType<typeof classify>>
-
-// Review finding 4: a retained handle classifies by its target's current agent, so a handoff that declares a value
-// secret makes the next read learn it. The classification is read again only when the assignment changed.
-const currentClassification = (authority: Authority) => {
-  let cached: { readonly agentId: string; readonly value: Classification } | undefined
-  return Effect.gen(function* () {
-    const current = yield* (yield* ThreadStore).getThread(authority.target.id)
-    if (cached?.agentId === current.agentId) return cached.value
-    const { secrets, env } = yield* classify(current, authority.secrets)
-    const value = { secrets, scope: { agent: env, toolEntry: undefined, prompt: undefined } }
-    cached = { agentId: current.agentId, value }
-    return value
-  })
-}

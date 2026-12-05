@@ -1,19 +1,24 @@
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
+import { type EnvScope, loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
+import type { HookCall } from "#runtime/execution/hooks.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { type FunctionTool, isDeclaredAgent, type Loaded, lookupAssignedRaw } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import type { Chain, Thread, WriteOrigin } from "#runtime/store/model.ts"
+import type { Chain, LinkRun, Thread, WriteOrigin } from "#runtime/store/model.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
+
+// The write call of the code that holds a handle, whose depth a crossing carries (rule C27).
+export type WriteCall = Pick<HookCall, "hook" | "position" | "depth">
 
 // The code that asks for a handle on another thread: a local state, a relayed handle, or a lifecycle call's context.
 export interface CrossingSource {
   readonly threadId: string
   // The source's own write origin, without the chain it was reached through.
   readonly origin: WriteOrigin
-  // A local state's chain, which only a direct run at rest sets.
+  // A local state's chain, which a direct run and the target code a crossing runs set.
   readonly chain?: Chain | undefined
   // The source's live secret set, never a copy.
   readonly secrets: Set<string>
@@ -24,16 +29,28 @@ export interface CrossingSource {
   readonly definition?: Definition | undefined
   // Set when the source is itself a relayed handle.
   readonly authority?: Authority | undefined
+  // Rule C26: the deadline of the source's callback, its hook call, its tool callback, or its prompt callback.
+  readonly deadlineNanos?: bigint | undefined
+  // Rule C27: the source's write call.
+  readonly writeCall?: WriteCall | undefined
+  // Rule C29: the execution the source's code runs in, which the source's link carries.
+  readonly run?: LinkRun | undefined
 }
 
 // Design note rule C20: the code that holds the handle. Its definition resolves runAgent (rule C21), its tool's uses list
-// governs queueTool (rule C15), and its names classify a text row of its own thread (rule C36, R1).
+// governs queueTool and invokeTool (rule C15), and its names classify a text row of its own thread (rule C36, R1).
 interface HandleWriter {
   readonly threadId: string
   readonly definition: Definition | undefined
   // A hook, a handler, or code at rest has no tool.
   readonly tool: Loaded<FunctionTool> | undefined
   readonly names: ReadonlySet<string>
+}
+
+// Rule C18: the target's classification, and the scope an env read through the handle resolves in.
+export interface Classification {
+  readonly secrets: Secrets
+  readonly scope: EnvScope
 }
 
 // A relayed handle's own link adds no expiry of its own. Its prefix already holds every expiry it has.
@@ -54,6 +71,11 @@ export const classify = Effect.fnUntraced(function* (target: Thread, values: Set
   return { secrets: yield* loadThreadSecrets(target.id, secrets), env: agent.value.env }
 })
 
+const classification = ({ secrets, env }: Effect.Success<ReturnType<typeof classify>>): Classification => ({
+  secrets,
+  scope: { agent: env, toolEntry: undefined, prompt: undefined },
+})
+
 // Design note section 6a: what the crossings a relayed handle keeps read. The fields are ECMAScript private fields, so
 // only a value that cross made type-checks as an Authority, and a spread of one does not (rule C4). It also holds its
 // target, so a control bound to it cannot act on another thread (review finding 9).
@@ -65,21 +87,34 @@ export class Authority {
   readonly #secrets: Set<string>
   // The code that took the outermost handle (rule C20).
   readonly #writer: HandleWriter
-  // Fix round 1, R1: each thread of the crossing, with the names its own definitions declare secret.
-  readonly #names: ReadonlyMap<string, ReadonlySet<string>>
+  // Fix round 1, R1: each thread of the crossing, with the names its own definitions declare secret. K1: the target's
+  // entry follows its current agent.
+  readonly #names: Map<string, ReadonlySet<string>>
+  readonly #deadline: bigint | undefined
+  readonly #writeCall: WriteCall | undefined
+  // Rule C19: the target's termination as cross read it.
+  readonly #terminated: number | null
+  // Rule C32: the target's classification and the agent it was made for.
+  #classified: { readonly agentId: string; readonly value: Classification }
 
   private constructor(
     target: Thread,
     chain: Chain,
     secrets: Set<string>,
     writer: HandleWriter,
-    names: ReadonlyMap<string, ReadonlySet<string>>,
+    names: Map<string, ReadonlySet<string>>,
+    facts: { readonly deadline: bigint | undefined; readonly writeCall: WriteCall | undefined },
+    classified: Classification,
   ) {
     this.#target = target
     this.#chain = chain
     this.#secrets = secrets
     this.#writer = writer
     this.#names = names
+    this.#deadline = facts.deadline
+    this.#writeCall = facts.writeCall
+    this.#terminated = target.terminated
+    this.#classified = { agentId: target.agentId, value: classified }
   }
 
   get target() {
@@ -98,8 +133,39 @@ export class Authority {
     return this.#writer
   }
 
-  get names() {
+  get names(): ReadonlyMap<string, ReadonlySet<string>> {
     return this.#names
+  }
+
+  get deadline() {
+    return this.#deadline
+  }
+
+  get writeCall() {
+    return this.#writeCall
+  }
+
+  get depth() {
+    return this.#writeCall?.depth ?? 0
+  }
+
+  get terminated() {
+    return this.#terminated
+  }
+
+  // Rules C18 and C32, and K1: the classification of the target's current agent. A call that finds the agent changed
+  // classifies the target again, which widens the live set and gives every later check of the crossing the new agent's
+  // declared names. A caller that just read the agent passes it, so an unchanged agent costs no read.
+  follow(agentId?: string) {
+    return Effect.gen({ self: this }, function* () {
+      if (agentId === this.#classified.agentId) return this.#classified.value
+      const current = yield* (yield* ThreadStore).getThread(this.#target.id)
+      if (current.agentId === this.#classified.agentId) return this.#classified.value
+      const value = classification(yield* classify(current, this.#secrets))
+      this.#classified = { agentId: current.agentId, value }
+      this.#names.set(this.#target.id, value.secrets.names)
+      return value
+    })
   }
 
   // Rule C4, the one builder. The new chain is the source's chain followed by the source's own link.
@@ -111,14 +177,21 @@ export class Authority {
     names.set(target.id, classified.secrets.names)
     const chain: Chain = outer
       ? [...outer.chain, { threadId: source.threadId, origin: held }]
-      : [...(source.chain ?? []), { threadId: source.threadId, origin: source.origin }]
+      : [
+          ...(source.chain ?? []),
+          { threadId: source.threadId, origin: source.origin, ...(source.run && { run: source.run }) },
+        ]
     const writer = outer?.writer ?? {
       threadId: source.threadId,
       definition: source.definition,
       tool: source.caller,
       names: source.names,
     }
-    return new Authority(target, chain, secrets, writer, names)
+    // Rules C26 and C27: a handle of a handle keeps the deadline and the write call of the code that holds the first.
+    const facts = outer
+      ? { deadline: outer.deadline, writeCall: outer.writeCall }
+      : { deadline: source.deadlineNanos, writeCall: source.writeCall }
+    return new Authority(target, chain, secrets, writer, names, facts, classification(classified))
   })
 }
 
@@ -142,11 +215,12 @@ const fullSet = (authority: Authority) => {
 }
 
 // Rule C7: the origin the store fences a relayed write on. A relayed handle acts as an external caller (rule 28), so its
-// flow and its termination snapshot are null. Every write through it checks its data with the full set (rule C36).
+// flow is null. Rule C19: it carries the termination snapshot that cross read. Every write through it checks its data
+// with the full set (rule C36).
 export const originOf = (authority: Authority): WriteOrigin => ({
   kind: "handle",
   flowId: null,
-  terminated: null,
+  terminated: authority.terminated,
   expired: () => chainExpired(authority.chain),
   chain: authority.chain,
   fullSet: fullSet(authority),
