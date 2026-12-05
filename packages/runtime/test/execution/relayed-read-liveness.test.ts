@@ -57,6 +57,7 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
         finished = gate(),
         restore = gate()
       let outcome: string | undefined
+      let sawFixture = false
       const checkNext = async (operation: () => Promise<unknown>) => {
         ready.release()
         await read.opened
@@ -74,13 +75,19 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
             const chunks = stream[Symbol.asyncIterator]()
             try {
               expect(await chunks.next()).toMatchObject({ done: false, value: { index: 0, isLast: false } })
-              await checkNext(() => chunks.next())
+              await checkNext(async () => {
+                const chunk = await chunks.next()
+                sawFixture = !chunk.done && chunk.value.index === 1
+              })
             } finally {
               await chunks.return?.()
             }
           } else {
             expect((await state.getMessages()).messages).toEqual([])
-            await checkNext(() => state.getMessages())
+            await checkNext(async () => {
+              const { messages } = await state.getMessages()
+              sawFixture = messages.some((message) => message.id === "fixture-message")
+            })
           }
           return draft
         },
@@ -88,8 +95,10 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
       const readValue = defineTool({
         description: "Check two successive reads",
         execute: async (state) => {
-          expect(await state.getValue("empty")).toBeNull()
-          await checkNext(() => state.getValue("empty"))
+          expect(await state.getValue("version")).toBeNull()
+          await checkNext(async () => {
+            sawFixture = (await state.getValue("version")) === "fixture-version"
+          })
           return ok("checked")
         },
       })
@@ -113,8 +122,8 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
         )
         try {
           yield* Effect.promise(() => reached(ready, operation, "first successful read"))
-          // Only the store's liveness input changes. Both workers remain live. The copy lets a
-          // single-transaction implementation and a post-read fence observe the same fixture.
+          // A private snapshot supplies the changed liveness and data together. Both workers
+          // remain live, and both a transaction and a post-read fence see the same fixture.
           yield* sql`CREATE TEMP TABLE threads AS SELECT * FROM main.threads`
           try {
             const changed =
@@ -122,9 +131,19 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
                 ? yield* sql`UPDATE temp.threads SET flow_id='fixture-successor' WHERE id=${id} AND flow_id IS NOT NULL RETURNING id`
                 : yield* sql`UPDATE temp.threads SET terminated_at=1 WHERE id=${ref} AND terminated_at IS NULL RETURNING id`
             expect(changed).toHaveLength(1)
+            if (member === "getMessages") {
+              yield* sql`CREATE TEMP TABLE messages AS SELECT * FROM main.messages WHERE 0`
+              yield* sql`INSERT INTO temp.messages (thread_id,id,seq,role,content,metadata,created_at,depth,silent)
+                VALUES (${ref},'fixture-message',1,'user','fixture message','{}',1,0,0)`
+            } else if (member === "direct getValue") {
+              yield* sql`CREATE TEMP TABLE kv AS SELECT * FROM main.kv WHERE 0`
+              yield* sql`INSERT INTO temp.kv (thread_id,key,value) VALUES (${ref},'version','"fixture-version"')`
+            }
             read.release()
             yield* Effect.promise(() => reached(finished, operation, "read under the changed snapshot"))
           } finally {
+            if (member === "getMessages") yield* sql`DROP TABLE IF EXISTS temp.messages`
+            if (member === "direct getValue") yield* sql`DROP TABLE IF EXISTS temp.kv`
             yield* sql`DROP TABLE temp.threads`
           }
         } finally {
@@ -132,7 +151,7 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
           restore.release()
         }
         yield* Effect.promise(() => operation)
-        expect(outcome).toBe("HandleExpired")
+        expect({ outcome, sawFixture }).toEqual({ outcome: "HandleExpired", sawFixture: false })
       }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }))))
     },
   )
