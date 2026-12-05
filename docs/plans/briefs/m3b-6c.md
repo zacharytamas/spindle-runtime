@@ -20,6 +20,13 @@ Read them with `ThreadState` in `@standardagents/spec` 0.45.13.
 
 Nothing else from the follow-up list.
 
+**Who does what.**
+- **Failing tests first:** GPT-6.2 Astra, before the build.
+- **Build:** Claude Opus 5.5, until the tests pass.
+- **Review:** a full behavior audit by GPT-6.2 Astra at the code-ready head, because the work changes lifetimes, and what is stored and returned, across threads. The audit applies the principle of rule C36.
+
+Rule 4 of `docs/plans/milestones.md` decides what blocks. This is one pull request.
+
 ## The operator's decision on 2026-12-05: a narrower secret guarantee
 
 Rule C36 promised that no value classified secret on any thread of the crossing reaches target code at any disclosure, including a value classified partway through a call. The operator narrowed it.
@@ -37,13 +44,6 @@ Rule C36 promised that no value classified secret on any thread of the crossing 
 3. **The principle for reviews.** In-process code seeing a value is not a leak. Storing, logging, or returning it unredacted is.
 
 **What it changes here.** The per-entry disclosures of the first draft go. The checks at commits, the receipt, logs, and errors stay, and a commit and the receipt now read the agents current in their own transaction. Every correctness problem of the review is fixed in full: lost results, expired callers, work past the deadline, termination, snapshots, and the receipt's authority.
-
-**Who does what.**
-- **Failing tests first:** GPT-6.2 Astra, before the build.
-- **Build:** Claude Opus 5.5, until the tests pass.
-- **Review:** a full behavior audit by GPT-6.2 Astra at the code-ready head, because the work changes lifetimes and disclosures across threads.
-
-Rule 4 of `docs/plans/milestones.md` decides what blocks. This is one pull request.
 
 ## Why one structure
 
@@ -158,35 +158,61 @@ These checks stay:
 
 ## Tests (Astra, written first)
 
-Each test fails on `main` for the right reason. A refusal pairs with a success on the same fixture. Put the tests in `test/execution/relayed-call-context.test.ts` (problems U1 to U7 and the declarations) and `test/execution/relayed-disclosures.test.ts` (one per disclosure point).
+Each new test fails on `main` for the right reason. A test that already passes on `main` is a control: say so in its title and keep it. A refusal pairs with a success on the same fixture. Put the tests in `test/execution/relayed-call-context.test.ts` (the U items, the review's problems, and the declarations) and `test/execution/relayed-guarantees.test.ts` (one per point where crossed data is stored, logged, or returned).
 
 Your probes in `/Users/zachary/Development/worktrees/spindle-runtime/t3-346c3fe6-cd3c49e8ec1d6a43/packages/runtime/test/execution/pr79-round2.test.ts` are the starting point, and your report beside them, `docs/plans/trail/reviews/pr-79-45746682.md`, gives each scenario. When the build renames or replaces a store method that a probe wraps, the builder moves the wrap to the new method and keeps the scenario, and says so in the pull request.
 
+No test asserts what target code received partway through a call. Under rule C36 that is best effort. Each test asserts what is stored, logged, or returned, a promise's outcome, a claim, or a settlement.
+
 **The final recheck.**
-- **U1, insert and update, restated.** Hold a read of the runtime between the gate and the first hook's entry, such as the read of the target's row. While it is held, a separate state of the target classifies the marker. The insert's hook is entered once, does not see the marker, and the call resolves. The update's hook is not entered, and the call rejects with `SecretInValue`. Restated because the probe pauses inside the read it expects to be discarded. A build that reads once, at the entry, would fail it for a wait the runtime never makes. The restated probe still fails on `main`, where the pre-hook read decides the draft.
-- **The handoff case (Codex).** A relayed `invokeTool` names an agent tool on the child. Hold the handoff's read of its target's sides or of the configuration. While it is held, a separate state of the source classifies a value in the arguments. A spy on the target's `requiredSchema` records nothing. The call rejects with `SecretInArguments`. `threads.arguments` and `agent_id` are unchanged, and the run settles `idle` with `direct_tool`.
-- **U2.** The overlapping-calls probe, as written.
-- **U3.** The retained-handle and fresh-handle probe after a handoff on the source, as written.
-- **U4.** The probe of a disclosure read held past the deadline, as written: the state is `idle`, a retry is `done`, and `calls` is 2. Add the same hold at the disclosure before validation and the one before `execute`.
-- **U5.** The probe of a setup timeout after the caller expired, as written, gives `HandleExpired`. Add an expired caller for a refusal outside `uses` and for the abort and terminate rows of rule C31's table. Each rejects with `HandleExpired`.
-- **U6.** Both probes, the second store and the second process, as written. Add a direct run's tool whose next `getValue` after another process took over the caller's flow rejects with `HandleExpired`.
-- **U7.** The occupied-destination probe, as written: after the receiver's termination, the call returns the same success and drop note, and no copy exists.
+- **U1 is dropped.** It concerned only what the first hook received. Its storage half is a control: a separate state classifies an update's id while the first hook runs, and the update's commit refuses it with `SecretInValue` and leaves the row unchanged.
+- **The handoff case (Codex), for storage.** A relayed `invokeTool` names an agent tool on the child. Hold the handoff's read of its target's sides or of the configuration. While it is held, a separate state of the source classifies a value in the arguments. The call rejects with `SecretInArguments`, `threads.arguments` and `agent_id` are unchanged, and the run settles `idle` with `direct_tool`. Do not assert what the target's `requiredSchema` received. Two more cases on the same fixture:
+  - the value is a `text` row of the target under a name that only the recipient agent declares secret. The commit refuses it (review problem 2);
+  - the recipient's `requiredSchema` transforms the arguments and drops the classified field. The commit still refuses, because it stores the original arguments (review problem 3).
 
-**Declarations and the deadline.**
-- **`DeclarationsPending`.** Under pending declarations, `queueTool` throws and admits nothing, and `emit`, the three name lists, and `agentId` work. After one awaited member on the same handle, `queueTool` admits. This inverts five assertions of the T5 probe in the review checkout, which is not checked in. `relayed-carryover.test.ts` keeps its `queueTool` assertion.
-- **A memo cannot stand in for another agent.** Two handles on one target, whose agents are derived in opposite order with one derivation held, each refuse a value that only their own identified agent declares.
-- **A message write ends at its deadline.** A held read before the first hook, past the caller's deadline, rejects with `HandleExpired` at the deadline without waiting for the read. With the own commit done and an `after_*` hook running past the deadline, the call resolves with the stored row.
-- **A Zod default factory in setup.** A sibling tool's default factory busy-waits past the caller's deadline. The call ends with the timeout result once the factory returns. The claim is released, and a retry runs.
+  The first case may already pass on `main`. Then it is a control, and the recipient case is the one that fails. Name the existing test of the handoff's commit of `threads.arguments`.
+- **U2.** The overlapping-calls probe. Assert the newer call's refusal at its commit, not the content of a set. Run it on two handles and on one handle.
+- **U3.** The retained-handle and fresh-handle probe after a handoff on the source, as written. Add two cases (review problem 1):
+  - the source hands off after the call's gate and before its commit. The commit refuses a value that only the source's new agent declares;
+  - the source's agent is the same under two handoff entries that declare different names. The commit classifies with the entry it reads.
+- **U4.** Hold a read of the runtime past the caller's deadline in three places: before the claim, while the call derives declarations; in setup after initialization; and between setup and the tool's entry. In each, before the read is released, the target is `idle` and a retry runs to `done`. After the release, the held work enters no tool and writes nothing, and `calls` is 2. The probe as written wraps the first `fullSet` call, which this build deletes. Move the wrap to the new read.
+- **U5 and review problem 8.** Cross an expired and a live caller with each outcome: a success, a tool error result, invalid input, a refusal outside `uses`, a fatal setup error, a timeout, a producer abort, a termination, and another process's takeover of the producer. An expired caller always gets `HandleExpired`. A live caller gets the outcome a local call gets: a fulfilled result stays fulfilled, and a rejection stays a rejection. Each producer settles as rule C31's table says. A success whose producer flow settlement cleared still resolves. The U5 probe, a setup timeout after the caller expired, is one cell.
+- **U6 and review problem 6.** Both probes, the second store and the second process, as written. Add:
+  - a hook passes a successful operation, a peer terminates the target, and a new handle inserts a message. The hook's next `getMessages` rejects with `HandleExpired` and does not return the message;
+  - a file stream's next chunk after the target's termination rejects with `HandleExpired`;
+  - a direct run's tool whose next `getValue` after another process took over the caller's flow rejects with `HandleExpired`.
+- **U7.** The occupied-destination probe, as written: after the receiver's termination, the call returns the same success and drop note, and no copy exists. Also read the receiver's directory and copies between the publication and the receipt. Nothing was created.
 
-**One test per disclosure point.** Each holds a read of the runtime before the point, and a separate state classifies a value of the payload on a thread of the crossing while it is held. The point refuses or redacts, and nothing unchecked is handed over or stored.
-- The entry of a second `before_create_message` hook, after a value is classified while the first hook runs.
-- `after_create_message` receives the stored message redacted with the set at its entry, and the call resolves.
-- `after_update_message`, with the id classified after the commit: the hook is skipped, and the call resolves with the stored row.
-- The tool's argument schema, and its `execute`.
-- A handoff target's `requiredSchema`, which is the Codex case above. Name the existing test of the handoff's commit of `threads.arguments`.
-- `subagent_create` through a child handle: the child's `requiredSchema`. With no schema, the create's commit. And `subagent_message`'s admission.
-- The receipt, by U5 and the existing T8 tests.
+**The deadline (review problem 7).**
+- An already initialized target: a held wait before the claim counts against the deadline.
+- An initialization that runs past the deadline completes, `initialized_at` is set, the call then rejects with `HandleExpired`, and the claim is released.
+- An asynchronous tool that never settles: the claim is released when the tool's own limit ends it.
+- An abort while the tool is still within its limit settles as ownership decision 5 says. Name the existing test if one covers it.
+- A message write whose own commit has begun when the deadline passes resolves with the stored row.
+- A held read before the first hook of a message write, past the caller's deadline, rejects with `HandleExpired` at the deadline without waiting for the read. With the own commit done and an `after_*` hook running past the deadline, the call resolves with the stored row.
+- A Zod default factory in setup busy-waits past the caller's deadline. After it returns, no more user code runs, the claim is released, and a retry runs. Use a clock that advances during synchronous code. `TestClock` cannot.
+
+**The receipt and the publication (review problem 5).**
+- A value classified at the publication, then rotated away from its only row before the receipt, stays redacted in the result.
+- A caller that expires after a publication committed: the copy exists once, and nothing copies it again.
+
+**Message writes.**
+- **Refused before setup code (review problem 10).** An update whose target is already terminated, or whose id is already classified: no hook enters, and a sibling tool's Zod default factory never runs. The same with a target that has no message hooks.
+- **The acknowledgement (review problem 4).** An `after_*` hook changes its argument and classifies a value of the stored row. The insert and the update each resolve with the row their own commit stored. This is likely a control.
+
+**Declarations.**
+- **`DeclarationsPending`.** Under pending declarations, `queueTool` throws and admits nothing, and `emit`, `runCode`, the three name lists, and `agentId` work. After one awaited member on the same handle, `queueTool` admits. This inverts five assertions of the T5 probe in the review checkout, which is not checked in. `relayed-carryover.test.ts` keeps its `queueTool` assertion.
+- **A memo cannot stand in for another identity.** Two handles on one target, whose agents are derived in opposite order with one derivation held, each refuse at commit a value that only their own identified agent declares. Two registries in one process with an agent of the same name each classify with their own.
+- **A tool's own declaration (review problem 2).** A function tool invoked by name declares a secret variable that neither side lists. After the tool starts, a separate state writes a `text` row under that name. The tool returns the value in its text. The receipt redacts it.
+
+**One test per guaranteed point.** Each holds a read of the runtime before the point, and a separate state classifies a value of the payload on a thread of the crossing while it is held. The point refuses or redacts, and nothing unchecked is stored, logged, or returned.
+- The own commit of a message insert, with a field a `before_*` hook added (S5) and an id a hook chose (T4). Name the existing tests.
+- A handoff's commit of `threads.arguments`: the Codex case above.
+- `subagent_create` through a child handle: `creation_arguments`, the first entry, and the title hold the value redacted. Include a value that only the schema's output holds, a default equal to a classified value. Include a create with no schema, and a create-as-continuation, whose message is redacted.
+- `subagent_message`'s admission.
+- The receipt: the U5 matrix, the publication cases, and the T8 tests.
 - The error a member rejects with: name the existing R5 test.
+- **Logs (review problem 9).** A caller's flow finishes while a relayed `invokeTool` is pending whose tool name a thread of the crossing classifies. `onHold` and `onWaiting` receive the fixed label, with the target thread and no tool name.
 - The own commit of each data write and admission: name M3b-6a's existing tests.
 
 **Bring in the regression controls.** The forced-recovery control and the middle-link control live in `pr79-review.test.ts` in the review checkout. Check them in, unless a test on `main` already covers the same scenario. Then name that test in the pull request.
