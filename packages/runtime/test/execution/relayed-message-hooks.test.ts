@@ -585,3 +585,31 @@ for (const phase of ["before", "after"] as const)
       })
     }).pipe(Effect.provide(makeLayer(setup)))
   })
+
+// Fix round 2, T4: a hook-chosen id is refused at commit when the full set holds a value of it, inside the insert's
+// transaction and before the uniqueness check, with the HookFailed a live-set refusal gives. A trigger that refuses the
+// id at SQLite proves that no insert reached the table.
+it.effect("C36: a hook-chosen id that only the full set classifies is refused before the insert", () => {
+  const choice = "sample-message-identifier"
+  const choose = defineHook({
+    id: "choose",
+    hook: "before_create_message",
+    execute: async (_, draft) => ({ ...draft, id: choice }),
+  })
+  const setup = treeSetup({}, { hooks: [choose], agent: { hooks: ["choose"] } }).setup
+  return Effect.gen(function* () {
+    const { ref, own } = yield* family
+    const parent = yield* Effect.promise(() => own.getParentThread())
+    expect.assert(parent)
+    const sql = yield* SqlClient
+    yield* sql`CREATE TEMP TABLE reserved_ids(id TEXT PRIMARY KEY)`
+    yield* sql`INSERT INTO reserved_ids VALUES(${choice})`
+    yield* sql`CREATE TEMP TRIGGER protect_review_id BEFORE INSERT ON messages
+      WHEN NEW.id IN (SELECT id FROM reserved_ids) BEGIN SELECT RAISE(ABORT, 'review constraint'); END`
+    const separate = yield* stateAtRest(ref)
+    yield* Effect.promise(() => separate.setEnv("FIXTURE", choice, { type: "secret" }))
+    const result = yield* Effect.promise(() => attempt(() => parent.injectMessage({ role: "user", content: "hello" })))
+    expect(yield* sql`SELECT 1 FROM messages WHERE id IN (SELECT id FROM reserved_ids)`).toEqual([])
+    expect(result).toBe("HookFailed")
+  }).pipe(Effect.provide(makeLayer(setup)))
+})
