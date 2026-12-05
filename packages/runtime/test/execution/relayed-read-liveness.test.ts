@@ -4,7 +4,9 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { PlatformLive } from "#platform"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
+import { type Chain, external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { probe, queueFixtureArgs, spawn } from "#runtime/test/cli/processes.ts"
@@ -15,17 +17,21 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 for (const peer of ["second store", "second process"] as const) {
-  it.effect(`control C44: the durable guard reports termination by a ${peer}`, () =>
+  it.effect(`C44: a state read honors its guard's termination by a ${peer}`, () =>
     withDatabaseFile((filename) =>
       Effect.gen(function* () {
         const guard = yield* ThreadStore.use((s) => s.createThread({ agentId: "asker" }))
         const runs = yield* RunStore
         const link = { kind: "handle", terminated: null, flowId: null, expired: () => false } as const
-        const origin: WriteOrigin = {
-          ...link,
-          chain: [{ threadId: guard.id, origin: link, guards: "insert" }],
-        }
+        const chain: Chain = [{ threadId: guard.id, origin: link, guards: "insert" }]
+        const origin = { ...link, chain }
+        // An isolated target-code state reads an empty fixture. The peer only owns the
+        // idle guard record, whose lifetime the read must honor independently of polling.
+        const target = yield* ThreadStore.use((s) => s.createThread({ agentId: "asker" }))
+        const supervisor = yield* ThreadSupervisor
+        const { state } = yield* atRest(target, supervisor.control(target.id), { learn: false, chain })
         expect(yield* runs.readGate(guard.id, origin)).toMatchObject({ terminated: null })
+        expect(yield* Effect.promise(() => state.getValue("empty fixture"))).toBeNull()
         if (peer === "second store") {
           yield* RunStore.use((other) => other.terminate(guard.id, external)).pipe(Effect.provide(storeAt(filename)))
         } else {
@@ -43,7 +49,8 @@ for (const peer of ["second store", "second process"] as const) {
         expect(current.terminated).toEqual(expect.any(Number))
         const verdict = yield* Effect.result(runs.readGate(guard.id, origin))
         expect(verdict).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
-      }).pipe(Effect.provide(storeAt(filename))),
+        expect(yield* Effect.promise(() => attempt(() => state.getValue("empty fixture")))).toBe("HandleExpired")
+      }).pipe(Effect.provide(makeLayer(treeSetup().setup, { filename }))),
     ),
   )
 }
