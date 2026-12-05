@@ -15,18 +15,29 @@ export const sourceFile = (sql: SqlClient, threadId: string, path: FilePath) =>
     (rows) => rows[0],
   )
 
+const attachmentsRow = (sql: SqlClient, threadId: string) =>
+  Effect.map(
+    sql<{
+      is_directory: 0 | 1
+    }>`SELECT is_directory FROM files WHERE thread_id = ${threadId} AND path = ${ATTACHMENTS}`,
+    (rows) => rows[0],
+  )
+
+// Design note rule C43 and U7: a read that tells whether a regular file holds /attachments, so nothing can be copied.
+export const attachmentsOccupied = (sql: SqlClient, threadId: string) =>
+  Effect.map(attachmentsRow(sql, threadId), (found) =>
+    found?.is_directory === 0
+      ? new FileRefused({ path: ATTACHMENTS, reason: "is a file, not a directory, so nothing can be copied below it" })
+      : undefined,
+  )
+
 // R3: the first copy into a thread creates its /attachments row, so a listing shows the file. A regular file at that
 // path refuses the copy.
 export const ensureAttachmentsDir = (sql: SqlClient, threadId: string, now: number) =>
   Effect.gen(function* () {
-    const [found] = yield* sql<{ is_directory: 0 | 1 }>`SELECT is_directory FROM files
-      WHERE thread_id = ${threadId} AND path = ${ATTACHMENTS}`
-    if (found?.is_directory === 0)
-      return yield* new FileRefused({
-        path: ATTACHMENTS,
-        reason: "is a file, not a directory, so nothing can be copied below it",
-      })
-    if (found !== undefined) return
+    const occupied = yield* attachmentsOccupied(sql, threadId)
+    if (occupied) return yield* occupied
+    if ((yield* attachmentsRow(sql, threadId)) !== undefined) return
     yield* sql`INSERT INTO files ${sql.insert({
       thread_id: threadId,
       path: ATTACHMENTS,

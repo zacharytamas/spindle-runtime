@@ -1,6 +1,8 @@
 import type { ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
+import { pastSpan, SpanDeadline } from "#runtime/execution/abort-link.ts"
 import { chainWaiters } from "#runtime/execution/blocking.ts"
+import { spanned } from "#runtime/execution/call-context.ts"
 import type { End, Execution } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
@@ -11,7 +13,7 @@ import { CLOSING } from "#runtime/execution/run-status.ts"
 import type { ExecutionOptions, RunOutcome } from "#runtime/execution/step.ts"
 import type { DirectCall, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
-import { failed, invokeTool, notRun, preparing } from "#runtime/execution/tools.ts"
+import { failed, invokeTool, notRun } from "#runtime/execution/tools.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { FlowEnded } from "#runtime/store/model.ts"
@@ -26,8 +28,11 @@ export function directExecution(call: DirectCall) {
     // Fix round 1, S3: set before the initialization that wraps this work, which borrows no chain but has these waiters.
     // Fix round 2, T3: they include every flow that waits on the caller, so a call an initializer makes keeps them.
     run.callers = [...new Set(chainWaiters(call.chain ?? []))]
-    // Fix round 2, T7: the inherited deadline covers everything from the end of initialization to tool entry. No user
-    // callback runs here, so an expiry ends the call and releases the claim, even while a store read is suspended.
+    // Rule C42: the producer owns its caller's deadline as one span. Initialization, which wraps this work, is the one
+    // pause. Setup runs no callback the runtime can wait for, so an expiry ends the call and releases the claim, even
+    // while a store read is suspended. A Zod default factory runs in setup, inside the span, when prepareSides converts a
+    // schema, so the clock is read again after it returns (follow-up item 9).
+    const deadline = call.deadlineNanos
     const setup = Effect.gen(function* () {
       const thread = yield* (yield* ThreadStore).getThread(threadId)
       if (thread.terminated !== null || thread.status.state !== "running")
@@ -61,25 +66,27 @@ export function directExecution(call: DirectCall) {
           (env) => prepareSides(agent, base.secrets, env),
         ),
       )
+      yield* pastSpan
       const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
       run.startServed()
       run.declare(secrets.names)
       return { agent, toolContext }
     })
+    const timedOut = () =>
+      Effect.sync(() => {
+        result = failed(`Tool ${call.name} timed out at its inherited deadline`)
+      })
     const advance = Effect.gen(function* () {
-      const prepared = yield* preparing(call, call.name, setup).pipe(
-        Effect.catchTag("PreparationTimedOut", (late) =>
-          Effect.sync(() => {
-            result = failed(late.message)
-          }),
-        ),
+      const prepared = yield* Effect.andThen(pastSpan, spanned(deadline, setup)).pipe(
+        Effect.provideService(SpanDeadline, deadline),
+        Effect.catchTag("HandleExpired", timedOut),
       )
       if (prepared === undefined) return { status: "idle" as const, reason: "direct_tool" }
       const { agent, toolContext } = prepared
       // Design note rules C15, C24, and C32: a crossing's tool resolves in the agent its claim fixed, and the writer's
-      // tool's uses list limits it. Its arguments are checked at each disclosure (rule C36).
-      result = yield* invokeTool(
-        { ...toolContext, deadlineNanos: call.deadlineNanos, disclose: crossing?.disclose },
+      // tool's uses list limits it. A commit that stores its arguments checks them with the call (rules C40 and C41).
+      const invoked = invokeTool(
+        { ...toolContext, deadlineNanos: call.deadlineNanos, crossing },
         crossing ? agent : call.from,
         crossing?.caller,
         call.name,
@@ -89,6 +96,15 @@ export function directExecution(call: DirectCall) {
         },
         call.writeCall,
       )
+      // Rule C42 and fix round 1, B9: a crossing's producer also ends at the deadline across the tool's waits of the
+      // runtime, such as a lifecycle tool's reads. A user callback's registration keeps the claim until it settles or
+      // reaches its own limit.
+      if (!crossing) result = yield* invoked
+      else {
+        const settled = yield* spanned(deadline, invoked).pipe(Effect.catchTag("HandleExpired", timedOut))
+        if (settled === undefined) return { status: "idle" as const, reason: "direct_tool" }
+        result = settled
+      }
       // Rule C37: a crossing's result crosses back after the tool returns and before the run settles.
       if (crossing) result = yield* crossing.returned(result, run.flowId)
       return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
@@ -103,7 +119,7 @@ export function directExecution(call: DirectCall) {
         handlerCalls: [],
         ...end,
       })
-    return Effect.succeed({ advance, report, stepCap: Infinity })
+    return Effect.succeed({ advance, report, stepCap: Infinity, deadline })
   }
   const finish = (run: Execution, outcome: RunOutcome) => {
     if (outcome.reason === "execution_lost") return Effect.succeed(failed(CLOSING.lost))

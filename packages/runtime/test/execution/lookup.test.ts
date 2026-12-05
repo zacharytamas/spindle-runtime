@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
-import { classify } from "#runtime/execution/authority.ts"
+import { classify } from "#runtime/execution/call-context.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { handoffEntryEnv } from "#runtime/execution/prepare-sides.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"

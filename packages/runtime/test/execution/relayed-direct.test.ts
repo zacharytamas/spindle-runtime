@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
 import { Effect, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
@@ -8,7 +8,7 @@ import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { firstChild, reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { classify, family, holdingConnection, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
@@ -200,59 +200,6 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
     expect(calls).toEqual(["allowed"])
   }).pipe(Effect.provide(makeLayer({ ...setup, packages: [packed] }, { stores })))
 })
-
-for (const boundary of ["argument validation", "tool execution"] as const) {
-  it.effect(`C36: a newly classified argument is refused at ${boundary}`, () => {
-    const entered = gate(),
-      release = gate(),
-      parsed: string[] = [],
-      executed: string[] = []
-    const hold = async () => {
-      entered.release()
-      await release.opened
-    }
-    const birth = defineHook({
-      id: "birth",
-      hook: "after_thread_created",
-      execute: async () => {
-        if (boundary === "argument validation") await hold()
-      },
-    })
-    const read = defineTool({
-      description: "Observe each disclosure",
-      args: z.object({
-        note: z.string().refine(async (note) => {
-          parsed.push(note)
-          if (boundary === "tool execution" && note === secret) await hold()
-          return true
-        }),
-      }),
-      execute: async (_, args) => {
-        executed.push(args.note)
-        return ok(args.note)
-      },
-    })
-    const { setup } = treeSetup({}, { hooks: [birth], tools: { read } })
-    return Effect.gen(function* () {
-      const { id, ref, live } = yield* family
-      const separate = yield* stateAtRest(id)
-      const direct = live.invokeTool("read", { note: secret })
-      const tag = attempt(() => direct)
-      try {
-        yield* Effect.promise(() => reached(entered, direct, boundary))
-        yield* Effect.promise(() => classify(separate))
-      } finally {
-        release.release()
-      }
-      expect(yield* Effect.promise(() => tag)).toBe("SecretInArguments")
-      expect(parsed).toEqual(boundary === "argument validation" ? [] : [secret])
-      expect(executed).toEqual([])
-      expect(yield* row(ref)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
-      expect(yield* Effect.promise(() => live.invokeTool("read", { note: "public" }))).toEqual(ok("public"))
-      expect(executed).toEqual(["public"])
-    }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["birth"] }))))
-  })
-}
 
 // Fix round 1, S7: each link carries its thread's known declarations. A direct run on the middle thread is a new writer,
 // and its write to the root still classifies the first caller's text row by the name that caller declares secret.

@@ -25,6 +25,8 @@ export interface ExecutionWork {
   readonly advance: Effect.Effect<End, { readonly message: string }, Registry | Stores | Scope.Scope>
   readonly report: (end: End, brief: boolean) => Effect.Effect<RunOutcome>
   readonly stepCap: number
+  // Design note rule C42: a direct run's deadline, which bounds the read that decides whether to initialize.
+  readonly deadline?: bigint | undefined
 }
 
 type Work = Effect.Effect<ExecutionWork, never, Registry | Stores | Scope.Scope>

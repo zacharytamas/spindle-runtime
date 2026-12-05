@@ -1,4 +1,5 @@
 import { Effect, Predicate, Result } from "effect"
+import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { promptScope } from "#runtime/execution/assemble.ts"
 import {
   instanceEnv,
@@ -168,6 +169,8 @@ export const prepareSides = Effect.fn("prepareSides")(function* (
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const a = yield* Effect.result(prepareSideValue(agent, "a", entryEnv))
+  // Rule C42: side a's schemas ran user code, so the span is read before side b's do.
+  yield* pastSpan
   const b = yield* Effect.result(prepareSideValue(agent, "b", entryEnv))
   const prompts = [Result.getOrUndefined(a), Result.getOrUndefined(b)].filter((side) => side?.kind === "prompt")
   yield* learnSideSecrets(prompts, secrets, agent, entryEnv)

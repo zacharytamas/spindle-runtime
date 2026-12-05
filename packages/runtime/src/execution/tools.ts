@@ -7,7 +7,6 @@ import type {
   ToolResult,
 } from "@standardagents/spec"
 import { Data, Duration, Effect, Predicate, Result, type Scope } from "effect"
-import type { SqlError } from "effect/sql/SqlError"
 import { Callback } from "#runtime/execution/callback.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import { type EnvScope, learnVariable, lookupEnv, registerVariables, type Secrets } from "#runtime/execution/env.ts"
@@ -15,6 +14,7 @@ import type { executeHandoff } from "#runtime/execution/handoff.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import type { commitMessage, WriteContext } from "#runtime/execution/messages.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
+import type { DirectCrossing } from "#runtime/execution/relayed-code.ts"
 import type { SubagentTools } from "#runtime/execution/subagents.ts"
 import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import {
@@ -85,9 +85,8 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   // The hooks of the agent or prompt this context runs under, and the chain of a direct run at rest.
   readonly hooks: HookScope
   readonly chain?: Chain | undefined
-  // Design note rule C36: a direct run on another thread checks its arguments at each disclosure. False ends the call
-  // before the tool sees them.
-  readonly disclose?: Effect.Effect<boolean, SqlError, Stores> | undefined
+  // Design note rule C24: set for a direct run on another thread, whose commits check what they store with its call.
+  readonly crossing?: DirectCrossing | undefined
   readonly control: ThreadControl
   readonly stateFor: (
     tool: Loaded<FunctionTool>,
@@ -200,7 +199,7 @@ class PreparationTimedOut extends Data.TaggedError("PreparationTimedOut")<{ read
 
 // Fix round 1, S8: the inherited absolute deadline bounds the runtime's own preparation of a call too, its resolution
 // and its required-variable reads. No user callback runs there, so an expiry ends the call with nothing to wait for.
-export const preparing = <A, E, R>(
+const preparing = <A, E, R>(
   context: Pick<ToolContext, "deadlineNanos">,
   name: string,
   effect: Effect.Effect<A, E, R>,
@@ -224,7 +223,6 @@ export const executeTool = Effect.fn("executeTool")(function* (
   writeCall?: WriteContext["call"],
 ) {
   if (context.generation !== context.execution.turns.generation) return undefined
-  if (context.disclose && !(yield* context.disclose)) return undefined
   if (tool.kind === "lifecycle") {
     // A lifecycle call commits its effects, so it is marked entered first, and a stop it causes keeps its result.
     if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
@@ -262,6 +260,8 @@ export const executeTool = Effect.fn("executeTool")(function* (
   }
   if (setup.success.missing) return toolFailure(setup.success.missing)
   const localSecrets = setup.success.localSecrets
+  // Rule C41: the publication and the receipt of a direct run on another thread add the entered tool's declarations.
+  context.crossing?.dispatch(localSecrets.names)
   const schema = tool.value.args ?? null
   const timeout = context.toolTimeout?.(name)
   const timeoutMessage = () =>
@@ -270,13 +270,14 @@ export const executeTool = Effect.fn("executeTool")(function* (
       : `Tool ${name} timed out after ${Duration.format(timeout)}`
   let active = new Callback(context.deadlineNanos)
   let args: unknown
+  // Rule C40 and fix round 1, B8: a direct run on another thread waits under the member's label, not the tool's name.
+  const operation = context.crossing?.label ?? `tool ${name}`
   if (schema !== null) {
-    if (context.disclose && !(yield* context.disclose)) return undefined
     const validate = () => schema.safeParseAsync(input)
     // Interrupting a nested invocation can return notRun while its user-supplied validator is still running.
     const validator = active
     const parsing = Effect.tryPromise({
-      try: () => (onExecute ? context.execution.call(validator, `tool ${name}`, validate) : validate()),
+      try: () => (onExecute ? context.execution.call(validator, operation, validate) : validate()),
       catch: (cause) => `Validating the arguments of ${name} threw: ${describe(cause)}`,
     })
     const parsed = yield* Effect.result(
@@ -294,12 +295,11 @@ export const executeTool = Effect.fn("executeTool")(function* (
     }
     args = parsed.success.data
   }
-  if (context.disclose && !(yield* context.disclose)) return undefined
   const callback = active
   const state = context.stateFor(tool, entry, callback, writeCall, localSecrets, context.callerMessage)
   const work = Effect.tryPromise({
     try: () =>
-      context.execution.call(callback, `tool ${name}`, () => {
+      context.execution.call(callback, operation, () => {
         if (state.execution?.stopped || context.execution.signal.aborted) return skipped
         enter(context, onExecute)
         return schema === null ? tool.value.execute(state) : tool.value.execute(state, args)

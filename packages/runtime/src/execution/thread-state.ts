@@ -9,15 +9,10 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import { chainExpired } from "#runtime/execution/abort-link.ts"
 import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
-import {
-  type Authority,
-  type CrossingSource,
-  chainExpired,
-  cross,
-  originOf,
-  sourceOf,
-} from "#runtime/execution/authority.ts"
+import { type Authority, type CrossingSource, cross, sourceOf } from "#runtime/execution/authority.ts"
+import { afterRead, classification, open, originOf, spanned, within } from "#runtime/execution/call-context.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
@@ -74,6 +69,7 @@ import { Registry } from "#runtime/registry/Registry.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type Chain,
+  type DeclarationsPending,
   type FileRefused,
   FlowEnded,
   HandleExpired,
@@ -102,7 +98,7 @@ interface ExecutionRecord {
 
 // The members of ThreadState that reach past one execution: the queue, the run status, and termination. An execution
 // that one of them starts runs with the services of the caller.
-type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired
+type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired | DeclarationsPending
 export type AdmissionError =
   | WriteError
   | ValueNotJson
@@ -240,7 +236,7 @@ export interface StateContext {
   readonly authority?: Authority | undefined
   // A relayed handle's classification of its target and the scope its env reads resolve in, read when an env read needs
   // them (rule C18).
-  readonly classification?: ReturnType<Authority["follow"]>
+  readonly classification?: ReturnType<typeof classification>
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -349,14 +345,11 @@ const stateBridge = (state: StateContext) => {
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
   const signal = owner === undefined ? undefined : { signal: owner.signal }
   // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
-  // another process recovered ends the handle before this process notices. Rule C32, K1, and S6: each call that passes
-  // the gate, a synchronous one included, follows the target's current agent that the gate read.
-  const gate =
-    authority &&
-    Effect.tap(Context.get(services, RunStore).readGate(state.thread.id, origin), (row) =>
-      authority.follow(row.agentId),
-    )
-  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => (gate ? Effect.andThen(gate, effect) : effect)
+  // another process recovered ends the handle before this process notices. Rule C39: the gate makes the call's context.
+  // Rule C42: an awaited call's span starts before its gate.
+  const gate = authority && open(authority, Context.get(services, RunStore).readGate(state.thread.id, origin))
+  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) =>
+    gate ? Effect.flatMap(spanned(authority.deadline, gate), (call) => within(call, effect)) : effect
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
     if (refused) return Promise.reject(refused)
@@ -400,9 +393,11 @@ const stateBridge = (state: StateContext) => {
     return undefined
   }
   const awaitGate = () => run(Effect.void)
+  // Rule C44: a read under a chain the store checks returns its data only from a moment at which the call was live.
+  const read = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => run(afterRead(state.thread.id, origin, effect))
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
-  return { check, origin, ownOrigin, relayed, run, runSync, runPromise, signal, gateNow, awaitGate, authority }
+  return { check, origin, ownOrigin, relayed, run, read, runSync, runPromise, signal, gateNow, awaitGate, authority }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -434,7 +429,7 @@ function messageQuery(
 
 function messageMethods(
   state: StateContext,
-  { run, origin, relayed }: Bridge,
+  { run, read, origin, relayed }: Bridge,
 ): Pick<
   ThreadState,
   "getMessages" | "getMessage" | "injectMessage" | "updateMessage" | "deleteMessage" | "queueMessage"
@@ -459,9 +454,9 @@ function messageMethods(
   const writeFailure = (error: HookFailed) =>
     Effect.fail(state.callback?.pastDeadline || state.promptCallback?.pastDeadline ? new HandleExpired() : error)
   return {
-    getMessages: messageQuery(messageStore, threadId, run),
+    getMessages: messageQuery(messageStore, threadId, read),
     getMessage: (id) =>
-      typeof id === "string" ? run(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
+      typeof id === "string" ? read(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
       if (relayed) return run(relayed.injectMessage(input))
       if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
@@ -561,7 +556,7 @@ function definitions(state: StateContext, { run, check }: Bridge) {
 
 function environment(
   state: StateContext,
-  { run, origin }: Bridge,
+  { run, read, origin }: Bridge,
 ): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> {
   const { secrets } = state
   const store = Context.get(state.services, ThreadStore)
@@ -570,7 +565,7 @@ function environment(
   return {
     env: async (name) => {
       if (typeof name !== "string") return invalid("env takes a string name")
-      const found = await run(
+      const found = await read(
         Effect.flatMap(classified, (known) =>
           Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (found) => {
             if (found?.secret)
@@ -590,7 +585,7 @@ function environment(
     },
     envType: async (name) => {
       if (typeof name !== "string") return invalid("envType takes a string name")
-      return run(
+      return read(
         Effect.flatMap(classified, (known) =>
           Effect.map(store.getEnv(state.thread.id, name, origin), (row) =>
             row ? learnRow(known.secrets, row) : "secret",
@@ -879,7 +874,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
 // The members that act on the thread's session, its queue of agents, and its status.
 const sessionMembers = (
   state: StateContext,
-  { run, check, origin, relayed }: Bridge,
+  { run, read, check, origin, relayed }: Bridge,
 ): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
@@ -909,17 +904,20 @@ const sessionMembers = (
     if (typeof event !== "string") throw new InvalidArguments({ message: "emit takes a string event name" })
   },
   user: () => run(Effect.succeed(null)),
-  status: () => run(relayed?.status ?? state.control.status),
+  status: () => read(relayed?.status ?? state.control.status),
 })
 
 // The thread's key-value store. A relayed setValue refuses a secret of its source (rule C17).
-const valueMethods = (state: StateContext, { run, origin }: Bridge): Pick<ThreadState, "getValue" | "setValue"> => {
+const valueMethods = (
+  state: StateContext,
+  { run, read, origin }: Bridge,
+): Pick<ThreadState, "getValue" | "setValue"> => {
   const threadStore = Context.get(state.services, ThreadStore)
   const threadId = state.thread.id
   return {
     getValue: (key) =>
       typeof key === "string"
-        ? (run(threadStore.getValue(threadId, key)) as Promise<never>)
+        ? (read(threadStore.getValue(threadId, key)) as Promise<never>)
         : invalid("getValue takes a string key"),
     setValue: (key, value) =>
       typeof key !== "string"
@@ -965,7 +963,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     },
     threadId,
     get agentId() {
-      return gateNow()?.agentId ?? state.authority?.identified ?? state.thread.agentId
+      return gateNow()?.agentId ?? state.thread.agentId
     },
     userId: null,
     createdAt: state.thread.createdAt,
@@ -1071,6 +1069,6 @@ const relayedState = (authority: Authority, control: ThreadControl) =>
       hooks,
       control: control.of(target.id),
       authority,
-      classification: authority.follow(),
+      classification: classification(authority),
     })
   })

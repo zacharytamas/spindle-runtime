@@ -1,5 +1,5 @@
 import { Clock, Duration, Effect } from "effect"
-import { chainExpired } from "#runtime/execution/authority.ts"
+import { chainExpired } from "#runtime/execution/abort-link.ts"
 import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
 import { type Chain, FlowEnded, HandleExpired, originFlow } from "#runtime/store/model.ts"
 import { type NewWait, SubagentStore } from "#runtime/store/SubagentStore.ts"

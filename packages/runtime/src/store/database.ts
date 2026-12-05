@@ -3,11 +3,13 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import { toJson } from "#runtime/store/json.ts"
 import {
+  type Chain,
   FlowEnded,
   HandleExpired,
   originFlow,
   type QueueEntry,
   SecretInValue,
+  type Thread,
   ThreadNotFound,
   ThreadTerminated,
   ValueNotJson,
@@ -20,8 +22,10 @@ import {
   type QueueRow,
   queuePayload,
   runReasonColumn,
+  type Text,
   type ThreadRow,
   text,
+  textColumn,
 } from "#runtime/store/schema.ts"
 
 export type RunRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> & {
@@ -76,6 +80,34 @@ export const authorize = (
   )
     return new ThreadTerminated({ threadId, terminated: row.terminated_at })
 }
+// Design note rule C41: a thread's identity, its agent and the handoff entry that scoped what its agent declares.
+export interface Identity {
+  readonly agentId: string
+  readonly handoffEntry: Thread["handoffEntry"]
+}
+
+// The threads of a crossing: every thread its chain names, and the target.
+export const crossingThreads = (threadId: string, chain: Chain) => [
+  ...new Set([...chain.map((link) => link.threadId), threadId]),
+]
+
+// Rule C41: the identity of each thread, read in the caller's transaction.
+export const identitiesAt = (sql: SqlClient, threadIds: ReadonlyArray<string>) =>
+  Effect.map(
+    sql<{ id: string; agent_id: Text; handoff_entry: string | null }>`SELECT id, ${sql.literal(textColumn("agent_id"))},
+      handoff_entry FROM threads WHERE ${sql.in("id", threadIds)}`,
+    (rows) =>
+      new Map(
+        rows.map((row): [string, Identity] => [
+          row.id,
+          {
+            agentId: text(row.agent_id),
+            handoffEntry: row.handoff_entry === null ? null : JSON.parse(row.handoff_entry),
+          },
+        ]),
+      ),
+  )
+
 // Design note rule C36: the full set of a write through a relayed handle, read in the caller's transaction. Undefined for
 // any other write.
 export const fullSetOf = (sql: SqlClient, origin: WriteOrigin) =>

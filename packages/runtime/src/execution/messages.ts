@@ -1,5 +1,6 @@
 import type { AttachmentRef, Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
+import type { transaction } from "#runtime/execution/call-context.ts"
 import { loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
 import type { History } from "#runtime/execution/history.ts"
 import {
@@ -147,6 +148,8 @@ interface WritePolicy {
 export interface CrossedWrite<A> {
   readonly atCommit?: ((full: ReadonlySet<string>) => (value: A) => A) | undefined
   readonly onCommitted?: ((message: Message) => void) | undefined
+  // Fix round 1, B1: the commit's own retry after a memo miss, which runs no hook again.
+  readonly retry?: typeof transaction | undefined
 }
 
 const secretId = "returned an id that holds a secret value"
@@ -260,12 +263,13 @@ export const injectMessage = Effect.fn("injectMessage")(function* (
 // Rule C38: the write and the note that it committed are one step, so an interruption cannot fall between them.
 const committed = <A, E, R>(
   write: Effect.Effect<A, E, R>,
-  { onCommitted }: Pick<CrossedWrite<unknown>, "onCommitted">,
+  { onCommitted, retry }: Pick<CrossedWrite<unknown>, "onCommitted" | "retry">,
   message: (row: A) => Message,
-) =>
-  onCommitted === undefined
-    ? write
-    : Effect.uninterruptible(Effect.tap(write, (row) => Effect.sync(() => onCommitted(message(row)))))
+) => {
+  if (onCommitted === undefined) return write
+  const commit = Effect.uninterruptible(Effect.tap(write, (row) => Effect.sync(() => onCommitted(message(row)))))
+  return retry ? retry(commit) : commit
+}
 
 export const commitMessage = Effect.fn("commitMessage")(function* (
   write: WriteContext,

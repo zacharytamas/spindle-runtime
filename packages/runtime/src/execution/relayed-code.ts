@@ -1,7 +1,13 @@
 import type { Message, MessageUpdates, ToolResult } from "@standardagents/spec"
-import { Effect, Predicate, Result } from "effect"
+import { Cause, Effect, Exit, Option, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { pendingOn, type TargetGuard, targetGuard, untilChainAbort } from "#runtime/execution/abort-link.ts"
+import {
+  callerEnded,
+  pendingOn,
+  type TargetGuard,
+  targetGuard,
+  untilChainAbort,
+} from "#runtime/execution/abort-link.ts"
 import {
   notJson,
   type Provenance,
@@ -9,7 +15,19 @@ import {
   plainMetadata,
   SecretInArguments,
 } from "#runtime/execution/admission.ts"
-import { type Authority, originOf, sourceOf } from "#runtime/execution/authority.ts"
+import { type Authority, sourceOf } from "#runtime/execution/authority.ts"
+import {
+  type Call,
+  callOrigin,
+  currentCall,
+  detachedUntil,
+  dispatch,
+  fencedOrigin,
+  originOf,
+  spanned,
+  transaction,
+  within,
+} from "#runtime/execution/call-context.ts"
 import { redactedResult } from "#runtime/execution/crossing-files.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import {
@@ -30,22 +48,24 @@ import type { Registry } from "#runtime/registry/Registry.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
+  type DeclarationsPending,
   type FlowEnded,
-  type HandleExpired,
+  HandleExpired,
   type IdentifiedMessage,
   InvalidArguments,
   MessageNotFound,
   type NewMessage,
+  refusedAfterTool,
   SecretInValue,
   type Thread,
   type ThreadNotFound,
   type ThreadTerminated,
   type ValueNotJson,
-  type WriteOrigin,
 } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 // Design note section 6a: the members of a relayed handle that run code of the target. A message write runs the
 // target's at-rest hooks inside the caller's call (rule C23), and invokeTool starts a direct run that serves the caller
@@ -93,35 +113,35 @@ const targetWrite = (authority: Authority, control: ThreadControl, target: Threa
 
 // Rule C38: the member resolves if and only if its own commit committed. An abort of a flow of the chain, or the end of
 // the member's termination condition on the target (S2), interrupts the hook that runs. The guard watches from before the
-// precheck, so a termination committed after it still stops the write before its first hook.
+// precheck, so a termination committed after it still stops the write before its first hook. Fix round 2, recheck
+// finding 1: the guard checks liveness alone and the commit classifies, so a memo miss never ends the guard between hooks.
 const crossedWrite = <E, R>(
   authority: Authority,
   operation: "insert" | "write",
   write: (
-    crossed: Pick<CrossedWrite<never>, "onCommitted">,
+    crossed: Pick<CrossedWrite<never>, "onCommitted" | "retry">,
     guard: TargetGuard,
     precheck: ReturnType<RunStore["Service"]["precheck"]>,
   ) => Effect.Effect<Message, E, R>,
 ) =>
   Effect.gen(function* () {
     const runs = yield* RunStore
-    const precheck = runs.precheck(
-      authority.target.id,
-      originOf(authority),
-      operation === "insert" ? "insert" : undefined,
-    )
-    const guard = targetGuard(runs, authority.target.id, authority.terminated, operation, precheck)
+    const insert = operation === "insert" ? "insert" : undefined
+    const precheck = runs.precheck(authority.target.id, originOf(authority), insert)
+    const alive = runs.precheck(authority.target.id, fencedOrigin(authority), insert)
+    const guard = targetGuard(runs, authority.target.id, authority.terminated, operation, alive)
     let committed: Message | undefined
     const work = write(
       {
         onCommitted: (message) => {
           committed = message
         },
+        retry: transaction,
       },
       guard,
       precheck,
     )
-    return yield* untilChainAbort(authority.chain, work, () => committed, guard)
+    return yield* untilChainAbort(authority.chain, work, () => committed, guard, authority.deadline)
   })
 
 const invalidInput = (message: string) => Result.fail(new InvalidArguments({ message }))
@@ -231,43 +251,44 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
   })
 }
 
-// Design note rules C15, C36, and C37: what a direct run on another thread adds to a local one. Its tool is checked
-// against the writer's uses list, its arguments are checked at each disclosure, and its result crosses back. A refusal
-// after the claim ends the run before its tool, and the call fails with it.
+// Design note rules C15, C36, C37, and C41: what a direct run on another thread adds to a local one. Its tool is checked
+// against the writer's uses list, a commit that stores its arguments checks them with the call's full set, and its result
+// crosses back. A refusal after the claim ends the run before its tool, and the call fails with it.
 export interface DirectCrossing {
+  // Decision D6: the call's context, passed explicitly because the run's work leaves the caller's fiber.
+  readonly call: Call
+  // Rule C40 and fix round 1, B8: the label the run's callbacks wait under, which names no tool the caller passed.
+  readonly label: string
+  // Rule C41: the publication and the receipt add the declarations of the tool the run entered.
+  readonly dispatch: (names: Iterable<string>) => void
   readonly caller: Loaded<FunctionTool> | undefined
-  readonly disclose: Effect.Effect<boolean, SqlError, Stores>
+  // Rules C40 and C41: the original arguments, checked in the transaction of the commit that stores them. False ends the
+  // run before its tool.
+  readonly stores: (args: Record<string, unknown>) => Effect.Effect<boolean, SqlError | DeclarationsPending, Stores>
   // Fix round 1, S1: the flow that produced the result, which must still hold the run when the result is published.
   readonly returned: (
     result: ToolResult,
     flowId: string,
-  ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Stores>
-  readonly refusal: () => SecretInArguments | SecretInValue | HandleExpired | ThreadTerminated | undefined
+  ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded | DeclarationsPending, Registry | Stores>
+  readonly refusal: () => Refusal | undefined
 }
 
-// Rule C36: a value classified while the run initialized or the tool prepared refuses the arguments at the tool's
-// disclosure and at a handoff's commit. The tool name is an identifier there too.
-const disclosure = (origin: WriteOrigin, name: string, args: Record<string, unknown>) =>
-  Effect.map(
-    RunStore.use((runs) => runs.fullSet(origin)),
-    (full) =>
-      holdsSecret(full, undefined, name)
-        ? new SecretInValue()
-        : holdsSecret(full, args)
-          ? new SecretInArguments()
-          : undefined,
-  )
+// What fails a direct call after its claim while its run settles as it would have.
+type Refusal = SecretInArguments | HandleExpired | ThreadTerminated | DeclarationsPending
 
 // Rule C24: the direct run a relayed invokeTool starts on the target. It takes the authority whole: its deadline, its
 // write call, its chain, and its live set, which the run's own set is linked over (rule C28). Its tool resolves in the
 // agent the claim fixed and is checked against the writer's uses list there (rules C15 and C32). Its result crosses back
-// to the writer's thread (rule C37).
-export const crossingCall = (authority: Authority, name: string, args: Record<string, unknown>): DirectCall => {
-  const origin = originOf(authority)
-  let refusal: SecretInArguments | SecretInValue | HandleExpired | ThreadTerminated | undefined
-  // Rule C37: a fence that refuses the return fails the call, and the run settles as it would have.
-  const refuseReturn = (result: ToolResult) => (error: HandleExpired | ThreadTerminated) =>
+// to the writer's thread (rule C37), published under the call's origin (rule C43).
+export const crossingCall = (call: Call, name: string, args: Record<string, unknown>): DirectCall => {
+  const { authority } = call
+  const origin = callOrigin(call)
+  let refusal: Refusal | undefined
+  // Rule C37: a fence that refuses the return fails the call, and the run settles as it would have. Fix round 2, recheck
+  // finding 3: so does the final refusal of a publication that used its retries, so the tool is not a fatal failure.
+  const refuseReturn = (result: ToolResult) => (error: HandleExpired | ThreadTerminated | DeclarationsPending) =>
     Effect.sync(() => {
+      refusedAfterTool(error)
       refusal ??= error
       return result
     })
@@ -280,15 +301,35 @@ export const crossingCall = (authority: Authority, name: string, args: Record<st
     secrets: newSecrets(authority.secrets),
     chain: authority.chain,
     crossing: {
+      call,
+      label: crossedLabel(authority.target.id),
+      dispatch: (names) => dispatch(call, authority.target.id, names),
       caller: authority.writer.tool,
-      disclose: Effect.map(disclosure(origin, name, args), (refused) => {
-        refusal ??= refused
-        return refused === undefined
-      }),
+      stores: (stored) =>
+        Effect.map(
+          RunStore.use((runs) => runs.fullSet(origin)),
+          (full) => {
+            if (holdsSecret(full, stored)) refusal ??= new SecretInArguments()
+            return refusal === undefined
+          },
+        ),
+      // Rule C42: the publication is a wait of the runtime inside the span.
       returned: (result, flowId) =>
-        RunStore.use((runs) =>
-          runs.returnResult(result, authority.target.id, authority.writer.threadId, origin, flowId),
-        ).pipe(Effect.catchTags({ HandleExpired: refuseReturn(result), ThreadTerminated: refuseReturn(result) })),
+        within(
+          call,
+          spanned(
+            authority.deadline,
+            RunStore.use((runs) =>
+              runs.returnResult(result, authority.target.id, authority.writer.threadId, origin, flowId),
+            ),
+          ),
+        ).pipe(
+          Effect.catchTags({
+            HandleExpired: refuseReturn(result),
+            ThreadTerminated: refuseReturn(result),
+            DeclarationsPending: refuseReturn(result),
+          }),
+        ),
       refusal: () => refusal,
     },
   }
@@ -308,33 +349,76 @@ const callProblem = (authority: Authority, name: string) =>
     return Result.isFailure(resolved) ? resolved.failure : undefined
   })
 
+// Rule C40 and review problem 9: a relayed call's pending label is operator output, so it names the member and the
+// target thread and never the tool name the caller passed.
+export const crossedLabel = (threadId: string) => `invokeTool on thread ${threadId}`
+
 // How a relayed handle runs an effect: its chain checked in memory, then its gate.
 export type Runner = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>
 
-// Rule C24: invokeTool through a relayed handle. The arguments are taken in the call and refused before the claim when
-// the live set holds a value of them (rule C9). The call is pending on every flow of its chain from the call itself.
+// Rule C36: the name and the arguments are read once in the call into inert data.
+const takeCall = (
+  name: unknown,
+  input: unknown,
+  secrets: ReadonlySet<string>,
+): Result.Result<{ name: string; args: Record<string, unknown> }, InvalidArguments | ValueNotJson> => {
+  if (typeof name !== "string") return invalidInput("invokeTool takes a string name")
+  if (!Predicate.isObject(input)) return invalidInput("invokeTool takes an object of arguments")
+  const plain = toPlainObject(input)
+  if (Result.isFailure(plain)) return Result.fail(notJson("the invokeTool arguments", plain.failure, secrets))
+  return Result.succeed({ name, args: plain.success })
+}
+
+// Rule C43: every outcome of the call reaches the caller through one receipt. It checks the caller's chain alone, from
+// memory, before and after the transaction that reads the full set, which reads liveness only when a memo miss makes it
+// read the gate again. It redacts a fulfilled result or screens a rejection's error as R5 does. A fulfilled result stays
+// fulfilled and a rejection stays a rejection, unless a link has ended.
+const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, R>) =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.exit(work)
+    const runs = yield* RunStore
+    const origin = originOf(authority)
+    const ended = () => callerEnded(authority.chain)
+    if (ended()) return yield* new HandleExpired()
+    // Fix round 1, B1: the receipt's transaction retries alone, so a miss never runs the producer again. B9: it is a
+    // wait of the span, so the caller is not left pending past its deadline.
+    const read = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => spanned(authority.deadline, transaction(effect))
+    if (Exit.isSuccess(exit)) {
+      // Final recheck blocker 1: a fulfilled result may follow the tool's effects, so its refusal invites no retry.
+      const full = yield* read(runs.fullSet(origin)).pipe(
+        Effect.tapError((e) => Effect.sync(() => refusedAfterTool(e))),
+      )
+      if (ended()) return yield* new HandleExpired()
+      return redactedResult(exit.value, full)
+    }
+    const error = Cause.findErrorOption(exit.cause)
+    if (Option.isSome(error)) {
+      const fields = Predicate.isObject(error.value) ? { ...error.value } : undefined
+      yield* read(runs.refuseHeld(origin, describeCause(error.value), fields))
+      if (ended()) return yield* new HandleExpired()
+    }
+    return yield* exit
+  })
+
+// Rule C24: invokeTool through a relayed handle. The arguments are taken in the call, and the call's check refuses them
+// before the claim with the full set (rule C40). The call is pending on every flow of its chain from the call itself, and
+// its deadline bounds it as one span (rule C42).
 export const relayedInvoke = (
   authority: Authority,
-  direct: (name: string, args: Record<string, unknown>) => ReturnType<ThreadControl["direct"]>,
+  direct: (call: Call, name: string, args: Record<string, unknown>) => ReturnType<ThreadControl["direct"]>,
   name: unknown,
   input: unknown,
   run: Runner,
 ): Promise<ToolResult> => {
-  if (typeof name !== "string") return run(Effect.fromResult(invalidInput("invokeTool takes a string name")))
-  if (!Predicate.isObject(input)) return run(Effect.fromResult(invalidInput("invokeTool takes an object of arguments")))
-  const plain = toPlainObject(input)
-  if (Result.isFailure(plain))
-    return run(Effect.fail(notJson("the invokeTool arguments", plain.failure, authority.secrets)))
-  const args = plain.success
-  const release = pendingOn(authority.chain, `tool ${name} on thread ${authority.target.id}`)
-  const call = Effect.gen(function* () {
-    if (holdsSecret(authority.secrets, args)) return yield* new SecretInArguments()
-    const runs = yield* RunStore
-    yield* runs.refuseHeld(originOf(authority), name)
+  const taken = takeCall(name, input, authority.secrets)
+  const release = pendingOn(authority.chain, crossedLabel(authority.target.id))
+  const work = Effect.gen(function* () {
+    const { name, args } = yield* Effect.fromResult(taken)
+    const full = yield* (yield* RunStore).precheck(authority.target.id, originOf(authority))
+    if (holdsSecret(full, undefined, name)) return yield* new SecretInValue()
+    if (holdsSecret(full, args)) return yield* new SecretInArguments()
     const problem = yield* callProblem(authority, name)
-    const result = problem !== undefined ? failed(problem) : yield* direct(name, args)
-    // Fix round 1, S9: every result the caller sees, a lookup refusal included, is redacted last with the full set.
-    return redactedResult(result, yield* runs.fullSet(originOf(authority)))
+    return problem !== undefined ? failed(problem) : yield* direct(yield* currentCall, name, args)
   })
-  return run(call).finally(release)
+  return run(receive(authority, detachedUntil(authority.deadline, work))).finally(release)
 }

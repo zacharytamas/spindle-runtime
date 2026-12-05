@@ -60,12 +60,15 @@ export const promptScope = (turn: Pick<DeclaredTurn, "agent" | "entryEnv" | "pro
 export const validatedArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
   args: Readonly<Record<string, unknown>>,
+  // Design note rule C42: how a caller registers the schema's promise as a callback of its execution.
+  call: <A>(parse: () => Promise<A>) => Promise<A> = (parse) => parse(),
 ) {
   const schema = prompt.value.requiredSchema
   if (!schema) return undefined
   const invalid = () =>
     new SetupError({ message: `Arguments for prompt ${prompt.qualifiedName} do not match its requiredSchema` })
-  const result = yield* Effect.tryPromise({ try: () => schema.safeParseAsync(structuredClone(args)), catch: invalid })
+  const parse = () => schema.safeParseAsync(structuredClone(args))
+  const result = yield* Effect.tryPromise({ try: () => call(parse), catch: invalid })
   if (!result.success) return yield* invalid()
   return yield* Effect.try({
     try: () => {

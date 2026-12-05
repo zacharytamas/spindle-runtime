@@ -4,8 +4,9 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type CrossingSource, classify, cross } from "#runtime/execution/authority.ts"
+import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
+import { classify, classifyNow, fullSetAt, RETRIES, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { type EnvScope, loadThreadSecrets } from "#runtime/execution/env.ts"
@@ -24,7 +25,14 @@ import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } f
 import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { toJson, toPlainObject } from "#runtime/store/json.ts"
-import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
+import {
+  DeclarationsPending,
+  type FlowEnded,
+  type Thread,
+  type ThreadNotFound,
+  type ThreadTerminated,
+  type WriteOrigin,
+} from "#runtime/store/model.ts"
 import {
   classifiedAt,
   envRowsAt,
@@ -113,8 +121,10 @@ const checkArguments = Effect.fnUntraced(function* (
   if (schema === undefined) return Result.succeed(args)
   const timeout = context.toolTimeout?.("subagent_create")
   const validator = new Callback(context.deadlineNanos)
+  // Rule C42 and fix round 1, B10: the schema is a callback, so an abort keeps the claim until it settles.
+  const operation = context.crossing?.label ?? "tool subagent_create"
   const parsing = Effect.tryPromise({
-    try: () => schema.safeParseAsync(structuredClone(args)),
+    try: () => context.execution.call(validator, operation, () => schema.safeParseAsync(structuredClone(args))),
     catch: (cause) => `Validating the arguments for relationship ${name} threw: ${describe(cause)}`,
   })
   const parsed = yield* Effect.result(
@@ -174,6 +184,9 @@ class ArgumentsClassified extends Data.TaggedError("ArgumentsClassified") {
     return argumentsClassified
   }
 }
+
+// Fix round 1, B6: a continuation's recipient whose declarations its transaction could not derive without waiting.
+class RecipientPending extends Data.TaggedError("RecipientPending")<{ readonly target: Thread }> {}
 
 type Lost = FlowEnded | ThreadTerminated | ThreadNotFound | SqlError
 const lost = new Set(["FlowEnded", "ThreadTerminated", "ThreadNotFound", "SqlError"])
@@ -319,10 +332,15 @@ const commitChild = Effect.fnUntraced(function* (
   // Fix round 2: the rows of the caller classified when the create commits, which the live set may never learn, must
   // leave the validated arguments as they are. Rule C5: then a continuation's message redacts what subagent_message's
   // crossing would, so the target's classification joins the caller's live set before the message is built.
+  // Rules C40 and C41: a create a relayed invokeTool runs reads the call's full set in its own transaction, and redacts
+  // every row it derives with it instead of refusing what was classified while it ran.
+  const crossed = context.crossing?.call
+  const services = yield* Effect.context<Registry>()
   const row = (singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
+      const full = crossed ? yield* fullSetAt(crossed, sql) : []
       const classified = yield* classifiedAt(sql, context.thread.id, {
-        values: new Set(),
+        values: new Set(full),
         names: context.secrets.names,
       })
       // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
@@ -331,17 +349,35 @@ const commitChild = Effect.fnUntraced(function* (
       const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
       const changed = JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
-      if (changed || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
-      if (singleton !== undefined)
-        yield* Effect.flatMap(
-          ThreadStore.use((store) => store.getThread(singleton)),
-          (target) => classify(target, context.secrets.values),
-        ).pipe(Effect.orDie)
+      if ((changed && !crossed) || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
+      if (singleton !== undefined) {
+        const target = yield* Effect.orDie(ThreadStore.use((store) => store.getThread(singleton)))
+        if ((yield* Effect.orDie(classifyNow(services, target, context.secrets.values))) === undefined)
+          return yield* new RecipientPending({ target })
+      }
       // Decision D4: an ordinary field never shows a transferred value, whatever its display type.
       const secrets = new Set([...classified, ...context.secrets.values, ...transfers.map((row) => row.value)])
       return yield* childRow(call, relationship, child, name, given, files, secrets, transfers)
     })
-  const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
+  // Rule C41 and fix round 1, B6: a transaction cannot wait for configuration. A recipient whose declarations would wait
+  // ends it with no effect, is classified outside it, and the create runs again, selecting and checking anew. Fix round
+  // 2, recheck finding 4: a crossed create retries only in its call, so one budget bounds every miss and the last
+  // refusal is final.
+  const create = subagents
+    .create(context.thread.id, row, origin, wait, continues)
+    .pipe(
+      Effect.catchTag("RecipientPending", (error) =>
+        Effect.andThen(
+          Effect.orDie(classify(error.target, context.secrets.values)),
+          Effect.fail(new DeclarationsPending()),
+        ),
+      ),
+    )
+  const created = yield* Effect.result(
+    crossed
+      ? within(crossed, create)
+      : Effect.retry(create, { times: RETRIES, while: (error) => error instanceof DeclarationsPending }),
+  )
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
   const spawned = "spawned" in created.success ? created.success.spawned : []
@@ -380,7 +416,8 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
     ? yield* Effect.result(resolveTransfers(name, declared, call.scope, call.context.secrets))
     : Result.succeed([])
   if (Result.isFailure(looked)) return yield* refused(call.context, looked.failure)
-  const seen = redactor(new Set([...call.context.secrets.values, ...looked.success.map((row) => row.value)]))
+  const before = new Set(call.context.secrets.values)
+  const seen = redactor(new Set([...before, ...looked.success.map((row) => row.value)]))
   const raw = parsed.success.arguments ?? {}
   const args = mapStrings(raw, seen, seen)
   const validated = yield* checkArguments(call.context, child, name, args)
@@ -390,13 +427,17 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
     const again = redactor(call.context.secrets.values)
     return mapStrings(validated.failure, again, again)
   }
-  // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
+  // A value the caller learned as secret while the child's code ran would reach a local child unvalidated or in plain
+  // text. Rule C40 and fix round 1, B12: a crossed create projects the schema's output at commit instead.
   const redact = redactor(call.context.secrets.values)
-  if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args)) return toolFailure(argumentsClassified)
+  if (!call.context.crossing && JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args))
+    return toolFailure(argumentsClassified)
   // R2: the files come from the caller's own arguments, never from a redacted spelling.
   const files = createSelector(declared.initAttachmentsProperty, raw, args, validated.success)
   if (Result.isFailure(files)) return toolFailure(files.failure)
-  const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, redact, redact))
+  // Recheck 1 R1: what the fresh child's transfers hid, against the set the arguments were redacted with.
+  const unhidden = redactor(before)
+  const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, unhidden, unhidden))
   return yield* commitChild(
     call,
     relationship.success,

@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { spanned } from "#runtime/execution/call-context.ts"
 import type { Execution, ExecutionWork } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
@@ -27,9 +28,15 @@ const initialize = Effect.fnUntraced(function* (
   run: Execution,
   control: ThreadControl,
   options: ExecutionOptions,
+  deadline: bigint | undefined,
 ) {
-  const thread = yield* (yield* ThreadStore).getThread(threadId)
-  if (thread.parentId === null || thread.initializedAt !== null) return
+  // Rule C42 and fix round 1, B9: the read that decides is a wait of a direct run's span. At its expiry nothing
+  // initializes, and the run's setup ends the call. Only an initialization that runs pauses the span.
+  const thread = yield* spanned(
+    deadline,
+    ThreadStore.use((threads) => threads.getThread(threadId)),
+  ).pipe(Effect.catchTag("HandleExpired", () => Effect.undefined))
+  if (thread === undefined || thread.parentId === null || thread.initializedAt !== null) return
   run.servesStart()
   const agent = yield* loadAgent(thread.agentId, true)
   // Design note rule C6: initialization redacts with its run's one set.
@@ -70,7 +77,7 @@ export const withInitialization =
   (threadId, run, control, options) =>
     Effect.map(prepare(threadId, run, control, options), (work) => ({
       ...work,
-      advance: Effect.andThen(initialize(threadId, run, control, options), work.advance),
+      advance: Effect.andThen(initialize(threadId, run, control, options, work.deadline), work.advance),
     }))
 
 const bases = new WeakMap<NonNullable<ExecutionOptions["observe"]>, NonNullable<ExecutionOptions["observe"]>>()
