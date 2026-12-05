@@ -258,9 +258,17 @@ const returnedFiles = (
     return { refs, dropped }
   })
 
-// Design note rule C37: every string and key of a direct run's result, except its status and its attachments, is
-// redacted with the full set at return, and its attachments cross as returnedFiles says. The result keeps its status, and
-// its text gains one note that names each dropped item.
+// Fix round 1, S9: what the caller sees is redacted last. Every string and key of a result, except its status and its
+// attachments, is redacted with the full set once its text is final.
+export const redactedResult = (result: ToolResult, full: ReadonlySet<string>): ToolResult => {
+  const redact = redactor(full)
+  const { status, attachments, ...rest } = result
+  const text = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
+  return { status, ...text, ...(attachments !== undefined && { attachments }) }
+}
+
+// Design note rule C37: a direct run's attachments cross as returnedFiles says. The result keeps its status, and its
+// text gains one note that names each dropped item before the whole result is redacted with the full set at return.
 export const crossedResult = (
   sql: SqlClient,
   result: ToolResult,
@@ -269,18 +277,12 @@ export const crossedResult = (
   full: ReadonlySet<string>,
 ) =>
   Effect.gen(function* () {
-    const redact = redactor(full)
-    const { status, attachments, ...rest } = result
-    const text = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
-    if (attachments === undefined) return { status, ...text } satisfies ToolResult
-    const { refs, dropped } = yield* returnedFiles(sql, source, receiver, attachments, redact)
+    const { attachments, ...rest } = result
+    if (attachments === undefined) return redactedResult(rest, full)
+    const { refs, dropped } = yield* returnedFiles(sql, source, receiver, attachments, redactor(full))
     const note = dropped.length === 0 ? "" : `\n\nSpindle did not copy ${dropped.join("; ")}.`
-    return {
-      status,
-      ...text,
-      ...(note !== "" && { result: `${text.result ?? ""}${note}` }),
-      ...(refs.length > 0 && { attachments: refs }),
-    } satisfies ToolResult
+    const assembled = { ...rest, ...(note !== "" && { result: `${rest.result ?? ""}${note}` }) }
+    return { ...redactedResult(assembled, full), ...(refs.length > 0 && { attachments: refs }) } satisfies ToolResult
   })
 
 // R2: a create copies the files its caller named, apart from the redacted arguments that the child's schema and the

@@ -10,6 +10,7 @@ import {
   SecretInArguments,
 } from "#runtime/execution/admission.ts"
 import { type Authority, originOf, sourceOf } from "#runtime/execution/authority.ts"
+import { redactedResult } from "#runtime/execution/crossing-files.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import {
   type CrossedWrite,
@@ -302,10 +303,12 @@ export const relayedInvoke = (
   const release = pendingOn(authority.chain, `tool ${name} on thread ${authority.target.id}`)
   const call = Effect.gen(function* () {
     if (holdsSecret(authority.secrets, args)) return yield* new SecretInArguments()
-    yield* (yield* RunStore).refuseHeld(originOf(authority), name)
+    const runs = yield* RunStore
+    yield* runs.refuseHeld(originOf(authority), name)
     const problem = yield* callProblem(authority, name)
-    if (problem !== undefined) return failed(problem)
-    return yield* direct(name, args)
+    const result = problem !== undefined ? failed(problem) : yield* direct(name, args)
+    // Fix round 1, S9: every result the caller sees, a lookup refusal included, is redacted last with the full set.
+    return redactedResult(result, yield* runs.fullSet(originOf(authority)))
   })
   return run(call).finally(release)
 }
