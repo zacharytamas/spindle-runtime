@@ -1,11 +1,18 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHandler, defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
+import {
+  defineAgent,
+  defineHandler,
+  defineHook,
+  defineTool,
+  type ThreadState,
+  type ToolResult,
+} from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
-import { gate } from "#conformance/scenarios/harness.ts"
+import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { sendMessage } from "#runtime/execution/trigger.ts"
+import { sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
@@ -214,4 +221,53 @@ it.effect("C29: abort of a caller removes the blocking wait owned by the child's
       release.release()
     }
   }).pipe(Effect.provide(makeLayer(setup)))
+})
+
+// Fix round 1, S3: the flow that claims an initialization depends on it, so the initializing child's direct caller and
+// that caller's chain are waiters of a blocking call the initialization makes. Here the grandchild's tool calls its
+// uninitialized parent, whose birth hook would wait on the grandchild's own flow.
+it.effect("C34: initialization cannot wait on the caller of its direct claim", () => {
+  let parentId = "",
+    receipt: ToolResult | undefined,
+    attempts = 0
+  const birth = defineHook({
+    id: "birth",
+    hook: "after_thread_created",
+    execute: async (s) => {
+      if (s.threadId !== parentId || attempts++ > 0) return
+      receipt = await s.invokeTool("subagent_create", { agent: "asker", name: "continue", arguments: {} })
+    },
+  })
+  const submit = defineTool({
+    description: "Ask the parent for an acknowledgement",
+    execute: async (s) => (await parentOf(s)).invokeTool("ack", {}),
+  })
+  const ack = defineTool({ description: "Acknowledge", execute: async () => ok("received") })
+  const { setup } = treeSetup({}, { hooks: [birth], tools: { submit, ack } })
+  const project = {
+    ...setup,
+    agents: (setup.agents ?? []).map((a) =>
+      a.name === "asker"
+        ? defineAgent({ ...a, hooks: ["birth"], sideA: { prompt: "asker", subagents: [blocking("asker")] } })
+        : a,
+    ),
+  }
+  return Effect.gen(function* () {
+    const { ref } = yield* family
+    parentId = ref
+    const leaf = (yield* seedChild(ref)).id
+    yield* bindSingleton(leaf)
+    const caller = yield* stateAtRest(leaf)
+    const outer = caller.invokeTool("submit", {})
+    try {
+      yield* TestClock.adjust("1 millis")
+      expect(attempts).toBe(1)
+      expect(receipt).toMatchObject({ status: "error", error_code: "subagent_wait_cycle" })
+      expect(yield* waits).toEqual([])
+    } finally {
+      yield* ThreadSupervisor.use((s) => s.abort(ref))
+      yield* Effect.promise(() => outer)
+    }
+    expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+  }).pipe(Effect.provide(makeLayer(project)))
 })
