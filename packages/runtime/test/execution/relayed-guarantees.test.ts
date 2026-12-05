@@ -206,9 +206,12 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
   }).pipe(Effect.provide(layer))
 })
 
-for (const transform of [false, true]) {
+for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
+  const recipientDeclares = scenario === "recipient declaration"
   it.effect(
-    `control C40: handoff checks the original arguments when its schema ${transform ? "drops" : "keeps"} a field`,
+    recipientDeclares
+      ? "C41: handoff refuses arguments classified only by its recipient"
+      : `control C40: handoff checks the original arguments when its schema ${scenario} a field`,
     () => {
       const reading = gate(),
         proceed = gate()
@@ -231,11 +234,11 @@ for (const transform of [false, true]) {
           {
             name: "RECIPIENT_LABEL",
             description: "A setting read while preparing this side",
-            type: "text",
+            type: recipientDeclares ? "secret" : "text",
             required: false,
           },
         ],
-        requiredSchema: transform ? args.overwrite(({ heading }) => ({ heading })) : args,
+        requiredSchema: scenario === "drops" ? args.overwrite(({ heading }) => ({ heading })) : args,
       })
       const stores = Layer.effect(
         ThreadStore,
@@ -259,7 +262,7 @@ for (const transform of [false, true]) {
       const { setup } = treeSetup()
       return Effect.gen(function* () {
         const { id, ref, live } = yield* family
-        const separate = yield* stateAtRest(id)
+        const separate = yield* stateAtRest(recipientDeclares ? ref : id)
         child = ref
         const before = yield* row(ref)
         const original = { heading: "report", note: "field-under-review" }
@@ -267,17 +270,24 @@ for (const transform of [false, true]) {
         const target = attempt(() => live.invokeTool("recipient", original))
         try {
           yield* Effect.promise(() => reached(reading, target, "recipient side configuration"))
-          yield* Effect.promise(() => classify(separate, original.note))
+          yield* Effect.promise(() =>
+            recipientDeclares
+              ? separate.setEnv("RECIPIENT_LABEL", original.note, { type: "text" })
+              : classify(separate, original.note),
+          )
         } finally {
           proceed.release()
         }
-        expect(yield* Effect.promise(() => target)).toBe("SecretInArguments")
-        expect(yield* row(ref)).toMatchObject({
-          arguments: before?.arguments,
-          agent_id: before?.agent_id,
-          flow_id: null,
-          run_state: "idle",
-          run_reason: "direct_tool",
+        const outcome = yield* Effect.promise(() => target)
+        expect({ outcome, thread: yield* row(ref) }).toMatchObject({
+          outcome: "SecretInArguments",
+          thread: {
+            arguments: before?.arguments,
+            agent_id: before?.agent_id,
+            flow_id: null,
+            run_state: "idle",
+            run_reason: "direct_tool",
+          },
         })
         const accepted = { ...original, note: "public" }
         expect(yield* Effect.promise(() => live.invokeTool("recipient", accepted))).toMatchObject({ status: "success" })
@@ -295,6 +305,35 @@ for (const transform of [false, true]) {
     },
   )
 }
+
+it.effect("C41: the caller receives text redacted with the dispatched function's own declaration", () => {
+  const entered = gate(),
+    finish = gate()
+  const label = "dispatch sample"
+  const report = defineTool({
+    description: "Return the fixture report",
+    variables: [{ name: "REPORT_LABEL", type: "secret", required: false, description: "Report label" }],
+    execute: async () => {
+      entered.release()
+      await finish.opened
+      return ok(`Report: ${label}`)
+    },
+  })
+  const { setup } = treeSetup()
+  // Register the function by name, independently of either agent's prompt tools.
+  const layer = makeLayer({ ...setup, prompt: { tools: [] }, tools: { report } })
+  return Effect.gen(function* () {
+    const { live, own } = yield* family
+    const result = live.invokeTool("report", {})
+    try {
+      yield* Effect.promise(() => reached(entered, result, "dispatched report"))
+      yield* Effect.promise(() => own.setEnv("REPORT_LABEL", label, { type: "text" }))
+    } finally {
+      finish.release()
+    }
+    expect(yield* Effect.promise(() => result)).toMatchObject({ status: "success", result: "Report: [redacted]" })
+  }).pipe(Effect.provide(layer))
+})
 
 it.effect("control C43: a publication stays redacted after its only classified row rotates", () => {
   const returned = gate(),
