@@ -90,13 +90,16 @@ const targetWrite = (authority: Authority, control: ThreadControl, target: Threa
 
 // Rule C38: the member resolves if and only if its own commit committed, and an abort of a flow of the chain interrupts
 // the hook that runs.
-const crossedWrite = <A, E, R>(
+const crossedWrite = <E, R>(
   authority: Authority,
-  write: (crossed: Pick<CrossedWrite<never>, "onCommitted">) => Effect.Effect<A, E, R>,
-  stored: (message: Message) => A,
+  write: (crossed: Pick<CrossedWrite<never>, "onCommitted">) => Effect.Effect<Message, E, R>,
 ) => {
-  let committed: A | undefined
-  const work = write({ onCommitted: (message) => (committed = stored(message)) })
+  let committed: Message | undefined
+  const work = write({
+    onCommitted: (message) => {
+      committed = message
+    },
+  })
   return untilChainAbort(authority.chain, work, () => committed)
 }
 
@@ -178,10 +181,8 @@ export const relayedInject = (authority: Authority, control: ThreadControl, inpu
       status: "completed",
     }
     const write = yield* targetWrite(authority, control, yield* (yield* ThreadStore).getThread(authority.target.id))
-    return yield* crossedWrite(
-      authority,
-      (crossed) => Effect.map(injectMessage(write, draft, { ...crossed, atCommit }), (inserted) => inserted.message),
-      (message) => message,
+    return yield* crossedWrite(authority, (crossed) =>
+      Effect.map(injectMessage(write, draft, { ...crossed, atCommit }), (inserted) => inserted.message),
     )
   })
 }
@@ -201,10 +202,8 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
       return yield* new MessageNotFound({ threadId, messageId })
     const write = yield* targetWrite(authority, control, yield* (yield* ThreadStore).getThread(threadId))
     const atCommit = (set: ReadonlySet<string>) => redactPatch(redactor(set))
-    return yield* crossedWrite(
-      authority,
-      (crossed) => updateMessage(write, messageId, redactPatch(redactor(full))(given), { ...crossed, atCommit }),
-      (message) => message,
+    return yield* crossedWrite(authority, (crossed) =>
+      updateMessage(write, messageId, redactPatch(redactor(full))(given), { ...crossed, atCommit }),
     )
   })
 }
