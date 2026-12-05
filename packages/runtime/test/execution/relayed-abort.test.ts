@@ -1,0 +1,108 @@
+import { expect, it } from "@effect/vitest"
+import { defineTool, type ToolResult } from "@standardagents/spec"
+import { Effect } from "effect"
+import { TestClock } from "effect/testing"
+import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { firstChild, reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+
+for (const end of ["abort", "terminate"] as const) {
+  it.effect(`C29: parent ${end} signals an awaiting child tool and releases its claim`, () => {
+    const entered = gate(),
+      finish = gate()
+    let stopped = false,
+      receipt: ToolResult | undefined
+    const wait = defineTool({
+      description: "Wait for the run signal",
+      execute: async (s) => {
+        const signal = s.execution?.abortSignal
+        expect.assert(signal)
+        signal.addEventListener(
+          "abort",
+          () => {
+            stopped = true
+            finish.release()
+          },
+          { once: true },
+        )
+        entered.release()
+        await finish.opened
+        return ok("left")
+      },
+    })
+    const relay = defineTool({
+      description: "Call child",
+      execute: async (s) => {
+        receipt = await (await firstChild(s)).invokeTool("wait", {})
+        return receipt
+      },
+    })
+    return Effect.gen(function* () {
+      const { id, ref, root } = yield* family
+      const outer = root.invokeTool("relay", {})
+      try {
+        yield* Effect.promise(() => reached(entered, outer, "waiting child"))
+        if (end === "abort") yield* ThreadSupervisor.use((s) => s.abort(id))
+        else yield* Effect.promise(() => root.terminate())
+        yield* TestClock.adjust("1 millis")
+        expect(stopped).toBe(true)
+        yield* Effect.promise(() => outer)
+        expect(receipt).toEqual({ status: "error", error: end === "abort" ? CLOSING.aborted : CLOSING.terminated })
+        expect(yield* row(ref)).toMatchObject({
+          flow_id: null,
+          run_state: "idle",
+          run_reason: end === "abort" ? expect.stringMatching(/^aborted/) : "aborted",
+        })
+      } finally {
+        finish.release()
+      }
+    }).pipe(Effect.provide(treeSetup({}, { tools: { relay, wait } }).layer))
+  })
+}
+
+it.effect("C29: an unawaited child that ignores abort retains both claims until its callback returns", () => {
+  const entered = gate(),
+    release = gate(),
+    returned = gate()
+  let aborted = false
+  const ignore = defineTool({
+    description: "Record abort but keep working",
+    execute: async (s) => {
+      s.execution?.abortSignal.addEventListener("abort", () => {
+        aborted = true
+      })
+      entered.release()
+      await release.opened
+      return ok("left")
+    },
+  })
+  const relay = defineTool({
+    description: "Return while the child is still executing",
+    execute: async (s) => {
+      const child = await firstChild(s)
+      const direct = child.invokeTool("ignore", {})
+      await reached(entered, direct, "child entry")
+      returned.release()
+      return ok("caller returned")
+    },
+  })
+  return Effect.gen(function* () {
+    const { id, ref, root } = yield* family
+    const outer = root.invokeTool("relay", {})
+    try {
+      yield* Effect.promise(() => reached(returned, outer, "caller callback returning"))
+      const settlement = yield* ThreadSupervisor.use((s) => s.abort(id))
+      yield* TestClock.adjust("1 millis")
+      expect({ aborted, settled: settlement?.isDone() }).toEqual({ aborted: true, settled: false })
+      for (const thread of [id, ref])
+        expect(yield* row(thread)).toMatchObject({ flow_id: expect.any(String), run_state: "running" })
+    } finally {
+      release.release()
+    }
+    yield* Effect.promise(() => outer)
+    for (const thread of [id, ref]) expect(yield* row(thread)).toMatchObject({ flow_id: null, run_state: "idle" })
+  }).pipe(Effect.provide(treeSetup({}, { tools: { relay, ignore } }).layer))
+})
