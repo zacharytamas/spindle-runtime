@@ -192,6 +192,23 @@ const enter = (context: ToolContext, onExecute: (() => void) | undefined) => {
   context.onEnter?.()
 }
 
+class PreparationTimedOut extends Data.TaggedError("PreparationTimedOut")<{ readonly name: string }> {
+  override get message() {
+    return `Tool ${this.name} timed out at its inherited deadline`
+  }
+}
+
+// Fix round 1, S8: the inherited absolute deadline bounds the runtime's own preparation of a call too, its resolution
+// and its required-variable reads. No user callback runs there, so an expiry ends the call with nothing to wait for.
+const preparing = <A, E, R>(
+  context: Pick<ToolContext, "deadlineNanos">,
+  name: string,
+  effect: Effect.Effect<A, E, R>,
+) =>
+  context.deadlineNanos === undefined
+    ? effect
+    : new Callback(context.deadlineNanos).within(effect, Duration.infinity, () => new PreparationTimedOut({ name }))
+
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.
 export const executeTool = Effect.fn("executeTool")(function* (
@@ -225,11 +242,15 @@ export const executeTool = Effect.fn("executeTool")(function* (
   const name = tool.qualifiedName
   const scope = scopeFor(context.turn, entry)
   const setup = yield* Effect.result(
-    Effect.gen(function* () {
-      const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
-      const missing = yield* missingVariable(tool, scope, localSecrets)
-      return { localSecrets, missing }
-    }),
+    preparing(
+      context,
+      name,
+      Effect.gen(function* () {
+        const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
+        const missing = yield* missingVariable(tool, scope, localSecrets)
+        return { localSecrets, missing }
+      }),
+    ),
   )
   if (Result.isFailure(setup)) {
     if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") return undefined
@@ -424,7 +445,9 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   writeCall?: WriteContext["call"],
 ) {
   const declares = context.subagents.declares(context.turn, context.execution)
-  const resolved = yield* callTarget(caller, from, name, declares)
+  const resolved = yield* preparing(context, name, callTarget(caller, from, name, declares)).pipe(
+    Effect.catchTag("PreparationTimedOut", (late) => Effect.succeed(Result.fail(late.message))),
+  )
   if (Result.isFailure(resolved)) return failed(resolved.failure)
   const target = resolved.success
   // Rule 46: a lifecycle call from code resolves its transfers in the env its calling tool reads, with that tool's
