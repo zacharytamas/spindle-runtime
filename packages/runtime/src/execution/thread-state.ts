@@ -45,7 +45,13 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
-import { chainHolds, relayedInject, relayedInvoke, relayedUpdate } from "#runtime/execution/relayed-code.ts"
+import {
+  chainHolds,
+  type DirectCrossing,
+  relayedInject,
+  relayedInvoke,
+  relayedUpdate,
+} from "#runtime/execution/relayed-code.ts"
 import { gateFirst } from "#runtime/execution/relayed-gate.ts"
 import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
@@ -123,16 +129,6 @@ export interface DirectCall {
   readonly chain?: Chain | undefined
   // Design note rule C24: set for a direct run on another thread only.
   readonly crossing?: DirectCrossing | undefined
-}
-
-// Design note rules C15, C36, and C37: what a direct run on another thread adds to a local one. Its tool is checked
-// against the writer's uses list, its arguments are checked at each disclosure, and its result crosses back. A refusal
-// after the claim ends the run before its tool, and the call fails with it.
-export interface DirectCrossing {
-  readonly caller: Loaded<FunctionTool> | undefined
-  readonly disclose: Effect.Effect<boolean, SqlError, Stores>
-  readonly returned: (result: ToolResult) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Stores>
-  readonly refusal: () => SecretInArguments | SecretInValue | HandleExpired | ThreadTerminated | undefined
 }
 
 type DirectError = WriteError | ThreadBusy | SetupError | SecretInArguments | SecretInValue
@@ -361,10 +357,11 @@ const stateBridge = (state: StateContext) => {
   // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
   // another process recovered ends the handle before this process notices.
   const gate = authority && Context.get(services, RunStore).readGate(state.thread.id, origin)
+  // Rule C32 and K1: each call that passes the gate follows the target's current agent.
   const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) =>
-    gate
+    gate && authority
       ? Effect.andThen(
-          Effect.flatMap(gate, (row) => (authority ? authority.follow(row.agentId) : Effect.void)),
+          Effect.flatMap(gate, (row) => authority.follow(row.agentId)),
           effect,
         )
       : effect

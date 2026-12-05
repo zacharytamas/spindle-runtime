@@ -1,5 +1,6 @@
 import type { Message, MessageUpdates, ToolResult } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
+import type { SqlError } from "effect/sql/SqlError"
 import { pendingOn, untilChainAbort } from "#runtime/execution/abort-link.ts"
 import {
   notJson,
@@ -22,11 +23,12 @@ import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { agentDeclares } from "#runtime/execution/relationships.ts"
 import { atRest, type DirectCall, type RelayedControl, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { callTarget, failed } from "#runtime/execution/tools.ts"
-import { assignedAgent } from "#runtime/execution/turn.ts"
+import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { toPlain } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
+  type FlowEnded,
   type HandleExpired,
   type IdentifiedMessage,
   InvalidArguments,
@@ -34,6 +36,7 @@ import {
   type NewMessage,
   SecretInValue,
   type Thread,
+  type ThreadNotFound,
   type ThreadTerminated,
   type ValueNotJson,
   type WriteOrigin,
@@ -204,6 +207,16 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
       (message) => message,
     )
   })
+}
+
+// Design note rules C15, C36, and C37: what a direct run on another thread adds to a local one. Its tool is checked
+// against the writer's uses list, its arguments are checked at each disclosure, and its result crosses back. A refusal
+// after the claim ends the run before its tool, and the call fails with it.
+export interface DirectCrossing {
+  readonly caller: Loaded<FunctionTool> | undefined
+  readonly disclose: Effect.Effect<boolean, SqlError, Stores>
+  readonly returned: (result: ToolResult) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Stores>
+  readonly refusal: () => SecretInArguments | SecretInValue | HandleExpired | ThreadTerminated | undefined
 }
 
 // Rule C36: a value classified while the run initialized or the tool prepared refuses the arguments at the tool's
