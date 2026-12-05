@@ -13,7 +13,7 @@ import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { failed, invokeTool, notRun } from "#runtime/execution/tools.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { FlowEnded } from "#runtime/store/model.ts"
+import { FlowEnded, originFlow } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -22,6 +22,8 @@ export function directExecution(call: DirectCall) {
   let entered = false
   const { crossing } = call
   const prepare = (threadId: string, run: Execution, control: ThreadControl, options: ExecutionOptions) => {
+    // Fix round 1, S3: set before the initialization that wraps this work, which borrows no chain but has these waiters.
+    run.callers = (call.chain ?? []).flatMap((link) => originFlow(link.origin) ?? [])
     const advance = Effect.gen(function* () {
       const thread = yield* (yield* ThreadStore).getThread(threadId)
       if (thread.terminated !== null || thread.status.state !== "running")

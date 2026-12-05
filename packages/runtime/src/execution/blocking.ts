@@ -53,12 +53,19 @@ export const awaitedStart = (child: string) =>
 // Rule 31 and review R2: each invocation makes its own wait, which names the stored call when the call has one.
 // Recheck blocker 1: it records the names the parent classifies secret, which a repair reads after the run is gone.
 // Design note rule C34: its waiters are the flow the call runs in and every flow of the chain it was reached through.
+// Fix round 1, S3: and every flow that waits on the run itself, which an initialization's chain-less context omits.
 export const newWait = (context: ToolContext): NewWait => ({
   waitId: crypto.randomUUID(),
   origin: {
     flowId: context.execution.flowId,
     call: context.storedCall,
-    waiters: [context.execution.flowId, ...(context.chain ?? []).flatMap((link) => originFlow(link.origin) ?? [])],
+    waiters: [
+      ...new Set([
+        context.execution.flowId,
+        ...(context.chain ?? []).flatMap((link) => originFlow(link.origin) ?? []),
+        ...context.execution.callers,
+      ]),
+    ],
   },
   secretNames: context.secrets.names,
 })
