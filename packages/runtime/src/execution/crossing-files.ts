@@ -81,10 +81,16 @@ const namedOf = (item: unknown): Result.Result<Named, Problem> => {
 
 const labelOf = (item: unknown) => Result.match(namedOf(item), { onFailure: (p) => p.label, onSuccess: (n) => n.label })
 
+// Fix round 1, S10: a returned item crosses back only as a versioned AttachmentRef. A bare path names no version.
+const returnedOf = (item: unknown): Result.Result<Named, Problem> =>
+  typeof item === "string"
+    ? Result.fail({ label: item, reason: "is a path, and only a file reference can be copied back" })
+    : namedOf(item)
+
 // Rules 51 and 53: a missing path, a directory, or a reference to a version the path no longer holds.
-const resolve = (sql: SqlClient, source: string, item: unknown) =>
+const resolve = (sql: SqlClient, source: string, item: unknown, read = namedOf) =>
   Effect.gen(function* () {
-    const named = namedOf(item)
+    const named = read(item)
     if (Result.isFailure(named)) return Result.fail(named.failure)
     const { label, path, version } = named.success
     const problem = (reason: string): Result.Result<Resolved, Problem> => Result.fail({ label, reason })
@@ -214,8 +220,8 @@ export const writerOf = (authority: Authority): Writer => ({
   names: authority.writer.names,
 })
 
-// Design note rule C37: each item of a returned result that resolves in the target's tree is copied into the receiver's
-// /attachments. Every other item is dropped and named, because the tool has already acted.
+// Design note rule C37: each reference of a returned result whose version the target's tree still holds is copied into
+// the receiver's /attachments. Every other item is dropped and named, because the tool has already acted.
 const returnedFiles = (
   sql: SqlClient,
   source: string,
@@ -228,7 +234,7 @@ const returnedFiles = (
     const drop = ({ label, reason }: Problem) => dropped.push(`${redact(label)} ${reason}`)
     const resolved: Array<Resolved> = []
     for (const item of items) {
-      const found = yield* resolve(sql, source, item)
+      const found = yield* resolve(sql, source, item, returnedOf)
       if (Result.isFailure(found)) drop(found.failure)
       else resolved.push(found.success)
     }
