@@ -85,6 +85,11 @@ export class DeclarationsPending extends Data.TaggedError("DeclarationsPending")
   }
 }
 
+// Fix round 2, T6: every declaration known for a thread, the names on each link of the chain for it and, for the target,
+// its current agent's.
+const knownNames = (chain: Chain, threadId: string, current: ReadonlySet<string> = new Set()) =>
+  new Set([...chain.flatMap((link) => (link.threadId === threadId ? [...(link.names ?? [])] : [])), ...current])
+
 // Design note section 6a: what the crossings a relayed handle keeps read. The fields are ECMAScript private fields, so
 // only a value that cross made type-checks as an Authority, and a spread of one does not (rule C4). It also holds its
 // target, so a control bound to it cannot act on another thread (review finding 9).
@@ -183,7 +188,7 @@ export class Authority {
       if (current.agentId === this.#classified.agentId) return this.#classified.value
       const value = classification(yield* classify(current, this.#secrets))
       this.#classified = { agentId: current.agentId, value }
-      this.#names.set(this.#target.id, value.secrets.names)
+      this.#names.set(this.#target.id, knownNames(this.#chain, this.#target.id, value.secrets.names))
       return value
     })
   }
@@ -206,9 +211,8 @@ export class Authority {
         ]
     // Fix round 1, S7: the names travel with the chain, so a new writer keeps those of every earlier link.
     const names = new Map<string, ReadonlySet<string>>()
-    for (const { threadId, names: known } of chain)
-      if (known) names.set(threadId, new Set([...(names.get(threadId) ?? []), ...known]))
-    names.set(target.id, classified.secrets.names)
+    for (const { threadId } of chain) names.set(threadId, knownNames(chain, threadId))
+    names.set(target.id, knownNames(chain, target.id, classified.secrets.names))
     const writer = outer?.writer ?? {
       threadId: source.threadId,
       definition: source.definition,
