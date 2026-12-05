@@ -308,6 +308,10 @@ const callProblem = (authority: Authority, name: string) =>
     return Result.isFailure(resolved) ? resolved.failure : undefined
   })
 
+// Rule C40 and review problem 9: a relayed call's pending label is operator output, so it names the member and the
+// target thread and never the tool name the caller passed.
+export const crossedLabel = (threadId: string) => `invokeTool on thread ${threadId}`
+
 // How a relayed handle runs an effect: its chain checked in memory, then its gate.
 export type Runner = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>
 
@@ -326,7 +330,7 @@ export const relayedInvoke = (
   if (Result.isFailure(plain))
     return run(Effect.fail(notJson("the invokeTool arguments", plain.failure, authority.secrets)))
   const args = plain.success
-  const release = pendingOn(authority.chain, `tool ${name} on thread ${authority.target.id}`)
+  const release = pendingOn(authority.chain, crossedLabel(authority.target.id))
   const call = Effect.gen(function* () {
     if (holdsSecret(authority.secrets, args)) return yield* new SecretInArguments()
     const runs = yield* RunStore

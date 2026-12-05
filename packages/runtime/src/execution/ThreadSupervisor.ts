@@ -12,7 +12,13 @@ import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { crossingCall, relayedInject, relayedInvoke, relayedUpdate } from "#runtime/execution/relayed-code.ts"
+import {
+  crossedLabel,
+  crossingCall,
+  relayedInject,
+  relayedInvoke,
+  relayedUpdate,
+} from "#runtime/execution/relayed-code.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
@@ -646,7 +652,12 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         // settlement, a call a target hook starts on its own local state included.
         direct: (call, origin) =>
           Effect.acquireUseRelease(
-            Effect.sync(() => pendingOn(call.chain ?? [], `tool ${call.name} on thread ${threadId}`)),
+            Effect.sync(() =>
+              pendingOn(
+                call.chain ?? [],
+                call.crossing ? crossedLabel(threadId) : `tool ${call.name} on thread ${threadId}`,
+              ),
+            ),
             () =>
               Effect.gen(function* () {
                 const direct = directExecution(call)
