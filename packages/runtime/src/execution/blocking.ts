@@ -1,7 +1,7 @@
 import { Clock, Duration, Effect } from "effect"
 import { chainExpired } from "#runtime/execution/authority.ts"
 import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
-import { FlowEnded, HandleExpired } from "#runtime/store/model.ts"
+import { FlowEnded, HandleExpired, originFlow } from "#runtime/store/model.ts"
 import { type NewWait, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { type Answer, terminatedText, type WaitSnapshot } from "#runtime/store/waits.ts"
 
@@ -52,9 +52,14 @@ export const awaitedStart = (child: string) =>
 
 // Rule 31 and review R2: each invocation makes its own wait, which names the stored call when the call has one.
 // Recheck blocker 1: it records the names the parent classifies secret, which a repair reads after the run is gone.
+// Design note rule C34: its waiters are the flow the call runs in and every flow of the chain it was reached through.
 export const newWait = (context: ToolContext): NewWait => ({
   waitId: crypto.randomUUID(),
-  origin: { flowId: context.execution.flowId, call: context.storedCall },
+  origin: {
+    flowId: context.execution.flowId,
+    call: context.storedCall,
+    waiters: [context.execution.flowId, ...(context.chain ?? []).flatMap((link) => originFlow(link.origin) ?? [])],
+  },
   secretNames: context.secrets.names,
 })
 

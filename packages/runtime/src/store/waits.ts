@@ -3,12 +3,15 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { startObligation } from "#runtime/store/database.ts"
 import { text, textColumn } from "#runtime/store/schema.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 // Pre-test review R2: a wait names one call. A stored call is its caller message's sequence and its wire id. A call with
 // no stored message, from a hook, a handler, a direct run, or a nested invokeTool, has neither.
 export interface WaitOrigin {
   readonly flowId: string
   readonly call?: { readonly seq: number; readonly id: string } | undefined
+  // Design note rule C34: the flows that cannot settle before the call returns, its own and every flow of its chain.
+  readonly waiters?: ReadonlyArray<string> | undefined
 }
 
 export type Outcome = "success" | "failure" | "limit" | "start_failed" | "failed_delivery"
@@ -78,7 +81,20 @@ const lifecycle = (sql: SqlClient) => ({
       origin_call: origin.call?.id ?? null,
       entry_seq: entrySeq,
       secret_names: JSON.stringify([...secretNames]),
+      waiters: JSON.stringify(origin.waiters ?? [origin.flowId]),
     })}`,
+
+  // Design note rule C34: whether the thread waits on one of the waiters. A thread waits on the flow that holds it, and on
+  // every flow its holder waits on through an unanswered blocking wait, read from the stored waiters of every row.
+  waitsOn: (thread: string, waiters: ReadonlyArray<string>) =>
+    Effect.map(
+      sql<{ flow_id: string }>`WITH RECURSIVE reach(id) AS (SELECT ${thread}
+          UNION SELECT w.child FROM reach JOIN threads t ON t.id = reach.id
+          JOIN subagent_waits w ON w.outcome IS NULL AND t.flow_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM json_each(coalesce(w.waiters, json_array(w.origin_flow))) j WHERE j.value = t.flow_id))
+        SELECT t.flow_id FROM reach JOIN threads t ON t.id = reach.id WHERE t.flow_id IS NOT NULL`,
+      (rows) => someIndex(rows, (row) => waiters.includes(row.flow_id)),
+    ),
 
   // Rule 32 and review R4: the dequeue that takes the entry binds its waits to the session it opened or continued.
   bind: (child: string, entrySeq: number) =>
