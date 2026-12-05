@@ -367,9 +367,10 @@ const takeCall = (
   return Result.succeed({ name, args: plain.success })
 }
 
-// Rule C43: every outcome of the call reaches the caller through one receipt. It checks the caller's chain alone, in
-// memory first and in the transaction that reads the full set, and redacts a fulfilled result or screens a rejection's
-// error as R5 does. A fulfilled result stays fulfilled and a rejection stays a rejection, unless a link has ended.
+// Rule C43: every outcome of the call reaches the caller through one receipt. It checks the caller's chain alone, from
+// memory, before and after the transaction that reads the full set, which reads liveness only when a memo miss makes it
+// read the gate again. It redacts a fulfilled result or screens a rejection's error as R5 does. A fulfilled result stays
+// fulfilled and a rejection stays a rejection, unless a link has ended.
 const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, R>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(work)
