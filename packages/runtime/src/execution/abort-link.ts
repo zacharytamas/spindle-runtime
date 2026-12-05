@@ -1,4 +1,4 @@
-import { Effect, Exit, Fiber } from "effect"
+import { Duration, Effect, Exit, Fiber } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import {
   type Chain,
@@ -12,6 +12,9 @@ import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note rules C24 and C29: the work a crossing starts on another thread lives no longer than the flows of its
 // chain, and each of those flows waits for it.
+
+// How often this process reads what other processes committed: the supervisor's control poll, and a guard's (T2).
+export const CONTROL_POLL = Duration.millis(250)
 
 const runsOf = (chain: Chain) => chain.flatMap((link) => (link.run ? [link.run] : []))
 
@@ -72,7 +75,9 @@ type Ended = HandleExpired | ThreadTerminated | SqlError | ThreadNotFound | Flow
 // and authorize writes through its own handles only while the condition and the chain hold. Its link joins the hooks'
 // chain: it expires in memory once the guard ends, and the fence reads the condition in the store. Each hook's entry
 // checks the store (enter), and a termination this process commits ends the guard at once. Ending it interrupts the
-// write as an abort of the chain does.
+// write as an abort of the chain does. Fix round 2, T2: a termination that another process or store commits reaches no
+// listener here, so while the write runs the guard reads the store again at each control interval (poll). A read that
+// fails decides nothing.
 export const targetGuard = (
   database: Database,
   threadId: string,
@@ -97,6 +102,10 @@ export const targetGuard = (
       Effect.interrupt,
     ),
   )
+  const check = Effect.catch(precheck, (cause) =>
+    cause._tag === "SqlError" ? Effect.void : Effect.sync(() => end(cause)),
+  )
+  const poll = Effect.forever(Effect.andThen(Effect.sleep(CONTROL_POLL), check))
   const watch = (interrupt: () => void) => {
     stop = interrupt
     const unlisten = onTerminated(database, threadId, end)
@@ -106,7 +115,7 @@ export const targetGuard = (
       unlisten()
     }
   }
-  return { link, enter: Effect.asVoid(enter), watch, ended: () => ended }
+  return { link, enter: Effect.asVoid(enter), watch, check, poll, ended: () => ended }
 }
 
 export type TargetGuard = ReturnType<typeof targetGuard>
@@ -114,7 +123,8 @@ export type TargetGuard = ReturnType<typeof targetGuard>
 // Rules C23 and C38: target code that runs inside the caller's call is interrupted when a flow of the chain aborts, or
 // when its guard ends (S2). The call then rejects with HandleExpired, or with what ended the guard, unless its own commit
 // already committed, when it resolves with what that commit stored. The work is awaited after its interruption, so a
-// commit in progress has finished when committed is read.
+// commit in progress has finished when committed is read. Fix round 2, T2: a work that fails reads its guard once more,
+// and a guard that has ended decides the failure too, so a hook that throws after a termination is not the receipt.
 export const untilChainAbort = <A, E, R>(
   chain: Chain,
   work: Effect.Effect<A, E, R>,
@@ -130,15 +140,19 @@ export const untilChainAbort = <A, E, R>(
       fiber.interruptUnsafe()
     })
     const unwatch = guard?.watch(() => fiber.interruptUnsafe())
+    const polling = guard === undefined ? undefined : yield* Effect.forkChild(guard.poll)
     const exit = yield* Effect.ensuring(
       Fiber.await(fiber),
       Effect.sync(() => {
         unlink()
         unwatch?.()
+        polling?.interruptUnsafe()
       }),
     )
+    if (guard !== undefined && !aborted && Exit.isFailure(exit) && guard.ended() === undefined) yield* guard.check
     const cause = aborted ? new HandleExpired() : guard?.ended()
-    if (Exit.isSuccess(exit) || cause === undefined || !Exit.hasInterrupts(exit)) return yield* exit
+    const decides = aborted ? Exit.hasInterrupts(exit) : cause !== undefined
+    if (Exit.isSuccess(exit) || cause === undefined || !decides) return yield* exit
     const stored = committed()
     return stored === undefined ? yield* cause : stored
   })

@@ -1,8 +1,8 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope, Semaphore } from "effect"
+import { Console, Context, Data, Effect, Layer, Logger, Option, Predicate, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
-import { announceTerminated, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
+import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
@@ -32,8 +32,6 @@ import { type Admitted, RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
-
-const CONTROL_POLL = Duration.millis(250)
 
 export class InvalidOption extends Data.TaggedError("InvalidOption")<{ readonly message: string }> {}
 
