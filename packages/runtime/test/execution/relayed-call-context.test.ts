@@ -937,6 +937,97 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
   }
 }
 
+for (const handles of ["one handle", "two handles"] as const) {
+  it.effect(
+    `${handles === "two handles" ? "control " : ""}C39: opposite-order derivations on ${handles} keep each call's commit policy`,
+    () => {
+      const deriving = gate(),
+        finishDerivation = gate(),
+        olderAtCommit = gate(),
+        newerAtCommit = gate(),
+        commit = gate()
+      const older = { name: "OLDER_LABEL", value: "first label" },
+        newer = { name: "NEWER_LABEL", value: "second label" }
+      let armed = false
+      const settings = ConfigProvider.make((path) =>
+        armed && path.includes(older.name)
+          ? Effect.promise(async () => {
+              deriving.release()
+              await finishDerivation.opened
+              return undefined
+            })
+          : Effect.undefined,
+      )
+      const { setup } = treeSetup()
+      const prompts = (setup.prompts ?? []).map((prompt) => {
+        const variable = prompt.name === "notes" ? older : prompt.name === "helper" ? newer : undefined
+        return variable
+          ? definePrompt({
+              ...prompt,
+              variables: [{ name: variable.name, description: "Test label", type: "secret", required: false }],
+            })
+          : prompt
+      })
+      // The synthetic store has no data sink. Each call gets the verdict of its own origin's
+      // commit-time policy, including the typed refusal that reaches the handle.
+      const stores = Layer.effect(
+        ThreadStore,
+        Effect.gen(function* () {
+          const threads = yield* ThreadStore
+          const runs = yield* RunStore
+          return {
+            ...threads,
+            setValue: (_thread, key, _value, origin) =>
+              Effect.gen(function* () {
+                const first = key === "older"
+                const point = first ? olderAtCommit : newerAtCommit
+                point.release()
+                yield* Effect.promise(() => commit.opened)
+                yield* runs.refuseHeld(origin, first ? older.value : newer.value)
+                return undefined
+              }),
+          } satisfies typeof threads
+        }),
+      ).pipe(Layer.provideMerge(inMemory))
+      return Effect.gen(function* () {
+        const { root, ref, live } = yield* family
+        const second = handles === "one handle" ? live : yield* Effect.promise(() => root.getChildThread(ref))
+        expect.assert(second)
+        const sql = yield* SqlClient
+        // These snapshots supply only the classifier's inputs. The real target keeps its agent.
+        yield* sql`CREATE TEMP TABLE threads AS SELECT * FROM main.threads`
+        yield* sql`CREATE TEMP TABLE thread_env AS SELECT * FROM main.thread_env`
+        yield* sql`UPDATE temp.threads SET agent_id='notes' WHERE id=${ref}`
+        armed = true
+        const firstCall = attempt(() => live.setValue("older", null))
+        let secondCall: Promise<string> | undefined
+        try {
+          yield* Effect.promise(() => reached(deriving, firstCall, "older declaration lookup"))
+          yield* sql`UPDATE temp.threads SET agent_id='helper' WHERE id=${ref}`
+          const pending = attempt(() => second.setValue("newer", null))
+          secondCall = pending
+          yield* Effect.promise(() => reached(newerAtCommit, pending, "newer derivation completed first"))
+          finishDerivation.release()
+          yield* Effect.promise(() => reached(olderAtCommit, firstCall, "older derivation completed second"))
+          // The commit's current agent declares neither. Only each call's gate supplied its name.
+          yield* sql`UPDATE temp.threads SET agent_id='asker' WHERE id=${ref}`
+          yield* sql`INSERT INTO temp.thread_env (thread_id,name,value,type,transfer) VALUES
+          (${ref},${older.name},${older.value},'text',0), (${ref},${newer.name},${newer.value},'text',0)`
+        } finally {
+          finishDerivation.release()
+          commit.release()
+        }
+        expect.assert(secondCall)
+        const verdicts = yield* Effect.promise(() => Promise.all([firstCall, secondCall]))
+        expect(verdicts).toEqual(["SecretInValue", "SecretInValue"])
+      }).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, settings),
+        Effect.provide(makeLayer({ ...setup, prompts }, { stores })),
+      )
+    },
+  )
+}
+
 for (const timing of ["before the gate", "before the commit"] as const) {
   it.effect(`C41: retained and fresh handles apply the source handoff ${timing}`, () => {
     const marker = "source declaration sample"
