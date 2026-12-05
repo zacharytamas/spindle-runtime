@@ -144,14 +144,17 @@ These checks stay:
 
 ## Invariants (each needs a test)
 
-1. **A call's declarations are its own.** Every check of a call classifies with the declarations of the agents its gate identified on every thread of the crossing. No other call can replace them, and no call falls back to an agent it did not identify (C41, U2, U3).
-2. **The set that governs a handover is read at the handover.** At each disclosure point, what is handed over comes from one transaction that read liveness and the full set after every wait of the runtime before it (C40, U1, the handoff case).
-3. **The deadline bounds the call as one span.** An expiry with no user callback outstanding ends the call at once and releases a direct run's claim, whatever read is suspended. A Zod default factory in setup runs inside the span and holds nothing after it returns (C42, U4).
-4. **One receipt.** Every result of a relayed `invokeTool` reaches the caller only through the receipt, which rejects with `HandleExpired` when a link has ended (C43, U5).
-5. **A writable receiver only for a copy.** A publication that copies nothing keeps the tool's status and its drop note, whatever the receiver's state (C43, U7).
-6. **Liveness comes from the store.** Target code's next state operation after a durable termination, or after the end of a link, rejects with `HandleExpired`, in one process and across processes (C44, U6).
-7. **`DeclarationsPending` applies to `queueTool` alone.** It refuses until an awaited call has derived the identified agent's declarations, and admits nothing. The other synchronous members work while declarations are pending (C41).
-8. **What was confirmed stays.** C38's own-commit receipt, T1, T3, T4, T5, T8, and the three regression controls hold. Every test in `test/execution/relayed-*.test.ts` passes unchanged, unless this brief names it.
+1. **A call's declarations are its own.** No other call can replace them, and no call falls back to an identity it did not read (C41, U2).
+2. **Stored, logged, and returned is checked where it happens.** Every commit of crossed data and the receipt read the full set inside their own transaction, with the current identity of every thread of the crossing and the declarations of every definition the call dispatched. A value classified on any thread of the crossing before that transaction is not stored or returned. Operator output carries no crossed data that a transaction did not project (C36, C40, C41, U3, the handoff case, review problems 1 to 3 and 9).
+3. **Target code is checked once, before any authored code.** A refusal that the own commit would make on stored facts comes before any hook and before the target's sides are prepared, whether or not the target has hooks (C38, C40, review problem 10).
+4. **A write's acknowledgement is what its commit stored** (C38, review problem 4).
+5. **The deadline bounds the call as one span, from invocation.** The producer observes it. An expiry with no user callback outstanding ends the call at once and releases a direct run's claim, whatever read is suspended. A callback holds the claim until it settles or its own limit ends it. An atomic step already entered finishes. Only an initialization that runs pauses the span. A Zod default factory holds nothing after it returns (C42, U4, review problem 7).
+6. **One receipt for every outcome.** Every outcome of a relayed `invokeTool`, fulfilled or rejected, reaches the caller only through the receipt. The receipt checks the caller's chain alone, keeps a fulfilled result fulfilled and a rejection rejected, and rejects with `HandleExpired` when a link has ended (C43, U5, review problem 8).
+7. **Publication then receipt.** The publication redacts with its full set, and the receipt redacts again with its own. A committed publication stands, and nothing copies its files twice (C43, review problem 5).
+8. **A writable receiver only for a copy.** A publication that copies nothing keeps the tool's status and its drop note, whatever the receiver's state (C43, U7).
+9. **Target code's data comes from a live moment.** Each operation of target code under a crossing returns data only from a moment at which the call was live, in one process and across processes (C44, U6, review problem 6).
+10. **`DeclarationsPending` applies to `queueTool` alone.** It refuses until an awaited call has derived the declarations its admission needs, and admits nothing. The other synchronous members work while declarations are pending (C41).
+11. **What was confirmed stays.** C38's own-commit receipt, T1, T3, T4, T5, T8, and the three regression controls hold. Every test in `test/execution/relayed-*.test.ts` passes unchanged, unless this brief names it.
 
 ## Tests (Astra, written first)
 
