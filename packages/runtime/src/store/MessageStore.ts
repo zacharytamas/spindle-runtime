@@ -110,6 +110,9 @@ export const makeMessageStore = (db: Database) => {
           yield* wait.acknowledgeResult(flowId, callerSeq, message)
           if (deliveredTo)
             yield* sql`UPDATE threads SET ${deliveryCursor(deliveredTo)} = ${inserted.seq} WHERE id = ${threadId}`
+          // K2 and R4: an origin that ended during the work rolls the whole write back.
+          const late = yield* fence(threadId, yield* selectRun(threadId), origin, "insert")
+          if (late) return yield* late
           // The insert trigger added one, and BEGIN IMMEDIATE kept every other writer out since the read.
           return {
             message: yield* projectOne(row),
@@ -221,7 +224,10 @@ export const makeMessageStore = (db: Database) => {
         if (Object.keys(changes).length === 0) return yield* projectOne(current)
         const updated =
           yield* sql<MessageRow>`UPDATE messages SET ${sql.update(changes)} WHERE ${where} RETURNING ${sql.literal(messageColumns)}`
-        return yield* projectOne(yield* first(updated, () => new MessageNotFound({ threadId, messageId })))
+        const row = yield* first(updated, () => new MessageNotFound({ threadId, messageId }))
+        // K2 and R4: the origin is checked again last, before the commit.
+        yield* guardWrite(threadId, origin)
+        return yield* projectOne(row)
       },
       sql.withTransaction,
       unyielding,
