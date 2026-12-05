@@ -192,9 +192,9 @@ const enter = (context: ToolContext, onExecute: (() => void) | undefined) => {
   context.onEnter?.()
 }
 
-class PreparationTimedOut extends Data.TaggedError("PreparationTimedOut")<{ readonly name: string }> {
+class PreparationTimedOut extends Data.TaggedError("PreparationTimedOut")<{ readonly tool: string }> {
   override get message() {
-    return `Tool ${this.name} timed out at its inherited deadline`
+    return `Tool ${this.tool} timed out at its inherited deadline`
   }
 }
 
@@ -207,7 +207,11 @@ const preparing = <A, E, R>(
 ) =>
   context.deadlineNanos === undefined
     ? effect
-    : new Callback(context.deadlineNanos).within(effect, Duration.infinity, () => new PreparationTimedOut({ name }))
+    : new Callback(context.deadlineNanos).within(
+        effect,
+        Duration.infinity,
+        () => new PreparationTimedOut({ tool: name }),
+      )
 
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.

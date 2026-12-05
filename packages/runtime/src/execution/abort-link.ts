@@ -132,6 +132,6 @@ export const untilChainAbort = <A, E, R>(
     const cause = aborted ? new HandleExpired() : guard?.ended()
     if (Exit.isSuccess(exit) || cause === undefined || !Exit.hasInterrupts(exit)) return yield* exit
     const stored = committed()
-    return stored === undefined ? yield* Effect.fail(cause) : stored
+    return stored === undefined ? yield* cause : stored
   })
 }
