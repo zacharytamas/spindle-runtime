@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -308,4 +308,65 @@ it.effect("C36: a new writer keeps the declared secret names of earlier chain li
     expect(yield* Effect.promise(() => pending)).toEqual(ok("sent"))
     expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["notice [redacted]"])
   }).pipe(Effect.provide(makeLayer(project)))
+})
+
+// Fix round 2, T6: the full set unions every declaration known for a thread, the names on each live link of the chain
+// for it and its current agent's. The child's tool declares a variable its agent does not, and a crossing back to the
+// child keeps that declaration, so a text value under the name is refused in the acknowledgement it carries.
+it.effect("C36: a crossing back to an earlier writer keeps its tool-only declaration", () => {
+  const entered = gate(),
+    finish = gate()
+  const name = "OPTIONAL_MARKER",
+    sample = "review-fixture"
+  let classified: boolean | undefined, refusal: string | undefined
+  const stores = Layer.effect(
+    RunStore,
+    Effect.gen(function* () {
+      const store = yield* RunStore
+      return {
+        ...store,
+        precheck: (...args: Parameters<typeof store.precheck>) =>
+          Effect.tap(store.precheck(...args), (full) =>
+            Effect.gen(function* () {
+              classified = full.has(sample)
+              const decision = yield* Effect.result(store.refuseHeld(args[1], sample))
+              refusal = Result.isFailure(decision) ? decision.failure._tag : "accepted"
+            }),
+          ),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  const post = defineTool({
+    description: "Return an acknowledgement to the child",
+    execute: async (s) => {
+      entered.release()
+      await finish.opened
+      await (await firstChild(s)).injectMessage({ role: "user", content: "acknowledged" })
+      return ok("sent")
+    },
+  })
+  const ask = defineTool({
+    description: "Ask for an acknowledgement",
+    variables: [{ name, type: "secret", required: false, description: "Fixture marker" }],
+    execute: async (s) => {
+      const parent = await s.getParentThread()
+      expect.assert(parent)
+      return parent.invokeTool("post", {})
+    },
+  })
+  const { setup } = treeSetup({}, { tools: { ask, post } })
+  const project = { ...setup, prompts: (setup.prompts ?? []).map((p) => definePrompt({ ...p, tools: [] })) }
+  return Effect.gen(function* () {
+    const { ref, own } = yield* family
+    const other = yield* stateAtRest(ref)
+    const pending = own.invokeTool("ask", {})
+    try {
+      yield* Effect.promise(() => reached(entered, pending, "parent tool"))
+      yield* Effect.promise(() => other.setEnv(name, sample, { type: "text" }))
+    } finally {
+      finish.release()
+    }
+    expect(yield* Effect.promise(() => pending)).toEqual(ok("sent"))
+    expect({ classified, refusal }).toEqual({ classified: true, refusal: "SecretInValue" })
+  }).pipe(Effect.provide(makeLayer(project, { stores })))
 })
