@@ -21,7 +21,7 @@ import {
 } from "#runtime/execution/messages.ts"
 import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { agentDeclares } from "#runtime/execution/relationships.ts"
-import { atRest, type DirectCall, type RelayedControl, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import { atRest, type DirectCall, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { callTarget, failed } from "#runtime/execution/tools.ts"
 import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
@@ -282,14 +282,17 @@ const callProblem = (authority: Authority, name: string) =>
     return Result.isFailure(resolved) ? resolved.failure : undefined
   })
 
+// How a relayed handle runs an effect: its chain checked in memory, then its gate.
+export type Runner = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>
+
 // Rule C24: invokeTool through a relayed handle. The arguments are taken in the call and refused before the claim when
 // the live set holds a value of them (rule C9). The call is pending on every flow of its chain from the call itself.
 export const relayedInvoke = (
   authority: Authority,
-  relayed: RelayedControl,
+  direct: (name: string, args: Record<string, unknown>) => ReturnType<ThreadControl["direct"]>,
   name: unknown,
   input: unknown,
-  run: <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>,
+  run: Runner,
 ): Promise<ToolResult> => {
   if (typeof name !== "string") return run(Effect.fromResult(invalidInput("invokeTool takes a string name")))
   if (!Predicate.isObject(input)) return run(Effect.fromResult(invalidInput("invokeTool takes an object of arguments")))
@@ -303,12 +306,7 @@ export const relayedInvoke = (
     yield* (yield* RunStore).refuseHeld(originOf(authority), name)
     const problem = yield* callProblem(authority, name)
     if (problem !== undefined) return failed(problem)
-    return yield* relayed.direct(name, args)
+    return yield* direct(name, args)
   })
   return run(call).finally(release)
 }
-
-// Rule C31: a session action from code with a chain is accepted only while its chain holds in the store, so a link that
-// another process recovered is found before this process polls.
-export const chainHolds = (threadId: string, origin: WriteOrigin) =>
-  Effect.asVoid(RunStore.use((runs) => runs.readGate(threadId, origin)))

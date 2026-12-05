@@ -12,7 +12,7 @@ import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { crossingCall } from "#runtime/execution/relayed-code.ts"
+import { crossingCall, relayedInject, relayedInvoke, relayedUpdate } from "#runtime/execution/relayed-code.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
@@ -393,7 +393,8 @@ const relayedControl = (
   ) => Effect.Effect<unknown, AdmissionError | InvalidOption, Registry | Stores>,
   terminate: (threadId: string, origin: WriteOrigin) => ReturnType<ThreadControl["terminate"]>,
   statusOf: (threadId: string) => ThreadControl["status"],
-  direct: ThreadControl["direct"],
+  // The target's own control, whose direct run a relayed invokeTool claims and whose hooks a message write runs.
+  control: ThreadControl,
 ): RelayedControl => {
   const target = authority.target.id
   const origin = originOf(authority)
@@ -411,8 +412,17 @@ const relayedControl = (
       }),
     queueTool: (tool, args, toolName) => admitted({ kind: "tool", target: tool, args, side: null, toolName }),
     runAgent: (agentName) => admitted({ kind: "agent", agentName }),
+    injectMessage: (input) => relayedInject(authority, control, input),
+    updateMessage: (id, updates) => relayedUpdate(authority, control, id, updates),
     // Rule C24: the direct run claims the target with the authority's origin and takes the authority whole.
-    direct: (name, args) => direct(crossingCall(authority, name, args), origin),
+    invokeTool: (name, input, run) =>
+      relayedInvoke(
+        authority,
+        (tool, args) => control.direct(crossingCall(authority, tool, args), origin),
+        name,
+        input,
+        run,
+      ),
     terminate: terminate(target, origin),
     status: statusOf(target),
   }
@@ -662,9 +672,7 @@ export const layer = (defaults: ExecutionOptions = {}) =>
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
         relayed: (authority) =>
-          relayedControl(authority, admit, terminate, statusOf, (call, origin) =>
-            threadControl(authority.target.id).direct(call, origin),
-          ),
+          relayedControl(authority, admit, terminate, statusOf, threadControl(authority.target.id)),
       })
 
       const tick = controlPoll({ runStore, live, flows, holderId: holder.id, takeover: tree.takeover, poll })

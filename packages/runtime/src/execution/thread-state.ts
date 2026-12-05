@@ -45,13 +45,7 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
-import {
-  chainHolds,
-  type DirectCrossing,
-  relayedInject,
-  relayedInvoke,
-  relayedUpdate,
-} from "#runtime/execution/relayed-code.ts"
+import type { DirectCrossing, Runner, relayedInject, relayedUpdate } from "#runtime/execution/relayed-code.ts"
 import { gateFirst } from "#runtime/execution/relayed-gate.ts"
 import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
@@ -180,11 +174,11 @@ export interface RelayedControl {
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // Rule C21: an agent entry with the qualified name the writer's namespace resolved.
   readonly runAgent: (agentName: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
-  // Rule C24: the direct run on the target, whose call takes the authority whole.
-  readonly direct: (
-    name: string,
-    args: Record<string, unknown>,
-  ) => Effect.Effect<ToolResult, DirectError, Registry | Stores>
+  // Rule C23: a message write that runs the target agent's at-rest hooks inside the caller's call.
+  readonly injectMessage: (input: unknown) => ReturnType<typeof relayedInject>
+  readonly updateMessage: (id: unknown, updates: unknown) => ReturnType<typeof relayedUpdate>
+  // Rule C24: a direct run on the target, which takes the authority whole and is pending from the call.
+  readonly invokeTool: (name: unknown, input: unknown, run: Runner) => Promise<ToolResult>
   readonly terminate: Effect.Effect<number, WriteError>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
 }
@@ -471,7 +465,7 @@ function messageMethods(
     getMessage: (id) =>
       typeof id === "string" ? run(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
-      if (state.authority) return run(relayedInject(state.authority, state.control, input))
+      if (relayed) return run(relayed.injectMessage(input))
       if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
       const { role, content, silent, metadata } = input
       if (role !== "user" && role !== "assistant" && role !== "system")
@@ -493,7 +487,7 @@ function messageMethods(
       )
     },
     updateMessage: async (id, updates) => {
-      if (state.authority) return run(relayedUpdate(state.authority, state.control, id, updates))
+      if (relayed) return run(relayed.updateMessage(id, updates))
       if (typeof id !== "string") return invalid("updateMessage takes a string id")
       if (!Predicate.isObject(updates)) return invalid("updateMessage takes an updates object")
       const patch = { ...updates }
@@ -664,7 +658,7 @@ function toolMethods(
       ),
     // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
     invokeTool: async (toolName, input) => {
-      if (state.authority && relayed) return relayedInvoke(state.authority, relayed, toolName, input, run)
+      if (relayed) return relayed.invokeTool(toolName, input, run)
       const args = input === undefined && state.caller ? {} : input
       if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
       if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
@@ -908,7 +902,7 @@ const sessionMembers = (
       return invalid("stopSession takes an options object with optional string result, notifyParent and status")
     // A getter can run past the caller's deadline, so expiry is checked again before anything is recorded.
     check()
-    if (state.chain?.length) await run(chainHolds(state.thread.id, origin))
+    if (state.chain?.length) await run(Context.get(state.services, RunStore).readGate(state.thread.id, origin))
     state.execution.run.stopSession("state_stop_session", recorded)
   },
   // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.

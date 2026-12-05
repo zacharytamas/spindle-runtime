@@ -48,7 +48,7 @@ interface HandleWriter {
 }
 
 // Rule C18: the target's classification, and the scope an env read through the handle resolves in.
-export interface Classification {
+interface Classification {
   readonly secrets: Secrets
   readonly scope: EnvScope
 }
@@ -91,6 +91,7 @@ export class Authority {
   // entry follows its current agent.
   readonly #names: Map<string, ReadonlySet<string>>
   readonly #deadline: bigint | undefined
+  // Rule C27: the write call whose depth a message write's hooks run one below.
   readonly #writeCall: WriteCall | undefined
   // Rule C19: the target's termination as cross read it.
   readonly #terminated: number | null
@@ -143,10 +144,6 @@ export class Authority {
 
   get writeCall() {
     return this.#writeCall
-  }
-
-  get depth() {
-    return this.#writeCall?.depth ?? 0
   }
 
   get terminated() {
