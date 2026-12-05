@@ -266,7 +266,13 @@ const cascade = <E>(
   settle: (threadId: string, row: RunRow) => Effect.Effect<unknown, E>,
 ) =>
   Effect.fn("RunStore.terminate")(
-    function* (threadId: string, origin: WriteOrigin, settled?: (threadId: string) => void) {
+    function* (
+      threadId: string,
+      origin: WriteOrigin,
+      settled?: (threadId: string) => void,
+      // Fix round 1, S2: each thread this call terminates, so the caller can end the target hooks it governs.
+      terminated?: (threadId: string, at: number) => void,
+    ) {
       const now = yield* nowMicros
       const run = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, run, origin)
@@ -277,6 +283,7 @@ const cascade = <E>(
         FROM tree JOIN threads t ON t.id = tree.id WHERE t.terminated_at IS NULL`
       yield* sql`${tree} UPDATE threads SET terminated_at = ${now} WHERE id IN (SELECT id FROM tree) AND terminated_at IS NULL`
       for (const row of live) {
+        terminated?.(row.id, now)
         if (row.run_state !== "running") continue
         yield* settle(row.id, row)
         settled?.(row.id)

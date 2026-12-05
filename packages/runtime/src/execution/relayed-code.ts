@@ -1,7 +1,7 @@
 import type { Message, MessageUpdates, ToolResult } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { pendingOn, untilChainAbort } from "#runtime/execution/abort-link.ts"
+import { pendingOn, type TargetGuard, targetGuard, untilChainAbort } from "#runtime/execution/abort-link.ts"
 import {
   notJson,
   type Provenance,
@@ -76,12 +76,13 @@ const withProvenance = (
 // Rules C20, C23, C26, C27, and C32: the write runs the hooks of the target's current agent at rest. Each hook gets a local
 // state of the target, the target its writer, bounded by the chain, under the caller's deadline at one more than its
 // depth. Rule C28: the hooks redact with the authority's live set itself, with the target's names, and learn into it.
-const targetWrite = (authority: Authority, control: ThreadControl, target: Thread) =>
+// Fix round 1, S2: the hooks' chain ends with the guard's link, and each hook enters only through the guard's check.
+const targetWrite = (authority: Authority, control: ThreadControl, target: Thread, guard: TargetGuard) =>
   Effect.map(
-    atRest(target, control, { learn: true, secrets: authority.secrets, chain: authority.chain }),
+    atRest(target, control, { learn: true, secrets: authority.secrets, chain: [...authority.chain, guard.link] }),
     ({ hooks, secrets }): WriteContext => ({
       threadId: target.id,
-      hooks: { ...hooks, deadlineNanos: authority.deadline },
+      hooks: { ...hooks, deadlineNanos: authority.deadline, enter: guard.enter },
       secrets,
       call: authority.writeCall,
       parent: undefined,
@@ -90,20 +91,38 @@ const targetWrite = (authority: Authority, control: ThreadControl, target: Threa
     }),
   )
 
-// Rule C38: the member resolves if and only if its own commit committed, and an abort of a flow of the chain interrupts
-// the hook that runs.
+// Rule C38: the member resolves if and only if its own commit committed. An abort of a flow of the chain, or the end of
+// the member's termination condition on the target (S2), interrupts the hook that runs. The guard watches from before the
+// precheck, so a termination committed after it still stops the write before its first hook.
 const crossedWrite = <E, R>(
   authority: Authority,
-  write: (crossed: Pick<CrossedWrite<never>, "onCommitted">) => Effect.Effect<Message, E, R>,
-) => {
-  let committed: Message | undefined
-  const work = write({
-    onCommitted: (message) => {
-      committed = message
-    },
+  operation: "insert" | "write",
+  write: (
+    crossed: Pick<CrossedWrite<never>, "onCommitted">,
+    guard: TargetGuard,
+    precheck: ReturnType<RunStore["Service"]["precheck"]>,
+  ) => Effect.Effect<Message, E, R>,
+) =>
+  Effect.gen(function* () {
+    const runs = yield* RunStore
+    const precheck = runs.precheck(
+      authority.target.id,
+      originOf(authority),
+      operation === "insert" ? "insert" : undefined,
+    )
+    const guard = targetGuard(authority.target.id, authority.terminated, operation, precheck)
+    let committed: Message | undefined
+    const work = write(
+      {
+        onCommitted: (message) => {
+          committed = message
+        },
+      },
+      guard,
+      precheck,
+    )
+    return yield* untilChainAbort(authority.chain, work, () => committed, guard)
   })
-  return untilChainAbort(authority.chain, work, () => committed)
-}
 
 const invalidInput = (message: string) => Result.fail(new InvalidArguments({ message }))
 
@@ -170,19 +189,21 @@ export const relayedInject = (authority: Authority, control: ThreadControl, inpu
   }
   return Effect.gen(function* () {
     const { role, content, silent, metadata } = yield* Effect.fromResult(taken)
-    const full = yield* (yield* RunStore).precheck(authority.target.id, originOf(authority), "insert")
-    const redact = redactor(full)
-    const draft: NewMessage = {
-      role,
-      content: redact(content),
-      ...(silent !== undefined && { silent }),
-      metadata: withProvenance(metadata, provenance, redact),
-      ...(provenance.subagent_id !== undefined && { subagent_id: provenance.subagent_id }),
-      status: "completed",
-    }
-    const write = yield* targetWrite(authority, control, yield* (yield* ThreadStore).getThread(authority.target.id))
-    return yield* crossedWrite(authority, (crossed) =>
-      Effect.map(injectMessage(write, draft, { ...crossed, atCommit }), (inserted) => inserted.message),
+    return yield* crossedWrite(authority, "insert", (crossed, guard, precheck) =>
+      Effect.gen(function* () {
+        const redact = redactor(yield* precheck)
+        const draft: NewMessage = {
+          role,
+          content: redact(content),
+          ...(silent !== undefined && { silent }),
+          metadata: withProvenance(metadata, provenance, redact),
+          ...(provenance.subagent_id !== undefined && { subagent_id: provenance.subagent_id }),
+          status: "completed",
+        }
+        const target = yield* (yield* ThreadStore).getThread(authority.target.id)
+        const write = yield* targetWrite(authority, control, target, guard)
+        return (yield* injectMessage(write, draft, { ...crossed, atCommit })).message
+      }),
     )
   })
 }
@@ -196,14 +217,16 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
   return Effect.gen(function* () {
     const given = yield* Effect.fromResult(taken)
     const messageId = id as string
-    const full = yield* (yield* RunStore).precheck(threadId, originOf(authority))
-    if (holdsSecret(full, undefined, messageId)) return yield* new SecretInValue()
-    if ((yield* (yield* MessageStore).getMessage(threadId, messageId)) === null)
-      return yield* new MessageNotFound({ threadId, messageId })
-    const write = yield* targetWrite(authority, control, yield* (yield* ThreadStore).getThread(threadId))
     const atCommit = (set: ReadonlySet<string>) => redactPatch(redactor(set))
-    return yield* crossedWrite(authority, (crossed) =>
-      updateMessage(write, messageId, redactPatch(redactor(full))(given), { ...crossed, atCommit }),
+    return yield* crossedWrite(authority, "write", (crossed, guard, precheck) =>
+      Effect.gen(function* () {
+        const full = yield* precheck
+        if (holdsSecret(full, undefined, messageId)) return yield* new SecretInValue()
+        if ((yield* (yield* MessageStore).getMessage(threadId, messageId)) === null)
+          return yield* new MessageNotFound({ threadId, messageId })
+        const write = yield* targetWrite(authority, control, yield* (yield* ThreadStore).getThread(threadId), guard)
+        return yield* updateMessage(write, messageId, redactPatch(redactor(full))(given), { ...crossed, atCommit })
+      }),
     )
   })
 }

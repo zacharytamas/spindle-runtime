@@ -2,7 +2,7 @@ import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardag
 import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
-import { onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
+import { announceTerminated, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
@@ -372,7 +372,15 @@ const terminateTree =
   (runStore: RunStore["Service"], live: ReadonlyMap<string, Execution>) => (threadId: string, origin: WriteOrigin) =>
     Effect.gen(function* () {
       const settled = new Set([threadId])
-      const time = yield* runStore.terminate(threadId, origin, (id) => settled.add(id))
+      const ended = new Map<string, number>()
+      const time = yield* runStore.terminate(
+        threadId,
+        origin,
+        (id) => settled.add(id),
+        (id, at) => ended.set(id, at),
+      )
+      // Fix round 1, S2: after the commit, a target hook that a termination governs ends at once.
+      for (const [id, at] of ended) announceTerminated(id, at)
       const cancelled = [...settled].flatMap((id) => live.get(id)?.cancel("displace") ?? [])
       wakeWaits()
       for (const settlement of cancelled) yield* Effect.exit(settlement.await)

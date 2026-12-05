@@ -204,6 +204,9 @@ export type Chain = ReadonlyArray<{
   readonly origin: WriteOrigin
   readonly run?: LinkRun
   readonly names?: ReadonlySet<string> | undefined
+  // Fix round 1, S2: set on the link a relayed message write adds for its target's hooks. The link holds while the
+  // member's termination condition holds on its thread, which the fence reads in the store with the origin's snapshot.
+  readonly guards?: "insert" | "write" | undefined
 }>
 
 export type WriteOrigin =

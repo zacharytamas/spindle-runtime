@@ -1,5 +1,12 @@
 import { Effect, Exit, Fiber } from "effect"
-import { type Chain, HandleExpired } from "#runtime/store/model.ts"
+import type { SqlError } from "effect/sql/SqlError"
+import {
+  type Chain,
+  type FlowEnded,
+  HandleExpired,
+  type ThreadNotFound,
+  ThreadTerminated,
+} from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note rules C24 and C29: the work a crossing starts on another thread lives no longer than the flows of its
@@ -36,15 +43,77 @@ export const onChainAbort = (chain: Chain, abort: () => void) => {
   return unlink
 }
 
-// Rules C23 and C38: target code that runs inside the caller's call is interrupted when a flow of the chain aborts. The
-// call then rejects with HandleExpired, unless its own commit already committed, when it resolves with what that commit
-// stored. The work is awaited after its interruption, so a commit in progress has finished when committed is read.
+// Fix round 1, S2: the terminations this process commits, by thread, which end the target hooks that they govern.
+const terminations = new Map<string, Set<(terminated: ThreadTerminated) => void>>()
+
+export const announceTerminated = (threadId: string, at: number) => {
+  for (const end of [...(terminations.get(threadId) ?? [])]) end(new ThreadTerminated({ threadId, terminated: at }))
+}
+
+const onTerminated = (threadId: string, end: (terminated: ThreadTerminated) => void) => {
+  const ends = terminations.get(threadId) ?? new Set()
+  terminations.set(threadId, ends.add(end))
+  return () => {
+    ends.delete(end)
+    if (ends.size === 0 && terminations.get(threadId) === ends) terminations.delete(threadId)
+  }
+}
+
+type Ended = HandleExpired | ThreadTerminated | SqlError | ThreadNotFound | FlowEnded
+
+// Fix round 1, S2: a relayed message write's termination condition on its target. A target hook may enter, continue,
+// and authorize writes through its own handles only while the condition and the chain hold. Its link joins the hooks'
+// chain: it expires in memory once the guard ends, and the fence reads the condition in the store. Each hook's entry
+// checks the store (enter), and a termination this process commits ends the guard at once. Ending it interrupts the
+// write as an abort of the chain does.
+export const targetGuard = (
+  threadId: string,
+  terminated: number | null,
+  operation: "insert" | "write",
+  precheck: Effect.Effect<unknown, Ended>,
+) => {
+  let ended: Ended | undefined
+  let stop: (() => void) | undefined
+  const end = (cause: Ended) => {
+    ended ??= cause
+    stop?.()
+  }
+  const link: Chain[number] = {
+    threadId,
+    origin: { kind: "handle", flowId: null, terminated, expired: () => ended !== undefined },
+    guards: operation,
+  }
+  const enter = Effect.catch(precheck, (cause) =>
+    Effect.andThen(
+      Effect.sync(() => end(cause)),
+      Effect.interrupt,
+    ),
+  )
+  const watch = (interrupt: () => void) => {
+    stop = interrupt
+    const unlisten = onTerminated(threadId, end)
+    if (ended !== undefined) interrupt()
+    return () => {
+      stop = undefined
+      unlisten()
+    }
+  }
+  return { link, enter: Effect.asVoid(enter), watch, ended: () => ended }
+}
+
+export type TargetGuard = ReturnType<typeof targetGuard>
+
+// Rules C23 and C38: target code that runs inside the caller's call is interrupted when a flow of the chain aborts, or
+// when its guard ends (S2). The call then rejects with HandleExpired, or with what ended the guard, unless its own commit
+// already committed, when it resolves with what that commit stored. The work is awaited after its interruption, so a
+// commit in progress has finished when committed is read.
 export const untilChainAbort = <A, E, R>(
   chain: Chain,
   work: Effect.Effect<A, E, R>,
   committed: () => A | undefined,
+  guard?: TargetGuard,
 ) => {
-  if (runsOf(chain).length === 0) return work
+  if (runsOf(chain).length === 0 && guard === undefined) return work
   return Effect.gen(function* () {
     let aborted = false
     const fiber = yield* Effect.forkChild(work, { startImmediately: true })
@@ -52,9 +121,17 @@ export const untilChainAbort = <A, E, R>(
       aborted = true
       fiber.interruptUnsafe()
     })
-    const exit = yield* Effect.ensuring(Fiber.await(fiber), Effect.sync(unlink))
-    if (Exit.isSuccess(exit) || !aborted || !Exit.hasInterrupts(exit)) return yield* exit
+    const unwatch = guard?.watch(() => fiber.interruptUnsafe())
+    const exit = yield* Effect.ensuring(
+      Fiber.await(fiber),
+      Effect.sync(() => {
+        unlink()
+        unwatch?.()
+      }),
+    )
+    const cause = aborted ? new HandleExpired() : guard?.ended()
+    if (Exit.isSuccess(exit) || cause === undefined || !Exit.hasInterrupts(exit)) return yield* exit
     const stored = committed()
-    return stored === undefined ? yield* new HandleExpired() : stored
+    return stored === undefined ? yield* Effect.fail(cause) : stored
   })
 }

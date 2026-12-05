@@ -294,6 +294,9 @@ export interface HookScope {
   readonly set: HookSet
   // A chain extends the state's own, for a hook that a lifecycle call runs (design note rule 19).
   readonly stateFor: (hook: SelectedHook, call: HookCall, chain?: Chain) => ThreadState
+  // Fix round 1, S2: runs before each hook enters. A relayed message write checks its target's termination here, and
+  // interrupts the write instead of entering the hook when the condition no longer holds.
+  readonly enter?: Effect.Effect<void> | undefined
 }
 
 export const countHooks = (scope: HookScope, position: Position) =>
@@ -389,6 +392,7 @@ const invoke = Effect.fnUntraced(function* (
   timeout: Duration.Duration,
   progress: Progress | undefined,
 ) {
+  if (scope.enter) yield* scope.enter
   const execute = () => {
     if (progress) progress.invoked++
     const state = scope.stateFor(hook, call)
