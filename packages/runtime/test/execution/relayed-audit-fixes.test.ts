@@ -559,3 +559,69 @@ for (const position of [
     )
   })
 }
+
+for (const exit of ["success", "rejection", "publication"] as const) {
+  it.effect(`Recheck 3 C41: the fourth declaration miss is final on ${exit}`, () => {
+    const identities = ["recipient1", "recipient2", "recipient3", "recipient4"]
+    let reads = 0
+    let calls = 0
+    let caller = ""
+    const worker = defineTool({ description: "Record entry", execute: async () => ok(String(++calls)) })
+    const { setup } = treeSetup({}, { tools: { worker } })
+    const agents = [
+      ...(setup.agents ?? []),
+      ...identities.map((name) => defineAgent({ name, sideA: { prompt: "notes" }, sideB: { human: true } })),
+    ]
+    const prompts = (setup.prompts ?? []).map((p) =>
+      p.name === "notes"
+        ? definePrompt({
+            ...p,
+            variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
+          })
+        : p,
+    )
+    const config = ConfigProvider.make((path) =>
+      path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined,
+    )
+    const stores = Layer.effect(
+      RunStore,
+      Effect.gen(function* () {
+        const runs = yield* RunStore
+        const threads = yield* ThreadStore
+        const rotate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.gen(function* () {
+            const name = identities[reads++]
+            if (name) yield* Effect.orDie(threads.setAgent(caller, name, {}, external, null))
+            return yield* effect
+          })
+        return {
+          ...runs,
+          returnResult: (...args: Parameters<typeof runs.returnResult>) =>
+            exit === "publication" ? rotate(runs.returnResult(...args)) : runs.returnResult(...args),
+          fullSet: (...args: Parameters<typeof runs.fullSet>) =>
+            exit === "success" ? rotate(runs.fullSet(...args)) : runs.fullSet(...args),
+          refuseHeld: (...args: Parameters<typeof runs.refuseHeld>) =>
+            exit === "rejection" ? rotate(runs.refuseHeld(...args)) : runs.refuseHeld(...args),
+        }
+      }),
+    ).pipe(Layer.provideMerge(inMemory))
+    return Effect.gen(function* () {
+      const { id, ref, live } = yield* family
+      caller = id
+      const input: Record<string, unknown> = {}
+      if (exit === "rejection") input.loop = input
+      const result = yield* Effect.promise(() => attempt(() => live.invokeTool("worker", input)))
+      const target = yield* row(ref)
+      expect({ result, reads, calls, state: target?.run_state, reason: target?.run_reason }).toMatchObject({
+        result: "DeclarationsPending",
+        reads: 4,
+        calls: exit === "rejection" ? 0 : 1,
+        state: "idle",
+        ...(exit === "rejection" ? {} : { reason: "direct_tool" }),
+      })
+    }).pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, config),
+      Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores })),
+    )
+  })
+}

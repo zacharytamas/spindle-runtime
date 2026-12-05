@@ -269,8 +269,11 @@ export interface DirectCrossing {
     result: ToolResult,
     flowId: string,
   ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded | DeclarationsPending, Registry | Stores>
-  readonly refusal: () => SecretInArguments | HandleExpired | ThreadTerminated | undefined
+  readonly refusal: () => Refusal | undefined
 }
+
+// What fails a direct call after its claim while its run settles as it would have.
+type Refusal = SecretInArguments | HandleExpired | ThreadTerminated | DeclarationsPending
 
 // Rule C24: the direct run a relayed invokeTool starts on the target. It takes the authority whole: its deadline, its
 // write call, its chain, and its live set, which the run's own set is linked over (rule C28). Its tool resolves in the
@@ -279,9 +282,10 @@ export interface DirectCrossing {
 export const crossingCall = (call: Call, name: string, args: Record<string, unknown>): DirectCall => {
   const { authority } = call
   const origin = callOrigin(call)
-  let refusal: SecretInArguments | HandleExpired | ThreadTerminated | undefined
-  // Rule C37: a fence that refuses the return fails the call, and the run settles as it would have.
-  const refuseReturn = (result: ToolResult) => (error: HandleExpired | ThreadTerminated) =>
+  let refusal: Refusal | undefined
+  // Rule C37: a fence that refuses the return fails the call, and the run settles as it would have. Fix round 2, recheck
+  // finding 3: so does the final refusal of a publication that used its retries, so the tool is not a fatal failure.
+  const refuseReturn = (result: ToolResult) => (error: HandleExpired | ThreadTerminated | DeclarationsPending) =>
     Effect.sync(() => {
       refusal ??= error
       return result
@@ -317,7 +321,13 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
               runs.returnResult(result, authority.target.id, authority.writer.threadId, origin, flowId),
             ),
           ),
-        ).pipe(Effect.catchTags({ HandleExpired: refuseReturn(result), ThreadTerminated: refuseReturn(result) })),
+        ).pipe(
+          Effect.catchTags({
+            HandleExpired: refuseReturn(result),
+            ThreadTerminated: refuseReturn(result),
+            DeclarationsPending: refuseReturn(result),
+          }),
+        ),
       refusal: () => refusal,
     },
   }
