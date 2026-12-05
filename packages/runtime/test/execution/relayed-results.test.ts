@@ -3,7 +3,9 @@ import { type AttachmentRef, defineHook, defineTool, type ThreadState, type Tool
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { ok } from "#conformance/scenarios/harness.ts"
+import { crossedResult } from "#runtime/execution/crossing-files.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { readResult } from "#runtime/execution/tools.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
@@ -125,6 +127,25 @@ for (const status of ["success", "error"] as const) {
     }).pipe(Effect.provide(treeSetup({}, { tools: { give } }).layer))
   })
 }
+
+// Fix round 1, S10: only a versioned reference is copied back. A bare path is dropped with a note.
+it.effect("C37: a bare path returned where a versioned reference is required is dropped with a note", () =>
+  Effect.gen(function* () {
+    const { ref, id, own } = yield* family
+    yield* Effect.promise(() => own.writeFile("/report", "fixture", "text/plain"))
+    const result = readResult({ status: "success", result: "report", attachments: ["/report"] })
+    expect.assert(result)
+    const received = yield* crossedResult(yield* SqlClient, result, ref, id, new Set())
+    expect({ copied: received.attachments?.length ?? 0, status: received.status }).toEqual({
+      copied: 0,
+      status: "success",
+    })
+    expect(received.result).toContain("did not copy /report")
+    expect(yield* (yield* SqlClient)`SELECT path FROM files WHERE thread_id=${id} AND parent='/attachments'`).toEqual(
+      [],
+    )
+  }).pipe(Effect.provide(treeSetup().layer)),
+)
 
 it.effect("C20: a target hook and a two-hop handle resolve the same attachment path in different writers", () => {
   const path = "/evidence"
