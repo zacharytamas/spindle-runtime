@@ -154,7 +154,7 @@ These checks stay:
 8. **A writable receiver only for a copy.** A publication that copies nothing keeps the tool's status and its drop note, whatever the receiver's state (C43, U7).
 9. **Target code's data comes from a live moment.** Each operation of target code under a crossing returns data only from a moment at which the call was live, in one process and across processes (C44, U6, review problem 6).
 10. **`DeclarationsPending` applies to `queueTool` alone.** It refuses until an awaited call has derived the declarations its admission needs, and admits nothing. The other synchronous members work while declarations are pending (C41).
-11. **What was confirmed stays.** C38's own-commit receipt, T1, T3, T4, T5, T8, and the three regression controls hold. Every test in `test/execution/relayed-*.test.ts` passes unchanged, unless this brief names it.
+11. **What was confirmed stays.** C38's own-commit receipt, T1, T3, T4, T5, T8, and the three regression controls hold. Every test in `test/execution/relayed-*.test.ts` passes unchanged, unless this brief names it. This brief names one: `relayed-direct.test.ts` > "C36: a newly classified argument is refused at ${boundary}" (both boundaries). It asserts that a classification made after the gate keeps a value from target code, which the narrowed C36 makes best effort. The build may delete it, or keep it if it still passes. It must not add a check only to keep it passing.
 
 ## Tests (Astra, written first)
 
