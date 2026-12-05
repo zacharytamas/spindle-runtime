@@ -263,6 +263,7 @@ export const lookupEnv = Effect.fnUntraced(function* (
   name: string,
   secrets: Secrets,
   origin?: WriteOrigin,
+  instance?: typeof instanceEnv,
 ) {
   const row = yield* secrets.threadEnv(name, origin)
   if (row) {
@@ -281,10 +282,10 @@ export const lookupEnv = Effect.fnUntraced(function* (
     const secret = secretDefault(secrets, name, source)
     return { value, type: secret ? "secret" : "text", secret, transfer: false, fromInstance: false } as const
   }
-  const instance = yield* instanceEnv(name)
-  return instance === undefined
+  const value = yield* (instance ?? instanceEnv)(name)
+  return value === undefined
     ? undefined
-    : ({ value: instance, type: "secret", secret: true, transfer: false, fromInstance: true } as const)
+    : ({ value, type: "secret", secret: true, transfer: false, fromInstance: true } as const)
 })
 
 // Design note rule 7: a flag is on when its value reads true, 1, or yes in any case. A lookup that fails or finds

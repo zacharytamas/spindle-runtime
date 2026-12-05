@@ -9,7 +9,7 @@ import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { classify, classifyNow, fullSetAt, RETRIES, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
-import { type EnvScope, loadThreadSecrets } from "#runtime/execution/env.ts"
+import { type EnvScope, type instanceEnv, loadThreadSecrets } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren, spawnImmediate } from "#runtime/execution/immediate.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -20,7 +20,7 @@ import {
   modelView,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
-import { resolveTransfers, SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
+import { readInstances, resolveTransfers, SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
 import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
 import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
@@ -291,15 +291,17 @@ const childRow = Effect.fnUntraced(function* (
 }, Effect.orDie)
 
 // Review findings 2 and 7: a fresh child's transfers read the parent's rows through the create's transaction, so a value
-// committed while the arguments were validated is the one the child gets.
+// committed while the arguments were validated is the one the child gets. Recheck finding 5: the instance environment
+// they fall back to was read before the transaction, which cannot wait for configuration.
 const transfersAt = Effect.fnUntraced(function* (
   sql: SqlClient,
   call: LifecycleCall,
   { name, declared }: LifecycleCall["view"][number],
+  instance: typeof instanceEnv,
 ) {
   const rows = new Map((yield* envRowsAt(sql, call.context.thread.id)).map((row) => [row.name, row]))
   const secrets = { ...call.context.secrets, threadEnv: (variable: string) => Effect.succeed(rows.get(variable)) }
-  return yield* resolveTransfers(name, declared, call.scope, secrets)
+  return yield* resolveTransfers(name, declared, call.scope, secrets, instance)
 })
 
 // Rule 16: the live instance that a blocking singleton's create would continue, which its transaction selects again.
@@ -336,6 +338,8 @@ const commitChild = Effect.fnUntraced(function* (
   // every row it derives with it instead of refusing what was classified while it ran.
   const crossed = context.crossing?.call
   const services = yield* Effect.context<Registry>()
+  // Read for either branch, because the transaction selects the branch again.
+  const instance = yield* readInstances(declared)
   const row = (singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
       const full = crossed ? yield* fullSetAt(crossed, sql) : []
@@ -345,7 +349,7 @@ const commitChild = Effect.fnUntraced(function* (
       })
       // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
       // validated arguments as they are too.
-      const transfers = singleton === undefined ? yield* transfersAt(sql, call, relationship) : []
+      const transfers = singleton === undefined ? yield* transfersAt(sql, call, relationship, instance) : []
       const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
       const changed = JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
