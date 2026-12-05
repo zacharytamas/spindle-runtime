@@ -1,9 +1,12 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook } from "@standardagents/spec"
+import { defineHook, type ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { TestClock } from "effect/testing"
 import { attempt, gate } from "#conformance/scenarios/harness.ts"
+import { PlatformLive } from "#platform"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
+import { probe, queueFixtureArgs, spawn } from "#runtime/test/cli/processes.ts"
 import { reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -52,3 +55,70 @@ it.effect("C38: terminating a thread in a backup ends no relayed hook of the ori
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   }),
 )
+
+// Fix round 2, T2: a relayed hook's lifetime follows the target's durable termination across processes. Once another
+// process terminates the target, the hook's state expires and the member settles from its own commit without waiting
+// for the hook to return. A hook that throws after the termination does not make the outcome HookFailed.
+for (const phase of ["before", "after"] as const)
+  it.effect(`C38: a peer process's termination ends a suspended ${phase} hook with the member's own receipt`, () =>
+    withDatabaseFile((filename) => {
+      const entered = gate(),
+        finish = gate(),
+        readBack = gate()
+      let localRead: string | undefined
+      const pause = async (state: ThreadState) => {
+        entered.release()
+        await finish.opened
+        localRead = await attempt(() => state.getValue("optional-heading"))
+        readBack.release()
+      }
+      const hold =
+        phase === "before"
+          ? defineHook({
+              id: "hold",
+              hook: "before_create_message",
+              execute: async (state) => {
+                await pause(state)
+                throw new Error("The heading has not been selected")
+              },
+            })
+          : defineHook({ id: "hold", hook: "after_create_message", execute: pause })
+      const setup = withAgentHooks(treeSetup({}, { hooks: [hold] }).setup, { asker: ["hold"] })
+      return Effect.gen(function* () {
+        const { ref, live } = yield* family
+        let returnedId: string | undefined
+        const pending = attempt(async () => {
+          returnedId = (await live.injectMessage({ role: "user", content: "original" })).id
+        })
+        let early: string
+        try {
+          yield* Effect.promise(() => reached(entered, pending, "message hook"))
+          const peer = yield* spawn(filename.slice(0, filename.lastIndexOf("/")), probe, [
+            "terminate",
+            "--thread",
+            ref,
+            "--db",
+            filename,
+            ...queueFixtureArgs,
+          ]).pipe(Effect.provide(PlatformLive))
+          expect(yield* peer.exit, peer.err.join("\n")).toBe(0)
+          expect((yield* row(ref))?.terminated_at).toEqual(expect.any(Number))
+          yield* TestClock.adjust("500 millis")
+          early = yield* Effect.promise(() => Promise.race([pending, Promise.resolve("waiting")]))
+        } finally {
+          finish.release()
+        }
+        yield* Effect.promise(() => readBack.opened)
+        const final = yield* Effect.promise(() => pending)
+        const sql = yield* SqlClient
+        const rows = yield* sql`SELECT id FROM messages WHERE thread_id=${ref}`
+        expect(rows.map((r) => r.id)).toEqual(phase === "before" ? [] : [returnedId])
+        const expected = phase === "before" ? "ThreadTerminated" : "done"
+        expect({ early, final, readAllowed: localRead === "done" }).toEqual({
+          early: expected,
+          final: expected,
+          readAllowed: false,
+        })
+      }).pipe(Effect.provide(makeLayer(setup, { filename })))
+    }),
+  )
