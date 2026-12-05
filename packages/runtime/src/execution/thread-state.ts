@@ -47,7 +47,7 @@ import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
 import { gateFirst, refusedMethods } from "#runtime/execution/relayed-gate.ts"
-import { relayedAgent, relayedTarget, relayedValue } from "#runtime/execution/relayed-writes.ts"
+import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
@@ -602,10 +602,8 @@ function environment(
   }
 }
 
-// Rule C15 and review finding 1: a relayed queueTool resolves its target as relayedTarget says.
 const queueTargetOf = (state: StateContext, toolName: string) =>
   Effect.gen(function* () {
-    if (state.authority) return yield* relayedTarget(state.authority, toolName)
     const declares = state.execution
       ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
       : yield* agentDeclares(state.thread.agentId)
@@ -633,12 +631,12 @@ function toolMethods(
           if (typeof toolName !== "string")
             return yield* new InvalidArguments({ message: "queueTool takes a string name" })
           const given: unknown = args === undefined ? {} : args
+          if (relayed && state.authority) return yield* relayedQueueTool(state.authority, relayed, toolName, given)
           if (!Predicate.isObject(given))
             return yield* new InvalidArguments({
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
           const target = yield* queueTargetOf(state, toolName)
-          if (relayed) return yield* relayed.queueTool(target, given, toolName)
           const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
         }),
