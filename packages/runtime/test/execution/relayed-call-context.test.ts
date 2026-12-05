@@ -299,9 +299,13 @@ it.effect("C41: only queueTool waits for declarations before synchronous admissi
   )
 })
 
-// No stage between setup and entry: since M3b-6c the runtime does no wait there, so the deadline has no window to cross.
-for (const stage of ["declarations before claim", "setup after initialization"] as const) {
-  it.effect(`${stage === "setup after initialization" ? "control " : ""}C42: the deadline covers ${stage}`, () => {
+// Between setup and entry, a function tool's variable read is a wait of the runtime (audit question 8).
+for (const stage of [
+  "declarations before claim",
+  "setup after initialization",
+  "a tool variable read between setup and entry",
+] as const) {
+  it.effect(`${stage === "declarations before claim" ? "" : "control "}C42: the deadline covers ${stage}`, () => {
     const hasHandle = gate(),
       start = gate(),
       reading = gate(),
@@ -324,6 +328,7 @@ for (const stage of ["declarations before claim", "setup after initialization"] 
     }
     const worker = defineTool({
       description: "Record a completed call",
+      variables: [{ name: "WORKER_LOOKUP", description: "Optional setting on worker", type: "text", required: false }],
       execute: async (s) => {
         calls++
         await s.setValue("entry-count", calls)
@@ -371,6 +376,12 @@ for (const stage of ["declarations before claim", "setup after initialization"] 
             stage === "setup after initialization" && args[0] === childId && args[1]?.kind === "flow"
               ? holdOnce(threads.listEnv(...args))
               : threads.listEnv(...args),
+          getEnv: (...args: Parameters<typeof threads.getEnv>) =>
+            stage === "a tool variable read between setup and entry" &&
+            args[0] === childId &&
+            args[1] === "WORKER_LOOKUP"
+              ? holdOnce(threads.getEnv(...args))
+              : threads.getEnv(...args),
         }
       }),
     ).pipe(Layer.provideMerge(inMemory))
