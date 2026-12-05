@@ -15,7 +15,7 @@ import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { firstChild, reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family, recordAdmissions } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
@@ -270,4 +270,54 @@ it.effect("C34: initialization cannot wait on the caller of its direct claim", (
     }
     expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
   }).pipe(Effect.provide(makeLayer(project)))
+})
+
+// Fix round 2, T3: a direct claim inherits every flow that waits on its caller, transitively. The parent's tool waits on
+// a direct call to its uninitialized child, whose birth hook makes a further direct call on the grandparent. That run's
+// blocking continuation of the parent would wait on the parent's own flow, so it is refused as a cycle.
+it.effect("C34: a direct call an initializer makes keeps the initialization's waiters", () => {
+  const entered = gate()
+  let initializing = "",
+    result: ToolResult | undefined
+  const birth = defineHook({
+    id: "birth",
+    hook: "after_thread_created",
+    execute: async (state) => {
+      if (state.threadId !== initializing) return
+      const parent = await state.getParentThread()
+      const grandparent = await parent?.getParentThread()
+      expect.assert(grandparent)
+      entered.release()
+      result = await grandparent.invokeTool("subagent_create", { agent: "asker", name: "continue", arguments: {} })
+    },
+  })
+  const relay = defineTool({
+    description: "Ask child",
+    execute: async (s) => (await firstChild(s)).invokeTool("answer", {}),
+  })
+  const answer = defineTool({ description: "Answer", execute: async () => ok("received") })
+  const setup = withAgentHooks(
+    treeSetup({}, { hooks: [birth], tools: { relay, answer }, side: { subagents: [blocking("asker")] } }).setup,
+    { asker: ["birth"] },
+  )
+  return Effect.gen(function* () {
+    const { id, ref, own } = yield* family
+    initializing = (yield* seedChild(ref)).id
+    yield* bindSingleton(ref)
+    const sql = yield* SqlClient
+    const pending = own.invokeTool("relay", {})
+    try {
+      yield* Effect.promise(() => reached(entered, pending, "initialization"))
+      yield* TestClock.adjust("1 millis")
+      const queued = yield* sql`SELECT seq FROM queue WHERE thread_id=${ref}`
+      expect({ waits: (yield* waits).length, entries: queued.length, receipt: result?.error_code }).toEqual({
+        waits: 0,
+        entries: 0,
+        receipt: "subagent_wait_cycle",
+      })
+    } finally {
+      yield* ThreadSupervisor.use((s) => s.abort(id))
+      yield* Effect.promise(() => pending)
+    }
+  }).pipe(Effect.provide(makeLayer(setup)))
 })
