@@ -49,13 +49,6 @@ const secretsOver = ({ secrets }: Declarations, values: Set<string>): Secrets =>
   }
 }
 
-// Rule C4: what a crossing learns of its target, every row it classifies and every value its agent declares, into the
-// source's live set. It also returns the agent's env, the scope an env read through the handle resolves in.
-export const classify = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
-  const declared = yield* derive(target.id, target)
-  return { secrets: yield* loadThreadSecrets(target.id, secretsOver(declared, values)), env: declared.env }
-})
-
 // Rule C41: a memo keyed by the registry, the identity, and the configuration it read, so an entry stands only for what
 // it was derived from.
 const memos = new WeakMap<object, WeakMap<object, Map<string, Declarations>>>()
@@ -70,9 +63,20 @@ const memoOf = Effect.gen(function* () {
 })
 const keyOf = ({ agentId, handoffEntry }: Identity) => JSON.stringify([agentId, handoffEntry])
 
+// Rule C4: what a crossing learns of its target, every row it classifies and every value its agent declares, into the
+// source's live set. It also returns the agent's env, the scope an env read through the handle resolves in.
+export const classify = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
+  const memo = yield* memoOf
+  const declared = memo.get(keyOf(target)) ?? (yield* derive(target.id, target))
+  memo.set(keyOf(target), declared)
+  return { secrets: yield* loadThreadSecrets(target.id, secretsOver(declared, values)), env: declared.env }
+})
+
 export interface Call {
   readonly authority: Authority
   readonly memo: Map<string, Declarations>
+  // The services a transaction derives a missing identity with, when it can without waiting.
+  readonly services: Context.Context<Registry>
   // What the gate read: the target's agent and termination, and the identity of every thread of the crossing.
   readonly agentId: string
   readonly terminated: number | null
@@ -84,18 +88,16 @@ export interface Call {
 
 const threadsOf = (authority: Authority) => crossingThreads(authority.target.id, authority.chain)
 
-const made = (authority: Authority, memo: Call["memo"], gate?: Pick<Call, "agentId" | "terminated" | "identities">) => {
+const made = (
+  authority: Authority,
+  memo: Call["memo"],
+  services: Call["services"],
+  gate: Pick<Call, "agentId" | "terminated" | "identities">,
+) => {
   const names = new Map<string, Set<string>>()
   for (const threadId of threadsOf(authority)) names.set(threadId, new Set())
   for (const link of authority.chain) for (const name of link.names ?? []) names.get(link.threadId)?.add(name)
-  return {
-    authority,
-    memo,
-    agentId: gate?.agentId ?? authority.target.agentId,
-    terminated: gate?.terminated ?? authority.terminated,
-    identities: gate?.identities ?? new Map(),
-    names,
-  } satisfies Call
+  return { authority, memo, services, ...gate, names } satisfies Call
 }
 
 const learn = (call: Call, threadId: string, declared: Declarations) => {
@@ -137,14 +139,18 @@ export const detachedUntil = <A, E, R>(deadline: bigint | undefined, effect: Eff
     ? effect
     : Effect.flatMap(Effect.forkDetach(effect), (fiber) => Effect.raceFirst(Fiber.join(fiber), expiry(deadline)))
 
+const madeWith = (authority: Authority, gate: Pick<Call, "agentId" | "terminated" | "identities">) =>
+  Effect.zipWith(memoOf, Effect.context<Registry>(), (memo, services) => made(authority, memo, services, gate))
+
 // Rule C39: the call a relayed handle's gate makes.
 export const open = <E, R>(
   authority: Authority,
   gate: Effect.Effect<Pick<Call, "agentId" | "terminated" | "identities">, E, R>,
-) => Effect.flatMap(gate, (row) => Effect.map(memoOf, (memo) => made(authority, memo, row)))
+) => Effect.flatMap(gate, (row) => madeWith(authority, row))
 
-// A call that no gate made: each of its transactions reads the identities itself (rule C41).
-const fresh = (authority: Authority) => Effect.map(memoOf, (memo) => made(authority, memo))
+// A call that no member's gate made, whose transactions read the identities themselves (rule C41).
+const fresh = (authority: Authority) =>
+  madeWith(authority, { agentId: authority.target.agentId, terminated: authority.terminated, identities: new Map() })
 
 // The call a relayed write runs in. Each origin a handle gives reads it, and its absence is a defect (decision D6).
 const Current = Context.Reference<Call | undefined>("spindle/Call", { defaultValue: () => undefined })
@@ -181,28 +187,23 @@ export const freshly = <A, E, R>(authority: Authority, effect: Effect.Effect<A, 
 export const ownCall = <A, E, R>(authority: Authority, effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(Current, (call) => (call?.authority === authority ? effect : freshly(authority, effect)))
 
-// Rule C41 and T5: queueTool cannot wait. It derives what its admission needs without waiting, or refuses.
-export const declaredNow = (authority: Authority) =>
-  Effect.gen(function* () {
-    const call = yield* open(
-      authority,
-      RunStore.use((runs) => runs.readGate(authority.target.id, originOf(authority))),
-    )
-    const services = yield* Effect.context<Registry | Stores>()
-    const exit = Effect.runSyncExitWith(services)(declare(call, call.identities))
-    if (Exit.isSuccess(exit)) return call
-    const failure = Cause.squash(exit.cause)
-    if (!Cause.isAsyncFiberError(failure)) return yield* Effect.failCause(exit.cause)
-    failure.fiber.interruptUnsafe()
-    return yield* new DeclarationsPending()
-  })
+// Rule C41 and T5: queueTool cannot wait, so its transactions derive what they miss without waiting, or refuse.
+export const synchronously = <A, E, R>(authority: Authority, effect: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(fresh(authority), (call) => Effect.provideService(effect, Current, call))
 
 export const currentCall = Effect.flatMap(Current, (call) =>
   call === undefined ? Effect.die(new Error("Spindle ran a relayed call outside its context")) : Effect.succeed(call),
 )
 
-export const inCall = <A, E, R>(call: Call, effect: Effect.Effect<A, E, R>) =>
-  Effect.provideService(effect, Current, call)
+// Rule C41: a transaction cannot wait while it holds the connection. A derivation that completes without waiting runs in
+// place, and one that would wait leaves the identity missing.
+const derivedNow = (call: Call, threadId: string, identity: Identity) => {
+  const exit = Effect.runSyncExitWith(call.services)(derive(threadId, identity))
+  if (Exit.isSuccess(exit)) return exit.value
+  const failure = Cause.squash(exit.cause)
+  if (Cause.isAsyncFiberError(failure)) failure.fiber.interruptUnsafe()
+  return undefined
+}
 
 // Rule C36: the full set of the call at one transaction, the live set joined with what every thread of the crossing
 // classifies then. Rule C41: each thread classifies with the call's names and the declarations of the identity the
@@ -211,8 +212,9 @@ export const fullSetAt = (call: Call, sql: SqlClient) =>
   Effect.gen(function* () {
     const threads = threadsOf(call.authority)
     for (const [threadId, identity] of yield* identitiesAt(sql, threads)) {
-      const declared = call.memo.get(keyOf(identity))
+      const declared = call.memo.get(keyOf(identity)) ?? derivedNow(call, threadId, identity)
       if (declared === undefined) return yield* new DeclarationsPending()
+      call.memo.set(keyOf(identity), declared)
       learn(call, threadId, declared)
     }
     const values = call.authority.secrets
