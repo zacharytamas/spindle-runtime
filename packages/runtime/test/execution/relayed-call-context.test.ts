@@ -14,8 +14,10 @@ import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
+import { handoffEntryEnv } from "#runtime/execution/prepare-sides.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
@@ -968,23 +970,21 @@ for (const handles of ["one handle", "two handles"] as const) {
             })
           : prompt
       })
-      // The synthetic store has no data sink. Each call gets the verdict of its own origin's
-      // commit-time policy, including the typed refusal that reaches the handle.
+      // Both commits try to delete an absent fixture key. The real SQLite write checks its
+      // identifier even when there is no row to change.
       const stores = Layer.effect(
         ThreadStore,
         Effect.gen(function* () {
           const threads = yield* ThreadStore
-          const runs = yield* RunStore
           return {
             ...threads,
-            setValue: (_thread, key, _value, origin) =>
+            setValue: (thread, key, _value, origin) =>
               Effect.gen(function* () {
                 const first = key === "older"
                 const point = first ? olderAtCommit : newerAtCommit
                 point.release()
                 yield* Effect.promise(() => commit.opened)
-                yield* runs.refuseHeld(origin, first ? older.value : newer.value)
-                return undefined
+                return yield* threads.setValue(thread, first ? older.value : newer.value, null, origin)
               }),
           } satisfies typeof threads
         }),
@@ -997,6 +997,7 @@ for (const handles of ["one handle", "two handles"] as const) {
         // These snapshots supply only the classifier's inputs. The real target keeps its agent.
         yield* sql`CREATE TEMP TABLE threads AS SELECT * FROM main.threads`
         yield* sql`CREATE TEMP TABLE thread_env AS SELECT * FROM main.thread_env`
+        yield* sql`CREATE TEMP TABLE kv AS SELECT * FROM main.kv WHERE 0`
         yield* sql`UPDATE temp.threads SET agent_id='notes' WHERE id=${ref}`
         armed = true
         const firstCall = attempt(() => live.setValue("older", null))
@@ -1048,12 +1049,12 @@ for (const timing of ["before the gate", "before the commit"] as const) {
           : p,
       ),
     }
-    // Ask the write's own policy for its verdict. Neither call sends the marker to the child.
+    // Deleting an absent fixture key checks the identifier in the write transaction. The
+    // acknowledgement is the only data that transaction can persist.
     const stores = Layer.effect(
       ThreadStore,
       Effect.gen(function* () {
         const threads = yield* ThreadStore
-        const runs = yield* RunStore
         return {
           ...threads,
           setValue: (...args: Parameters<typeof threads.setValue>) =>
@@ -1063,7 +1064,7 @@ for (const timing of ["before the gate", "before the commit"] as const) {
                 yield* Effect.promise(() => proceed.opened)
               }
               return yield* threads.transaction(
-                Effect.andThen(runs.refuseHeld(args[3], marker), threads.setValue(...args)),
+                Effect.andThen(threads.setValue(args[0], marker, null, args[3]), threads.setValue(...args)),
               )
             }),
         }
@@ -1099,6 +1100,82 @@ for (const timing of ["before the gate", "before the commit"] as const) {
     }).pipe(Effect.provide(makeLayer(setup, { stores })))
   })
 }
+
+it.effect("C41: the same source agent's current handoff entry supplies its commit-time default", () => {
+  const atCommit = gate(),
+    proceed = gate()
+  const secondLabel = "second entry sample"
+  const entry = (name: string, env: Record<string, string>) =>
+    definePrompt({
+      name,
+      model: "notes",
+      toolDescription: "Route",
+      prompt: "Route the request.",
+      tools: [{ name: "receiver", env }],
+    })
+  const { setup } = treeSetup()
+  const project = {
+    ...setup,
+    prompts: [
+      ...(setup.prompts ?? []),
+      entry("first_route", { FIRST_LABEL: "first entry sample" }),
+      entry("second_route", { SECOND_LABEL: secondLabel }),
+    ],
+    agents: [
+      ...(setup.agents ?? []),
+      defineAgent({
+        name: "receiver",
+        exposeAsTool: true,
+        toolDescription: "Receive",
+        sideA: { prompt: "notes" },
+        sideB: { human: true },
+      }),
+    ],
+  }
+  const stores = Layer.effect(
+    ThreadStore,
+    Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      return {
+        ...threads,
+        setValue: (thread, key, _value, origin) =>
+          Effect.gen(function* () {
+            if (key === "pending") {
+              atCommit.release()
+              yield* Effect.promise(() => proceed.opened)
+            }
+            return yield* threads.setValue(thread, secondLabel, null, origin)
+          }),
+      } satisfies typeof threads
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { id, ref } = yield* family
+    const threads = yield* ThreadStore
+    const supervisor = yield* ThreadSupervisor
+    const assign = (prompt: string) => threads.setAgent(id, "receiver", {}, external, { prompt, tool: "receiver" })
+    yield* assign("first_route")
+    // Isolate entry selection from the eager scan that learns defaults for the whole registry.
+    const source = yield* atRest(yield* threads.getThread(id), supervisor.control(id), { learn: false })
+    const handle = yield* Effect.promise(() => source.state.getChildThread(ref))
+    expect.assert(handle)
+    expect(yield* Effect.promise(() => attempt(() => handle.setValue("baseline", null)))).toBe("done")
+    const pending = attempt(() => handle.setValue("pending", null))
+    try {
+      yield* Effect.promise(() => reached(atCommit, pending, "commit after the first entry's gate"))
+      yield* assign("second_route")
+      const current = yield* threads.getThread(id)
+      expect(current).toMatchObject({
+        agentId: "receiver",
+        handoffEntry: { prompt: "second_route", tool: "receiver" },
+      })
+      expect(yield* handoffEntryEnv(current, current.agentId)).toEqual({ SECOND_LABEL: secondLabel })
+    } finally {
+      proceed.release()
+    }
+    expect(yield* Effect.promise(() => pending)).toBe("SecretInValue")
+  }).pipe(Effect.provide(makeLayer(project, { stores })))
+})
 
 it.effect("control C41: same-named agents in separate registries apply their own declarations", () => {
   const { setup } = treeSetup()
