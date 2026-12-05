@@ -605,6 +605,19 @@ M3b-6b, the members that run code of the target, and everything they need:
 
 Neither part changes a local deadline or generation. M3b-6b changes one local lifetime. A local direct run at rest no longer bounds initialization with the call's chain (rule C35). M3b-6b adds one migration, a column (rule C34).
 
+### What M3b-6c changes
+
+- The gate of every relayed member makes the call's context (rule C39). It reads the agent of every thread of the crossing with the chain, and fixes the call's declarations (rule C41).
+- `Authority` keeps no field that a call changes. Its classification, its per-thread names, its identified agent, and the refresh that rewrote them are removed.
+- Every relayed write commits under an origin made from its call's context, so every store check reads that call's declarations.
+- Each disclosure point of rule C40 discloses in one transaction and hands over what that transaction returns. That includes the entry of every target hook, a handoff target's `requiredSchema`, and a lifecycle call's child schema and create.
+- One deadline span per call (rule C42) replaces the bounds placed on single waits of a direct run's preparation.
+- One receipt (rule C43) ends every relayed `invokeTool`. The publication of returned files decides by reads, before it requires a writable receiver.
+- The state of target code under a crossing's chain passes the store gate before each operation (rule C44).
+- `DeclarationsPending` applies only to a synchronous member that discloses crossed data (rule C41).
+
+There is no migration, no new table, and no change to a local rule. Two timings change. A message write ends at its deadline instead of at its next fence, and the target code of a call reads the store at each of its operations.
+
 ### Findings 1 to 6 of the third recheck
 
 1. **Hooks see a secret before redaction.** Rule C23, item 1. A relayed draft or patch is redacted with the source's live set before the first target hook.
@@ -693,6 +706,28 @@ The three notes:
 - **The C32 test.** It uses a durable handoff on the target, not a `runAgent` switch, which changes only the run's agent. A separate case checks that an active `runAgent` leaves at-rest hooks on the stored agent. Rule C15's `uses` check reads the callable that the claimed run dispatches.
 - **Deadlines and abort.** Initialization keeps its own limit, so a call can return after the caller's deadline by up to that limit (rule C24). The hanging-child test separates a tool that waits on its abort signal from one that ignores it and holds its run, as ownership decision 5 already allows.
 
+### The final recheck of `45746682`
+
+GPT-6.2 Astra's final recheck of #79 confirmed T1, T3, T4, T5, and T8, and three regression controls: a source abort around the member's own commit, a forced recovery of the caller that clears a wait the target owns, and an abort of the middle of three links. It found seven blocking problems. The operator landed #79 with them open and gave them to M3b-6c. A Codex thread on #79 found one more case of U1. Rules C39 to C44 answer all eight, and keep everything the recheck confirmed.
+
+| # | Problem | Rule that answers it |
+|---|---|---|
+| U1 | The first hook of a message write receives what an earlier read allowed, and the read at its entry is discarded | C40. A disclosure hands over what its own transaction returns, at the entry of every hook |
+| Codex | A handoff hands the arguments to its target's `requiredSchema` after reads of the registry and the environment, with no check after them | C40. A handoff target's `requiredSchema` is a disclosure point |
+| U2 | An older call's lookup of the target's declarations replaces a newer call's | C39 and C41. Declarations belong to the call that fixed them, and nothing on the handle holds them |
+| U3 | Only the target's current agent contributes declarations, so a handoff on the source is missed | C41. Every thread of the crossing contributes its current agent's declarations |
+| U4 | A read of the runtime between initialization and tool entry holds the claim past the deadline | C42. The deadline bounds the call as one span, and an expiry with no user callback outstanding releases the claim |
+| U5 | A timeout in preparation returns its result to an expired caller | C43. Every result passes the one receipt, which checks the caller's chain |
+| U6 | A resumed hook reads local state after another store or process terminated its target | C44. Target code's state reads liveness from the store before each operation |
+| U7 | A file that cannot be copied still requires a writable receiver, so the report is lost | C43. The publication decides by reads which items can be copied before it requires a writable receiver |
+
+The recheck also had four notes for the M3b close. M3b-6c takes three of them:
+- `DeclarationsPending` is recorded here (rule C41) and in `DIVERGENCES.md`;
+- the source comment that says direct setup runs no user code is corrected (rule C42);
+- the 16 MiB `writeFile` and three-link `setValue` benchmarks are run.
+
+The fourth note judged the 250 ms poll and the final failure check, and needs no change (rule C44).
+
 ### Known limit: definitions are module code
 
 On 2026-12-02, after GPT-6.2 Astra's recheck of `abbe7ec`, the operator chose to stop isolating agent definitions. A definition is the project's own code, the same as its module's top level, so Spindle treats what it does as module code.
@@ -731,6 +766,15 @@ It moves two entries to `covered`, each naming an M3b-6b test:
 
 Both keep milestone `M3b`, the milestone that covers them.
 
+**M3b-6c** changes no ledger entry. It adds this entry, because the package declares these members synchronous and the spec gives them no failure for a classification that is still loading (rule C41).
+
+> ## A synchronous member of a handle on another thread can throw DeclarationsPending
+>
+> - **Spec.** Threads section 2 lists `queueTool(toolName, args)` with the return type `void`. Tools section 2.1 says that `queueTool()` throws for a target outside `uses`, and names no other failure. Section 11.3 says methods SHOULD NOT throw on missing optional data.
+> - **Package.** `queueTool` in `@standardagents/spec` 0.45.13 returns `void`, so it cannot wait.
+> - **Disagreement.** None between the two. A relayed `queueTool` checks its arguments against the declarations of the current agent of every thread of the crossing. When one of those agents changed since the process last derived its declarations, the derivation may need to read configuration, which can wait. Falling back to the previous agent's declarations would let through a value the current agent declares secret.
+> - **Spindle.** A relayed `queueTool` throws `DeclarationsPending` before it admits anything or formats any diagnostic, when it cannot derive those declarations without waiting. It admits nothing, so a retry is safe. The refusal ends once an awaited call in the process has derived them, for example any awaited member of the same handle, such as `await handle.getValue(key)`. The other synchronous members and properties of a relayed handle (`emit`, `getAgentNames`, `getModelNames`, `getPromptNames`, `runCode`, and `agentId`) disclose no crossed data, read no declarations, and never throw it. Design note section 6a, rule C41. `<the build names the tests>` show it.
+
 M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:threads/messages:4f934f65`, and `specification:subagents:c78e83fa`. Those entries are `covered` by those tests, so M3b-6 leaves them alone. M3b-6b deletes or inverts the M3b-1 tests that assert `relayed_handle_unsupported`, in `relayed-handles.test.ts` and `thread-state-tree.test.ts`. None of them backs a ledger entry.
 
 ### Choices the lead can overrule
@@ -749,6 +793,10 @@ M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:t
 - **An identifier that holds a secret is refused, never redacted** (rule C36), because a redacted identifier names another object.
 - **Inline bytes in a returned result are dropped with a note, and the result keeps its status** (rule C37), as a close degrades. The other choice stores them as a new file in the caller's tree, as a local tool result does.
 - **`after_subagent_created` sets no order on its child's start** (rule C33). The other choice reserves the child for the hook on every claim path, and across processes in SQLite.
+- **A call's declarations are fixed at its gate** (rule C41), and values at each disclosure. The other choice reads every thread's agent again at each disclosure and widens the call's declarations when one changed. That only widens, but it puts a derivation that can wait inside a disclosure's transaction.
+- **`DeclarationsPending` applies only to a synchronous member that discloses crossed data** (rule C41). The other choice keeps the refusal on all six synchronous members, as fix round 2 of M3b-6b built it, at the cost of a divergence on five members that read no declarations.
+- **The deadline bounds a call as one span** (rule C42), so a message write ends at its deadline instead of at its next fence. The other choice bounds each wait of the runtime on its own, which is the site-by-site pattern that U4 came from.
+- **Target code under a crossing reads liveness from the store at each operation** (rule C44). The other choice relies on the 250 ms poll, so a hook can read its target's data for up to one poll after another process terminated the target.
 
 ### Questions for the lead, answered on 2026-12-04
 
