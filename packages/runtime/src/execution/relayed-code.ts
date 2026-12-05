@@ -24,6 +24,7 @@ import {
   dispatch,
   originOf,
   spanned,
+  transaction,
   within,
 } from "#runtime/execution/call-context.ts"
 import { redactedResult } from "#runtime/execution/crossing-files.ts"
@@ -115,7 +116,7 @@ const crossedWrite = <E, R>(
   authority: Authority,
   operation: "insert" | "write",
   write: (
-    crossed: Pick<CrossedWrite<never>, "onCommitted">,
+    crossed: Pick<CrossedWrite<never>, "onCommitted" | "retry">,
     guard: TargetGuard,
     precheck: ReturnType<RunStore["Service"]["precheck"]>,
   ) => Effect.Effect<Message, E, R>,
@@ -134,6 +135,7 @@ const crossedWrite = <E, R>(
         onCommitted: (message) => {
           committed = message
         },
+        retry: transaction,
       },
       guard,
       precheck,
@@ -362,15 +364,16 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
     const origin = originOf(authority)
     const ended = () => callerEnded(authority.chain)
     if (ended()) return yield* new HandleExpired()
+    // Fix round 1, B1: the receipt's transaction retries alone, so a miss never runs the producer again.
     if (Exit.isSuccess(exit)) {
-      const full = yield* runs.fullSet(origin)
+      const full = yield* transaction(runs.fullSet(origin))
       if (ended()) return yield* new HandleExpired()
       return redactedResult(exit.value, full)
     }
     const error = Cause.findErrorOption(exit.cause)
     if (Option.isSome(error)) {
       const fields = Predicate.isObject(error.value) ? { ...error.value } : undefined
-      yield* runs.refuseHeld(origin, describeCause(error.value), fields)
+      yield* transaction(runs.refuseHeld(origin, describeCause(error.value), fields))
       if (ended()) return yield* new HandleExpired()
     }
     return yield* exit

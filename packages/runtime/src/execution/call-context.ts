@@ -159,7 +159,12 @@ const Current = Context.Reference<Call | undefined>("spindle/Call", { defaultVal
 // transaction, and the transaction runs again. A few retries, then the refusal, bound a run of handoffs with no deadline.
 const RETRIES = 3
 
-const isPending = (error: unknown): error is DeclarationsPending => error instanceof DeclarationsPending
+// Fix round 1, B1: a refusal whose transaction already used its retries is final, so no enclosing retry runs the work
+// before that transaction again, such as a direct run's producer or a hook whose writes committed.
+const exhausted = new WeakSet<DeclarationsPending>()
+
+const isPending = (error: unknown): error is DeclarationsPending =>
+  error instanceof DeclarationsPending && !exhausted.has(error)
 
 const refresh = (call: Call) =>
   Effect.flatMap(
@@ -169,14 +174,26 @@ const refresh = (call: Call) =>
 
 type Refreshed = Effect.Error<ReturnType<typeof refresh>>
 
-export const within = <A, E, R>(call: Call, effect: Effect.Effect<A, E, R>) => {
-  const { deadline } = call.authority
+const retrying = <A, E, R>(call: Call, effect: Effect.Effect<A, E, R>) => {
   const attempt = (left: number): Effect.Effect<A, E | Refreshed | HandleExpired, R | Registry | Stores> =>
-    Effect.catchIf(Effect.provideService(effect, Current, call), isPending, (pending) =>
-      left === 0 ? Effect.fail(pending) : Effect.andThen(spanned(deadline, refresh(call)), attempt(left - 1)),
-    )
-  return Effect.andThen(spanned(deadline, declare(call, call.identities)), attempt(RETRIES))
+    Effect.catchIf(effect, isPending, (pending) => {
+      if (left > 0) return Effect.andThen(spanned(call.authority.deadline, refresh(call)), attempt(left - 1))
+      if (pending instanceof DeclarationsPending) exhausted.add(pending)
+      return Effect.fail(pending)
+    })
+  return attempt(RETRIES)
 }
+
+export const within = <A, E, R>(call: Call, effect: Effect.Effect<A, E, R>) =>
+  Effect.andThen(
+    spanned(call.authority.deadline, declare(call, call.identities)),
+    retrying(call, Effect.provideService(effect, Current, call)),
+  )
+
+// Rule C41 and fix round 1, B1: a transaction that runs after target code retries alone, so a miss never runs that code
+// again. Outside a call it runs once.
+export const transaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(Current, (call) => (call === undefined ? effect : retrying(call, effect)))
 
 // Rule C40: work that checks crossed data outside a member's call, such as the error a member rejects with (R5).
 export const freshly = <A, E, R>(authority: Authority, effect: Effect.Effect<A, E, R>) =>

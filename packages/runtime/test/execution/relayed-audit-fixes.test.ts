@@ -1,0 +1,121 @@
+import { expect, it } from "@effect/vitest"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import { ConfigProvider, Effect, Layer } from "effect"
+import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+
+// Fix round 1 of the M3b-6c build: the audit's probes for the blockers it fixes (B1, B6, B8, B9, B10, B12).
+
+it.effect("B1 C43: a receipt memo miss keeps the first published result and calls the tool once", () => {
+  const published = gate()
+  const release = gate()
+  let calls = 0
+  const worker = defineTool({
+    description: "Record one delivery",
+    execute: async (s) => {
+      const value = String(++calls)
+      await s.injectMessage({ role: "user", content: value })
+      return ok(value)
+    },
+  })
+  const { setup } = treeSetup({}, { tools: { worker } })
+  const prompts =
+    setup.prompts?.map((prompt) =>
+      prompt.name === "notes"
+        ? definePrompt({
+            ...prompt,
+            variables: [{ name: "AUDIT_OPTION", type: "text", description: "Optional text setting", required: false }],
+          })
+        : prompt,
+    ) ?? []
+  const config = ConfigProvider.make((path) =>
+    path.includes("AUDIT_OPTION") ? Effect.promise(async () => undefined) : Effect.undefined,
+  )
+  const stores = Layer.effect(
+    RunStore,
+    Effect.gen(function* () {
+      const runs = yield* RunStore
+      return {
+        ...runs,
+        returnResult: (...args: Parameters<typeof runs.returnResult>) =>
+          Effect.tap(runs.returnResult(...args), () =>
+            Effect.promise(() => {
+              published.release()
+              return release.opened
+            }),
+          ),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { live, id, own } = yield* family
+    const result = live.invokeTool("worker", {})
+    try {
+      yield* Effect.promise(() => reached(published, result, "publication"))
+      yield* ThreadStore.use((threads) => threads.setAgent(id, "notes", {}, external, null))
+    } finally {
+      release.release()
+    }
+    const receipt = yield* Effect.promise(() => result)
+    const messages = yield* Effect.promise(() => own.getMessages({ order: "asc" }))
+    expect({ receipt, calls, contents: messages.messages.map((m) => m.content) }).toEqual({
+      receipt: ok("1"),
+      calls: 1,
+      contents: ["1"],
+    })
+  }).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, config),
+    Effect.provide(makeLayer({ ...setup, prompts }, { stores })),
+  )
+})
+
+it.effect("B1 C38: a crossed message commit that misses the memo retries without running its hook again", () => {
+  const hooked = gate()
+  const resume = gate()
+  let calls = 0
+  const count = defineHook({
+    id: "count",
+    hook: "before_create_message",
+    execute: async (_s, m) => {
+      calls++
+      hooked.release()
+      await resume.opened
+      return m
+    },
+  })
+  const { setup } = treeSetup({}, { hooks: [count] })
+  const project = withAgentHooks(setup, { asker: ["count"] })
+  const prompts = (project.prompts ?? []).map((prompt) =>
+    prompt.name === "notes"
+      ? definePrompt({
+          ...prompt,
+          variables: [{ name: "AUDIT_OPTION", type: "text", description: "Optional text setting", required: false }],
+        })
+      : prompt,
+  )
+  const config = ConfigProvider.make((path) =>
+    path.includes("AUDIT_OPTION") ? Effect.promise(async () => undefined) : Effect.undefined,
+  )
+  return Effect.gen(function* () {
+    const { live, id } = yield* family
+    const write = live.injectMessage({ role: "user", content: "public message" })
+    try {
+      yield* Effect.promise(() => reached(hooked, write, "target hook"))
+      yield* ThreadStore.use((threads) => threads.setAgent(id, "notes", {}, external, null))
+    } finally {
+      resume.release()
+    }
+    const reply = yield* Effect.promise(() => write)
+    expect({ calls, content: reply.content }).toEqual({ calls: 1, content: "public message" })
+  }).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, config),
+    Effect.provide(makeLayer({ ...project, prompts })),
+  )
+})
