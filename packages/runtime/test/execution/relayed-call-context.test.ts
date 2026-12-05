@@ -299,7 +299,8 @@ it.effect("C41: only queueTool waits for declarations before synchronous admissi
   )
 })
 
-for (const stage of ["declarations before claim", "setup after initialization", "between setup and entry"] as const) {
+// No stage between setup and entry: since M3b-6c the runtime does no wait there, so the deadline has no window to cross.
+for (const stage of ["declarations before claim", "setup after initialization"] as const) {
   it.effect(`${stage === "setup after initialization" ? "control " : ""}C42: the deadline covers ${stage}`, () => {
     const hasHandle = gate(),
       start = gate(),
@@ -360,31 +361,18 @@ for (const stage of ["declarations before claim", "setup after initialization", 
         ? holdOnce(Effect.undefined)
         : Effect.undefined,
     )
-    const services = Layer.merge(
-      Layer.effect(
-        ThreadStore,
-        Effect.gen(function* () {
-          const threads = yield* ThreadStore
-          return {
-            ...threads,
-            listEnv: (...args: Parameters<typeof threads.listEnv>) =>
-              stage === "setup after initialization" && args[0] === childId && args[1]?.kind === "flow"
-                ? holdOnce(threads.listEnv(...args))
-                : threads.listEnv(...args),
-          }
-        }),
-      ),
-      Layer.effect(
-        RunStore,
-        Effect.gen(function* () {
-          const runs = yield* RunStore
-          return {
-            ...runs,
-            fullSet: (...args: Parameters<typeof runs.fullSet>) =>
-              stage === "between setup and entry" ? holdOnce(runs.fullSet(...args)) : runs.fullSet(...args),
-          }
-        }),
-      ),
+    const services = Layer.effect(
+      ThreadStore,
+      Effect.gen(function* () {
+        const threads = yield* ThreadStore
+        return {
+          ...threads,
+          listEnv: (...args: Parameters<typeof threads.listEnv>) =>
+            stage === "setup after initialization" && args[0] === childId && args[1]?.kind === "flow"
+              ? holdOnce(threads.listEnv(...args))
+              : threads.listEnv(...args),
+        }
+      }),
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { ref, own, root } = yield* family
