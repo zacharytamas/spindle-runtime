@@ -72,29 +72,32 @@ These are the rules of `docs/plans/briefs/m3b-3.md`, "Rules every agent follows"
 
 **Create** `src/execution/call-context.ts`. It holds:
 - `CallContext`, made by a member's gate (rule C39);
-- the call's declarations, from the memo keyed by the derivation's inputs (rule C41). `classify` moves here from `authority.ts`;
-- `disclose`, one transaction that checks liveness, reads the full set with the call's declarations, and applies the payload's policy (rule C40);
-- the deadline span (rule C42);
-- `receive`, the receipt of `invokeTool` (rule C43);
-- the store gate for target code's state (rule C44);
+- the call's declarations, from the memo keyed by the registry, the identity, and the configuration (rule C41). `classify` moves here from `authority.ts`;
+- `check`, the call's check: one transaction, before any authored code, that checks liveness and the facts of the own commit, refuses a classified identifier, and projects the payload (rules C38 and C40);
+- the full set of a commit: inside the commit's transaction it reads every thread's identity and adds its declarations, and the dispatched tool's and a handoff recipient's. A miss in the memo ends the transaction with no effect, and the call derives and runs it again (rule C41);
+- the deadline span, owned by the producer (rule C42);
+- `receive`, the receipt of `invokeTool`, which takes every exit of the member, fulfilled or rejected (rule C43);
+- the liveness check for target code's state, after or with each read (rule C44);
 - `DeclarationsPending`, moved from `authority.ts` (rule C41).
 
 **Edit**, each for the one reason given:
-- `execution/authority.ts`: delete `#names`, `#classified`, `#identified`, `follow`, `current`, `identified`, and `fullSet`. `originOf` builds the origin of one call from its context.
-- `execution/relayed-gate.ts`: only a synchronous member that discloses crossed data checks the declarations, which today is `queueTool` alone. `told` reads the call.
-- `execution/relayed-code.ts`: the hooks receive their payload from the disclosure at their entry. `crossingCall` discloses through the context. `relayedInvoke` ends in `receive`.
+- `execution/authority.ts`: delete `#names`, `#classified`, `#identified`, `follow`, `current`, `identified`, and `fullSet`. The names each link carries stay on the chain (S7). `originOf` builds the origin of one call from its context.
+- `execution/relayed-gate.ts`: only `queueTool`, the one synchronous member that stores crossed data, reads declarations. `told` reads the call.
+- `execution/relayed-code.ts`: the `precheck` becomes the call's check, and runs before `atRest` prepares the target's sides (review problem 10). `crossingCall` checks once, before the claim, with the full set. `relayedInvoke` ends in `receive`. The pending label names the member and the target thread, not the tool name (review problem 9).
+- `execution/ThreadSupervisor.ts`: the direct call's pending registration carries the same fixed label (review problem 9).
 - `execution/relayed-writes.ts`: the origin comes from the call.
-- `execution/abort-link.ts`: delete `targetGuard.enter`. The guard's link, the notice of T1, and the poll of T2 stay. `untilChainAbort` ends the work at the span's deadline.
-- `execution/hooks.ts`: `HookScope.enter` takes the hook's arguments and returns the arguments to hand over. `invoke` is its one caller.
-- `execution/direct.ts`: the span replaces the bound on setup. Correct the comment that says setup runs no user code (follow-up item 9).
-- `execution/tools.ts`: the disclosures before validation and before `execute` call the context.
-- `execution/handoff.ts`: a disclosure before `validatedArguments` hands the arguments to the target's `requiredSchema`. This is the new point of the Codex case.
-- `execution/subagents.ts`: a disclosure before `checkArguments` runs the child's schema, and one inside the transaction of a create or a message. These are new points.
-- `execution/crossing-files.ts`: `returnedFiles` decides by reads which items can be copied before it calls `receive` (U7). `crossedResult` no longer redacts the whole result, because the receipt does.
-- `store/RunStore.ts`: `readGate` also returns the agent of every thread of the crossing. `returnResult` no longer redacts the result's text.
-- `execution/thread-state.ts`, one line: the bridge's gate comes from `call-context.ts`, for a relayed handle and for any state whose chain holds a link the store checks. One line per member, if decision D6 passes the origin explicitly.
-- `execution/thread-files.ts`: one line per member, as for `thread-state.ts`.
+- `execution/abort-link.ts`: `targetGuard.enter` keeps its liveness check (S2) and stops reading the set. The guard's link, the notice of T1, and the poll of T2 stay. `untilChainAbort` ends the work at the span's deadline.
+- `execution/direct.ts`: the span replaces the bound on setup, and the producer's fiber owns it. Correct the comment that says setup runs no user code (follow-up item 9).
+- `execution/tools.ts`: delete the disclosures at the entry of `executeTool`, before validation, and before `execute`.
+- `execution/handoff.ts`: the commit of `threads.arguments` classifies with the recipient's declarations, read in its transaction. The call into `validatedArguments` runs as a registered callback (rule C42).
+- `execution/subagents.ts`: the create's and the message's transactions read the full set with the call's identities. The child's schema runs as a registered callback (rule C42).
+- `execution/crossing-files.ts`: `returnedFiles` decides by reads which items can be copied before it requires a writable receiver (U7). `crossedResult` keeps its redaction (review problem 5).
+- `store/RunStore.ts`: `readGate` also returns the identity, agent and handoff entry, of every thread of the crossing. `returnResult` keeps its fence (S1) and its redaction of the text.
+- `execution/thread-state.ts`, one line: each operation of the bridge reads liveness from `call-context.ts` after its read, for a relayed handle and for any state whose chain holds a link the store checks. One line per member, if decision D6 passes the origin explicitly.
+- `execution/thread-files.ts`: one line per member, as for `thread-state.ts`, and one for each step of a stream.
 - `scripts/store-probe.ts`: the benchmarks under "Verify".
+
+`execution/messages.ts` should need no edit. A write's acknowledgement is already the row its own commit stored (rule C38). A test pins it.
 
 **Docs.**
 - `packages/conformance/DIVERGENCES.md`: add "A synchronous member of a handle on another thread can throw DeclarationsPending" from section 6a, with the tests named.
@@ -105,36 +108,38 @@ There is no ledger change.
 ## Shared state you may change
 
 - `Authority` loses every mutable field. `CallContext` is new.
-- The `WriteOrigin` of a relayed write is built for one call, and its `fullSet` reads that call's declarations.
-- The types of `HookScope.enter` and `ToolContext.disclose`.
-- `DirectCrossing`. Its `returned` publishes files only.
+- The `WriteOrigin` of a relayed write is built for one call. Its `fullSet` starts from that call's declarations and reads the current identities in the commit's transaction.
+- `ToolContext.disclose`, which goes.
+- `DirectCrossing`.
 - The result of `RunStore.readGate`.
+- The text of a relayed call's pending label.
 
 Nothing else changes. There is no migration, no new table, no new column, and no change to a local rule. Two timings change, on purpose:
 - A relayed message write ends at its deadline instead of at its next fence (rule C42).
-- The state of target code under a crossing's chain reads the store before each operation (rule C44).
+- Each operation of target code under a crossing's chain reads liveness from the store before it returns a value (rule C44).
 
 ## Checks this deletes
 
 | Check | Where | Why it goes |
 |---|---|---|
-| `follow`, and the shared `#classified`, `#identified`, and `#names` it rewrote | `authority.ts` | Each call fixes its own declarations at its gate (C41). This was the root of U2 |
-| `current`, checked by every synchronous member | `authority.ts`, `relayed-gate.ts` | Only a member that discloses crossed data reads declarations (C41) |
-| The `precheck` before the hooks, and the draft's redaction with its result | `relayed-code.ts`, `crossedWrite` and `relayedInject` | The disclosure at the first hook's entry checks the same facts and governs the payload (C40). With no hook, the commit redacts (S5) |
-| The explicit identifier check of an update's id | `relayed-code.ts`, `relayedUpdate` | The disclosure's identifier policy refuses it at every hook's entry (C40) |
-| `targetGuard.enter`, a `precheck` whose result is discarded | `abort-link.ts` | It becomes the disclosure at the hook's entry. This was the root of U1 |
-| The disclosure at the entry of `executeTool` | `tools.ts`, before the kind of tool is known | It hands nothing over. The points that do hand over disclose (C40) |
-| `disclosure()` and its boolean `disclose` | `relayed-code.ts` | Replaced by the context's `disclose` |
+| `follow`, and the shared `#classified`, `#identified`, and `#names` it rewrote | `authority.ts` | Each call fixes its own declarations at its gate, and each commit reads the current identities (C41). This was the root of U2 |
+| `current`, checked by every synchronous member | `authority.ts`, `relayed-gate.ts` | Only `queueTool`'s admission stores crossed data, so only it reads declarations (C41) |
+| The read of the set in `targetGuard.enter`, whose result is discarded | `abort-link.ts` | Target code is best effort (C36). Its liveness check stays (S2) |
+| The disclosure at the entry of `executeTool`, and the ones before validation and before `execute` | `tools.ts` | Target code is best effort. The call's check before the claim covers it once, and the commits check what they store (C40) |
+| `disclosure()` and its boolean `disclose` | `relayed-code.ts` | Replaced by the call's check |
 | The bound on setup and its `PreparationTimedOut` catch | `direct.ts` | The span bounds the whole call (C42) |
-| The final redaction of a result in the run, and the separate full-set read in `relayedInvoke` | `crossing-files.ts`, `RunStore.returnResult`, `relayed-code.ts` | The receipt redacts last, with liveness, in one transaction (C43) |
+| The separate full-set read in `relayedInvoke` | `relayed-code.ts` | The receipt redacts last, with the caller's chain, in one transaction (C43) |
 
 These checks stay:
 - the in-memory chain check at the call (C14);
-- the live-set and identifier checks before a claim, which refuse early so that nothing is claimed;
-- every check at commit in the stores, which are disclosure points that now read the call's declarations;
+- the `precheck` before the hooks, which becomes the call's check: it refuses before any authored code, whether or not there are hooks, and projects the draft or patch once (C38 and C40, review problem 10);
+- the explicit check of an update's id, inside the call's check (C36);
+- the check of the arguments before a claim, which now reads the full set (C40);
+- every check at commit in the stores, which now also read the current identities (C41);
 - `told` (R5), the error side of what the caller is told;
 - the guard's link, and the notice and the poll of T1 and T2, which make a waiting member settle sooner;
-- `returnResult`'s fence on the producer's flow and the chain (S1);
+- `returnResult`'s fence on the producer's flow and the chain (S1), and the redaction of the result in the run, in `crossedResult` and `returnResult` (review problem 5);
+- the sanitizing of a copy's display fields, media type, and metadata in the copy's transaction;
 - `preparing` in `executeTool` and `invokeTool`, because local calls with an inherited deadline use it. Inside a crossing's span it is redundant and harmless.
 
 ## Invariants (each needs a test)
