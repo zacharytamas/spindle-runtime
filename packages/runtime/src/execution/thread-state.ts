@@ -349,16 +349,14 @@ const stateBridge = (state: StateContext) => {
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
   const signal = owner === undefined ? undefined : { signal: owner.signal }
   // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
-  // another process recovered ends the handle before this process notices.
-  const gate = authority && Context.get(services, RunStore).readGate(state.thread.id, origin)
-  // Rule C32 and K1: each call that passes the gate follows the target's current agent.
-  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) =>
-    gate && authority
-      ? Effect.andThen(
-          Effect.flatMap(gate, (row) => authority.follow(row.agentId)),
-          effect,
-        )
-      : effect
+  // another process recovered ends the handle before this process notices. Rule C32, K1, and S6: each call that passes
+  // the gate, a synchronous one included, follows the target's current agent that the gate read.
+  const gate =
+    authority &&
+    Effect.tap(Context.get(services, RunStore).readGate(state.thread.id, origin), (row) =>
+      authority.follow(row.agentId),
+    )
+  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => (gate ? Effect.andThen(gate, effect) : effect)
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
     if (refused) return Promise.reject(refused)
