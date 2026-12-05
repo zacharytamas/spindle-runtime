@@ -560,7 +560,7 @@ The receipt checks only the first, because the producing flow is gone by then (r
 
 The context may answer "not live" from memory: a link that this process saw end, a termination that this database announced and committed (T1), or an abort of a flow of the chain (rule C29). It answers "live" only from a store read. The call's check, a commit, the publication, and the receipt each read liveness in their own transaction.
 
-**Target code reads liveness with its data.** Every operation of target code that the call runs reads liveness in the same transaction as its own read or commit, so the data it returns and the liveness that allowed it are true together (U6). No operation reads liveness in one transaction and its data in a later one, because a termination and a new handle's insert can commit between them (C19). This covers:
+**Target code reads liveness with its data.** Every operation of target code that the call runs returns data only from a moment at which the call was live (U6). It reads liveness in the same transaction as its own read or commit, or after its read and before it returns the value. Liveness never comes back once lost, so a call that is live after the read was live when the read ran. A read of liveness before the operation can refuse early, but never allows one: a termination and a new handle's insert can commit between it and the read (C19). This covers:
 - every state operation of that code, and every handle it takes, whose chain holds the call's;
 - each step of an iterator, such as a file stream's next chunk;
 - the state of an execution that the code retains, and its history.
@@ -647,7 +647,7 @@ Neither part changes a local deadline or generation. M3b-6b changes one local li
 - A write's acknowledgement is what its own commit stored (rule C38).
 - One deadline span per call, owned by the producer and started at invocation (rule C42), replaces the bounds placed on single waits of a direct run's preparation.
 - One receipt (rule C43) takes every outcome of a relayed `invokeTool`, fulfilled or rejected, and checks only the caller's chain. The publication keeps its redaction and decides by reads which files it copies, before it requires a writable receiver.
-- Every operation of target code under a crossing's chain reads liveness in the same transaction as its data (rule C44).
+- Every operation of target code under a crossing's chain returns data only from a moment at which the call was live. It reads liveness with its read, or after it (rule C44).
 - `DeclarationsPending` applies only to `queueTool`, the one synchronous member that stores crossed data (rule C41).
 
 There is no migration, no new table, and no change to a local rule. Two timings change. A message write ends at its deadline instead of at its next fence, and each operation of the target code of a call reads liveness in its own transaction.
@@ -752,7 +752,7 @@ GPT-6.2 Astra's final recheck of #79 confirmed T1, T3, T4, T5, and T8, and three
 | U3 | Only the target's current agent contributes declarations, so a handoff on the source is missed | C41. Every thread of the crossing contributes, at the gate and again in each commit and receipt |
 | U4 | A read of the runtime between initialization and tool entry holds the claim past the deadline | C42. The deadline bounds the call as one span from invocation, the producer observes it, and an expiry with no user callback outstanding releases the claim |
 | U5 | A timeout in preparation returns its result to an expired caller | C43. Every outcome, fulfilled or rejected, passes the one receipt, which checks the caller's chain |
-| U6 | A resumed hook reads local state after another store or process terminated its target | C44. Each operation of target code reads liveness in the same transaction as its data |
+| U6 | A resumed hook reads local state after another store or process terminated its target | C44. Each operation of target code reads liveness with its data, or after it, before it returns a value |
 | U7 | A file that cannot be copied still requires a writable receiver, so the report is lost | C43. The publication decides by reads which items can be copied before it requires a writable receiver |
 
 The recheck also had four notes for the M3b close. M3b-6c takes three of them:
@@ -836,7 +836,7 @@ M3b-1 rewrote the tests for `specification:subagents:6900ef7a`, `specification:t
 - **The call's check uses the agents its gate identified, and a commit or the receipt adds the agents current in its own transaction** (rule C41). A miss in the memo ends the transaction with no effect, and the call derives outside it and runs it again. The other choice holds a derivation that can wait inside a transaction.
 - **`DeclarationsPending` applies only to `queueTool`, the one synchronous member that stores crossed data** (rule C41). The other choice keeps the refusal on all six synchronous members, as fix round 2 of M3b-6b built it, at the cost of a divergence on five members that read no declarations.
 - **The deadline bounds a call as one span** (rule C42), so a message write ends at its deadline instead of at its next fence. The other choice bounds each wait of the runtime on its own, which is the site-by-site pattern that U4 came from.
-- **Target code under a crossing reads liveness from the store in each operation's own transaction** (rule C44). The other choice relies on the 250 ms poll, so a hook can read its target's data for up to one poll after another process terminated the target.
+- **Target code under a crossing reads liveness from the store with each operation's data, or after it** (rule C44). The other choice relies on the 250 ms poll, so a hook can read its target's data for up to one poll after another process terminated the target.
 
 ### Questions for the lead, answered on 2026-12-04
 
