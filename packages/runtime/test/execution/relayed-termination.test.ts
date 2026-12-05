@@ -122,3 +122,38 @@ for (const phase of ["before", "after"] as const)
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
     }),
   )
+
+// Fix round 2, T2: a termination that another store on the same file commits reaches no listener of this one. A hook
+// that throws after it, before any poll reads it, still gives the termination's receipt and not HookFailed.
+it.effect("C38: a before hook that throws after another store's termination gives ThreadTerminated", () =>
+  withDatabaseFile((filename) => {
+    const entered = gate(),
+      finish = gate()
+    const hold = defineHook({
+      id: "hold",
+      hook: "before_create_message",
+      execute: async () => {
+        entered.release()
+        await finish.opened
+        throw new Error("The heading has not been selected")
+      },
+    })
+    const setup = withAgentHooks(treeSetup({}, { hooks: [hold] }).setup, { asker: ["hold"] })
+    return Effect.gen(function* () {
+      const { ref, live } = yield* family
+      const pending = attempt(() => live.injectMessage({ role: "user", content: "original" }))
+      try {
+        yield* Effect.promise(() => reached(entered, pending, "before hook"))
+        yield* Effect.gen(function* () {
+          const other = yield* stateAtRest(ref)
+          yield* Effect.promise(() => other.terminate())
+        }).pipe(Effect.provide(makeLayer(setup, { filename })))
+      } finally {
+        finish.release()
+      }
+      expect(yield* Effect.promise(() => pending)).toBe("ThreadTerminated")
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT id FROM messages WHERE thread_id=${ref}`).toEqual([])
+    }).pipe(Effect.provide(makeLayer(setup, { filename })))
+  }),
+)
