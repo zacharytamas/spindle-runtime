@@ -389,6 +389,7 @@ for (const stage of ["declarations before claim", "setup after initialization", 
       expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toEqual(ok("done"))
       expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
       const pending = root.invokeTool("relay", {})
+      let atDeadline: { state: unknown; flow: unknown; receipt: string; retry: ToolResult | string }
       try {
         yield* Effect.promise(() => reached(hasHandle, pending, "obtained child handle"))
         if (stage === "declarations before claim")
@@ -399,20 +400,21 @@ for (const stage of ["declarations before claim", "setup after initialization", 
         yield* TestClock.adjust("101 millis")
         const state = yield* row(ref)
         const retry = yield* Effect.promise(() => own.invokeTool("worker", {}).catch((e: Error) => e.name))
-        expect({ state: state?.run_state, flow: state?.flow_id, retry }).toEqual({
-          state: "idle",
-          flow: null,
-          retry: ok("done"),
-        })
-        if (stage === "declarations before claim") expect(receipt).toBe("HandleExpired")
+        atDeadline = { state: state?.run_state, flow: state?.flow_id, receipt, retry }
       } finally {
         start.release()
         resume.release()
         yield* Effect.promise(() => pending)
         yield* Effect.promise(() => Promise.resolve(childCall))
       }
-      expect(calls).toBe(2)
-      expect(yield* Effect.promise(() => own.getValue("entry-count"))).toBe(2)
+      expect({ ...atDeadline, calls, stored: yield* Effect.promise(() => own.getValue("entry-count")) }).toMatchObject({
+        state: "idle",
+        flow: null,
+        retry: ok("done"),
+        calls: 2,
+        stored: 2,
+        ...(stage === "declarations before claim" && { receipt: "HandleExpired" }),
+      })
     }).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, settings),
       Effect.provide(
@@ -933,3 +935,39 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
     })
   }
 }
+
+it.effect("control C41: same-named agents in separate registries apply their own declarations", () => {
+  const { setup } = treeSetup()
+  const checkRegistry = (privateName: string, publicName: string) => {
+    const prompts = (setup.prompts ?? []).map((p) =>
+      p.name === "asker"
+        ? definePrompt({
+            ...p,
+            variables: [
+              { name: privateName, type: "secret", required: false, description: "This registry's private label" },
+              { name: publicName, type: "text", required: false, description: "This registry's display label" },
+            ],
+          })
+        : p,
+    )
+    return Effect.gen(function* () {
+      const { live, own } = yield* family
+      // Both stores contain the same text-typed names and values. Only the registry distinguishes them.
+      yield* Effect.promise(async () => {
+        await own.setEnv("LABEL_A", "alpha sample", { type: "text" })
+        await own.setEnv("LABEL_B", "beta sample", { type: "text" })
+      })
+      const text = (name: string) => (name === "LABEL_A" ? "alpha sample" : "beta sample")
+      const publicValue = text(publicName)
+      yield* Effect.promise(() => live.setValue("display", publicValue))
+      expect(yield* Effect.promise(() => attempt(() => live.setValue("display", text(privateName))))).toBe(
+        "SecretInValue",
+      )
+      expect(yield* Effect.promise(() => own.getValue("display"))).toBe(publicValue)
+    }).pipe(Effect.provide(makeLayer({ ...setup, prompts })))
+  }
+  return Effect.gen(function* () {
+    yield* checkRegistry("LABEL_A", "LABEL_B")
+    yield* checkRegistry("LABEL_B", "LABEL_A")
+  })
+})
