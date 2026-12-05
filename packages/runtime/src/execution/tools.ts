@@ -270,12 +270,14 @@ export const executeTool = Effect.fn("executeTool")(function* (
       : `Tool ${name} timed out after ${Duration.format(timeout)}`
   let active = new Callback(context.deadlineNanos)
   let args: unknown
+  // Rule C40 and fix round 1, B8: a direct run on another thread waits under the member's label, not the tool's name.
+  const operation = context.crossing?.label ?? `tool ${name}`
   if (schema !== null) {
     const validate = () => schema.safeParseAsync(input)
     // Interrupting a nested invocation can return notRun while its user-supplied validator is still running.
     const validator = active
     const parsing = Effect.tryPromise({
-      try: () => (onExecute ? context.execution.call(validator, `tool ${name}`, validate) : validate()),
+      try: () => (onExecute ? context.execution.call(validator, operation, validate) : validate()),
       catch: (cause) => `Validating the arguments of ${name} threw: ${describe(cause)}`,
     })
     const parsed = yield* Effect.result(
@@ -297,7 +299,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
   const state = context.stateFor(tool, entry, callback, writeCall, localSecrets, context.callerMessage)
   const work = Effect.tryPromise({
     try: () =>
-      context.execution.call(callback, `tool ${name}`, () => {
+      context.execution.call(callback, operation, () => {
         if (state.execution?.stopped || context.execution.signal.aborted) return skipped
         enter(context, onExecute)
         return schema === null ? tool.value.execute(state) : tool.value.execute(state, args)

@@ -256,6 +256,8 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
 export interface DirectCrossing {
   // Decision D6: the call's context, passed explicitly because the run's work leaves the caller's fiber.
   readonly call: Call
+  // Rule C40 and fix round 1, B8: the label the run's callbacks wait under, which names no tool the caller passed.
+  readonly label: string
   // Rule C41: the publication and the receipt add the declarations of the tool the run entered.
   readonly dispatch: (names: Iterable<string>) => void
   readonly caller: Loaded<FunctionTool> | undefined
@@ -294,6 +296,7 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
     chain: authority.chain,
     crossing: {
       call,
+      label: crossedLabel(authority.target.id),
       dispatch: (names) => dispatch(call, authority.target.id, names),
       caller: authority.writer.tool,
       stores: (stored) =>

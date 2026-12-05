@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
-import { ConfigProvider, Effect, Layer } from "effect"
+import { ConfigProvider, Effect, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -118,4 +120,45 @@ it.effect("B1 C38: a crossed message commit that misses the memo retries without
     Effect.provideService(ConfigProvider.ConfigProvider, config),
     Effect.provide(makeLayer({ ...project, prompts })),
   )
+})
+
+it.effect("B8 C40: the producer waiting notice uses the relayed member label", () => {
+  const entered = gate()
+  const release = gate()
+  const notice = gate()
+  let operation: string | undefined
+  const worker = defineTool({
+    description: "Wait for the release",
+    execute: async () => {
+      entered.release()
+      await release.opened
+      return ok("done")
+    },
+  })
+  return Effect.gen(function* () {
+    const { live, ref } = yield* family
+    const result = live.invokeTool("worker", {})
+    const supervisor = yield* ThreadSupervisor
+    try {
+      yield* Effect.promise(() => reached(entered, result, "producer"))
+      yield* supervisor.abort(ref)
+      yield* TestClock.adjust("1 millis")
+      const sender = yield* Effect.forkChild(
+        supervisor.send(ref, "public message", {
+          onWaiting: (holder) =>
+            Effect.sync(() => {
+              operation = holder.kind === "local" ? holder.operation : undefined
+              notice.release()
+            }),
+        }),
+      )
+      yield* Effect.promise(() => reached(notice, result, "producer waiting notice"))
+      release.release()
+      yield* Fiber.join(sender)
+    } finally {
+      release.release()
+      yield* Effect.promise(() => result)
+    }
+    expect(operation).toBe(`invokeTool on thread ${ref}`)
+  }).pipe(Effect.provide(treeSetup({}, { tools: { worker } }).layer))
 })
