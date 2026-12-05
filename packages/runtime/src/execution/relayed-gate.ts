@@ -1,36 +1,11 @@
 import type { ThreadState } from "@standardagents/spec"
-import { Data, type Effect, Predicate } from "effect"
+import { type Effect, Predicate } from "effect"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
-// Design note rule C13: the one error of the methods that M3b-6b opens on a handle to another thread.
-class RelayedHandleUnsupported extends Data.TaggedError("RelayedHandleUnsupported")<{
-  readonly method: string
-}> {
-  readonly code = "relayed_handle_unsupported"
-  override get message() {
-    return `ThreadState.${this.method} is not available on a handle to another thread in this version of Spindle.`
-  }
-}
-
-const refuse =
-  <K extends keyof ThreadState>(method: K) =>
-  () =>
-    Promise.reject(new RelayedHandleUnsupported({ method }))
-
-// Rule C1: each of these runs code of the target inside the caller's call, which M3b-6b builds.
-// Rule C13: the refusal comes before the arguments and the chain check, and registers nothing.
-export const refusedMethods = () =>
-  ({
-    invokeTool: refuse("invokeTool"),
-    injectMessage: refuse("injectMessage"),
-    updateMessage: refuse("updateMessage"),
-  }) satisfies Partial<ThreadState>
-
-type RefusedMethod = keyof ReturnType<typeof refusedMethods>
 // Rule C36: these take their arguments into inert data in the call, after the chain check this process knows and before
-// the store gate, which the call then passes in its own run (rule C14).
+// the store gate, which the call then passes in its own run (rule C14). Rule C13 is retired: every member is offered.
 const takingMethods = [
   "queueMessage",
   "setValue",
@@ -45,12 +20,15 @@ const takingMethods = [
   "runAgent",
   "notifyParent",
   "setStatus",
+  "injectMessage",
+  "updateMessage",
+  "invokeTool",
 ] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
   [K in keyof ThreadState]-?: NonNullable<ThreadState[K]> extends (...args: never[]) => unknown ? K : never
 }[keyof ThreadState]
-type UngatedMethod = RefusedMethod | (typeof takingMethods)[number] | "stopSession"
+type UngatedMethod = (typeof takingMethods)[number] | "stopSession"
 type GatedMethod = Exclude<ThreadStateMethodKey, UngatedMethod>
 type SyncGatedMethod = {
   [K in GatedMethod]: NonNullable<ThreadState[K]> extends (...args: never[]) => Promise<unknown> ? never : K
@@ -97,7 +75,7 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   decide: "async",
 }
 
-const ungated: ReadonlySet<string> = new Set([...Object.keys(refusedMethods()), "stopSession"])
+const ungated: ReadonlySet<string> = new Set(["stopSession"])
 
 export interface StoreGate {
   readonly check: () => void

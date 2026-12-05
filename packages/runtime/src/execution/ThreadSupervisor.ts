@@ -2,6 +2,7 @@ import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardag
 import { Console, Context, Data, Duration, Effect, Layer, Logger, Option, Predicate, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
+import { onChainAbort } from "#runtime/execution/abort-link.ts"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
 import { type Authority, originOf } from "#runtime/execution/authority.ts"
 import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
@@ -11,6 +12,7 @@ import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
+import { crossingCall } from "#runtime/execution/relayed-code.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
@@ -391,6 +393,7 @@ const relayedControl = (
   ) => Effect.Effect<unknown, AdmissionError | InvalidOption, Registry | Stores>,
   terminate: (threadId: string, origin: WriteOrigin) => ReturnType<ThreadControl["terminate"]>,
   statusOf: (threadId: string) => ThreadControl["status"],
+  direct: ThreadControl["direct"],
 ): RelayedControl => {
   const target = authority.target.id
   const origin = originOf(authority)
@@ -408,6 +411,8 @@ const relayedControl = (
       }),
     queueTool: (tool, args, toolName) => admitted({ kind: "tool", target: tool, args, side: null, toolName }),
     runAgent: (agentName) => admitted({ kind: "agent", agentName }),
+    // Rule C24: the direct run claims the target with the authority's origin and takes the authority whole.
+    direct: (name, args) => direct(crossingCall(authority, name, args), origin),
     terminate: terminate(target, origin),
     status: statusOf(target),
   }
@@ -634,7 +639,10 @@ export const layer = (defaults: ExecutionOptions = {}) =>
                 return yield* attach(threadId, flowId, value.settings, direct.prepare, attachment)
               }),
             )
-            return yield* direct.finish(run, yield* run.settlement.await)
+            // Design note rule C29: an abort of any flow of the chain aborts the run, which settles as any aborted run.
+            const unlink = onChainAbort(call.chain ?? [], () => run.cancel("hold"))
+            const outcome = yield* Effect.ensuring(run.settlement.await, Effect.sync(unlink))
+            return yield* direct.finish(run, outcome)
           }),
         runAgent: (agentName, origin) =>
           Effect.asVoid(admit(threadId, { kind: "agent", agentName }, new Set(), origin)),
@@ -653,7 +661,10 @@ export const layer = (defaults: ExecutionOptions = {}) =>
           Effect.asVoid(admit(threadId, { kind: "tool", target, args, side }, secrets, origin, undefined, wake)),
         status: statusOf(threadId),
         terminate: (origin) => terminate(threadId, origin),
-        relayed: (authority) => relayedControl(authority, admit, terminate, statusOf),
+        relayed: (authority) =>
+          relayedControl(authority, admit, terminate, statusOf, (call, origin) =>
+            threadControl(authority.target.id).direct(call, origin),
+          ),
       })
 
       const tick = controlPoll({ runStore, live, flows, holderId: holder.id, takeover: tree.takeover, poll })

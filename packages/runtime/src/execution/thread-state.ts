@@ -45,7 +45,8 @@ import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
-import { gateFirst, refusedMethods } from "#runtime/execution/relayed-gate.ts"
+import { chainHolds, relayedInject, relayedInvoke, relayedUpdate } from "#runtime/execution/relayed-code.ts"
+import { gateFirst } from "#runtime/execution/relayed-gate.ts"
 import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
@@ -120,13 +121,24 @@ export interface DirectCall {
   readonly writeCall: WriteContext["call"]
   readonly secrets?: Secrets
   readonly chain?: Chain | undefined
+  // Design note rule C24: set for a direct run on another thread only.
+  readonly crossing?: DirectCrossing | undefined
 }
 
+// Design note rules C15, C36, and C37: what a direct run on another thread adds to a local one. Its tool is checked
+// against the writer's uses list, its arguments are checked at each disclosure, and its result crosses back. A refusal
+// after the claim ends the run before its tool, and the call fails with it.
+export interface DirectCrossing {
+  readonly caller: Loaded<FunctionTool> | undefined
+  readonly disclose: Effect.Effect<boolean, SqlError, Stores>
+  readonly returned: (result: ToolResult) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Stores>
+  readonly refusal: () => SecretInArguments | SecretInValue | HandleExpired | ThreadTerminated | undefined
+}
+
+type DirectError = WriteError | ThreadBusy | SetupError | SecretInArguments | SecretInValue
+
 export interface ThreadControl {
-  readonly direct: (
-    call: DirectCall,
-    origin: WriteOrigin,
-  ) => Effect.Effect<ToolResult, WriteError | ThreadBusy | SetupError, Registry | Stores>
+  readonly direct: (call: DirectCall, origin: WriteOrigin) => Effect.Effect<ToolResult, DirectError, Registry | Stores>
   readonly runAgent: (agentName: string, origin: WriteOrigin) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // The provenance is the runtime's, written after redaction (rules 23 and 44). It never comes from input.
   readonly queueMessage: (
@@ -172,6 +184,11 @@ export interface RelayedControl {
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // Rule C21: an agent entry with the qualified name the writer's namespace resolved.
   readonly runAgent: (agentName: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  // Rule C24: the direct run on the target, whose call takes the authority whole.
+  readonly direct: (
+    name: string,
+    args: Record<string, unknown>,
+  ) => Effect.Effect<ToolResult, DirectError, Registry | Stores>
   readonly terminate: Effect.Effect<number, WriteError>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
 }
@@ -457,6 +474,7 @@ function messageMethods(
     getMessage: (id) =>
       typeof id === "string" ? run(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
+      if (state.authority) return run(relayedInject(state.authority, state.control, input))
       if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
       const { role, content, silent, metadata } = input
       if (role !== "user" && role !== "assistant" && role !== "system")
@@ -478,6 +496,7 @@ function messageMethods(
       )
     },
     updateMessage: async (id, updates) => {
+      if (state.authority) return run(relayedUpdate(state.authority, state.control, id, updates))
       if (typeof id !== "string") return invalid("updateMessage takes a string id")
       if (!Predicate.isObject(updates)) return invalid("updateMessage takes an updates object")
       const patch = { ...updates }
@@ -625,7 +644,7 @@ const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
 
 function toolMethods(
   state: StateContext,
-  { check, runPromise, runSync, signal, origin, relayed }: Bridge,
+  { check, run, runPromise, runSync, signal, origin, relayed }: Bridge,
 ): Pick<ThreadState, "invokeTool" | "queueTool"> {
   return {
     // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
@@ -648,6 +667,7 @@ function toolMethods(
       ),
     // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
     invokeTool: async (toolName, input) => {
+      if (state.authority && relayed) return relayedInvoke(state.authority, relayed, toolName, input, run)
       const args = input === undefined && state.caller ? {} : input
       if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
       if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
@@ -822,7 +842,10 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   caller: state.caller,
   definition: state.from,
   authority: state.authority,
-  deadlineNanos: (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos,
+  // A callback's deadline is set when it starts, after its state is made.
+  get deadlineNanos() {
+    return (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
+  },
   writeCall: state.call ?? state.writeCall,
   run: state.execution?.run,
 })
@@ -888,6 +911,7 @@ const sessionMembers = (
       return invalid("stopSession takes an options object with optional string result, notifyParent and status")
     // A getter can run past the caller's deadline, so expiry is checked again before anything is recorded.
     check()
+    if (state.chain?.length) await run(chainHolds(state.thread.id, origin))
     state.execution.run.stopSession("state_stop_session", recorded)
   },
   // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
@@ -981,7 +1005,6 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     },
     ...valueMethods(state, bridge),
     ...treeMembers(state, bridge),
-    ...(state.authority !== undefined && refusedMethods()),
   }
   if (state.authority) gateFirst(handle, bridge)
   crossings.set(handle, { source: crossingSource(state, bridge), control: state.control })
@@ -996,7 +1019,8 @@ export const atRest = (
   options: {
     readonly learn: boolean
     readonly secrets?: Set<string>
-    readonly authority?: Authority
+    // Design note rule C20: the chain of a crossing whose target code runs at rest (rule C23).
+    readonly chain?: Chain
   },
 ) =>
   Effect.gen(function* () {
@@ -1022,7 +1046,7 @@ export const atRest = (
       context: {},
       secrets,
       control,
-      authority: options.authority,
+      chain: options.chain,
     }
     const hooks: HookScope = {
       set,
@@ -1035,8 +1059,8 @@ export const atRest = (
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
 // target's control. Its writes are fenced on its authority's chain. It redacts with the outermost source's live secret
 // set, so a value only the source knows, even one it learns after taking the handle, never reaches the target in plain
-// text (rule 43). Review finding 5: building it runs none of the target's authored code. A relayed handle runs none of
-// its target's hooks (rule C1), so their bindings are not resolved, and a missing one cannot block a terminate.
+// text (rule 43). Review finding 5: building it runs none of the target's authored code. A message write resolves the
+// target's hooks when it is made (rule C23), so the handle resolves none, and a missing one cannot block a terminate.
 const relayedState = (authority: Authority, control: ThreadControl) =>
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()

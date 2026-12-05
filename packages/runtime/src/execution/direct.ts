@@ -20,6 +20,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 export function directExecution(call: DirectCall) {
   let result: ToolResult = notRun
   let entered = false
+  const { crossing } = call
   const prepare = (threadId: string, run: Execution, control: ThreadControl, options: ExecutionOptions) => {
     const advance = Effect.gen(function* () {
       const thread = yield* (yield* ThreadStore).getThread(threadId)
@@ -57,10 +58,12 @@ export function directExecution(call: DirectCall) {
       const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
       run.startServed()
       run.declare(secrets.names)
+      // Design note rules C15, C24, and C32: a crossing's tool resolves in the agent its claim fixed, and the writer's
+      // tool's uses list limits it. Its arguments are checked at each disclosure (rule C36).
       result = yield* invokeTool(
-        { ...toolContext, deadlineNanos: call.deadlineNanos },
-        call.from,
-        undefined,
+        { ...toolContext, deadlineNanos: call.deadlineNanos, disclose: crossing?.disclose },
+        crossing ? agent : call.from,
+        crossing?.caller,
         call.name,
         call.args,
         () => {
@@ -68,6 +71,8 @@ export function directExecution(call: DirectCall) {
         },
         call.writeCall,
       )
+      // Rule C37: a crossing's result crosses back after the tool returns and before the run settles.
+      if (crossing) result = yield* crossing.returned(result)
       return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
     })
     const report = (end: End) =>
@@ -88,6 +93,9 @@ export function directExecution(call: DirectCall) {
       return Effect.fail(new SetupError({ message: outcome.error?.message ?? outcome.reason }))
     if (run.displaced === "terminated") return Effect.succeed(failed(CLOSING.terminated))
     if (run.signal.aborted) return Effect.succeed(entered ? failed(CLOSING.aborted) : notRun)
+    // Rules C36 and C37: a refusal after the claim fails the call as it would before, and the run settles idle.
+    const refusal = crossing?.refusal()
+    if (refusal) return Effect.fail(refusal)
     if (!entered && run.stopAtBoundary()) return Effect.succeed(notRun)
     return Effect.succeed(result)
   }
