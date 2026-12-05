@@ -76,6 +76,16 @@ M3b was planned as its design note and plan (#59) and five code pull requests. I
 - GPT-6.2 Astra wrote the tests first for each pull request, and Claude Opus 5.5 built. In #73 the builder stopped on two tests that contradicted existing behavior. The lead fixed both tests, which was right.
 - Rule 4 said the notes that did not block went to chat. Chat does not survive a new session, so only the notes that the trail recorded are still known. The follow-up list in `docs/plans/milestones.md` now holds them, and rule 4 says to keep them there.
 
+### The close of M3b, 2026-12-04 to 2026-12-05
+
+After #73, M3b took its cleanup (#76) and three more code pull requests for M3b-6, which the operator scheduled on 2026-12-04 to widen relayed handles to match the spec: #78, #79 and #80. #77 deleted the committed decision logs, and #81 and #82 were refactors. #80 merged on 2026-12-05.
+
+- Tests went from 1684 to 1917. Covered statements went from 594 to 601. M3b now tags 115 statements covered and 3 not testable, with none partial.
+- #79 used both fix rounds. Its blocking counts went 10, 9, then 7, each fix applied at the sites a review named. The operator landed it with the seven gaps recorded and owed by M3b-6c.
+- M3b-6c's design review found 10 more problems of the same kind. On 2026-12-05 the operator narrowed rule C36: what is stored, logged, or returned is checked in its own transaction, and target code during a call is best effort. Most of the open findings came from a guarantee the spec does not ask for, since it only says secrets should be redacted from tool output and logs.
+- #80 took the build audit (12 findings, 6 blocking under the narrowed rule), two fix rounds, a final recheck that found two blockers introduced by round 2, and a third round that the operator authorized. Round 3 reverted one round-2 change instead of reworking it.
+- Cause: the declarations a check needs can require an asynchronous configuration read, which cannot run inside a transaction. A memo, retries and a retry budget were built around that, and most new findings in #80 came from them. Follow-up items 9 and 10 owe one design that reads configuration outside every transaction.
+
 ## The list as revised on 2026-11-27
 
 This is the table the operator accepted on 2026-11-27. Its statement counts were estimates. `docs/plans/milestones.md` has the current counts.
