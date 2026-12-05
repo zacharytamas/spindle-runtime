@@ -195,6 +195,8 @@ export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path
 export interface LinkRun {
   readonly signal: AbortSignal
   readonly track: (operation: string) => () => void
+  // Fix round 2, T3: every flow that waits on the run, transitively (rule C34).
+  readonly callers?: ReadonlyArray<string>
 }
 
 // Fix round 1, S7: a link made by a crossing carries the names its thread declares secret, as far as the crossing knows

@@ -1,5 +1,6 @@
 import type { ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
+import { chainWaiters } from "#runtime/execution/blocking.ts"
 import type { End, Execution } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
@@ -13,7 +14,7 @@ import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { failed, invokeTool, notRun } from "#runtime/execution/tools.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
-import { FlowEnded, originFlow } from "#runtime/store/model.ts"
+import { FlowEnded } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -23,7 +24,8 @@ export function directExecution(call: DirectCall) {
   const { crossing } = call
   const prepare = (threadId: string, run: Execution, control: ThreadControl, options: ExecutionOptions) => {
     // Fix round 1, S3: set before the initialization that wraps this work, which borrows no chain but has these waiters.
-    run.callers = (call.chain ?? []).flatMap((link) => originFlow(link.origin) ?? [])
+    // Fix round 2, T3: they include every flow that waits on the caller, so a call an initializer makes keeps them.
+    run.callers = [...new Set(chainWaiters(call.chain ?? []))]
     const advance = Effect.gen(function* () {
       const thread = yield* (yield* ThreadStore).getThread(threadId)
       if (thread.terminated !== null || thread.status.state !== "running")
