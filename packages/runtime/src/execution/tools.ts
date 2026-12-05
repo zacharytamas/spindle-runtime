@@ -200,7 +200,7 @@ class PreparationTimedOut extends Data.TaggedError("PreparationTimedOut")<{ read
 
 // Fix round 1, S8: the inherited absolute deadline bounds the runtime's own preparation of a call too, its resolution
 // and its required-variable reads. No user callback runs there, so an expiry ends the call with nothing to wait for.
-const preparing = <A, E, R>(
+export const preparing = <A, E, R>(
   context: Pick<ToolContext, "deadlineNanos">,
   name: string,
   effect: Effect.Effect<A, E, R>,
