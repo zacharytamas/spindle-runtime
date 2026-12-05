@@ -7,6 +7,7 @@ import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
@@ -207,4 +208,64 @@ for (const kind of ["create", "handoff"] as const) {
       expect(state).toBe("running")
     }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts })))
   })
+}
+
+for (const caller of ["crossed", "local"] as const) {
+  it.effect(
+    caller === "crossed"
+      ? "B12 C40: a crossed create stores the projected row when its caller learns a value during validation"
+      : "control B12: a local create still refuses when its caller learns a value during validation",
+    () => {
+      const entered = gate()
+      const release = gate()
+      const { setup } = treeSetup()
+      const agents = (setup.agents ?? []).map((a) =>
+        a.name === "asker"
+          ? defineAgent({
+              ...a,
+              sideA: { prompt: "asker", subagents: [{ agent: "notes" }] },
+            })
+          : a,
+      )
+      const prompts = (setup.prompts ?? []).map((p) =>
+        p.name === "notes"
+          ? definePrompt({
+              ...p,
+              requiredSchema: z.object({ label: z.string() }).refine(async () => {
+                entered.release()
+                await release.opened
+                return true
+              }),
+            })
+          : p,
+      )
+      return Effect.gen(function* () {
+        const { live, own, ref, root } = yield* family
+        const result = (caller === "crossed" ? live : own).invokeTool("subagent_create", {
+          agent: "notes",
+          name: "item",
+          arguments: { label: "version one" },
+        })
+        try {
+          yield* Effect.promise(() => reached(entered, result, "child validation"))
+          yield* Effect.promise(() =>
+            (caller === "crossed" ? root : own).setEnv("VERSION", "version one", { type: "secret" }),
+          )
+        } finally {
+          release.release()
+        }
+        const reply = yield* Effect.promise(() => result)
+        const rows = yield* SubagentStore.use((children) => children.list(ref))
+        expect({
+          status: reply.status,
+          error: reply.error,
+          arguments: rows.map((child) => JSON.parse(child.creation_arguments ?? "null")),
+        }).toEqual(
+          caller === "crossed"
+            ? { status: "success", arguments: [{ label: "[redacted]" }] }
+            : { status: "error", error: expect.stringContaining("Call subagent_create again"), arguments: [] },
+        )
+      }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts })))
+    },
+  )
 }

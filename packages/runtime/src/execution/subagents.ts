@@ -388,7 +388,8 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
     ? yield* Effect.result(resolveTransfers(name, declared, call.scope, call.context.secrets))
     : Result.succeed([])
   if (Result.isFailure(looked)) return yield* refused(call.context, looked.failure)
-  const seen = redactor(new Set([...call.context.secrets.values, ...looked.success.map((row) => row.value)]))
+  const before = new Set(call.context.secrets.values)
+  const seen = redactor(new Set([...before, ...looked.success.map((row) => row.value)]))
   const raw = parsed.success.arguments ?? {}
   const args = mapStrings(raw, seen, seen)
   const validated = yield* checkArguments(call.context, child, name, args)
@@ -398,13 +399,17 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
     const again = redactor(call.context.secrets.values)
     return mapStrings(validated.failure, again, again)
   }
-  // A value the caller learned as secret while the child's code ran would reach the child unvalidated or in plain text.
+  // A value the caller learned as secret while the child's code ran would reach a local child unvalidated or in plain
+  // text. Rule C40 and fix round 1, B12: a crossed create projects the schema's output at commit instead.
   const redact = redactor(call.context.secrets.values)
-  if (JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args)) return toolFailure(argumentsClassified)
+  if (!call.context.crossing && JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args))
+    return toolFailure(argumentsClassified)
   // R2: the files come from the caller's own arguments, never from a redacted spelling.
   const files = createSelector(declared.initAttachmentsProperty, raw, args, validated.success)
   if (Result.isFailure(files)) return toolFailure(files.failure)
-  const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, redact, redact))
+  // Recheck 1 R1: what the fresh child's transfers hid, against the set the arguments were redacted with.
+  const unhidden = redactor(before)
+  const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, unhidden, unhidden))
   return yield* commitChild(
     call,
     relationship.success,
