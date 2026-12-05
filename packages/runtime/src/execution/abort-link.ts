@@ -1,7 +1,8 @@
-import { Duration, Effect, Exit, Fiber } from "effect"
+import { Clock, Duration, Effect, Exit, Fiber } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import {
   type Chain,
+  type DeclarationsPending,
   type FlowEnded,
   HandleExpired,
   type ThreadNotFound,
@@ -15,6 +16,25 @@ import { someIndex } from "#runtime/untrusted.ts"
 
 // How often this process reads what other processes committed: the supervisor's control poll, and a guard's (T2).
 export const CONTROL_POLL = Duration.millis(250)
+
+export const chainExpired = (chain: Chain) =>
+  someIndex(chain, (link) => link.origin.kind === "handle" && link.origin.expired())
+
+// Rule C43: whether the caller's chain has ended, decided from memory. A link whose flow was aborted or terminated is not
+// ended here, because rules C29 and C31 give the code still awaiting the run its aborted or terminated outcome.
+export const callerEnded = (chain: Chain) =>
+  someIndex(
+    chain,
+    (link) => link.origin.kind === "handle" && link.origin.expired() && link.run?.signal.aborted !== true,
+  )
+
+// Rule C42: the deadline is absolute, so the span it bounds started at the invocation.
+export const untilDeadline = (deadline: bigint) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock
+    const now = yield* clock.monotonicTimeNanos
+    if (deadline > now) yield* clock.sleep(Duration.nanos(deadline - now))
+  })
 
 const runsOf = (chain: Chain) => chain.flatMap((link) => (link.run ? [link.run] : []))
 
@@ -69,7 +89,7 @@ const onTerminated = (database: Database, threadId: string, end: (terminated: Th
   }
 }
 
-type Ended = HandleExpired | ThreadTerminated | SqlError | ThreadNotFound | FlowEnded
+type Ended = HandleExpired | ThreadTerminated | SqlError | ThreadNotFound | FlowEnded | DeclarationsPending
 
 // Fix round 1, S2: a relayed message write's termination condition on its target. A target hook may enter, continue,
 // and authorize writes through its own handles only while the condition and the chain hold. Its link joins the hooks'
@@ -130,23 +150,31 @@ export const untilChainAbort = <A, E, R>(
   work: Effect.Effect<A, E, R>,
   committed: () => A | undefined,
   guard?: TargetGuard,
+  // Rule C42: the work also ends at its call's deadline, as at an abort. An atomic step already entered finishes.
+  deadline?: bigint,
 ) => {
-  if (runsOf(chain).length === 0 && guard === undefined) return work
+  if (runsOf(chain).length === 0 && guard === undefined && deadline === undefined) return work
   return Effect.gen(function* () {
     let aborted = false
     const fiber = yield* Effect.forkChild(work, { startImmediately: true })
-    const unlink = onChainAbort(chain, () => {
+    const abort = () => {
       aborted = true
       fiber.interruptUnsafe()
-    })
+    }
+    const unlink = onChainAbort(chain, abort)
     const unwatch = guard?.watch(() => fiber.interruptUnsafe())
     const polling = guard === undefined ? undefined : yield* Effect.forkChild(guard.poll)
+    const timer =
+      deadline === undefined
+        ? undefined
+        : yield* Effect.forkChild(Effect.andThen(untilDeadline(deadline), Effect.sync(abort)))
     const exit = yield* Effect.ensuring(
       Fiber.await(fiber),
       Effect.sync(() => {
         unlink()
         unwatch?.()
         polling?.interruptUnsafe()
+        timer?.interruptUnsafe()
       }),
     )
     if (guard !== undefined && !aborted && Exit.isFailure(exit) && guard.ended() === undefined) yield* guard.check

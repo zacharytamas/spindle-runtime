@@ -9,15 +9,10 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import { chainExpired } from "#runtime/execution/abort-link.ts"
 import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
-import {
-  type Authority,
-  type CrossingSource,
-  chainExpired,
-  cross,
-  originOf,
-  sourceOf,
-} from "#runtime/execution/authority.ts"
+import { type Authority, type CrossingSource, cross, sourceOf } from "#runtime/execution/authority.ts"
+import { classification, open, originOf, within } from "#runtime/execution/call-context.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
@@ -74,6 +69,7 @@ import { Registry } from "#runtime/registry/Registry.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type Chain,
+  type DeclarationsPending,
   type FileRefused,
   FlowEnded,
   HandleExpired,
@@ -102,7 +98,7 @@ interface ExecutionRecord {
 
 // The members of ThreadState that reach past one execution: the queue, the run status, and termination. An execution
 // that one of them starts runs with the services of the caller.
-type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired
+type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired | DeclarationsPending
 export type AdmissionError =
   | WriteError
   | ValueNotJson
@@ -240,7 +236,7 @@ export interface StateContext {
   readonly authority?: Authority | undefined
   // A relayed handle's classification of its target and the scope its env reads resolve in, read when an env read needs
   // them (rule C18).
-  readonly classification?: ReturnType<Authority["follow"]>
+  readonly classification?: ReturnType<typeof classification>
 }
 
 const notYet = (member: string, arrival: string) => () => {
@@ -349,14 +345,10 @@ const stateBridge = (state: StateContext) => {
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
   const signal = owner === undefined ? undefined : { signal: owner.signal }
   // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
-  // another process recovered ends the handle before this process notices. Rule C32, K1, and S6: each call that passes
-  // the gate, a synchronous one included, follows the target's current agent that the gate read.
-  const gate =
-    authority &&
-    Effect.tap(Context.get(services, RunStore).readGate(state.thread.id, origin), (row) =>
-      authority.follow(row.agentId),
-    )
-  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => (gate ? Effect.andThen(gate, effect) : effect)
+  // another process recovered ends the handle before this process notices. Rule C39: the gate makes the call's context.
+  const gate = authority && open(authority, Context.get(services, RunStore).readGate(state.thread.id, origin))
+  const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) =>
+    gate ? Effect.flatMap(gate, (call) => within(call, effect)) : effect
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
     if (refused) return Promise.reject(refused)
@@ -965,7 +957,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     },
     threadId,
     get agentId() {
-      return gateNow()?.agentId ?? state.authority?.identified ?? state.thread.agentId
+      return gateNow()?.agentId ?? state.thread.agentId
     },
     userId: null,
     createdAt: state.thread.createdAt,
@@ -1071,6 +1063,6 @@ const relayedState = (authority: Authority, control: ThreadControl) =>
       hooks,
       control: control.of(target.id),
       authority,
-      classification: authority.follow(),
+      classification: classification(authority),
     })
   })

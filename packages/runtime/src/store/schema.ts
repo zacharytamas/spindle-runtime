@@ -2,7 +2,7 @@ import type { AttachmentRef, FileRecord, Message, ThreadStatus } from "@standard
 import { Option, Predicate, Schema } from "effect"
 import type { NewMessage, Queued, QueuedMessage, QueueEntry, Thread, ThreadEnv } from "#runtime/store/model.ts"
 
-type Text = string | Uint8Array
+export type Text = string | Uint8Array
 
 // The default decoder drops a leading U+FEFF as a byte-order mark, and that character is part of the text.
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true })

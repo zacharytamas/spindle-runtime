@@ -1,6 +1,7 @@
 import type { ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { chainWaiters } from "#runtime/execution/blocking.ts"
+import { overdue, spanned } from "#runtime/execution/call-context.ts"
 import type { End, Execution } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
@@ -11,7 +12,7 @@ import { CLOSING } from "#runtime/execution/run-status.ts"
 import type { ExecutionOptions, RunOutcome } from "#runtime/execution/step.ts"
 import type { DirectCall, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
-import { failed, invokeTool, notRun, preparing } from "#runtime/execution/tools.ts"
+import { failed, invokeTool, notRun } from "#runtime/execution/tools.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/Registry.ts"
 import { FlowEnded } from "#runtime/store/model.ts"
@@ -26,8 +27,11 @@ export function directExecution(call: DirectCall) {
     // Fix round 1, S3: set before the initialization that wraps this work, which borrows no chain but has these waiters.
     // Fix round 2, T3: they include every flow that waits on the caller, so a call an initializer makes keeps them.
     run.callers = [...new Set(chainWaiters(call.chain ?? []))]
-    // Fix round 2, T7: the inherited deadline covers everything from the end of initialization to tool entry. No user
-    // callback runs here, so an expiry ends the call and releases the claim, even while a store read is suspended.
+    // Rule C42: the producer owns its caller's deadline as one span. Initialization, which wraps this work, is the one
+    // pause. Setup runs no callback the runtime can wait for, so an expiry ends the call and releases the claim, even
+    // while a store read is suspended. A Zod default factory runs in setup, inside the span, when prepareSides converts a
+    // schema, so the clock is read again after it returns (follow-up item 9).
+    const deadline = call.deadlineNanos
     const setup = Effect.gen(function* () {
       const thread = yield* (yield* ThreadStore).getThread(threadId)
       if (thread.terminated !== null || thread.status.state !== "running")
@@ -61,25 +65,27 @@ export function directExecution(call: DirectCall) {
           (env) => prepareSides(agent, base.secrets, env),
         ),
       )
+      yield* overdue(deadline)
       const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
+      yield* overdue(deadline)
       run.startServed()
       run.declare(secrets.names)
       return { agent, toolContext }
     })
     const advance = Effect.gen(function* () {
-      const prepared = yield* preparing(call, call.name, setup).pipe(
-        Effect.catchTag("PreparationTimedOut", (late) =>
+      const prepared = yield* Effect.andThen(overdue(deadline), spanned(deadline, setup)).pipe(
+        Effect.catchTag("HandleExpired", () =>
           Effect.sync(() => {
-            result = failed(late.message)
+            result = failed(`Tool ${call.name} timed out at its inherited deadline`)
           }),
         ),
       )
       if (prepared === undefined) return { status: "idle" as const, reason: "direct_tool" }
       const { agent, toolContext } = prepared
       // Design note rules C15, C24, and C32: a crossing's tool resolves in the agent its claim fixed, and the writer's
-      // tool's uses list limits it. Its arguments are checked at each disclosure (rule C36).
+      // tool's uses list limits it. A commit that stores its arguments checks them with the call (rules C40 and C41).
       result = yield* invokeTool(
-        { ...toolContext, deadlineNanos: call.deadlineNanos, disclose: crossing?.disclose },
+        { ...toolContext, deadlineNanos: call.deadlineNanos, crossing },
         crossing ? agent : call.from,
         crossing?.caller,
         call.name,

@@ -1,6 +1,7 @@
 import { Effect, Predicate, Result } from "effect"
 import { notJson } from "#runtime/execution/admission.ts"
-import { type Authority, originOf } from "#runtime/execution/authority.ts"
+import type { Authority } from "#runtime/execution/authority.ts"
+import { declaredNow, inCall, originOf } from "#runtime/execution/call-context.ts"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import { agentDeclares } from "#runtime/execution/relationships.ts"
 import type { RelayedControl } from "#runtime/execution/thread-state.ts"
@@ -40,8 +41,12 @@ export const relayedAgent = (authority: Authority, relayed: RelayedControl, name
 
 // Rules C15 and C36: a relayed queueTool's name is an identifier, refused with the full set before it selects a tool, and
 // K3: before any diagnostic formats it. It resolves in the target's current agent, because the queued tool runs there,
-// and the writer's tool's uses list limits it.
+// and the writer's tool's uses list limits it. Rule C41: it cannot wait, so it refuses first while its declarations are
+// pending.
 export const relayedQueueTool = (authority: Authority, relayed: RelayedControl, toolName: string, args: unknown) =>
+  Effect.flatMap(declaredNow(authority), (call) => inCall(call, queueAdmission(authority, relayed, toolName, args)))
+
+const queueAdmission = (authority: Authority, relayed: RelayedControl, toolName: string, args: unknown) =>
   Effect.gen(function* () {
     yield* (yield* RunStore).refuseHeld(originOf(authority), toolName)
     if (!Predicate.isObject(args))

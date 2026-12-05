@@ -4,8 +4,9 @@ import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
 import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
-import { type Authority, originOf } from "#runtime/execution/authority.ts"
+import type { Authority } from "#runtime/execution/authority.ts"
 import { awaitedStart, localWaits, wakeWaits } from "#runtime/execution/blocking.ts"
+import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
@@ -411,7 +412,7 @@ const relayedControl = (
   const target = authority.target.id
   const origin = originOf(authority)
   const admitted = (admission: Admission) =>
-    Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true))
+    ownCall(authority, Effect.asVoid(admit(target, admission, authority.secrets, origin, undefined, true)))
   return {
     // Rule 50: every message through a relayed handle crosses, so its attachments come from the writer's tree.
     queueMessage: (input, provenance, identifiers) =>
@@ -430,7 +431,7 @@ const relayedControl = (
     invokeTool: (name, input, run) =>
       relayedInvoke(
         authority,
-        (tool, args) => control.direct(crossingCall(authority, tool, args), origin),
+        (call, tool, args) => control.direct(crossingCall(call, tool, args), callOrigin(call)),
         name,
         input,
         run,

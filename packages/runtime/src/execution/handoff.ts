@@ -1,6 +1,7 @@
 import type { AgentDefinition, AttachmentRef, SubpromptConfig } from "@standardagents/spec"
 import { Duration, Effect, Result } from "effect"
 import { renderSystemPrompt, validatedArguments } from "#runtime/execution/assemble.ts"
+import { declareFor, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { agentHooks, turnHooks } from "#runtime/execution/hooks.ts"
@@ -101,11 +102,19 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
         : null
     const origin = contextOrigin(context, expired)
     const commit = store.setAgent(context.thread.id, target.qualifiedName, args, origin, reference)
-    // Design note rule C36: a direct run on another thread checks its arguments again in the commit's transaction.
-    const { disclose } = context
-    const committed = disclose
-      ? store.transaction(
-          Effect.flatMap(disclose, (allowed) => (allowed ? Effect.as(commit, true) : Effect.succeed(false))),
+    // Design note rules C40 and C41: a direct run on another thread checks the original arguments it stores in the
+    // commit's transaction, with the declarations of the recipient that commit makes the thread's agent.
+    const { crossing } = context
+    if (crossing)
+      yield* declareFor(crossing.call, context.thread.id, { agentId: target.qualifiedName, handoffEntry: reference })
+    const committed = crossing
+      ? within(
+          crossing.call,
+          store.transaction(
+            Effect.flatMap(crossing.stores(args), (allowed) =>
+              allowed ? Effect.as(commit, true) : Effect.succeed(false),
+            ),
+          ),
         )
       : Effect.as(commit, true)
     const done = yield* committed.pipe(

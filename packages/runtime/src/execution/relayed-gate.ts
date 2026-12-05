@@ -1,8 +1,11 @@
 import type { ThreadState } from "@standardagents/spec"
 import { type Effect, Predicate } from "effect"
-import { type Authority, DeclarationsPending } from "#runtime/execution/authority.ts"
+import type { Authority } from "#runtime/execution/authority.ts"
+import { freshly } from "#runtime/execution/call-context.ts"
+import type { Registry } from "#runtime/registry/Registry.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 // Rule C36: these take their arguments into inert data in the call, after the chain check this process knows and before
@@ -83,7 +86,7 @@ export interface StoreGate {
   readonly gateNow: () => unknown
   readonly awaitGate: () => Promise<unknown>
   readonly origin: WriteOrigin
-  readonly runPromise: (effect: Effect.Effect<void, unknown, RunStore>) => Promise<void>
+  readonly runPromise: (effect: Effect.Effect<void, unknown, Registry | Stores>) => Promise<void>
   readonly authority: Authority | undefined
 }
 
@@ -91,13 +94,14 @@ export interface StoreGate {
 // caller only after they are checked against the full set, a failure taken at the call included, so one that would show
 // a value classified on any thread of the crossing is refused with SecretInValue.
 const told =
-  ({ origin, runPromise }: StoreGate) =>
+  ({ origin, runPromise, authority }: StoreGate) =>
   async (call: () => unknown) => {
     try {
       return await call()
     } catch (error) {
       const fields = Predicate.isObject(error) ? { ...error } : undefined
-      await runPromise(RunStore.use((store) => store.refuseHeld(origin, describeCause(error), fields)))
+      const screen = RunStore.use((store) => store.refuseHeld(origin, describeCause(error), fields))
+      await runPromise(authority ? freshly(authority, screen) : screen)
       throw error
     }
   }
@@ -106,10 +110,10 @@ const told =
 // so no getter of an argument runs for a handle whose chain has ended. A taking method checks the chain this process
 // knows, takes its arguments, and then passes the gate (rule C36). Every other method passes the gate first. Recheck
 // regression 1: a method that returns a Promise awaits the gate, so it waits for a connection another transaction holds.
-// Any future extension method not listed in ungated, taking, or gateKind is gated as async by default. Fix round 2, T5:
-// a synchronous member runs only with the declarations of the agent its gate identified, and refuses otherwise.
+// Any future extension method not listed in ungated, taking, or gateKind is gated as async by default. Rule C41: only
+// queueTool stores crossed data among the synchronous members, so only it reads declarations (relayedQueueTool).
 export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
-  const { check, gateNow, awaitGate, authority } = gate
+  const { check, gateNow, awaitGate } = gate
   const reply = told(gate)
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
@@ -118,15 +122,15 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
     // Handle methods are closures over state/bridge that do not read `this`, so direct invocation avoids Reflect.apply.
     const invoke = method as (...args: ReadonlyArray<unknown>) => unknown
     const isSync = Object.hasOwn(gateKind, key) && gateKind[key as GatedMethod] === "sync"
+    // Rule C43: invokeTool's receipt screens its own rejections.
     const value = taking.has(key)
       ? async (...args: ReadonlyArray<unknown>) => {
           check()
-          return reply(() => invoke(...args))
+          return key === "invokeTool" ? invoke(...args) : reply(() => invoke(...args))
         }
       : isSync
         ? (...args: ReadonlyArray<unknown>) => {
             gateNow()
-            if (authority?.current === false) throw new DeclarationsPending()
             return invoke(...args)
           }
         : async (...args: ReadonlyArray<unknown>) => {

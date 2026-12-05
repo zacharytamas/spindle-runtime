@@ -4,8 +4,9 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type CrossingSource, classify, cross } from "#runtime/execution/authority.ts"
+import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
+import { classify, fullSetAt, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { type EnvScope, loadThreadSecrets } from "#runtime/execution/env.ts"
@@ -319,10 +320,14 @@ const commitChild = Effect.fnUntraced(function* (
   // Fix round 2: the rows of the caller classified when the create commits, which the live set may never learn, must
   // leave the validated arguments as they are. Rule C5: then a continuation's message redacts what subagent_message's
   // crossing would, so the target's classification joins the caller's live set before the message is built.
+  // Rules C40 and C41: a create a relayed invokeTool runs reads the call's full set in its own transaction, and redacts
+  // every row it derives with it instead of refusing what was classified while it ran.
+  const crossed = context.crossing?.call
   const row = (singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
+      const full = crossed ? yield* fullSetAt(crossed, sql) : []
       const classified = yield* classifiedAt(sql, context.thread.id, {
-        values: new Set(),
+        values: new Set(full),
         names: context.secrets.names,
       })
       // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
@@ -331,7 +336,7 @@ const commitChild = Effect.fnUntraced(function* (
       const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
       const changed = JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
-      if (changed || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
+      if ((changed && !crossed) || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
       if (singleton !== undefined)
         yield* Effect.flatMap(
           ThreadStore.use((store) => store.getThread(singleton)),
@@ -341,7 +346,8 @@ const commitChild = Effect.fnUntraced(function* (
       const secrets = new Set([...classified, ...context.secrets.values, ...transfers.map((row) => row.value)])
       return yield* childRow(call, relationship, child, name, given, files, secrets, transfers)
     })
-  const created = yield* Effect.result(subagents.create(context.thread.id, row, origin, wait, continues))
+  const create = subagents.create(context.thread.id, row, origin, wait, continues)
+  const created = yield* Effect.result(crossed ? within(crossed, create) : create)
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
   const spawned = "spawned" in created.success ? created.success.spawned : []

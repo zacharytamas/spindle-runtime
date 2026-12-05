@@ -9,8 +9,10 @@ import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
 import {
   authorize,
+  crossingThreads,
   type Database,
   fullSetOf,
+  identitiesAt,
   nowMicros,
   pending,
   queueHead,
@@ -177,7 +179,12 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => ({
       // Rule C14: a relayed origin has no flow, so a flow that ended is a link's, and the handle has expired.
       if (refusal?._tag === "FlowEnded") return yield* new HandleExpired()
       if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
-      return { agentId: run.agent_id, terminated: run.terminated_at }
+      // Rule C41: the gate reads the identity of every thread of the crossing, which gives the call's declarations.
+      const identities = yield* identitiesAt(
+        sql,
+        crossingThreads(threadId, (origin.kind === "handle" && origin.chain) || []),
+      )
+      return { agentId: run.agent_id, terminated: run.terminated_at, identities }
     },
     sql.withTransaction,
     Effect.provideService(BeginTransaction, "BEGIN"),
@@ -205,7 +212,7 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => ({
     unyielding,
   ),
 
-  // Design note rule C36: the full set of a crossing, for a check at a disclosure.
+  // Design note rules C36 and C43: the full set of a crossing, read where a value is stored or returned.
   fullSet: Effect.fn("RunStore.fullSet")(
     function* (origin: WriteOrigin) {
       return (yield* fullSetOf(sql, origin)) ?? new Set<string>()
