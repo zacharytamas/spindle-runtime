@@ -1,0 +1,139 @@
+import { expect, it } from "@effect/vitest"
+import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
+import { PlatformLive } from "#platform"
+import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { probe, queueFixtureArgs, spawn } from "#runtime/test/cli/processes.ts"
+import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+
+for (const peer of ["second store", "second process"] as const) {
+  it.effect(`control C44: the durable guard reports termination by a ${peer}`, () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const guard = yield* ThreadStore.use((s) => s.createThread({ agentId: "asker" }))
+        const runs = yield* RunStore
+        const link = { kind: "handle", terminated: null, flowId: null, expired: () => false } as const
+        const origin: WriteOrigin = {
+          ...link,
+          chain: [{ threadId: guard.id, origin: link, guards: "insert" }],
+        }
+        expect(yield* runs.readGate(guard.id, origin)).toMatchObject({ terminated: null })
+        if (peer === "second store") {
+          yield* RunStore.use((other) => other.terminate(guard.id, external)).pipe(Effect.provide(storeAt(filename)))
+        } else {
+          const child = yield* spawn(filename.slice(0, filename.lastIndexOf("/")), probe, [
+            "terminate",
+            "--thread",
+            guard.id,
+            "--db",
+            filename,
+            ...queueFixtureArgs,
+          ]).pipe(Effect.provide(PlatformLive))
+          expect(yield* child.exit, child.err.join("\n")).toBe(0)
+        }
+        const current = yield* ThreadStore.use((s) => s.getThread(guard.id))
+        expect(current.terminated).toEqual(expect.any(Number))
+        const verdict = yield* Effect.result(runs.readGate(guard.id, origin))
+        expect(verdict).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
+      }).pipe(Effect.provide(storeAt(filename))),
+    ),
+  )
+}
+
+for (const member of ["getMessages", "next file chunk", "direct getValue"] as const) {
+  it.effect(
+    `${member === "next file chunk" ? "control " : ""}C44: ${member} respects a store snapshot that reports the call expired`,
+    () => {
+      const ready = gate(),
+        read = gate(),
+        finished = gate(),
+        restore = gate()
+      let outcome: string | undefined
+      const checkNext = async (operation: () => Promise<unknown>) => {
+        ready.release()
+        await read.opened
+        outcome = await attempt(operation)
+        finished.release()
+        await restore.opened
+      }
+      const hook = defineHook({
+        id: "observe",
+        hook: "before_create_message",
+        execute: async (state, draft) => {
+          if (member === "next file chunk") {
+            const stream = await state.readFileStream("/fixture")
+            expect.assert(stream)
+            const chunks = stream[Symbol.asyncIterator]()
+            try {
+              expect(await chunks.next()).toMatchObject({ done: false, value: { index: 0, isLast: false } })
+              await checkNext(() => chunks.next())
+            } finally {
+              await chunks.return?.()
+            }
+          } else {
+            expect((await state.getMessages()).messages).toEqual([])
+            await checkNext(() => state.getMessages())
+          }
+          return draft
+        },
+      })
+      const readValue = defineTool({
+        description: "Check two successive reads",
+        execute: async (state) => {
+          expect(await state.getValue("empty")).toBeNull()
+          await checkNext(() => state.getValue("empty"))
+          return ok("checked")
+        },
+      })
+      const relay = defineTool({
+        description: "Run the check on the child",
+        execute: async (state: ThreadState) => (await firstChild(state)).invokeTool("readValue", {}),
+      })
+      const { setup } = treeSetup({}, { hooks: [hook], tools: { relay, readValue } })
+      return Effect.gen(function* () {
+        const { id, ref, root, own, live } = yield* family
+        const sql = yield* SqlClient
+        if (member === "next file chunk") {
+          yield* Effect.promise(() =>
+            own.writeFile("/fixture", new ArrayBuffer(1024 * 1024 + 1), "application/octet-stream"),
+          )
+        }
+        const operation = attempt(() =>
+          member === "direct getValue"
+            ? root.invokeTool("relay", {})
+            : live.injectMessage({ role: "user", content: "public" }),
+        )
+        try {
+          yield* Effect.promise(() => reached(ready, operation, "first successful read"))
+          // Only the store's liveness input changes. Both workers remain live. The copy lets a
+          // single-transaction implementation and a post-read fence observe the same fixture.
+          yield* sql`CREATE TEMP TABLE threads AS SELECT * FROM main.threads`
+          try {
+            const changed =
+              member === "direct getValue"
+                ? yield* sql`UPDATE temp.threads SET flow_id='fixture-successor' WHERE id=${id} AND flow_id IS NOT NULL RETURNING id`
+                : yield* sql`UPDATE temp.threads SET terminated_at=1 WHERE id=${ref} AND terminated_at IS NULL RETURNING id`
+            expect(changed).toHaveLength(1)
+            read.release()
+            yield* Effect.promise(() => reached(finished, operation, "read under the changed snapshot"))
+          } finally {
+            yield* sql`DROP TABLE temp.threads`
+          }
+        } finally {
+          read.release()
+          restore.release()
+        }
+        yield* Effect.promise(() => operation)
+        expect(outcome).toBe("HandleExpired")
+      }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }))))
+    },
+  )
+}
