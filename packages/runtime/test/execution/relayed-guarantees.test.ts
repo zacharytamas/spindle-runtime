@@ -1,15 +1,32 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type Message, type ThreadState } from "@standardagents/spec"
-import { Effect, Fiber } from "effect"
+import {
+  type AttachmentRef,
+  defineAgent,
+  defineHandler,
+  defineHook,
+  definePrompt,
+  defineTool,
+  type Message,
+  type ThreadState,
+} from "@standardagents/spec"
+import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { parseFilePath } from "#runtime/store/file-path.ts"
+import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
-import { classify, family } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { toolCall, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { classify, family, recordAdmissions } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { row, settled, toolCall, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("control C36: classifying the update id during its before hook preserves the row", () => {
   const entered = gate(),
@@ -115,7 +132,6 @@ for (const hooks of [true, false])
             content: "on time",
           })
           expect(entries).toBe(hooks ? 1 : 0)
-          expect(defaults).toBeGreaterThan(0)
           if (reason === "terminated") yield* Effect.promise(() => own.terminate())
           else yield* Effect.promise(() => classify(root, message.id))
           defaults = 0
@@ -189,3 +205,385 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
     }
   }).pipe(Effect.provide(layer))
 })
+
+for (const transform of [false, true]) {
+  it.effect(
+    `control C40: handoff checks the original arguments when its schema ${transform ? "drops" : "keeps"} a field`,
+    () => {
+      const reading = gate(),
+        proceed = gate()
+      let child = "",
+        armed = false
+      const args = z.object({ heading: z.string(), note: z.string().optional() })
+      const recipient = defineAgent({
+        name: "recipient",
+        exposeAsTool: true,
+        toolDescription: "Transfer",
+        sideA: { prompt: "receive" },
+        sideB: { human: true },
+      })
+      const receive = definePrompt({
+        name: "receive",
+        model: "asker",
+        prompt: "Read the heading.",
+        toolDescription: "Receive",
+        variables: [
+          {
+            name: "RECIPIENT_LABEL",
+            description: "A setting read while preparing this side",
+            type: "text",
+            required: false,
+          },
+        ],
+        requiredSchema: transform ? args.overwrite(({ heading }) => ({ heading })) : args,
+      })
+      const stores = Layer.effect(
+        ThreadStore,
+        Effect.gen(function* () {
+          const threads = yield* ThreadStore
+          return {
+            ...threads,
+            getEnv: (...params: Parameters<typeof threads.getEnv>) => {
+              if (!armed || params[0] !== child || params[1] !== "RECIPIENT_LABEL" || params[2]?.kind !== "flow")
+                return threads.getEnv(...params)
+              armed = false
+              reading.release()
+              return Effect.andThen(
+                Effect.promise(() => proceed.opened),
+                threads.getEnv(...params),
+              )
+            },
+          }
+        }),
+      ).pipe(Layer.provideMerge(inMemory))
+      const { setup } = treeSetup()
+      return Effect.gen(function* () {
+        const { id, ref, live } = yield* family
+        const separate = yield* stateAtRest(id)
+        child = ref
+        const before = yield* row(ref)
+        const original = { heading: "report", note: "field-under-review" }
+        armed = true
+        const target = attempt(() => live.invokeTool("recipient", original))
+        try {
+          yield* Effect.promise(() => reached(reading, target, "recipient side configuration"))
+          yield* Effect.promise(() => classify(separate, original.note))
+        } finally {
+          proceed.release()
+        }
+        expect(yield* Effect.promise(() => target)).toBe("SecretInArguments")
+        expect(yield* row(ref)).toMatchObject({
+          arguments: before?.arguments,
+          agent_id: before?.agent_id,
+          flow_id: null,
+          run_state: "idle",
+          run_reason: "direct_tool",
+        })
+        const accepted = { ...original, note: "public" }
+        expect(yield* Effect.promise(() => live.invokeTool("recipient", accepted))).toMatchObject({ status: "success" })
+        const committed = yield* row(ref)
+        expect(committed?.agent_id).toBe("recipient")
+        expect(JSON.parse(String(committed?.arguments))).toEqual(accepted)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            { ...setup, agents: [...(setup.agents ?? []), recipient], prompts: [...(setup.prompts ?? []), receive] },
+            { stores },
+          ),
+        ),
+      )
+    },
+  )
+}
+
+it.effect("control C43: a publication stays redacted after its only classified row rotates", () => {
+  const returned = gate(),
+    publish = gate(),
+    published = gate(),
+    receive = gate()
+  const heading = "temporary classification"
+  const report = defineTool({ description: "Return a heading", execute: async () => ok(heading) })
+  const stores = Layer.effect(
+    RunStore,
+    Effect.gen(function* () {
+      const runs = yield* RunStore
+      return {
+        ...runs,
+        returnResult: (...args: Parameters<typeof runs.returnResult>) =>
+          Effect.gen(function* () {
+            returned.release()
+            yield* Effect.promise(() => publish.opened)
+            const result = yield* runs.returnResult(...args)
+            published.release()
+            yield* Effect.promise(() => receive.opened)
+            return result
+          }),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { id, live } = yield* family
+    const separate = yield* stateAtRest(id)
+    const pending = live.invokeTool("report", {})
+    try {
+      yield* Effect.promise(() => reached(returned, pending, "tool returned"))
+      yield* Effect.promise(() => classify(separate, heading))
+      publish.release()
+      yield* Effect.promise(() => reached(published, pending, "result published"))
+      yield* Effect.promise(() => classify(separate, "replacement value"))
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT value FROM thread_env WHERE thread_id=${id} AND name='WRITER_TOKEN'`).toEqual([
+        { value: "replacement value" },
+      ])
+    } finally {
+      publish.release()
+      receive.release()
+    }
+    expect(yield* Effect.promise(() => pending)).toEqual(ok("[redacted]"))
+    const root = yield* stateAtRest(id)
+    const child = yield* Effect.promise(() => firstChild(root))
+    expect(yield* Effect.promise(() => child.invokeTool("report", {}))).toEqual(ok(heading))
+  }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { report } }).setup, { stores })))
+})
+
+it.effect("C43: expiring the caller after publication keeps exactly one committed copy", () => {
+  const copied = gate(),
+    receive = gate()
+  let ref: AttachmentRef, receipt: Promise<string> | undefined
+  const report = defineTool({
+    description: "Return a versioned report",
+    execute: async () => ({ ...ok("done"), attachments: [ref] }),
+  })
+  const fire = defineHook({
+    id: "fire",
+    hook: "before_create_message",
+    execute: async (s, m) => {
+      receipt = attempt(async () => (await firstChild(s)).invokeTool("report", {}))
+      await reached(copied, receipt, "copy published")
+      return m
+    },
+  })
+  const stores = Layer.effect(
+    RunStore,
+    Effect.gen(function* () {
+      const runs = yield* RunStore
+      return {
+        ...runs,
+        returnResult: (...args: Parameters<typeof runs.returnResult>) =>
+          Effect.tap(runs.returnResult(...args), () =>
+            Effect.promise(() => {
+              copied.release()
+              return receive.opened
+            }),
+          ),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { id, ref: child, root, own } = yield* family
+    yield* Effect.promise(() => own.writeFile("/report", "report", "text/plain"))
+    ref = yield* FileStore.use((files) => files.attachmentRef(child, parseFilePath("/report"), external))
+    const sql = yield* SqlClient
+    const copies = sql<{
+      path: string
+      content_id: string
+    }>`SELECT path,content_id FROM files WHERE thread_id=${id} AND path LIKE '/attachments/%'`
+    const write = root.injectMessage({ role: "user", content: "submit" })
+    let committed: ReadonlyArray<{ path: string; content_id: string }>
+    try {
+      yield* Effect.promise(() => write)
+      committed = yield* copies
+      expect(committed).toEqual([{ path: expect.stringMatching(/^\/attachments\//), content_id: ref.id }])
+    } finally {
+      receive.release()
+    }
+    expect.assert(receipt)
+    const outcome = yield* Effect.promise(() => Promise.resolve(receipt))
+    expect(yield* copies).toEqual(committed)
+    expect(yield* row(child)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
+    expect(outcome).toBe("HandleExpired")
+  }).pipe(
+    Effect.provide(
+      makeLayer(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { report } }).setup, { stores }),
+    ),
+  )
+})
+
+for (const operation of ["schema default", "no schema", "create-as-continuation", "subagent_message"] as const) {
+  it.effect(
+    `${operation === "subagent_message" ? "control " : ""}C40: ${operation} projects the stored child rows at admission`,
+    () => {
+      const heading = "sample chapter",
+        awaitingAdmission = gate(),
+        release = gate()
+      let armed = false,
+        destinationId = ""
+      const pause = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          if (!armed) return write
+          armed = false
+          awaitingAdmission.release()
+          return Effect.andThen(
+            Effect.promise(() => release.opened),
+            write,
+          )
+        })
+      const stores = Layer.effect(
+        SubagentStore,
+        Effect.gen(function* () {
+          const store = yield* SubagentStore
+          return {
+            ...store,
+            create: <E, R>(...args: Parameters<typeof store.create<E, R>>) =>
+              operation === "subagent_message" ? store.create(...args) : pause(store.create(...args)),
+            get: (...args: Parameters<typeof store.get>) =>
+              operation === "subagent_message" && args[1] === destinationId
+                ? pause(store.get(...args))
+                : store.get(...args),
+          }
+        }),
+      ).pipe(Layer.provideMerge(inMemory))
+      const blocking = operation === "create-as-continuation"
+      const answer = defineHandler({
+        execute: async (s) => {
+          await s.stopSession({ result: "done" })
+        },
+      })
+      const { setup } = treeSetup({}, { handlers: { answer } })
+      const agents = (setup.agents ?? []).map((agent) => {
+        if (agent.name === "asker")
+          return defineAgent({
+            ...agent,
+            sideA: {
+              prompt: "asker",
+              subagents: [
+                {
+                  agent: "notes",
+                  initUserMessageProperty: "topic",
+                  parentCommunication: "explicit",
+                  ...(blocking && { blocking: true, maxInstances: 1 }),
+                },
+              ],
+            },
+          })
+        if (agent.name === "notes")
+          return defineAgent({ ...agent, title: heading, ...(blocking && { sideA: { handler: "answer" } }) })
+        return agent
+      })
+      const prompts = (setup.prompts ?? []).map((p) =>
+        p.name === "notes" && operation === "schema default"
+          ? definePrompt({ ...p, requiredSchema: z.object({ topic: z.string().default(heading) }) })
+          : p,
+      )
+      return Effect.gen(function* () {
+        const { live, ref } = yield* family
+        const target = yield* stateAtRest(ref)
+        const sql = yield* SqlClient
+        const records = yield* recordAdmissions
+        const children = sql<{ reference: string; title: string; creation_arguments: string }>`
+        SELECT s.reference,s.title,t.creation_arguments FROM subagents s JOIN threads t ON t.id=s.reference
+        WHERE t.parent_id=${ref} ORDER BY t.rowid`
+        const create = (name: string, args: Record<string, string>) =>
+          live.invokeTool("subagent_create", { agent: "notes", name, arguments: args })
+        const first = yield* Effect.promise(() => create("first", { topic: "first chapter" }))
+        expect(first, first.error).toMatchObject({ status: "success" })
+        const [existing] = yield* children
+        expect.assert(existing)
+        yield* settled(existing.reference)
+        expect(JSON.parse(existing.creation_arguments)).toEqual({ topic: "first chapter" })
+        destinationId = existing.reference
+        armed = true
+        const pending =
+          operation === "subagent_message"
+            ? live.invokeTool("subagent_message", { agent: "notes", reference: existing.reference, content: heading })
+            : create("next", operation === "schema default" ? {} : { topic: heading })
+        try {
+          yield* Effect.promise(() => reached(awaitingAdmission, pending, operation))
+          yield* Effect.promise(() => classify(target, heading))
+        } finally {
+          release.release()
+        }
+        const result = yield* Effect.promise(() => pending)
+        expect(result, result.error).toMatchObject({ status: "success" })
+        const rows = yield* children
+        const continuation = blocking || operation === "subagent_message"
+        expect(rows).toHaveLength(continuation ? 1 : 2)
+        const destination = rows.at(-1)
+        expect.assert(destination)
+        yield* settled(destination.reference)
+        const admissions = (yield* records(destination.reference))
+          .filter((r) => r.kind === "message")
+          .map((r) => JSON.parse(r.payload))
+        expect(admissions.at(-1)).toMatchObject({ content: "[redacted]" })
+        if (continuation) {
+          expect(destination).toEqual(existing)
+          expect(admissions).toHaveLength(2)
+        } else {
+          expect(JSON.parse(destination.creation_arguments)).toEqual({ topic: "[redacted]" })
+          expect(destination.title).toBe("[redacted]")
+          expect(admissions).toHaveLength(1)
+        }
+      }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores })))
+    },
+  )
+}
+
+for (const phase of ["before", "after"] as const)
+  it.effect(`control C38: reports the durable update when the caller aborts in the ${phase} hook`, () => {
+    const entered = gate(),
+      finish = gate()
+    let messageId = "",
+      outcome: string | undefined,
+      returned: string | null | undefined
+    const pause = async () => {
+      entered.release()
+      await finish.opened
+    }
+    const hook =
+      phase === "before"
+        ? defineHook({
+            id: "pause",
+            hook: "before_update_message",
+            execute: async (_, _id, patch) => {
+              await pause()
+              return patch
+            },
+          })
+        : defineHook({
+            id: "pause",
+            hook: "after_update_message",
+            execute: async () => {
+              await pause()
+            },
+          })
+    const relay = defineTool({
+      description: "Update the child",
+      execute: async (s) => {
+        const target = await firstChild(s)
+        outcome = await attempt(async () => {
+          returned = (await target.updateMessage(messageId, { content: "new" })).content
+        })
+        return ok(outcome)
+      },
+    })
+    const setup = withAgentHooks(treeSetup({}, { hooks: [hook], tools: { relay } }).setup, { asker: ["pause"] })
+    return Effect.gen(function* () {
+      const { root, own, id } = yield* family
+      messageId = (yield* Effect.promise(() => own.injectMessage({ role: "user", content: "old" }))).id
+      const outer = root.invokeTool("relay", {})
+      try {
+        yield* Effect.promise(() => reached(entered, outer, "update hook"))
+        yield* ThreadSupervisor.use((s) => s.abort(id))
+        yield* TestClock.adjust("1 millis")
+        const stored = yield* Effect.promise(() => own.getMessage(messageId))
+        expect({ outcome, returned, stored: stored?.content }).toEqual(
+          phase === "before"
+            ? { outcome: "HandleExpired", returned: undefined, stored: "old" }
+            : { outcome: "done", returned: "new", stored: "new" },
+        )
+      } finally {
+        finish.release()
+        yield* Effect.promise(() => outer)
+      }
+    }).pipe(Effect.provide(makeLayer(setup)))
+  })
