@@ -1,4 +1,4 @@
-import { Clock, Duration, Effect, Exit, Fiber } from "effect"
+import { Clock, Context, Duration, Effect, Exit, Fiber } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import {
   type Chain,
@@ -27,6 +27,19 @@ export const callerEnded = (chain: Chain) =>
     chain,
     (link) => link.origin.kind === "handle" && link.origin.expired() && link.run?.signal.aborted !== true,
   )
+
+// Rule C42: the deadline of the span the current fiber's work runs in. Synchronous user code, such as a Zod default
+// factory, runs to completion inside it, so the runtime reads the clock when it returns, before it runs more.
+export const SpanDeadline = Context.Reference<bigint | undefined>("spindle/SpanDeadline", {
+  defaultValue: () => undefined,
+})
+
+export const pastSpan = Effect.gen(function* () {
+  const deadline = yield* SpanDeadline
+  if (deadline === undefined) return
+  const clock = yield* Clock.Clock
+  if ((yield* clock.monotonicTimeNanos) >= deadline) return yield* new HandleExpired()
+})
 
 // Rule C42: the deadline is absolute, so the span it bounds started at the invocation.
 export const untilDeadline = (deadline: bigint) =>

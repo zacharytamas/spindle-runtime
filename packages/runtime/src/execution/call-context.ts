@@ -1,4 +1,4 @@
-import { Cause, Clock, ConfigProvider, Context, Effect, Exit, Fiber } from "effect"
+import { Cause, ConfigProvider, Context, Effect, Exit, Fiber } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { chainExpired, untilDeadline } from "#runtime/execution/abort-link.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
@@ -124,15 +124,6 @@ const declare = (call: Call, identities: ReadonlyMap<string, Identity>) =>
   )
 
 const expiry = (deadline: bigint) => Effect.andThen(untilDeadline(deadline), Effect.fail(new HandleExpired()))
-
-// Rule C42: synchronous user code, such as a Zod default factory, runs to completion inside the span, so the runtime reads
-// the clock when it returns, before it runs more user code, commits, or returns a result.
-export const overdue = (deadline: bigint | undefined) =>
-  Effect.gen(function* () {
-    if (deadline === undefined) return
-    const clock = yield* Clock.Clock
-    if ((yield* clock.monotonicTimeNanos) >= deadline) return yield* new HandleExpired()
-  })
 
 // Rule C42: a wait of the runtime inside the span ends at the deadline, and the caller is told HandleExpired. Memory
 // decides that, with no store read.

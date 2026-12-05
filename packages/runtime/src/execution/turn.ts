@@ -16,6 +16,7 @@ import type {
 } from "@standardagents/spec"
 import { isHandler, parseQualifiedName } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
+import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { type Definition, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -382,6 +383,7 @@ const exposedTools = Effect.fn("exposedTools")(function* (
           message: `The arguments of tool ${tool.qualifiedName} have no JSON Schema form: ${describeCause(cause)}`,
         }),
     })
+    yield* pastSpan
     tools.set(tool.name, {
       name: tool.name,
       tool,

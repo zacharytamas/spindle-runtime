@@ -1,7 +1,8 @@
 import type { ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
+import { pastSpan, SpanDeadline } from "#runtime/execution/abort-link.ts"
 import { chainWaiters } from "#runtime/execution/blocking.ts"
-import { overdue, spanned } from "#runtime/execution/call-context.ts"
+import { spanned } from "#runtime/execution/call-context.ts"
 import type { End, Execution } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
@@ -65,15 +66,15 @@ export function directExecution(call: DirectCall) {
           (env) => prepareSides(agent, base.secrets, env),
         ),
       )
-      yield* overdue(deadline)
+      yield* pastSpan
       const { toolContext } = yield* makeToolScope(base, { kind: "agent", agent }, yield* agentHooks(agent), options)
-      yield* overdue(deadline)
       run.startServed()
       run.declare(secrets.names)
       return { agent, toolContext }
     })
     const advance = Effect.gen(function* () {
-      const prepared = yield* Effect.andThen(overdue(deadline), spanned(deadline, setup)).pipe(
+      const prepared = yield* Effect.andThen(pastSpan, spanned(deadline, setup)).pipe(
+        Effect.provideService(SpanDeadline, deadline),
         Effect.catchTag("HandleExpired", () =>
           Effect.sync(() => {
             result = failed(`Tool ${call.name} timed out at its inherited deadline`)

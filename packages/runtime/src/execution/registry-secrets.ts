@@ -1,5 +1,6 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
+import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { instanceEnv, newSecrets, type Secrets, variablesOf } from "#runtime/execution/env.ts"
 import {
   declaredPromptTurn,
@@ -92,6 +93,8 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
   let caller: { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" } | undefined
   for (const agent of definitions) {
     if (!isDeclaredAgent(agent)) continue
+    // Rule C42: preparing a side runs Zod default factories, so the span is read before the next agent's.
+    yield* pastSpan
     const local = newSecrets(secrets.values, exemptFor(secrets, agent.qualifiedName, exemptAgents))
     const sides = isAgentTool(agent)
       ? yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
@@ -112,5 +115,6 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
       caller = { agent: { ...agent, value }, side: owner.side }
     }
   }
+  yield* pastSpan
   if (caller !== undefined && prompts.size) yield* learnUnowned(caller, prompts, secrets, exemptAgents)
 })
