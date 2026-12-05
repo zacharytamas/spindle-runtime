@@ -360,15 +360,24 @@ const commitChild = Effect.fnUntraced(function* (
       return yield* childRow(call, relationship, child, name, given, files, secrets, transfers)
     })
   // Rule C41 and fix round 1, B6: a transaction cannot wait for configuration. A recipient whose declarations would wait
-  // ends it with no effect, is classified outside it, and the create runs again, selecting and checking anew.
-  const create = subagents.create(context.thread.id, row, origin, wait, continues).pipe(
-    Effect.tapError((error) =>
-      error instanceof RecipientPending ? Effect.orDie(classify(error.target, context.secrets.values)) : Effect.void,
-    ),
-    Effect.retry({ times: RETRIES, while: (error) => error instanceof RecipientPending }),
-    Effect.catchTag("RecipientPending", () => Effect.fail(new DeclarationsPending())),
+  // ends it with no effect, is classified outside it, and the create runs again, selecting and checking anew. Fix round
+  // 2, recheck finding 4: a crossed create retries only in its call, so one budget bounds every miss and the last
+  // refusal is final.
+  const create = subagents
+    .create(context.thread.id, row, origin, wait, continues)
+    .pipe(
+      Effect.catchTag("RecipientPending", (error) =>
+        Effect.andThen(
+          Effect.orDie(classify(error.target, context.secrets.values)),
+          Effect.fail(new DeclarationsPending()),
+        ),
+      ),
+    )
+  const created = yield* Effect.result(
+    crossed
+      ? within(crossed, create)
+      : Effect.retry(create, { times: RETRIES, while: (error) => error instanceof DeclarationsPending }),
   )
-  const created = yield* Effect.result(crossed ? within(crossed, create) : create)
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
   const spawned = "spawned" in created.success ? created.success.spawned : []

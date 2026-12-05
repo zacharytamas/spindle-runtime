@@ -11,7 +11,7 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
-import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { family, recordAdmissions } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
@@ -625,3 +625,70 @@ for (const exit of ["success", "rejection", "publication"] as const) {
     )
   })
 }
+
+it.effect("Recheck 4 C41: a singleton continuation stops after four consecutive recipient misses", () => {
+  const admitted = gate()
+  const identities = ["recipient1", "recipient2", "recipient3", "recipient4"]
+  let child = ""
+  let attempts = 0
+  const { setup } = treeSetup()
+  const agents = [
+    ...(setup.agents ?? []).map((a) =>
+      a.name === "asker"
+        ? defineAgent({
+            ...a,
+            sideA: { prompt: "asker", subagents: [{ agent: "asker", blocking: true, maxInstances: 1 }] },
+          })
+        : a,
+    ),
+    ...identities.map((name) => defineAgent({ name, sideA: { prompt: "notes" }, sideB: { human: true } })),
+  ]
+  const prompts = (setup.prompts ?? []).map((p) =>
+    p.name === "notes"
+      ? definePrompt({
+          ...p,
+          variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
+        })
+      : p,
+  )
+  const config = ConfigProvider.make((path) =>
+    path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined,
+  )
+  const stores = Layer.effect(
+    SubagentStore,
+    Effect.gen(function* () {
+      const subagents = yield* SubagentStore
+      const threads = yield* ThreadStore
+      return {
+        ...subagents,
+        create: <E, R>(...args: Parameters<typeof subagents.create<E, R>>) =>
+          Effect.gen(function* () {
+            const next = identities[attempts++]
+            if (next) yield* Effect.orDie(threads.setAgent(child, next, {}, external, null))
+            const result = yield* subagents.create(...args)
+            admitted.release()
+            return result
+          }),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  return Effect.gen(function* () {
+    const { ref, live } = yield* family
+    child = (yield* seedChild(ref)).id
+    const entries = yield* recordAdmissions
+    const call = live.invokeTool("subagent_create", { agent: "asker", name: "one", arguments: {} })
+    const outcome = attempt(() => call)
+    try {
+      yield* Effect.promise(() => Promise.race([admitted.opened, outcome]))
+      const messages = (yield* entries(child)).filter((r) => r.kind === "message")
+      expect({ attempts, admissions: messages.length }).toEqual({ attempts: 4, admissions: 0 })
+    } finally {
+      yield* ThreadSupervisor.use((s) => s.abort(ref))
+      yield* TestClock.adjust("251 millis")
+      yield* Effect.promise(() => outcome)
+    }
+  }).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, config),
+    Effect.provide(makeLayer({ ...setup, prompts, agents }, { stores })),
+  )
+})
