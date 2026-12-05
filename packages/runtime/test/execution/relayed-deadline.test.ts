@@ -1,13 +1,15 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool } from "@standardagents/spec"
-import { Duration, Effect } from "effect"
+import { defineHook, definePrompt, defineTool, type ToolResult } from "@standardagents/spec"
+import { Duration, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 for (const boundary of ["message hook", "argument schema"] as const) {
   it.effect(`C26: the relayed ${boundary} times out at the caller deadline`, () => {
@@ -84,3 +86,73 @@ for (const boundary of ["message hook", "argument schema"] as const) {
     )
   })
 }
+
+// Fix round 1, S8: from the end of initialization, the caller's absolute deadline covers the tool's preparation. A
+// required-variable read that is still suspended at the deadline ends the claim, which has no user callback yet.
+it.effect("C26: the required-variable read ends the claim at the caller deadline", () => {
+  const entered = gate(),
+    finish = gate()
+  let childId = "",
+    receipt: ToolResult | undefined,
+    executions = 0
+  const reader = defineTool({
+    description: "Use a required setting",
+    variables: [{ name: "REQUIRED_LABEL", type: "text", description: "fixture", required: true }],
+    execute: async () => {
+      executions++
+      return ok("read")
+    },
+  })
+  const relay = defineTool({
+    description: "Cross under a shorter limit",
+    execute: async (s) => {
+      receipt = await (await firstChild(s)).invokeTool("reader", {})
+      return receipt
+    },
+  })
+  // The store read of the required variable waits at a point the test controls.
+  const stores = Layer.effect(
+    ThreadStore,
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+      return {
+        ...store,
+        getEnv: (...args: Parameters<typeof store.getEnv>) =>
+          args[0] !== childId || args[1] !== "REQUIRED_LABEL" || args[2]?.kind !== "flow"
+            ? store.getEnv(...args)
+            : Effect.andThen(
+                Effect.promise(async () => {
+                  entered.release()
+                  await finish.opened
+                }),
+                store.getEnv(...args),
+              ),
+      }
+    }),
+  ).pipe(Layer.provideMerge(inMemory))
+  const { setup } = treeSetup({}, { tools: { relay, reader } })
+  const project = { ...setup, prompts: (setup.prompts ?? []).map((p) => definePrompt({ ...p, tools: [] })) }
+  return Effect.gen(function* () {
+    const { ref, root, own } = yield* family
+    childId = ref
+    yield* Effect.promise(() => own.setEnv("REQUIRED_LABEL", "present", { type: "text" }))
+    const outer = root.invokeTool("relay", {})
+    try {
+      yield* Effect.promise(() => reached(entered, outer, "required variable"))
+      expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+      yield* TestClock.adjust("99 millis")
+      expect((yield* row(ref))?.run_state).toBe("running")
+      yield* TestClock.adjust("2 millis")
+      expect(yield* row(ref)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
+      expect(receipt).toMatchObject({ status: "error", error: expect.stringMatching(/timed out|deadline|expired/i) })
+    } finally {
+      finish.release()
+    }
+    yield* Effect.promise(() => outer)
+    expect(executions).toBe(0)
+  }).pipe(
+    Effect.provide(
+      makeLayer(project, { stores, toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined) }),
+    ),
+  )
+})
