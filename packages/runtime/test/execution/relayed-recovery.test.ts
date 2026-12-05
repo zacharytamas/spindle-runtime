@@ -1,9 +1,14 @@
 import { expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { type AttachmentRef, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
-import { recover } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
+import { failed } from "#runtime/execution/tools.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
+import { parseFilePath } from "#runtime/store/file-path.ts"
+import { external } from "#runtime/store/model.ts"
+import { reached, recover } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family, holdingConnection, recordAdmissions } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, invoke, row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
@@ -91,3 +96,42 @@ it.effect(
     }),
   15000,
 )
+
+// Fix round 1, S1: a return belongs to its producing flow. A producer that another process displaced publishes nothing,
+// copies no file, and its caller gets the lost-run outcome, with or without attachments.
+for (const files of [false, true])
+  it.effect(
+    `C37: a displaced producer's ${files ? "file" : "text-only"} return publishes nothing`,
+    () =>
+      withDatabaseFile((filename) => {
+        const entered = gate(),
+          finish = gate()
+        let file: AttachmentRef | undefined
+        const give = defineTool({
+          description: "Return the report",
+          execute: async () => {
+            entered.release()
+            await finish.opened
+            expect.assert(file)
+            return { ...ok("report"), ...(files && { attachments: [file] }) }
+          },
+        })
+        return Effect.gen(function* () {
+          const { id, ref, own, live } = yield* family
+          yield* Effect.promise(() => own.writeFile("/report", "fixture", "text/plain"))
+          file = yield* FileStore.use((s) => s.attachmentRef(ref, parseFilePath("/report"), external))
+          const pending = live.invokeTool("give", {})
+          try {
+            yield* Effect.promise(() => reached(entered, pending, "file tool"))
+            yield* recover(filename, ref)
+            expect(yield* row(ref)).toMatchObject({ flow_id: null, run_reason: "execution_lost" })
+          } finally {
+            finish.release()
+          }
+          expect(yield* Effect.promise(() => pending)).toEqual(failed(CLOSING.lost))
+          const sql = yield* SqlClient
+          expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toEqual([])
+        }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { filename })))
+      }),
+    15000,
+  )

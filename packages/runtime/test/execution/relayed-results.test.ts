@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { type AttachmentRef, defineHook, defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { ok } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { crossedResult } from "#runtime/execution/crossing-files.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { readResult } from "#runtime/execution/tools.ts"
@@ -10,9 +10,9 @@ import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { external } from "#runtime/store/model.ts"
-import { firstChild, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { childHandle, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { childHandle, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -247,3 +247,46 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
     expect(m.content).toBe("derived [redacted]")
   }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: [observer.id] }), { logs })))
 })
+
+// Fix round 1, S1: the return requires every link of the caller's chain, with or without attachments. A hook that
+// returned without awaiting the call has ended its link, so the return is refused and copies nothing.
+for (const files of [false, true])
+  it.effect(`C37: a ${files ? "file" : "text-only"} return after the calling hook returns is refused`, () => {
+    const entered = gate(),
+      finish = gate()
+    let receipt: Promise<string> | undefined, file: AttachmentRef | undefined
+    const work = defineTool({
+      description: "Finish the receipt",
+      execute: async () => {
+        entered.release()
+        await finish.opened
+        expect.assert(file)
+        return { ...ok("ordinary receipt"), ...(files && { attachments: [file] }) }
+      },
+    })
+    const fire = defineHook({
+      id: "fire",
+      hook: "before_create_message",
+      execute: async (s, m) => {
+        receipt = attempt(async () => (await firstChild(s)).invokeTool("work", {}))
+        await reached(entered, receipt, "child tool")
+        return m
+      },
+    })
+    return Effect.gen(function* () {
+      const { id, root, own, ref } = yield* family
+      yield* Effect.promise(() => own.writeFile("/report", "fixture", "text/plain"))
+      file = yield* fileRef(ref, "/report")
+      try {
+        yield* Effect.promise(() => root.injectMessage({ role: "user", content: "submit" }))
+      } finally {
+        finish.release()
+      }
+      expect.assert(receipt)
+      const pending = receipt
+      expect(yield* Effect.promise(() => pending)).toBe("HandleExpired")
+      expect(yield* row(ref)).toMatchObject({ flow_id: null, run_state: "idle", run_reason: "direct_tool" })
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toEqual([])
+    }).pipe(Effect.provide(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { work } }).layer))
+  })
