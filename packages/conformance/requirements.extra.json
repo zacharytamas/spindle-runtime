@@ -2088,5 +2088,35 @@
     "section": "1.3 Hook Scoping",
     "level": "MUST",
     "text": "Disabled optional children contribute none; hidden enabled children still contribute hooks because `hidden` controls only model visibility."
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2 ThreadState Interface",
+    "level": "MUST",
+    "text": "`ThreadState` is the unified interface for all thread operations. It provides a consistent API for interacting with threads regardless of context — whether from tools during execution, hooks, or HTTP endpoints."
+  },
+  {
+    "page": "specification:threads",
+    "section": "9. Subagent Hierarchy, Communication, and Termination",
+    "level": "MUST",
+    "text": "Subagent-aware runtimes expose parent/child thread relationships through `ThreadState`:"
+  },
+  {
+    "page": "specification:threads",
+    "section": "9. Subagent Hierarchy, Communication, and Termination",
+    "level": "MUST",
+    "text": "`children` entries track child instance references and status/projection metadata:"
+  },
+  {
+    "page": "specification:threads",
+    "section": "9.3 Parent Messaging",
+    "level": "MUST",
+    "text": "Children can push information up the hierarchy without waiting for completion:"
+  },
+  {
+    "page": "specification:handlers",
+    "section": "6. Capabilities",
+    "level": "MUST",
+    "text": "Handlers need no tool grants for children: the side's `subagents` declarations establish existence and lifecycle, and the handler reaches children through `ThreadState` directly."
   }
 ]

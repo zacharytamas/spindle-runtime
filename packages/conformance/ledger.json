@@ -7982,5 +7982,49 @@
 			"packages/runtime/test/execution/immediate-spawn.test.ts > SIGKILL after commit leaves three empty start obligations that the next CLI initializes once"
 		],
 		"reason": ""
+	},
+	"specification:threads:a6a82eec": {
+		"status": "partial",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/relayed-handles.test.ts > C1: parent and child lookups expose the full at-rest ThreadState surface",
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution"
+		],
+		"reason": "Tools, hooks, handlers, code at rest, and handles from getChildThread, getParentThread, and after_subagent_created share one ThreadState surface (subagents design note section 6a, rule C1). HTTP endpoints arrive with M4."
+	},
+	"specification:threads:72fa65a7": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
+			"packages/runtime/test/execution/relayed-handles.test.ts > C1: parent and child lookups expose the full at-rest ThreadState surface"
+		],
+		"reason": ""
+	},
+	"specification:threads:366796df": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 25 children stays a snapshot across a tool's create and a later handle sees every registry field"
+		],
+		"reason": ""
+	},
+	"specification:threads:2cc5fb2a": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 40 notifyParent commits and wakes before the notifying child settles",
+			"packages/runtime/test/execution/subagent-escalation.test.ts > rule 41 setStatus is visible through a fresh parent handle before the child returns"
+		],
+		"reason": ""
+	},
+	"specification:handlers:3949000e": {
+		"status": "covered",
+		"milestone": "M3b",
+		"tests": [
+			"packages/runtime/test/execution/subagent-tools.test.ts > rule 11 a handler on relay side B creates a child through invokeTool",
+			"packages/runtime/test/execution/relayed-waits.test.ts > C34: the same blocking continuation of an independent child waits and returns its answer"
+		],
+		"reason": ""
 	}
 }
