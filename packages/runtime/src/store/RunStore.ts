@@ -216,14 +216,21 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => ({
   ),
 
   // Design note rule C37: a direct run's result crosses back to its writer's thread. Its text is redacted with the full set,
-  // and its references are copied in one transaction fenced on the chain, first and again last.
+  // and its references are copied. Fix round 1, S1: the return belongs to its producing flow, so the one transaction that
+  // publishes it requires, first and again last, that the flow still holds the run and every link of the chain holds,
+  // with or without attachments. A copy also requires a receiver that can be written.
   returnResult: Effect.fn("RunStore.returnResult")(
-    function* (result: ToolResult, source: string, receiver: string, origin: WriteOrigin) {
+    function* (result: ToolResult, source: string, receiver: string, origin: WriteOrigin, flowId: string) {
       const copies = (result.attachments?.length ?? 0) > 0
-      const fenced = copies ? yield* fence(receiver, yield* selectRun(receiver), origin) : undefined
+      const producer: WriteOrigin = origin.kind === "handle" ? { ...origin, flowId } : { kind: "flow", flowId }
+      const refusal = Effect.gen(function* () {
+        const held = yield* fence(source, yield* selectRun(source), producer)
+        return held ?? (copies ? yield* fence(receiver, yield* selectRun(receiver), origin) : undefined)
+      })
+      const fenced = yield* refusal
       if (fenced) return yield* fenced
       const crossed = yield* crossedResult(sql, result, source, receiver, (yield* fullSetOf(sql, origin)) ?? new Set())
-      const late = copies ? yield* fence(receiver, yield* selectRun(receiver), origin) : undefined
+      const late = yield* refusal
       if (late) return yield* late
       return crossed
     },

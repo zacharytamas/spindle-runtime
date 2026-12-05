@@ -72,7 +72,7 @@ export function directExecution(call: DirectCall) {
         call.writeCall,
       )
       // Rule C37: a crossing's result crosses back after the tool returns and before the run settles.
-      if (crossing) result = yield* crossing.returned(result)
+      if (crossing) result = yield* crossing.returned(result, run.flowId)
       return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
     })
     const report = (end: End) =>

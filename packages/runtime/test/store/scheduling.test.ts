@@ -91,7 +91,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         refuseHeld: runs.refuseHeld(crossing, "name"),
         precheck: runs.precheck(direct.id, crossing),
         fullSet: runs.fullSet(crossing),
-        returnResult: runs.returnResult({ status: "success", result: "done" }, id, id, crossing),
+        returnResult: runs.returnResult({ status: "success", result: "done" }, direct.id, id, crossing, claim.flowId),
         subtreeBusy: runs.subtreeBusy(id),
         markInitialized: runs.markInitialized(agentRun.id, { kind: "flow", flowId: claim.flowId }),
         notifyParent: runs.notifyParent(direct.id, "note", external, { values: new Set(), names: new Set() }),

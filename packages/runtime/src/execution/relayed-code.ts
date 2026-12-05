@@ -214,7 +214,11 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
 export interface DirectCrossing {
   readonly caller: Loaded<FunctionTool> | undefined
   readonly disclose: Effect.Effect<boolean, SqlError, Stores>
-  readonly returned: (result: ToolResult) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Stores>
+  // Fix round 1, S1: the flow that produced the result, which must still hold the run when the result is published.
+  readonly returned: (
+    result: ToolResult,
+    flowId: string,
+  ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Stores>
   readonly refusal: () => SecretInArguments | SecretInValue | HandleExpired | ThreadTerminated | undefined
 }
 
@@ -258,10 +262,10 @@ export const crossingCall = (authority: Authority, name: string, args: Record<st
         refusal ??= refused
         return refused === undefined
       }),
-      returned: (result) =>
-        RunStore.use((runs) => runs.returnResult(result, authority.target.id, authority.writer.threadId, origin)).pipe(
-          Effect.catchTags({ HandleExpired: refuseReturn(result), ThreadTerminated: refuseReturn(result) }),
-        ),
+      returned: (result, flowId) =>
+        RunStore.use((runs) =>
+          runs.returnResult(result, authority.target.id, authority.writer.threadId, origin, flowId),
+        ).pipe(Effect.catchTags({ HandleExpired: refuseReturn(result), ThreadTerminated: refuseReturn(result) })),
       refusal: () => refusal,
     },
   }
