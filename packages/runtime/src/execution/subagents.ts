@@ -114,8 +114,10 @@ const checkArguments = Effect.fnUntraced(function* (
   if (schema === undefined) return Result.succeed(args)
   const timeout = context.toolTimeout?.("subagent_create")
   const validator = new Callback(context.deadlineNanos)
+  // Rule C42 and fix round 1, B10: the schema is a callback, so an abort keeps the claim until it settles.
+  const operation = context.crossing?.label ?? "tool subagent_create"
   const parsing = Effect.tryPromise({
-    try: () => schema.safeParseAsync(structuredClone(args)),
+    try: () => context.execution.call(validator, operation, () => schema.safeParseAsync(structuredClone(args))),
     catch: (cause) => `Validating the arguments for relationship ${name} threw: ${describe(cause)}`,
   })
   const parsed = yield* Effect.result(

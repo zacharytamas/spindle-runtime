@@ -77,7 +77,12 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     const active = sides.a.kind === "human" ? sides.b : sides.a
     if (active.kind === "human") return toolFailure("Handoff needs an automated side")
     yield* preflightParentHooks(sides, active, secrets, context.thread.id)
-    const validated = active.kind === "prompt" ? yield* validatedArguments(active.prompt, args) : undefined
+    // Rule C42 and fix round 1, B10: the recipient's schema is a callback, so an abort keeps the claim until it settles.
+    const operation = context.crossing?.label ?? `tool ${target.qualifiedName}`
+    const validated =
+      active.kind === "prompt"
+        ? yield* validatedArguments(active.prompt, args, (parse) => run.call(callback, operation, parse))
+        : undefined
     if (active.kind === "prompt") {
       if (!context.providerOverride) yield* providerConfig(active.model, secrets)
       yield* turnHooks(active)

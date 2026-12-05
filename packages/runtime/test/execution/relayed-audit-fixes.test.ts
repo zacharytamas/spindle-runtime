@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import { ConfigProvider, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
+import { z } from "zod"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { external } from "#runtime/store/model.ts"
@@ -9,7 +10,7 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { row, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -162,3 +163,48 @@ it.effect("B8 C40: the producer waiting notice uses the relayed member label", (
     expect(operation).toBe(`invokeTool on thread ${ref}`)
   }).pipe(Effect.provide(treeSetup({}, { tools: { worker } }).layer))
 })
+
+for (const kind of ["create", "handoff"] as const) {
+  it.effect(`B10 C42: an abort retains the direct claim until the ${kind} requiredSchema settles`, () => {
+    const entered = gate()
+    const release = gate()
+    const { setup } = treeSetup()
+    const agents = (setup.agents ?? []).map((a) =>
+      a.name === "asker"
+        ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } })
+        : a.name === "notes" && kind === "handoff"
+          ? defineAgent({ ...a, name: "auditRecipient", exposeAsTool: true })
+          : a,
+    )
+    const prompts = (setup.prompts ?? []).map((p) =>
+      p.name === "notes"
+        ? definePrompt({
+            ...p,
+            requiredSchema: z.object({}).refine(async () => {
+              entered.release()
+              await release.opened
+              return true
+            }),
+          })
+        : p,
+    )
+    return Effect.gen(function* () {
+      const { ref, live } = yield* family
+      const result = live.invokeTool(
+        kind === "create" ? "subagent_create" : "auditRecipient",
+        kind === "create" ? { agent: "notes", name: "item", arguments: {} } : {},
+      )
+      let state: unknown
+      try {
+        yield* Effect.promise(() => reached(entered, result, "requiredSchema"))
+        yield* ThreadSupervisor.use((s) => s.abort(ref))
+        yield* TestClock.adjust("1 millis")
+        state = (yield* row(ref))?.run_state
+      } finally {
+        release.release()
+        yield* Effect.promise(() => result)
+      }
+      expect(state).toBe("running")
+    }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts })))
+  })
+}
