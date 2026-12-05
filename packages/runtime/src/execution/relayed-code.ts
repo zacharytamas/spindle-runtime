@@ -15,6 +15,7 @@ import { newSecrets } from "#runtime/execution/env.ts"
 import {
   type CrossedWrite,
   injectMessage,
+  redactFields,
   redactMetadata,
   redactUpdates,
   updateMessage,
@@ -161,13 +162,11 @@ const redactPatch = (redact: (text: string) => string) => (patch: MessageUpdates
 export const relayedInject = (authority: Authority, control: ThreadControl, input: unknown) => {
   const taken = takeDraft(input, authority.secrets)
   const provenance = provenanceOf(authority)
+  // Fix round 1, S5: the commit redacts every text field the target's hooks could write, and the provenance is written
+  // after, so the full set cannot redact it.
   const atCommit = (full: ReadonlySet<string>) => (message: IdentifiedMessage) => {
     const redact = redactor(full)
-    return {
-      ...message,
-      ...(typeof message.content === "string" && { content: redact(message.content) }),
-      metadata: withProvenance(message.metadata, provenance, redact),
-    }
+    return { ...redactFields(message, redact), metadata: withProvenance(message.metadata, provenance, redact) }
   }
   return Effect.gen(function* () {
     const { role, content, silent, metadata } = yield* Effect.fromResult(taken)

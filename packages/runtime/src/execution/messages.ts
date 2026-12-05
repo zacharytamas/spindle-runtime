@@ -113,6 +113,21 @@ const redactField = (
   return typeof value === "string" ? redact(value) : value
 }
 
+// Fix round 1, S5: every persisted text field a hook can write, with its metadata and its attachments' display fields,
+// redacted with one set. Identity fields, the id, the parent and the subagent, keep their own policy.
+export const redactFields = <M extends Partial<Record<(typeof FIELDS)[number], unknown>>>(
+  message: M,
+  redact: (text: string) => string,
+): M => ({
+  ...message,
+  ...Object.fromEntries(
+    FIELDS.filter((field) => message[field] != null).map((field) => [
+      field,
+      redactField(field, message[field], redact, false),
+    ]),
+  ),
+})
+
 interface WritePolicy {
   readonly onStored?: ((seq: number) => void) | undefined
   readonly fields?: ReadonlyArray<(typeof FIELDS)[number]>
