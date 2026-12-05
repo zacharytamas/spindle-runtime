@@ -12,7 +12,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { chainExpired } from "#runtime/execution/abort-link.ts"
 import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
 import { type Authority, type CrossingSource, cross, sourceOf } from "#runtime/execution/authority.ts"
-import { afterRead, classification, open, originOf, within } from "#runtime/execution/call-context.ts"
+import { afterRead, classification, open, originOf, spanned, within } from "#runtime/execution/call-context.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
@@ -346,9 +346,10 @@ const stateBridge = (state: StateContext) => {
   const signal = owner === undefined ? undefined : { signal: owner.signal }
   // Review finding 7: every call through a relayed handle first checks its chain in the store, so a source flow that
   // another process recovered ends the handle before this process notices. Rule C39: the gate makes the call's context.
+  // Rule C42: an awaited call's span starts before its gate.
   const gate = authority && open(authority, Context.get(services, RunStore).readGate(state.thread.id, origin))
   const gated = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) =>
-    gate ? Effect.flatMap(gate, (call) => within(call, effect)) : effect
+    gate ? Effect.flatMap(spanned(authority.deadline, gate), (call) => within(call, effect)) : effect
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
     if (refused) return Promise.reject(refused)

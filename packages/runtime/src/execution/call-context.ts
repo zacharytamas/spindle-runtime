@@ -1,6 +1,6 @@
 import { Cause, ConfigProvider, Context, Effect, Exit, Fiber } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { chainExpired, untilDeadline } from "#runtime/execution/abort-link.ts"
+import { chainExpired, pastSpan, SpanDeadline, untilDeadline } from "#runtime/execution/abort-link.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { type EnvRecord, loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
@@ -146,9 +146,15 @@ const declare = (call: Call, identities: ReadonlyMap<string, Identity>) =>
 const expiry = (deadline: bigint) => Effect.andThen(untilDeadline(deadline), Effect.fail(new HandleExpired()))
 
 // Rule C42: a wait of the runtime inside the span ends at the deadline, and the caller is told HandleExpired. Memory
-// decides that, with no store read.
+// decides that, with no store read. Fix round 1, B9: work that would start after the deadline does not start, so a
+// continuation that resumes after the expiry enters no code and writes nothing.
 export const spanned = <A, E, R>(deadline: bigint | undefined, effect: Effect.Effect<A, E, R>) =>
-  deadline === undefined ? effect : Effect.raceFirst(effect, expiry(deadline))
+  deadline === undefined
+    ? effect
+    : Effect.andThen(
+        Effect.provideService(pastSpan, SpanDeadline, deadline),
+        Effect.raceFirst(effect, expiry(deadline)),
+      )
 
 // Rule C42: the producer of a direct run observes the deadline itself, so the caller stops waiting at it and leaves the
 // run to settle on its own. The supervisor keeps the caller's flow waiting for the run (rule C24).

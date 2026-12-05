@@ -1,16 +1,16 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
-import { ConfigProvider, Effect, Fiber, Layer, Option } from "effect"
+import { ConfigProvider, Duration, Effect, Fiber, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
@@ -359,4 +359,122 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
       )
     },
   )
+}
+
+// The by-name variable read between setup and entry is the positive witness in relayed-call-context.test.ts.
+for (const stage of ["call gate", "initialization decision", "lifecycle registry read", "receipt read"] as const) {
+  it.effect(`B9 C42: a deadline releases the caller and target while the ${stage} is suspended`, () => {
+    const reading = gate()
+    const release = gate()
+    let armed = false
+    let claimed = false
+    let target = ""
+    let outcome = "pending"
+    let receipt: Promise<string> | undefined
+    const hold = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.andThen(
+        Effect.promise(() => {
+          reading.release()
+          return release.opened
+        }),
+        effect,
+      )
+    const worker = defineTool({ description: "Finish", execute: async () => ok("done") })
+    const relay = defineTool({
+      description: "Call the worker",
+      execute: async (s) => {
+        const child = await firstChild(s)
+        armed = true
+        receipt = attempt(() => child.invokeTool(stage === "lifecycle registry read" ? "subagents" : "worker", {}))
+        outcome = await receipt
+        return ok(outcome)
+      },
+    })
+    const { setup } = treeSetup()
+    const agents = (setup.agents ?? []).map((a) =>
+      a.name === "asker" ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } }) : a,
+    )
+    const stores = Layer.mergeAll(
+      Layer.effect(
+        RunStore,
+        Effect.gen(function* () {
+          const runs = yield* RunStore
+          return {
+            ...runs,
+            readGate: (...args: Parameters<typeof runs.readGate>) =>
+              Effect.suspend(() =>
+                armed && stage === "call gate" && args[0] === target
+                  ? hold(runs.readGate(...args))
+                  : runs.readGate(...args),
+              ),
+            fullSet: (origin: Parameters<typeof runs.fullSet>[0]) =>
+              armed && stage === "receipt read" ? hold(runs.fullSet(origin)) : runs.fullSet(origin),
+            claimDirect: (...args: Parameters<typeof runs.claimDirect>) =>
+              Effect.tap(runs.claimDirect(...args), () =>
+                Effect.sync(() => {
+                  if (armed && args[0] === target) claimed = true
+                }),
+              ),
+          }
+        }),
+      ),
+      Layer.effect(
+        ThreadStore,
+        Effect.gen(function* () {
+          const threads = yield* ThreadStore
+          return {
+            ...threads,
+            getThread: (id: string) =>
+              Effect.suspend(() => {
+                const read = threads.getThread(id)
+                return armed && claimed && stage === "initialization decision" && id === target ? hold(read) : read
+              }),
+          }
+        }),
+      ),
+      Layer.effect(
+        SubagentStore,
+        Effect.gen(function* () {
+          const children = yield* SubagentStore
+          return {
+            ...children,
+            list: (id: string) =>
+              Effect.suspend(() => {
+                const read = children.list(id)
+                return armed && claimed && stage === "lifecycle registry read" && id === target ? hold(read) : read
+              }),
+          }
+        }),
+      ),
+    ).pipe(Layer.provideMerge(inMemory))
+    return Effect.gen(function* () {
+      const { root, own, ref } = yield* family
+      target = ref
+      expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toEqual(ok("done"))
+      expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+      const parent = root.invokeTool("relay", {})
+      let snapshot: unknown
+      try {
+        yield* Effect.promise(() => reached(reading, parent, stage))
+        yield* TestClock.adjust("101 millis")
+        snapshot = { caller: outcome, target: (yield* row(ref))?.run_state }
+      } finally {
+        armed = false
+        release.release()
+        yield* Effect.promise(() => parent)
+        yield* Effect.promise(() => Promise.resolve(receipt))
+      }
+      expect(snapshot).toEqual({ caller: "HandleExpired", target: "idle" })
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          { ...setup, agents, tools: { relay, worker } },
+          {
+            stores,
+            toolTimeout: (name) => (name === "relay" ? Duration.millis(100) : undefined),
+          },
+        ),
+      ),
+    )
+  })
 }

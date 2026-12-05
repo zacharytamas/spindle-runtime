@@ -72,20 +72,20 @@ export function directExecution(call: DirectCall) {
       run.declare(secrets.names)
       return { agent, toolContext }
     })
+    const timedOut = () =>
+      Effect.sync(() => {
+        result = failed(`Tool ${call.name} timed out at its inherited deadline`)
+      })
     const advance = Effect.gen(function* () {
       const prepared = yield* Effect.andThen(pastSpan, spanned(deadline, setup)).pipe(
         Effect.provideService(SpanDeadline, deadline),
-        Effect.catchTag("HandleExpired", () =>
-          Effect.sync(() => {
-            result = failed(`Tool ${call.name} timed out at its inherited deadline`)
-          }),
-        ),
+        Effect.catchTag("HandleExpired", timedOut),
       )
       if (prepared === undefined) return { status: "idle" as const, reason: "direct_tool" }
       const { agent, toolContext } = prepared
       // Design note rules C15, C24, and C32: a crossing's tool resolves in the agent its claim fixed, and the writer's
       // tool's uses list limits it. A commit that stores its arguments checks them with the call (rules C40 and C41).
-      result = yield* invokeTool(
+      const invoked = invokeTool(
         { ...toolContext, deadlineNanos: call.deadlineNanos, crossing },
         crossing ? agent : call.from,
         crossing?.caller,
@@ -96,6 +96,15 @@ export function directExecution(call: DirectCall) {
         },
         call.writeCall,
       )
+      // Rule C42 and fix round 1, B9: a crossing's producer also ends at the deadline across the tool's waits of the
+      // runtime, such as a lifecycle tool's reads. A user callback's registration keeps the claim until it settles or
+      // reaches its own limit.
+      if (!crossing) result = yield* invoked
+      else {
+        const settled = yield* spanned(deadline, invoked).pipe(Effect.catchTag("HandleExpired", timedOut))
+        if (settled === undefined) return { status: "idle" as const, reason: "direct_tool" }
+        result = settled
+      }
       // Rule C37: a crossing's result crosses back after the tool returns and before the run settles.
       if (crossing) result = yield* crossing.returned(result, run.flowId)
       return run.stopAtBoundary() ?? { status: "idle" as const, reason: "direct_tool" }
@@ -110,7 +119,7 @@ export function directExecution(call: DirectCall) {
         handlerCalls: [],
         ...end,
       })
-    return Effect.succeed({ advance, report, stepCap: Infinity })
+    return Effect.succeed({ advance, report, stepCap: Infinity, deadline })
   }
   const finish = (run: Execution, outcome: RunOutcome) => {
     if (outcome.reason === "execution_lost") return Effect.succeed(failed(CLOSING.lost))

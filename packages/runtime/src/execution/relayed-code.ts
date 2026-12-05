@@ -367,16 +367,18 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
     const origin = originOf(authority)
     const ended = () => callerEnded(authority.chain)
     if (ended()) return yield* new HandleExpired()
-    // Fix round 1, B1: the receipt's transaction retries alone, so a miss never runs the producer again.
+    // Fix round 1, B1: the receipt's transaction retries alone, so a miss never runs the producer again. B9: it is a
+    // wait of the span, so the caller is not left pending past its deadline.
+    const read = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => spanned(authority.deadline, transaction(effect))
     if (Exit.isSuccess(exit)) {
-      const full = yield* transaction(runs.fullSet(origin))
+      const full = yield* read(runs.fullSet(origin))
       if (ended()) return yield* new HandleExpired()
       return redactedResult(exit.value, full)
     }
     const error = Cause.findErrorOption(exit.cause)
     if (Option.isSome(error)) {
       const fields = Predicate.isObject(error.value) ? { ...error.value } : undefined
-      yield* transaction(runs.refuseHeld(origin, describeCause(error.value), fields))
+      yield* read(runs.refuseHeld(origin, describeCause(error.value), fields))
       if (ended()) return yield* new HandleExpired()
     }
     return yield* exit
