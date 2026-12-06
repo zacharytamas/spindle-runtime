@@ -14,6 +14,7 @@ import { query, setupWithPrefix, spawn, spindle, threadIn, until } from "#runtim
 import { createChild, invoke, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { claim, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { sealedFor } from "#runtime/test/store/env-rows.ts"
 
 it.effect(
   "decision 6 the creating supervisor initializes its child under its own flow before taking the first entry",
@@ -621,7 +622,8 @@ it.effect(
       const { id } = yield* createThread("assistant")
       const ref = yield* createChild(id, "asker")
       yield* settled(ref)
-      yield* sql`INSERT INTO thread_env (thread_id, name, value, type) VALUES (${ref}, 'TOKEN', ${secret}, 'text')`
+      const sealed = yield* sealedFor(sql, ref, "TOKEN", secret)
+      yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (${ref}, 'TOKEN', ${sealed}, 'text')`
       yield* settled(id)
       yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "retry" })
       yield* settled(ref)

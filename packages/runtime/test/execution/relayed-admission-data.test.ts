@@ -16,6 +16,7 @@ import {
 } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { sealedFor } from "#runtime/test/store/env-rows.ts"
 
 // A child classifies after lookup. setEnv cannot propagate up to the target or mutate the independently built writer.
 const upward = Effect.gen(function* () {
@@ -229,7 +230,8 @@ it.effect("C36: queueTool checks its tool name again in the admission's transact
     const accepted = yield* Effect.promise(() => attempt(() => parent.queueTool("subagents", {})))
     yield* settled(id)
     const sql = yield* SqlClient
-    afterCheck = sql`INSERT INTO thread_env (thread_id, name, value, type) VALUES (${ref}, 'TOOL_NAME', 'subagents', 'secret')`
+    const sealed = yield* sealedFor(sql, ref, "TOOL_NAME", "subagents")
+    afterCheck = sql`INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (${ref}, 'TOOL_NAME', ${sealed}, 'secret')`
     const refused = yield* Effect.promise(() => attempt(() => parent.queueTool("subagents", {})))
     yield* settled(id)
     expect([accepted, refused]).toEqual(["done", "SecretInValue"])

@@ -30,6 +30,7 @@ import { family, recordAdmissions } from "#runtime/test/execution/relayed-write-
 import { row, seedChild, settled, toolCall, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { sealedFor } from "#runtime/test/store/env-rows.ts"
 
 it.effect("control C29: recovering a caller releases a target-owned blocking wait on the next poll", () =>
   withDatabaseFile((filename) => {
@@ -1072,8 +1073,10 @@ for (const handles of ["one handle", "two handles"] as const) {
           yield* Effect.promise(() => reached(olderAtCommit, firstCall, "older gate completed second"))
           // The commit's current agent declares neither. Only each call's gate supplied its name.
           yield* sql`UPDATE temp.threads SET agent_id='asker' WHERE id=${ref}`
-          yield* sql`INSERT INTO temp.thread_env (thread_id,name,value,type,transfer) VALUES
-          (${ref},${older.name},${older.value},'text',0), (${ref},${newer.name},${newer.value},'text',0)`
+          const olderValue = yield* sealedFor(sql, ref, older.name, older.value)
+          const newerValue = yield* sealedFor(sql, ref, newer.name, newer.value)
+          yield* sql`INSERT INTO temp.thread_env (thread_id,name,sealed,type,transfer) VALUES
+          (${ref},${older.name},${olderValue},'text',0), (${ref},${newer.name},${newerValue},'text',0)`
         } finally {
           finishGate.release()
           commit.release()

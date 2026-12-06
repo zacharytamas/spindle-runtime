@@ -25,6 +25,7 @@ import {
 import { calls, childOf, pending, resultText, upwardSetup } from "#runtime/test/execution/upward-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { plainSelectAt, sealedFor } from "#runtime/test/store/env-rows.ts"
 
 const token = "writer-only-7e45c91"
 const privatePath = `/notes/draft-${token}.txt`
@@ -355,7 +356,8 @@ for (const direction of ["down", "up"] as const) {
         })
         // A separate writer rotates the row after the handle was issued. Only the live set still knows the old value.
         const sql = yield* SqlClient
-        yield* sql`UPDATE thread_env SET value=${direction === "up" ? currentRow : "rotated-away"} WHERE thread_id=${writer} AND name='WRITER'`
+        const rotated = yield* sealedFor(sql, writer, "WRITER", direction === "up" ? currentRow : "rotated-away")
+        yield* sql`UPDATE thread_env SET sealed=${rotated} WHERE thread_id=${writer} AND name='WRITER'`
         yield* Effect.promise(() =>
           expect(end.queueMessage({ role: "user", content: "relayed", attachments: [input] })).resolves.toBeUndefined(),
         )
@@ -470,9 +472,12 @@ for (const mode of ["implicit", "explicit"] as const) {
       yield* classify(child)
       const sql = yield* SqlClient
       // Rotate the classified row inside settlement. The old value now exists only in the execution's live set.
+      // A trigger cannot seal, so it writes the child's row sealed in advance (design note rule 32).
+      const rotated = yield* sealedFor(sql, child, "TOKEN", "classified-during-settlement")
       yield* sql`CREATE TEMP TRIGGER rotate_at_close AFTER UPDATE OF session_id ON threads
         WHEN OLD.session_id IS NOT NULL AND NEW.session_id IS NULL
-        BEGIN UPDATE thread_env SET value='classified-during-settlement' WHERE thread_id=NEW.id AND name='TOKEN'; END`
+        BEGIN UPDATE thread_env SET sealed=${sql.literal(`'${rotated}'`)}
+          WHERE thread_id=NEW.id AND thread_id=${sql.literal(`'${child}'`)} AND name='TOKEN'; END`
       const before = yield* chunks
       const close = yield* sendMessage(child, "finish")
       expect(close.outcome?.reason).toBe("session_stop")
@@ -901,9 +906,9 @@ for (const kill of [false, true]) {
         const [wait] = yield* query(db, "SELECT attachments FROM subagent_waits")
         const path = JSON.parse(String(wait?.attachments))[0]?.path
         expect(path).toMatch(copyPath)
-        expect(
-          yield* query(db, "SELECT value FROM thread_env WHERE thread_id=? AND type='secret'", [id]),
-        ).toContainEqual({ value: path })
+        expect(yield* plainSelectAt(db, ["value"], (r) => r.thread_id === id && r.type === "secret")).toContainEqual({
+          value: path,
+        })
         if (kill) yield* parent.signal("SIGKILL")
         else yield* fs.writeFileString(at("release-unacknowledged"), "")
         yield* Fiber.join(exiting)
