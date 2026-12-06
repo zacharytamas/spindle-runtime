@@ -7,7 +7,7 @@ import { type Text, text, textColumn } from "#runtime/store/schema.ts"
 // Design note section 8, rules 31 to 35: every thread_env value is sealed in its own row. This module is the only code
 // that seals or opens one, and the only reader of the key the runtime settings supply.
 
-export class InvalidSealedEnv extends Data.TaggedError("InvalidSealedEnv")<{
+class InvalidSealedEnv extends Data.TaggedError("InvalidSealedEnv")<{
   readonly threadId: string
   readonly variable: string
 }> {
@@ -16,13 +16,13 @@ export class InvalidSealedEnv extends Data.TaggedError("InvalidSealedEnv")<{
   }
 }
 
-export class InvalidEncryptionKey extends Data.TaggedError("InvalidEncryptionKey")<{ readonly reason: string }> {
+class InvalidEncryptionKey extends Data.TaggedError("InvalidEncryptionKey")<{ readonly reason: string }> {
   override get message() {
     return `the encryption key cannot be used: ${this.reason}`
   }
 }
 
-export class EncryptionKeyMismatch extends Data.TaggedError("EncryptionKeyMismatch") {
+class EncryptionKeyMismatch extends Data.TaggedError("EncryptionKeyMismatch") {
   override get message() {
     return "the database is bound to another encryption key, so Spindle opened nothing. Use the key that sealed it."
   }
