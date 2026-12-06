@@ -43,6 +43,10 @@
       "plugins": ["./packages/runtime/lint/no-unsafe-cast.grit"]
     },
     {
+      "includes": ["packages/runtime/**"],
+      "plugins": ["./packages/runtime/lint/no-node-spawn.grit"]
+    },
+    {
       "includes": ["**", "!packages/conformance/fixtures/**"],
       "linter": {
         "rules": {
