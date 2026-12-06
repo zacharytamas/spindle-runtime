@@ -1,9 +1,9 @@
 import { Config, Effect, Metric, Option, Predicate, Result } from "effect"
-import { SqlClient } from "effect/sql/SqlClient"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { inStoreTransaction } from "#runtime/store/database.ts"
 
 // Design note section 7, rules 26 to 29: configuration is read once, at startup, where the registry is built.
 
@@ -88,16 +88,10 @@ export const snapshotEnv = (name: string): Effect.Effect<string | undefined, Set
     return Effect.andThen(Metric.update(misses, 1), Effect.die(defect))
   })
 
-const inTransaction = Effect.flatMap(Effect.serviceOption(SqlClient), (sql) =>
-  Option.isNone(sql)
-    ? Effect.succeed(false)
-    : Effect.map(Effect.serviceOption(sql.value.transactionService), Option.isSome),
-)
-
 // Rule 29: every read of instance configuration. A snapshot name reads from the snapshot and any other name reads the
 // live provider, except inside a transaction, which reads the snapshot alone.
 export const instanceEnv = (name: string): Effect.Effect<string | undefined, SetupError, Registry> =>
-  Effect.flatMap(inTransaction, (inside) =>
+  Effect.flatMap(inStoreTransaction, (inside) =>
     inside
       ? snapshotEnv(name)
       : Registry.use(({ configuration }) => {

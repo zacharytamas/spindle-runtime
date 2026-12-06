@@ -1,4 +1,4 @@
-import { Clock, Effect, Scheduler } from "effect"
+import { Clock, Context, Effect, Scheduler } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import { toJson } from "#runtime/store/json.ts"
@@ -48,6 +48,33 @@ export const startObligation = (alias: string) =>
 // A synchronous queueTool call must find the shared connection free between fiber turns.
 export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provideService(effect, Scheduler.PreventSchedulerYield, true)
+
+// Design note rule 29: every store transaction marks the fiber it runs in, so a configuration read knows it is inside
+// one whatever services its caller holds. The mark closes at the end of the transaction, so a handle made inside it
+// and called later reads as any other caller does (audit fix round 1, P1).
+const StoreTransaction = Context.Reference<{ open: boolean } | undefined>("spindle/StoreTransaction", {
+  defaultValue: () => undefined,
+})
+
+export const inStoreTransaction = Effect.map(StoreTransaction, (mark) => mark?.open === true)
+
+// The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark.
+export const marked = (sql: SqlClient): SqlClient => {
+  const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(StoreTransaction, (mark) => {
+      if (mark?.open) return sql.withTransaction(effect)
+      const opened = { open: true }
+      return Effect.ensuring(
+        sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),
+        Effect.sync(() => {
+          opened.open = false
+        }),
+      )
+    })
+  return new Proxy(sql, {
+    get: (target, key, receiver) => (key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver)),
+  })
+}
 
 export const nowMicros = Effect.map(Clock.currentTimeNanos, (nanos) => Number(nanos / 1000n))
 
