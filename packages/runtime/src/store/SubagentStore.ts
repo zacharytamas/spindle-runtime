@@ -6,7 +6,7 @@ import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
-import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
+import { KeyNotWellFormed, loneSurrogate, type ThreadEnv, type WriteOrigin } from "#runtime/store/model.ts"
 import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
 import { envRows, sealEnv } from "#runtime/store/sealed.ts"
 import { type WaitOrigin, waits } from "#runtime/store/waits.ts"
@@ -202,6 +202,9 @@ export const insertChild = <E = never>(
   first?: (reference: string) => Effect.Effect<QueueMessageInput, E>,
 ) =>
   Effect.gen(function* () {
+    // Audit fix round 1, finding 4: a transferred name keys a row as a setEnv name does, so it is checked before any row.
+    for (const { name } of child.transfers ?? [])
+      if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
     const reference = crypto.randomUUID()
     const args = yield* json("the subagent arguments", child.creationArguments)
     yield* sql`INSERT INTO threads ${sql.insert({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
@@ -10,7 +10,7 @@ import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigg
 import { external } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { childHandle, createChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { childHandle, createChild, invoke, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import {
@@ -225,6 +225,57 @@ describe("relayed secret checks", () => {
         )
         expect(yield* Effect.promise(() => own.getValue("crossed"))).toBeNull()
       }).pipe(Effect.provide(runtime(db, key, treeSetup().setup)))
+    }),
+  )
+})
+
+// Audit fix round 1, finding 4: SQLite stores a lone surrogate as U+FFFD, so a row sealed under the JavaScript name would
+// never open. The transfer refuses the name before any row is written, and the create rolls back.
+describe("transferred names", () => {
+  const lone = "LONE_\uD800_NAME"
+  const worker = defineAgent({
+    name: "worker",
+    sideA: { prompt: "worker", stopOnResponse: true },
+    sideB: { human: true },
+  })
+  const workerPrompt = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Worker" })
+  const setup = (relationship: Record<string, unknown>): Setup => ({
+    provider: new ScriptedProvider([]),
+    agent: { env: { [lone]: fixture } },
+    side: { subagents: [{ agent: "worker", ...relationship }] },
+    agents: [worker],
+    prompts: [workerPrompt],
+  })
+  const tables = (db: string) =>
+    raw(db, (sql) =>
+      Effect.all(
+        [sql`SELECT id FROM threads`, sql`SELECT reference FROM subagents`, sql`SELECT name FROM thread_env`],
+        { concurrency: 1 },
+      ),
+    )
+
+  it.effect("an immediate scopedEnv transfer of an agent default under a lone-surrogate name creates nothing", () =>
+    withDatabaseFile((db) => {
+      const key = randomKey()
+      return Effect.gen(function* () {
+        const created = yield* Effect.exit(createThread("assistant"))
+        expect(Exit.isFailure(created), "thread creation with an unstorable transfer name").toBe(true)
+        if (Exit.isFailure(created)) expect(Cause.squash(created.cause)).toMatchObject({ _tag: "KeyNotWellFormed" })
+        expect(yield* tables(db)).toEqual([[], [], []])
+      }).pipe(Effect.provide(runtime(db, key, setup({ immediate: { scopedEnv: [lone] } }))))
+    }),
+  )
+
+  it.effect("a create transferring an agent default under a lone-surrogate name refuses and rolls back", () =>
+    withDatabaseFile((db) => {
+      const key = randomKey()
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const result = yield* invoke(id, "subagent_create", { agent: "worker", name: "w1" })
+        expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/lone surrogate/) })
+        expect(yield* tables(db)).toEqual([[{ id }], [], []])
+        expect(yield* ThreadStore.use((s) => s.listEnv(id))).toEqual([])
+      }).pipe(Effect.provide(runtime(db, key, setup({ scopedEnv: [lone] }))))
     }),
   )
 })
