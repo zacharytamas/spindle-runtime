@@ -189,25 +189,6 @@ export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path
   }
 }
 
-// Design note rule C41: queueTool cannot wait, so when the declarations its admission needs are not derived yet it
-// refuses before any admission or diagnostic. A transaction that misses them fails with this and runs again once an
-// awaited call derived them.
-export class DeclarationsPending extends Data.TaggedError("DeclarationsPending") {
-  override get message() {
-    return afterTool.has(this)
-      ? "Spindle could not read the declarations of the thread's current agent without waiting, so it refused to return the result of a tool that already ran. Calling it again runs the tool again."
-      : "Spindle could not read the declarations of the thread's current agent without waiting, so it refused this call. Call it again after an await."
-  }
-}
-
-// A WeakSet, not a field, so the refusal keeps its identity, which marks it final (call-context.ts).
-const afterTool = new WeakSet<DeclarationsPending>()
-
-// Final recheck blocker 1: a refusal after a relayed invokeTool's tool ran must not invite a retry that runs it again.
-export const refusedAfterTool = (error: unknown) => {
-  if (error instanceof DeclarationsPending) afterTool.add(error)
-}
-
 // A relayed handle's chain names each origin it was reached through, with the thread that origin wrote to.
 // Design note rules C24 and C29: the execution that holds a link's flow, when the link's code runs in one. A direct run on
 // another thread is pending on it from the call, and ends when its signal aborts.
@@ -241,7 +222,7 @@ export type WriteOrigin =
       readonly chain?: Chain
       // Design note rule C36: set on a write through a relayed handle. The full set of its crossing, read in the
       // caller's transaction: the live set joined with what every thread of the crossing classifies then.
-      readonly fullSet?: (sql: SqlClient) => Effect.Effect<ReadonlySet<string>, SqlError | DeclarationsPending>
+      readonly fullSet?: (sql: SqlClient) => Effect.Effect<ReadonlySet<string>, SqlError>
     }
 
 export const external = { kind: "external" } satisfies WriteOrigin
