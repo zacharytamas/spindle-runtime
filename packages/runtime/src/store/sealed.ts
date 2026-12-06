@@ -1,0 +1,149 @@
+import { Data, Effect, FileSystem, Result } from "effect"
+import type { SqlClient } from "effect/sql/SqlClient"
+import { keyId, open, seal } from "#platform"
+import type { ThreadEnv } from "#runtime/store/model.ts"
+import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+
+// Design note section 8, rules 31 to 35: every thread_env value is sealed in its own row. This module is the only code
+// that seals or opens one, and the only reader of the key the runtime settings supply.
+
+export class InvalidSealedEnv extends Data.TaggedError("InvalidSealedEnv")<{
+  readonly threadId: string
+  readonly variable: string
+}> {
+  override get message() {
+    return `the stored value of ${JSON.stringify(this.variable)} on thread ${this.threadId} does not open with this database's encryption key`
+  }
+}
+
+export class InvalidEncryptionKey extends Data.TaggedError("InvalidEncryptionKey")<{ readonly reason: string }> {
+  override get message() {
+    return `the encryption key cannot be used: ${this.reason}`
+  }
+}
+
+export class EncryptionKeyMismatch extends Data.TaggedError("EncryptionKeyMismatch") {
+  override get message() {
+    return "the database is bound to another encryption key, so Spindle opened nothing. Use the key that sealed it."
+  }
+}
+
+const DIRECT = "SPINDLE_ENCRYPTION_KEY"
+const FROM_FILE = "SPINDLE_ENCRYPTION_KEY_FILE"
+
+// The private record of rule 26, as M4-1's snapshot holds it.
+export type KeySettings = ReadonlyMap<string, Result.Result<string | undefined, unknown>>
+
+const canonical = (encoded: string) => {
+  try {
+    const binary = atob(encoded)
+    return btoa(binary) === encoded ? binary : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Rule 33: canonical padded base64 of exactly 32 bytes. The round trip refuses missing padding, set pad bits, and
+// whitespace. No message holds the text.
+const parsed = (encoded: string, source: string) => {
+  const binary = canonical(encoded)
+  return binary?.length === 32
+    ? Effect.succeed(Uint8Array.from(binary, (c) => c.charCodeAt(0)))
+    : Effect.fail(new InvalidEncryptionKey({ reason: `${source} must hold the canonical padded base64 of 32 bytes` }))
+}
+
+const setting = (settings: KeySettings, name: string) => {
+  const answer = settings.get(name) ?? Result.succeed(undefined)
+  return Result.isFailure(answer)
+    ? Effect.fail(new InvalidEncryptionKey({ reason: `${name} could not be read` }))
+    : Effect.succeed(answer.success)
+}
+
+// Rule 33: the key the settings name, undefined when neither is set. A file may end in one newline.
+const decodeKey = Effect.fnUntraced(function* (settings: KeySettings) {
+  const inline = yield* setting(settings, DIRECT)
+  const file = yield* setting(settings, FROM_FILE)
+  if (inline !== undefined && file !== undefined)
+    return yield* new InvalidEncryptionKey({ reason: `set ${DIRECT} or ${FROM_FILE}, not both` })
+  if (file === undefined) return inline === undefined ? undefined : yield* parsed(inline, DIRECT)
+  const fs = yield* FileSystem.FileSystem
+  const content = yield* fs
+    .readFileString(file)
+    .pipe(
+      Effect.mapError(() => new InvalidEncryptionKey({ reason: `${FROM_FILE} names ${file}, which cannot be read` })),
+    )
+  return yield* parsed(content.endsWith("\n") ? content.slice(0, -1) : content, `the file ${FROM_FILE} names`)
+})
+
+// Rule 33: a :memory: database lives no longer than its process, so the process's own random key seals it.
+export const processKey = crypto.getRandomValues(new Uint8Array(32))
+
+// Rule 33: settings that are not a key refuse whatever the database. A file database needs one.
+export const databaseKey = (filename: string, settings: KeySettings) =>
+  Effect.flatMap(decodeKey(settings), (key) => {
+    if (filename === ":memory:") return Effect.succeed(processKey)
+    return key === undefined
+      ? Effect.fail(new InvalidEncryptionKey({ reason: `a file database needs ${DIRECT} or ${FROM_FILE}` }))
+      : Effect.succeed(key)
+  })
+
+// The store's client carries its database's key, so every statement the store runs, and every callback it hands the
+// client to, seals and opens with that key. The migrator's client carries it too, for 0017.
+const keys = new WeakMap<SqlClient, Uint8Array>()
+export const keyed = (sql: SqlClient, key: Uint8Array) => {
+  keys.set(sql, key)
+  return sql
+}
+const keyOf = (sql: SqlClient) => {
+  const key = keys.get(sql)
+  if (key === undefined) throw new Error("Spindle used thread_env through a client that no store opened")
+  return key
+}
+
+// Rule 31: a fresh nonce for every seal, bound to the row's thread and name.
+export const sealEnv = (sql: SqlClient, threadId: string, name: string, value: string) =>
+  seal(keyOf(sql), threadId, name, value)
+
+interface SealedRow {
+  readonly thread_id: string
+  readonly name: Text
+  readonly sealed: Text
+  readonly type: ThreadEnv["type"]
+  readonly transfer: 0 | 1
+}
+
+// Rule 32: the one row decoder. A value opens only in its own row, and a row that does not is a typed error, never text.
+const openRow = (key: Uint8Array, row: SealedRow): Result.Result<ThreadEnv, InvalidSealedEnv> => {
+  const name = text(row.name)
+  try {
+    const value = open(key, row.thread_id, name, text(row.sealed))
+    return Result.succeed({ name, value, type: row.type, transfer: row.transfer === 1 })
+  } catch {
+    return Result.fail(new InvalidSealedEnv({ threadId: row.thread_id, variable: name }))
+  }
+}
+
+const columns = `thread_id, ${textColumn("name")}, ${textColumn("sealed")}, type, transfer`
+
+// Rule 32: every read of thread_env, which selects thread_id with sealed so that each row opens in place.
+export const envRows = (sql: SqlClient, threadId: string, name?: string) =>
+  Effect.flatMap(
+    sql<SealedRow>`SELECT ${sql.literal(columns)} FROM thread_env
+      WHERE ${name === undefined ? sql`thread_id = ${threadId}` : sql`thread_id = ${threadId} AND name = ${name}`}
+      ORDER BY name`,
+    (rows) => Effect.forEach(rows, (row) => Effect.fromResult(openRow(keyOf(sql), row)), { concurrency: 1 }),
+  )
+
+// Rule 33: the identifier binding records, and the check of the key against it. Before migrating, a database without
+// binding has nothing to compare. After migrating, binding must name this key.
+export const boundId = (sql: SqlClient) => keyId(keyOf(sql))
+export const checkBinding = (sql: SqlClient, when: "before" | "after") =>
+  Effect.gen(function* () {
+    if (
+      when === "before" &&
+      (yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0
+    )
+      return
+    const rows = yield* sql<{ key_id: string }>`SELECT key_id FROM binding`
+    if (rows.length !== 1 || rows[0]?.key_id !== boundId(sql)) return yield* new EncryptionKeyMismatch()
+  })
