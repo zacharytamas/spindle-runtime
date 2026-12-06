@@ -6,7 +6,6 @@ import { spindle } from "#runtime/cli/main.ts"
 import { openDatabase } from "#runtime/cli/shared.ts"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { main } from "#runtime/test/cli/processes.ts"
 import { startupOnly } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import {
@@ -130,8 +129,9 @@ describe("CLI startup settings", () => {
 })
 
 // Audit fix round 1, findings 3 and 5: a real `spindle status` reads the two settings from its own environment.
+const cli = new URL("../../src/cli/main.ts", import.meta.url).pathname
 const status = (db: string, key: string | undefined, file: string | undefined) =>
-  launch(platformName, main, ["status", "missing", "--db", db], key, file)
+  launch(platformName, cli, ["status", "missing", "--db", db], key, file)
 const refusedBeforeSchema = (db: string, result: Effect.Success<ReturnType<typeof status>>) =>
   Effect.gen(function* () {
     expect(result.code, result.err).not.toBe(0)
