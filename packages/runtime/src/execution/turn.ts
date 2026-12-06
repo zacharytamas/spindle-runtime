@@ -18,7 +18,7 @@ import { isHandler, parseQualifiedName } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
 import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { type Definition, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}
@@ -76,6 +76,12 @@ export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): R
         ]
       : [],
   )
+}
+
+// R1: the relationship's scopedEnv, then the immediate object form's, in declaration order without repeats.
+export const transferredNames = (declared: SubagentRelationship) => {
+  const immediate = Predicate.isObject(declared.immediate) ? declared.immediate.scopedEnv : undefined
+  return [...new Set([...(declared.scopedEnv ?? []), ...(immediate ?? [])])]
 }
 
 type Defined = Loaded<FunctionTool, "tool"> | Loaded<PromptDefinition, "prompt"> | Loaded<AgentDefinition, "agent">
@@ -278,8 +284,8 @@ const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinitio
   if (typeof side?.prompt === "string") return yield* lookup("prompt", side.prompt, target)
 })
 
-const resolveAssignedRaw = <K extends Kind>(
-  registry: Registry["Service"],
+export const resolveAssignedRaw = <K extends Kind>(
+  registry: Pick<Registry["Service"], "resolve">,
   kind: K,
   name: string,
 ): Loaded<unknown, K> | undefined => {

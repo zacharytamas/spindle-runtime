@@ -15,7 +15,7 @@ import type { DirectCall, ThreadControl } from "#runtime/execution/thread-state.
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { failed, invokeTool, notRun } from "#runtime/execution/tools.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { FlowEnded } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"

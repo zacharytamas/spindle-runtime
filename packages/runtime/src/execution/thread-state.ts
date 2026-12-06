@@ -14,11 +14,11 @@ import { type Provenance, plainFields, plainMetadata, type SecretInArguments } f
 import { type Authority, type CrossingSource, cross, sourceOf } from "#runtime/execution/authority.ts"
 import { afterRead, classification, open, originOf, spanned, within } from "#runtime/execution/call-context.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
+import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import {
   type EnvScope,
-  instanceEnv,
   learnRow,
   loadThreadSecrets,
   lookupEnv,
@@ -65,11 +65,10 @@ import {
   SetupError,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type Chain,
-  type DeclarationsPending,
   type FileRefused,
   FlowEnded,
   HandleExpired,
@@ -98,7 +97,7 @@ interface ExecutionRecord {
 
 // The members of ThreadState that reach past one execution: the queue, the run status, and termination. An execution
 // that one of them starts runs with the services of the caller.
-type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired | DeclarationsPending
+type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired
 export type AdmissionError =
   | WriteError
   | ValueNotJson

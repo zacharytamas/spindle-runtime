@@ -8,8 +8,10 @@ import type {
 } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { instanceEnv, type Secrets } from "#runtime/execution/env.ts"
+import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
+import { learnValue, type Secrets } from "#runtime/execution/env.ts"
 import { type DeclaredModel, type Loaded, SetupError } from "#runtime/execution/turn.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 const isSource = (value: unknown): value is Record<string, unknown> =>
@@ -30,7 +32,7 @@ interface Resolution {
 
 const learn = (found: Resolution, name: string | undefined, value: unknown) => {
   if (name !== undefined) found.secrets.names.add(name)
-  if (typeof value === "string") found.secrets.values.add(value)
+  if (typeof value === "string") learnValue(found.secrets, value)
 }
 
 const fromSlot = Effect.fn("fromSlot")(function* (key: string, slot: ProviderConfigSlot, found: Resolution) {
@@ -46,7 +48,7 @@ const fromSource = (
   source: unknown,
   slot: ProviderConfigSlot | undefined,
   found: Resolution,
-): Effect.Effect<unknown, SetupError> =>
+): Effect.Effect<unknown, SetupError, Registry> =>
   Effect.gen(function* () {
     if (isSource(source)) {
       if (source.type === "const") {

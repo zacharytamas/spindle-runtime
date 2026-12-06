@@ -7,8 +7,8 @@ import {
 import { Predicate } from "effect"
 import { ZodObject } from "zod"
 import { type Definition, type Issue, issue, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
 import type { Resolution } from "#runtime/registry/resolve.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { describeCause, everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 const THREAD_HOOKS = [

@@ -37,8 +37,7 @@ const makeLayer = (
   return Layer.mergeAll(
     registryOf((handlers ? { ...proj, handlers } : proj) as Project),
     Layer.provideMerge(supervisorLayer(), inMemory),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv)),
-  )
+  ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv))))
 }
 
 const threadCount = SqlClient.use((sql) => sql<{ count: number }>`SELECT count(*) AS count FROM threads`)

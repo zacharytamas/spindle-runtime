@@ -1,7 +1,7 @@
 import { Context, Effect, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
-import { database } from "#runtime/store/database.ts"
+import { database, marked } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
@@ -55,7 +55,7 @@ export const layer = Layer.effectContext(
     yield* sql`PRAGMA synchronous = FULL`
     yield* migrate
 
-    const db = database(sql)
+    const db = database(marked(sql))
     return Context.make(ThreadStore, makeThreadStore(db)).pipe(
       Context.add(MessageStore, makeMessageStore(db)),
       Context.add(RunStore, makeRunStore(db)),

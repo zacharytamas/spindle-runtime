@@ -16,20 +16,13 @@ import {
   prepareSideValue,
 } from "#runtime/execution/turn.ts"
 import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
-import { definitionIndex } from "#runtime/registry/resolve.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { registryLayer as inMemoryRegistry } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const registryLayer = (definitions: ReadonlyArray<Definition>, packages: ReadonlyArray<Package> = []) =>
-  Layer.succeed(Registry, {
-    root: "/test",
-    definitions,
-    packages,
-    issues: [],
-    ...definitionIndex(definitions, packages, []),
-  })
+  inMemoryRegistry(definitions, packages, "/test")
 
 const def = (kind: Kind, name: string, value: unknown, owner?: Package): Definition => ({
   kind,

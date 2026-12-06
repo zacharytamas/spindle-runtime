@@ -10,7 +10,7 @@ import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { isLoaded, lookup, lookupRaw, SetupError } from "#runtime/execution/turn.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
