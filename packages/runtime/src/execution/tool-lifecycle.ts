@@ -19,7 +19,7 @@ import {
   unstorableResult,
 } from "#runtime/execution/tools.ts"
 import { isFunctionTool, type PromptSideValue, type SetupError } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 
 export const hookCall = (call: { readonly id: string; readonly name: string }, args: string): HookToolCall => ({

@@ -65,7 +65,7 @@ import {
   SetupError,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type Chain,

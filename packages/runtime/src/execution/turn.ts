@@ -18,7 +18,7 @@ import { isHandler, parseQualifiedName } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
 import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { type Definition, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}

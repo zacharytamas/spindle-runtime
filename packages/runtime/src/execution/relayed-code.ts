@@ -44,7 +44,7 @@ import { agentDeclares } from "#runtime/execution/relationships.ts"
 import { atRest, type DirectCall, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { callTarget, failed } from "#runtime/execution/tools.ts"
 import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {

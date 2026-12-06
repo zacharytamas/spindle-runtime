@@ -16,6 +16,10 @@
     {
       "file": "packages/runtime/src/store/sqlite.ts",
       "exports": ["layer"]
+    },
+    {
+      "file": "packages/runtime/src/registry/Registry.ts",
+      "exports": ["Registry"]
     }
   ],
   "rules": {

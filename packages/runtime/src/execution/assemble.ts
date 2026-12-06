@@ -131,7 +131,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   ): Effect.Effect<
     string,
     SetupError | Effect.Error<ReturnType<typeof lookupEnv>>,
-    import("#runtime/registry/Registry.ts").Registry
+    import("#runtime/registry/service.ts").Registry
   > =>
     Effect.gen(function* () {
       if (typeof prompt.value.prompt === "string") return prompt.value.prompt

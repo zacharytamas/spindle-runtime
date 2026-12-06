@@ -1,7 +1,7 @@
 import { Effect, Predicate } from "effect"
 import { checks, type Edge, site } from "#runtime/registry/check-definition.ts"
 import { type Definition, type Issue, issue, KINDS, type Kind } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 
 type Edges = ReadonlyMap<Definition, ReadonlyArray<Edge>>
