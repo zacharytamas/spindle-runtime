@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. The ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M4-1 changes no ledger entry. On the M4-1 branch after its build, 1943 tests in 129 files run on Node and on Bun. 1942 pass. `validate.test.ts > validate > invalid fixtures > keeps the entry agent after an identifier getter renames its package and reports a later content getter failure` fails on both, because its fixture throws on the third read of a getter and startup now makes that read (M4-1 brief, "After the build").
+M3b closed on 2026-12-05. The ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M4-1 changes no ledger entry. 1943 tests in 129 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
