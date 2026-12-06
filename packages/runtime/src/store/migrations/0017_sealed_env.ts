@@ -1,0 +1,20 @@
+import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { boundId, sealEnv } from "#runtime/store/sealed.ts"
+
+// Design note rule 34: the rename fails every statement a pre-M4 process prepared that reads or writes a value, the
+// rows are sealed in place, and binding records the key. The migrator's client carries the key (store/sqlite.ts).
+export default Effect.gen(function* () {
+  const sql = yield* SqlClient
+  yield* sql`ALTER TABLE thread_env RENAME COLUMN value TO sealed`
+  const rows = yield* sql<{ thread_id: string; name: Text; sealed: Text }>`
+    SELECT thread_id, ${sql.literal(textColumn("name"))}, ${sql.literal(textColumn("sealed"))} FROM thread_env`
+  for (const row of rows) {
+    const name = text(row.name)
+    const sealed = sealEnv(sql, row.thread_id, name, text(row.sealed))
+    yield* sql`UPDATE thread_env SET sealed = ${sealed} WHERE thread_id = ${row.thread_id} AND name = ${name}`
+  }
+  yield* sql`CREATE TABLE binding (id INTEGER PRIMARY KEY CHECK (id = 1), key_id TEXT NOT NULL) STRICT`
+  yield* sql`INSERT INTO binding (id, key_id) VALUES (1, ${boundId(sql)})`
+})

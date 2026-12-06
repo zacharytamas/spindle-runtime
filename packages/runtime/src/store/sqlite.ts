@@ -1,7 +1,7 @@
 import { Context, Effect, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
-import { database, marked } from "#runtime/store/database.ts"
+import { type Database, database, marked } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
@@ -20,8 +20,10 @@ import subagents from "#runtime/store/migrations/0013_subagents.ts"
 import subagentWaits from "#runtime/store/migrations/0014_subagent_waits.ts"
 import envTransfer from "#runtime/store/migrations/0015_env_transfer.ts"
 import waitWaiters from "#runtime/store/migrations/0016_wait_waiters.ts"
+import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { checkBinding, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const migrate = Migrator.make({})({
@@ -42,25 +44,51 @@ const migrate = Migrator.make({})({
     "0014_subagent_waits": subagentWaits,
     "0015_env_transfer": envTransfer,
     "0016_wait_waiters": waitWaiters,
+    "0017_sealed_env": sealedEnv,
   }),
+  // Design note rule 34: a pre-M4 CLI reads effect_sql_migrations, finds it empty, and fails creating threads again.
+  table: "spindle_migrations",
 })
+
+// Rule 34: before migrating, one transaction moves the record of a database a pre-M4 CLI migrated. A record left empty
+// by a pre-M4 CLI that failed on a moved database stays where it is.
+const moveRecord = (sql: SqlClient) =>
+  sql.withTransaction(
+    Effect.gen(function* () {
+      const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema
+        WHERE type = 'table' AND name IN ('effect_sql_migrations', 'spindle_migrations')`
+      if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations")
+        yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
+    }),
+  )
 
 export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore
 
-export const layer = Layer.effectContext(
-  Effect.gen(function* () {
-    const sql = yield* SqlClient
-    // Both pragmas are per connection, and both SQLite clients hold one connection.
-    yield* sql`PRAGMA foreign_keys = ON`
-    yield* sql`PRAGMA synchronous = FULL`
-    yield* migrate
+const stores = (db: Database) =>
+  Context.make(ThreadStore, makeThreadStore(db)).pipe(
+    Context.add(MessageStore, makeMessageStore(db)),
+    Context.add(RunStore, makeRunStore(db)),
+    Context.add(FileStore, makeFileStore(db)),
+    Context.add(SubagentStore, makeSubagentStore(db)),
+  )
 
-    const db = database(marked(sql))
-    return Context.make(ThreadStore, makeThreadStore(db)).pipe(
-      Context.add(MessageStore, makeMessageStore(db)),
-      Context.add(RunStore, makeRunStore(db)),
-      Context.add(FileStore, makeFileStore(db)),
-      Context.add(SubagentStore, makeSubagentStore(db)),
-    )
-  }),
-)
+// Design note rules 33 and 34: the stores of a database sealed with key. A bound file refuses another key before any
+// statement writes, and binding is compared again after migrating, so of two first opens that race on the migrator's
+// transaction, the one that waited refuses.
+export const sealedLayer = (key: Uint8Array) =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const sql = keyed(yield* SqlClient, key)
+      // Both pragmas are per connection, and both SQLite clients hold one connection.
+      yield* sql`PRAGMA foreign_keys = ON`
+      yield* sql`PRAGMA synchronous = FULL`
+      yield* checkBinding(sql, "before")
+      yield* moveRecord(sql)
+      yield* migrate
+      yield* checkBinding(sql, "after")
+      return stores(database(keyed(marked(sql), key)))
+    }),
+  )
+
+// A database opened without settings, as a :memory: database is, seals with the process's own key (rule 33).
+export const layer = sealedLayer(processKey)

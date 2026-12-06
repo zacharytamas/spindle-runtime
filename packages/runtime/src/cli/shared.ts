@@ -2,6 +2,7 @@ import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderTo
 import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
+import { type Configuration, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
@@ -23,7 +24,8 @@ import { issue } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { validate } from "#runtime/registry/validate.ts"
 import { ThreadTerminated } from "#runtime/store/model.ts"
-import { type Stores, layer as sqliteStore } from "#runtime/store/sqlite.ts"
+import { databaseKey } from "#runtime/store/sealed.ts"
+import { type Stores, sealedLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -137,8 +139,10 @@ const loadScript = (file: string) =>
     return scriptedProvider(script)
   })
 
-// SQLite says only that it cannot open the file, so the command names a missing directory or a directory first.
-export const openDatabase = (filename: string) =>
+// SQLite says only that it cannot open the file, so the command names a missing directory or a directory first. Design
+// note rule 33: the key comes from the settings record a registry-backed command took at startup. A command without a
+// registry reads the two settings here, once.
+export const openDatabase = (filename: string, settings?: Configuration["settings"]) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -150,7 +154,8 @@ export const openDatabase = (filename: string) =>
         const directory = path.dirname(filename)
         if (!(yield* fs.exists(directory))) return yield* problem(`the directory ${directory} does not exist`)
       }
-      return Layer.provide(sqliteStore, SqliteLive({ filename })).pipe(
+      const key = yield* databaseKey(filename, settings ?? (yield* takeSnapshot([])).settings)
+      return Layer.provide(sealedLayer(key), SqliteLive({ filename })).pipe(
         Layer.catchTag("SqlError", (error) =>
           Layer.effectContext<Stores, CommandFailed, never>(problem(describeCause(error.cause.cause ?? error))),
         ),
@@ -265,7 +270,10 @@ export const withProject = <A, E, R>(
     const filename = db === ":memory:" ? db : path.resolve(db)
     if ("agent" in target && target.resume !== undefined && filename === ":memory:")
       return yield* fail("--thread needs --db")
-    let database = openDatabase(filename)
+    // The registry's startup record is the key's only source, so the run reads neither setting again.
+    let database = Layer.unwrap(
+      Registry.use(({ configuration }) => Effect.succeed(openDatabase(filename, configuration.settings))),
+    )
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
     const prepareDatabase = Effect.gen(function* () {

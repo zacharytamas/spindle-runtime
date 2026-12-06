@@ -7,15 +7,8 @@ import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
-import {
-  stored,
-  type ThreadEnvRow,
-  type ThreadRow,
-  text,
-  textColumn,
-  threadEnvColumns,
-  toThreadEnv,
-} from "#runtime/store/schema.ts"
+import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
+import { envRows, sealEnv } from "#runtime/store/sealed.ts"
 import { type WaitOrigin, waits } from "#runtime/store/waits.ts"
 
 export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances")<{
@@ -232,7 +225,13 @@ export const insertChild = <E = never>(
       parent_communication: child.parentCommunication,
     })}`
     for (const { name, value, type } of child.transfers ?? [])
-      yield* sql`INSERT INTO thread_env ${sql.insert({ thread_id: reference, name, value: stored(value), type, transfer: 1 })}`
+      yield* sql`INSERT INTO thread_env ${sql.insert({
+        thread_id: reference,
+        name,
+        sealed: sealEnv(sql, reference, name, stored(value)),
+        type,
+        transfer: 1,
+      })}`
     if (first === undefined) return { reference, seq: 0 }
     const payload = yield* json("the queue entry", yield* first(reference))
     const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
@@ -319,12 +318,10 @@ export interface ChildSecrets {
   readonly names: ReadonlySet<string>
 }
 
-// A thread's rows as the caller's transaction reads them.
+// A thread's rows as the caller's transaction reads them. A transaction that classifies has no handler for a row that
+// does not open, so the row ends it as a defect and nothing commits. getEnv and listEnv type the error (rule 31).
 export const envRowsAt = (sql: SqlClient, threadId: string) =>
-  Effect.map(
-    sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env WHERE thread_id = ${threadId}`,
-    (rows) => rows.map(toThreadEnv),
-  )
+  envRows(sql, threadId).pipe(Effect.catchTag("InvalidSealedEnv", Effect.die))
 
 export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }: ChildSecrets) =>
   Effect.map(envRowsAt(sql, threadId), (rows) => {
