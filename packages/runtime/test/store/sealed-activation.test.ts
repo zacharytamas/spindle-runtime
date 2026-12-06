@@ -1,11 +1,22 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Result } from "effect"
+import { Effect, FileSystem, Layer, Result } from "effect"
+import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqliteLive } from "#platform"
+import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
+import { keyed } from "#runtime/store/sealed.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import { oldEnvironment, openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
-import { opened, randomKey, raw, rawRows, referenceKeyId, referenceOpen } from "#runtime/test/store/sealed-fixtures.ts"
+import {
+  bytesOf,
+  opened,
+  randomKey,
+  raw,
+  rawRows,
+  referenceKeyId,
+  referenceOpen,
+} from "#runtime/test/store/sealed-fixtures.ts"
 
 const legacy = Effect.gen(function* () {
   const sql = yield* SqlClient
@@ -137,6 +148,96 @@ describe("activated backups", () => {
         expect(restored?.value).toBe(canary)
         const wrong = yield* Effect.result(activate(copy, randomKey()))
         expect(wrong).toMatchObject({ _tag: "Failure", failure: { _tag: "EncryptionKeyMismatch" } })
+      }),
+    ),
+  )
+})
+
+// Audit fix round 1, finding 1: a v16 file whose values fill many pages, written by a pre-M4 connection that stays open
+// across the cutover, so its plain text sits in the WAL as well as the main file. The pre-M4 upsert overwrote the first
+// half, so the file also holds bytes of values that no row holds any more.
+const markers = Array.from({ length: 384 }, () => crypto.randomUUID())
+const legacyPages = Effect.gen(function* () {
+  const sql = yield* SqlClient
+  yield* openPreM4
+  yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('old','assistant','{}',0)`
+  for (const [i, marker] of markers.entries())
+    yield* oldEnvironment(sql, "old", `V${i % 256}`).write(`${marker} `.repeat(8))
+})
+// What each name holds after the overwrites: V0 to V127 the last 128 markers, and V128 to V255 their first.
+const final = Array.from({ length: 256 }, (_, i) => ({ name: `V${i}`, marker: markers[i < 128 ? i + 256 : i] ?? "" }))
+
+// Every marker found in the main file or the WAL, read as a copy of the database would read them.
+const leaked = (db: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const found: Array<string> = []
+    for (const file of [db, `${db}-wal`]) {
+      if (!(yield* fs.exists(file))) continue
+      const bytes = new TextDecoder("latin1").decode(yield* fs.readFile(file))
+      for (const marker of markers)
+        if (bytes.includes(marker)) found.push(`${file.slice(db.length) || "main"} ${marker}`)
+    }
+    return found
+  })
+
+const readsBack = (db: string, key: string) =>
+  Effect.gen(function* () {
+    const rows = yield* ThreadStore.use((s) => s.listEnv("old")).pipe(Effect.provide(opened(db, key)))
+    expect(rows).toHaveLength(256)
+    for (const { name, marker } of final)
+      expect(rows.find((row) => row.name === name)?.value).toBe(`${marker} `.repeat(8))
+  })
+
+describe("activation scrub", () => {
+  it.effect(
+    "activation leaves no legacy value in the main file or the WAL, open or closed, beside an older connection",
+    () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          const key = randomKey()
+          yield* Effect.gen(function* () {
+            yield* legacyPages
+            expect((yield* leaked(db)).length, "legacy markers before activation").toBeGreaterThan(0)
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                yield* Layer.build(opened(db, key))
+                expect(yield* leaked(db), "while the activating connection is open").toEqual([])
+              }),
+            )
+            expect(yield* leaked(db), "after the activating connection closed").toEqual([])
+          }).pipe(Effect.provide(SqliteLive({ filename: db })))
+          expect(yield* leaked(db), "after every connection closed").toEqual([])
+          yield* readsBack(db, key)
+        }),
+      ),
+  )
+
+  it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
+    withDatabaseFile((db) =>
+      Effect.gen(function* () {
+        const key = randomKey()
+        yield* Effect.gen(function* () {
+          yield* legacyPages
+          // The activation's steps up to 0017's commit, and then its process ends with the older connection still open.
+          yield* Effect.gen(function* () {
+            const sql = keyed(yield* SqlClient, bytesOf(key))
+            yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
+            yield* Migrator.make({})({
+              loader: Migrator.fromRecord({ "0017_sealed_env": sealedEnv }),
+              table: "spindle_migrations",
+            })
+          }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
+          expect((yield* leaked(db)).length, "legacy markers a dead activation leaves").toBeGreaterThan(0)
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* Layer.build(opened(db, key))
+              expect(yield* leaked(db), "while the next open's connection is open").toEqual([])
+            }),
+          )
+        }).pipe(Effect.provide(SqliteLive({ filename: db })))
+        expect(yield* leaked(db), "after every connection closed").toEqual([])
+        yield* readsBack(db, key)
       }),
     ),
   )
