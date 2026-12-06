@@ -213,6 +213,33 @@ describe("activation scrub", () => {
       ),
   )
 
+  // Recheck 1: a checkpoint that a reader holds busy must not let the open report success with legacy bytes on disk.
+  it.effect(
+    "a reader holding a transaction through activation makes the open refuse, and the next open scrubs",
+    () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          const key = randomKey()
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient
+            yield* legacyPages
+            yield* sql`BEGIN`
+            yield* sql`SELECT count(*) FROM thread_env`
+            const refused = yield* Effect.flip(Effect.scoped(Layer.build(opened(db, key))))
+            yield* sql`COMMIT`
+            expect(refused).toMatchObject({ _tag: "ScrubUnfinished" })
+            expect(yield* raw(db, (s) => s<{ scrubbed: number }>`SELECT scrubbed FROM binding`)).toEqual([
+              { scrubbed: 0 },
+            ])
+            yield* Effect.scoped(Layer.build(opened(db, key)))
+          }).pipe(Effect.provide(SqliteLive({ filename: db })))
+          expect(yield* leaked(db), "after the next open and every connection closed").toEqual([])
+          yield* readsBack(db, key)
+        }),
+      ),
+    20000,
+  )
+
   it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
     withDatabaseFile((db) =>
       Effect.gen(function* () {
