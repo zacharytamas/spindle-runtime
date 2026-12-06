@@ -9,7 +9,8 @@ A tool owes its caller a result. A hook owes the operation it decorates a chance
 Spindle separates code inside the runtime process from callers outside it:
 
 - **In-process code (definitions, tools, hooks, handlers): trusted, bug-tolerant.** Defend against *accidental* failures: thrown errors, timeouts, malformed return shapes, expired handles, and leaked secrets in normal string/JSON output. Do **not** build defensive cloning of definitions, getter/proxy traps, or hostile-JS armor against code running in the same JavaScript process.
-- **External boundaries (HTTP/WS endpoints and streams in M4–M5, sandboxed `runCode` in M6): untrusted, adversarial.** Callers crossing a network boundary or running in a sandbox are untrusted and receive only stored, redacted data. Adversarial hardening belongs at these boundaries, not inside in-process JS calls.
+- **External boundaries (HTTP/WS endpoints and streams in M4–M5, sandboxed `runCode` in M6): untrusted, adversarial.** Callers crossing a network boundary or running in a sandbox are untrusted. Adversarial hardening belongs at these boundaries, not inside in-process JS calls.
+- **What an external caller receives (operator, 2026-12-05).** The runtime redacts everything it writes itself: Client API reads, stream frames, and runtime errors. A package endpoint's `Response` is the package's own trusted output and passes through unchanged, as a tool's outbound request does. A package that returns thread data can use `publicMessages`, which applies the runtime's projection. `docs/design/server.md` rules 12 to 15 hold the details.
 
 Auditors and reviewers apply this boundary: hostile-JS tricks from in-process user code (throwing getters, proxies, prototype mutation) are not merge blockers.
 

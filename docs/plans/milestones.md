@@ -72,17 +72,14 @@ M3b-1 narrowed a handle on another thread (subagents design note, section 6a, ru
 
 - **Scope.** The Effects page (6 statements), the Decisions page (15) and the Endpoints page (9). An HTTP server on `NodeHttpServer` and `BunHttpServer`, and the runtime statements that the server needs. 39 statements are planned.
 - **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`.
-- **Partial statements to finish (7):**
+- **Partial statements to finish (8):**
   - Values behind endpoints: `infrastructure:runtime:70e01371` and `specification:threads:b680018e`.
+  - The at-rest `ThreadState` that endpoints get: `specification:threads:a6a82eec`.
   - The handler check for effect schedules: `specification:handlers:54c3a9d8` and `specification:handlers:16efc360`.
   - Scheduled effects as a source of work: `infrastructure:runtime:cca93b6d`.
   - Execution state that reads null at rest: `specification:threads:09150a13`.
   - Empty effect schedules: `specification:threads:a22d57c1`. Its missing-skills half waits on M7.
-- **Before it starts.** A design note on the trust boundary. It covers:
-  - authentication for the HTTP and WebSocket endpoints;
-  - what streams redact;
-  - who owns a thread in a process that runs for weeks. `spindle recover --force` was the answer for commands that exit;
-  - where the encryption key comes from. It must live outside the database.
+- **Design and plan.** `docs/design/server.md` holds the rules, and `docs/plans/m4-server.md` splits the work into seven pull requests. The note covers authentication for the HTTP and WebSocket endpoints, what the runtime redacts, who owns a thread in a process that runs for weeks, and where the encryption key comes from.
 - **Encryption at rest (3 deferred statements).** Thread environment values, transferred `scopedEnv` values included, are stored as plain text in local SQLite. M4 encrypts them in `ThreadStore` and `SubagentStore`, with the key source above. The entries are `specification:threads:274ed7a7`, `specification:tools:462ec47b`, and `infrastructure:runtime:021cec7c`, which is a MUST. Before version 1 ships, no user database holds plain-text values, so no data migration is needed.
 
 ### M5, the client API
@@ -135,7 +132,6 @@ Two things are outside the ledger, and no milestone owes them either. Neither on
 
 ## Decisions the operator owes
 
-- **Endpoint authentication and stream redaction,** in the M4 design note. These build on question 5 below.
 - **The official client.** Whether it may test M5, once its license is checked against the clean-room rule.
 - **Takeover scope.** Today a command's quiet wait counts work that takeover started outside the subtree it addressed. Takeover could be narrowed to that subtree instead. This was left for the operator on a Codex thread in PR #60.
 
@@ -214,6 +210,16 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 - Spindle matches the spec as closely as it can. A narrowing made to cut risk gets a milestone that removes it, and it is recorded as a permanent divergence only when the spec or `@standardagents/spec` forces it.
 - M3b-6 widens relayed handles to match the spec, before M4.
 - M4 adds encryption at rest for thread environment values, with the key source that its design note settles.
+
+### The M4 server, decided on 2026-12-05
+
+`docs/design/server.md` section 15 records each with its rules.
+
+- **Authentication.** Hashed API keys stored in the database, managed with `spindle key add` and `spindle key revoke`. Revoking a key also invalidates its unused WebSocket tickets and closes its open streams. That last part is the lead's call and can be reversed.
+- **Thread access.** In M4 every key is an administrative key for one trust domain and reaches every thread. Scoped keys come with M5's owner model.
+- **What leaves the server.** A package endpoint's `Response` is the package's own trusted output and passes through unchanged. The runtime redacts everything it writes itself: Client API reads, stream frames, and runtime errors. Packages get a redacted export helper.
+- **The encryption key** comes from `SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`, decoded strictly to 32 bytes. Back it up apart from the database. Cooperating writers share one key.
+- **Decisions.** No decision provider ships with M4. A scripted conformance fixture tests the dispatcher, and the duties that belong only to a provider are not claimed as covered.
 
 ### Trust boundary and process rules, decided on 2026-12-02
 
