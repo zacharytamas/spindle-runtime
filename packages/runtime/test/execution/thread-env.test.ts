@@ -557,10 +557,10 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         expect(rows.find((r) => r.name === "STORED_SEC")?.type).toBe("secret")
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            registryOf(setup),
-            Layer.provideMerge(supervisorLayer(), inMemory),
-            ConfigProvider.layer(ConfigProvider.fromEnvRecord({ PROVIDER_SEC: "inst-provider-key-99" })),
+          Layer.mergeAll(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
+            Layer.provideMerge(
+              ConfigProvider.layer(ConfigProvider.fromEnvRecord({ PROVIDER_SEC: "inst-provider-key-99" })),
+            ),
           ),
         ),
       )

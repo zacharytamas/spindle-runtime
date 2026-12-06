@@ -188,12 +188,11 @@ const openSession = (
     Layer.mergeAll(
       registry,
       Layer.provideMerge(supervisorLayer(), store(filename)).pipe(Layer.provide(registry)),
-      ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
       Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))]),
       options.hookTimeoutMs === undefined
         ? Layer.empty
         : Layer.succeed(HookTimeout, Duration.millis(options.hookTimeoutMs)),
-    ),
+    ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})))),
   )
   const reader = ManagedRuntime.make(store(filename))
   // A connection without the store, for the rows themselves.
