@@ -18,7 +18,7 @@ export const prompts = {
       model: "model",
       toolDescription: "Example",
       get prompt() {
-        if (++reads === 3) throw new Error("The prompt changed during cycle discovery")
+        if (++reads >= 3) throw new Error("The prompt changed during cycle discovery")
         return []
       },
     }
