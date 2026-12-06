@@ -438,7 +438,7 @@ const chatting = <A, E, R, E2, R2>(
     const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts))
     serve(terminal)
     const thread = yield* Effect.raceFirst(
-      Effect.map(open, Option.some),
+      Effect.asSome(open),
       Effect.raceFirst(watch, Effect.as(Deferred.await(ended), Option.none<A>())),
     ).pipe(Effect.ensuring(Effect.sync(() => serve(undefined))))
     if (Option.isNone(thread)) return yield* finish(terminal, "input")

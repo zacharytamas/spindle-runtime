@@ -10,9 +10,9 @@ const chainOf = (signal: AbortSignal): Chain => [
 
 // Rule C38: a commit that is under way when a flow of the chain aborts finishes, and the call resolves with what it stored.
 for (const commits of [true, false])
-  it.effect(`C38: an abort ${commits ? "during" : "before"} the own commit ${commits ? "resolves" : "rejects"}`, () =>
-    Effect.gen(function* () {
-      const controller = new AbortController()
+  it.effect(`C38: an abort ${commits ? "during" : "before"} the own commit ${commits ? "resolves" : "rejects"}`, () => {
+    const controller = new AbortController()
+    return Effect.gen(function* () {
       let committed: string | undefined
       const commit = Effect.uninterruptible(
         Effect.andThen(
@@ -39,5 +39,5 @@ for (const commits of [true, false])
       expect({ outcome, committed }).toEqual(
         commits ? { outcome: "stored", committed: "stored" } : { outcome: "HandleExpired" },
       )
-    }),
-  )
+    })
+  })

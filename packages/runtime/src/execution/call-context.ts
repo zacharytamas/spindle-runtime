@@ -230,10 +230,12 @@ export const ownCall = <A, E, R>(authority: Authority, effect: Effect.Effect<A, 
 
 // Rule C41 and T5: queueTool cannot wait, so its transactions derive what they miss without waiting, or refuse.
 export const synchronously = <A, E, R>(authority: Authority, effect: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(fresh(authority), (call) => Effect.provideService(effect, Current, call))
+  Effect.provideServiceEffect(effect, Current, fresh(authority))
 
-export const currentCall = Effect.flatMap(Current, (call) =>
-  call === undefined ? Effect.die(new Error("Spindle ran a relayed call outside its context")) : Effect.succeed(call),
+export const currentCall = Effect.filterOrElse(
+  Current,
+  (call): call is Call => call !== undefined,
+  () => Effect.die(new Error("Spindle ran a relayed call outside its context")),
 )
 
 // Rule C41: a transaction cannot wait while it holds the connection. A derivation that completes without waiting runs in
