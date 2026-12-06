@@ -25,7 +25,6 @@ import {
   fencedOrigin,
   originOf,
   spanned,
-  transaction,
   within,
 } from "#runtime/execution/call-context.ts"
 import { redactedResult } from "#runtime/execution/crossing-files.ts"
@@ -48,14 +47,12 @@ import type { Registry } from "#runtime/registry/service.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
-  type DeclarationsPending,
   type FlowEnded,
   HandleExpired,
   type IdentifiedMessage,
   InvalidArguments,
   MessageNotFound,
   type NewMessage,
-  refusedAfterTool,
   SecretInValue,
   type Thread,
   type ThreadNotFound,
@@ -114,12 +111,12 @@ const targetWrite = (authority: Authority, control: ThreadControl, target: Threa
 // Rule C38: the member resolves if and only if its own commit committed. An abort of a flow of the chain, or the end of
 // the member's termination condition on the target (S2), interrupts the hook that runs. The guard watches from before the
 // precheck, so a termination committed after it still stops the write before its first hook. Fix round 2, recheck
-// finding 1: the guard checks liveness alone and the commit classifies, so a memo miss never ends the guard between hooks.
+// finding 1: the guard checks liveness alone and the commit classifies.
 const crossedWrite = <E, R>(
   authority: Authority,
   operation: "insert" | "write",
   write: (
-    crossed: Pick<CrossedWrite<never>, "onCommitted" | "retry">,
+    crossed: Pick<CrossedWrite<never>, "onCommitted">,
     guard: TargetGuard,
     precheck: ReturnType<RunStore["Service"]["precheck"]>,
   ) => Effect.Effect<Message, E, R>,
@@ -136,7 +133,6 @@ const crossedWrite = <E, R>(
         onCommitted: (message) => {
           committed = message
         },
-        retry: transaction,
       },
       guard,
       precheck,
@@ -264,17 +260,17 @@ export interface DirectCrossing {
   readonly caller: Loaded<FunctionTool> | undefined
   // Rules C40 and C41: the original arguments, checked in the transaction of the commit that stores them. False ends the
   // run before its tool.
-  readonly stores: (args: Record<string, unknown>) => Effect.Effect<boolean, SqlError | DeclarationsPending, Stores>
+  readonly stores: (args: Record<string, unknown>) => Effect.Effect<boolean, SqlError, Stores>
   // Fix round 1, S1: the flow that produced the result, which must still hold the run when the result is published.
   readonly returned: (
     result: ToolResult,
     flowId: string,
-  ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded | DeclarationsPending, Registry | Stores>
+  ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Registry | Stores>
   readonly refusal: () => Refusal | undefined
 }
 
 // What fails a direct call after its claim while its run settles as it would have.
-type Refusal = SecretInArguments | HandleExpired | ThreadTerminated | DeclarationsPending
+type Refusal = SecretInArguments | HandleExpired | ThreadTerminated
 
 // Rule C24: the direct run a relayed invokeTool starts on the target. It takes the authority whole: its deadline, its
 // write call, its chain, and its live set, which the run's own set is linked over (rule C28). Its tool resolves in the
@@ -284,11 +280,9 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
   const { authority } = call
   const origin = callOrigin(call)
   let refusal: Refusal | undefined
-  // Rule C37: a fence that refuses the return fails the call, and the run settles as it would have. Fix round 2, recheck
-  // finding 3: so does the final refusal of a publication that used its retries, so the tool is not a fatal failure.
-  const refuseReturn = (result: ToolResult) => (error: HandleExpired | ThreadTerminated | DeclarationsPending) =>
+  // Rule C37: a fence that refuses the return fails the call, and the run settles as it would have.
+  const refuseReturn = (result: ToolResult) => (error: HandleExpired | ThreadTerminated) =>
     Effect.sync(() => {
-      refusedAfterTool(error)
       refusal ??= error
       return result
     })
@@ -327,7 +321,6 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
           Effect.catchTags({
             HandleExpired: refuseReturn(result),
             ThreadTerminated: refuseReturn(result),
-            DeclarationsPending: refuseReturn(result),
           }),
         ),
       refusal: () => refusal,
@@ -370,8 +363,7 @@ const takeCall = (
 }
 
 // Rule C43: every outcome of the call reaches the caller through one receipt. It checks the caller's chain alone, from
-// memory, before and after the transaction that reads the full set, which reads liveness only when a memo miss makes it
-// read the gate again. It redacts a fulfilled result or screens a rejection's error as R5 does. A fulfilled result stays
+// memory, before and after the transaction that reads the full set. It redacts a fulfilled result or screens a rejection's error as R5 does. A fulfilled result stays
 // fulfilled and a rejection stays a rejection, unless a link has ended.
 const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, R>) =>
   Effect.gen(function* () {
@@ -380,14 +372,11 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
     const origin = originOf(authority)
     const ended = () => callerEnded(authority.chain)
     if (ended()) return yield* new HandleExpired()
-    // Fix round 1, B1: the receipt's transaction retries alone, so a miss never runs the producer again. B9: it is a
-    // wait of the span, so the caller is not left pending past its deadline.
-    const read = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => spanned(authority.deadline, transaction(effect))
+    // Fix round 1, B9: the receipt's transaction is a wait of the span, so the caller is not left pending past its
+    // deadline.
+    const read = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => spanned(authority.deadline, effect)
     if (Exit.isSuccess(exit)) {
-      // Final recheck blocker 1: a fulfilled result may follow the tool's effects, so its refusal invites no retry.
-      const full = yield* read(runs.fullSet(origin)).pipe(
-        Effect.tapError((e) => Effect.sync(() => refusedAfterTool(e))),
-      )
+      const full = yield* read(runs.fullSet(origin))
       if (ended()) return yield* new HandleExpired()
       return redactedResult(exit.value, full)
     }

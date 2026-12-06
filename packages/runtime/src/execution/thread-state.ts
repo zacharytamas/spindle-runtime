@@ -69,7 +69,6 @@ import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
   type Chain,
-  type DeclarationsPending,
   type FileRefused,
   FlowEnded,
   HandleExpired,
@@ -98,7 +97,7 @@ interface ExecutionRecord {
 
 // The members of ThreadState that reach past one execution: the queue, the run status, and termination. An execution
 // that one of them starts runs with the services of the caller.
-type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired | DeclarationsPending
+type WriteError = ThreadNotFound | SqlError | FlowEnded | ThreadTerminated | HandleExpired
 export type AdmissionError =
   | WriteError
   | ValueNotJson
