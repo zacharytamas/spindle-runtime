@@ -62,6 +62,20 @@ const moveRecord = (sql: SqlClient) =>
     }),
   )
 
+// Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
+// space and in WAL frames. VACUUM rebuilds the file from the live rows, and a TRUNCATE checkpoint empties the WAL.
+// binding.scrubbed records that both finished, so an open after a crash between 0017's commit and the scrub runs it
+// again. A reader that holds a transaction past the busy timeout leaves the checkpoint unfinished, and the next open
+// scrubs again.
+const scrub = (sql: SqlClient) =>
+  Effect.gen(function* () {
+    const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`
+    if (binding?.scrubbed !== 0) return
+    yield* sql`VACUUM`
+    const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`
+    if (checkpoint?.busy === 0) yield* sql`UPDATE binding SET scrubbed = 1`
+  })
+
 export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore
 
 const stores = (db: Database) =>
@@ -86,6 +100,7 @@ export const sealedLayer = (key: Uint8Array) =>
       yield* moveRecord(sql)
       yield* migrate
       yield* checkBinding(sql, "after")
+      yield* scrub(sql)
       return stores(database(keyed(marked(sql), key)))
     }),
   )
