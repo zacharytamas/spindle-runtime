@@ -10,6 +10,7 @@ import type {
 } from "#conformance/RuntimeDriver.ts"
 import { project, type Setup } from "#conformance/scenarios/harness.ts"
 import { PlatformLive, SqliteLive } from "#platform"
+import { configured } from "#runtime/execution/definition-facts.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -76,14 +77,19 @@ export const registryOf = (project: Project) => {
     packages.push(pkg)
     definitions.push(...collectDefinitions(pack, pkg))
   }
-  return Layer.succeed(Registry, {
-    root: "memory",
-    definitions,
-    packages,
-    issues: [],
-    ...definitionIndex(definitions, packages, []),
-  })
+  return registryLayer(definitions, packages)
 }
+
+// Design note rules 27 and 28: an in-memory registry reads its configuration and facts as Registry.layer does.
+export const registryLayer = (
+  definitions: ReadonlyArray<Definition>,
+  packages: ReadonlyArray<Package> = [],
+  root = "memory",
+) =>
+  Layer.effect(
+    Registry,
+    configured({ root, definitions, packages, issues: [], ...definitionIndex(definitions, packages, []) }),
+  )
 
 export type ExtendedSetup = Setup & {
   readonly handlers?: Readonly<Record<string, unknown>>

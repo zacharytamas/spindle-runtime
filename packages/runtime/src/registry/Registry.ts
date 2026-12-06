@@ -1,5 +1,6 @@
 import { Effect, type FileSystem, Layer, type Path, Result } from "effect"
 import { readDefinition } from "#platform"
+import { configured } from "#runtime/execution/definition-facts.ts"
 import { type Definition, type Issue, issue, type Kind } from "#runtime/registry/definition.ts"
 import { loadDirectory } from "#runtime/registry/load-directory.ts"
 import {
@@ -38,13 +39,13 @@ export class Registry extends Service {
           }
           return definition
         })
-        return {
+        return yield* configured({
           root,
           definitions,
           issues,
           packages: packed.packages,
           ...definitionIndex(definitions, packed.packages, issues, packed.declared),
-        }
+        })
       }),
     )
 }
