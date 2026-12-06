@@ -28,7 +28,7 @@ import {
   relationshipsOf,
   SetupError,
 } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { ValueNotJson } from "#runtime/store/model.ts"
 import { type ChildRows, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"

@@ -19,7 +19,7 @@ import {
   type Loaded,
   type PromptSideValue,
 } from "#runtime/execution/turn.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 
 // Speculative invocations share redaction values, not declarations learned by sibling calls.
 const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names) })

@@ -26,7 +26,7 @@ import {
   SetupError,
 } from "#runtime/execution/turn.ts"
 import { namespaceOf, type Package } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 

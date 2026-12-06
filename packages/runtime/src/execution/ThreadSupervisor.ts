@@ -25,7 +25,7 @@ import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/e
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment, QueueRefused } from "#runtime/execution/tools.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { unyielding } from "#runtime/store/database.ts"
 import {
   type Claim,

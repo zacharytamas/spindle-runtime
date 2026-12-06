@@ -31,7 +31,7 @@ import {
   SetupError,
   type SideValue,
 } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { toJson } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { Queued, Thread } from "#runtime/store/model.ts"

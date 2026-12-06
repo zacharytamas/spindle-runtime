@@ -15,7 +15,7 @@ import {
   type Side,
   type SideValue,
 } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { FlowEnded, type ThreadNotFound } from "#runtime/store/model.ts"
 import { RunStore, type UpwardFacts } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"

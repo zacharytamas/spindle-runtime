@@ -18,7 +18,7 @@ import {
   SetupError,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { type Inheritance, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
