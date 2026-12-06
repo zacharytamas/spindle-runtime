@@ -16,6 +16,7 @@ import {
   lookup,
   lookupCallable,
   SetupError,
+  transferredNames,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
@@ -161,12 +162,6 @@ export class SubagentEnvRequired extends Data.TaggedError("SubagentEnvRequired")
 }
 
 export type Transfer = Omit<ThreadEnv, "transfer">
-
-// R1: the relationship's scopedEnv, then the immediate object form's, in declaration order without repeats.
-const transferredNames = (declared: SubagentRelationship) => {
-  const immediate = Predicate.isObject(declared.immediate) ? declared.immediate.scopedEnv : undefined
-  return [...new Set([...(declared.scopedEnv ?? []), ...(immediate ?? [])])]
-}
 
 // R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
 // instance environment, and the names that resolve to nothing.
