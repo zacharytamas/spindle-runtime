@@ -16,13 +16,12 @@ import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import type { Definition, Kind } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { definitionIndex } from "#runtime/registry/resolve.ts"
-import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { appendMessages, settingsStores } from "#runtime/scripts/store-fixtures.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const USAGE = `Usage: step-probe <command>
@@ -222,7 +221,10 @@ const run = async () => {
         Effect.provide(
           Layer.mergeAll(
             parentHookRegistry(parentHooks),
-            Layer.provideMerge(supervisorLayer(), Layer.provideMerge(layer, SqliteLive({ filename }))),
+            Layer.provideMerge(
+              supervisorLayer(),
+              Layer.provideMerge(settingsStores(filename), SqliteLive({ filename })),
+            ),
           ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
@@ -296,7 +298,10 @@ const closingRun = async (parentMessages: number) => {
             Registry.layer(subagents),
             Layer.provideMerge(
               supervisorLayer(),
-              Layer.provideMerge(layer, SqliteLive({ filename: path.join(dir, "probe.db") })),
+              Layer.provideMerge(
+                settingsStores(path.join(dir, "probe.db")),
+                SqliteLive({ filename: path.join(dir, "probe.db") }),
+              ),
             ),
           ).pipe(Layer.provide(PlatformLive)),
         ),
@@ -392,7 +397,10 @@ const quietRace = async () => {
             Registry.layer(project),
             Layer.provideMerge(
               supervisorLayer({ provider: scriptedProvider({ responses: [{ text: "ok" }], repeat: true }) }),
-              Layer.provideMerge(layer, SqliteLive({ filename: path.join(dir, "race.db") })),
+              Layer.provideMerge(
+                settingsStores(path.join(dir, "race.db")),
+                SqliteLive({ filename: path.join(dir, "race.db") }),
+              ),
             ),
           ).pipe(Layer.provide(PlatformLive)),
         ),
@@ -428,7 +436,7 @@ const blockingScript = JSON.stringify({
 const subagentsProject = path.join(import.meta.dirname, "../../conformance/fixtures/subagents")
 const blockingProvider = () => scriptedProvider(Effect.runSync(decodeScript(blockingScript)))
 const fileLayer = (filename: string, remote: boolean) => {
-  const stores = Layer.provideMerge(layer, SqliteLive({ filename }))
+  const stores = Layer.provideMerge(settingsStores(filename), SqliteLive({ filename }))
   // A start claim carries withdrawn, so refusing those leaves the child to the second process.
   const starts = Layer.effect(
     RunStore,

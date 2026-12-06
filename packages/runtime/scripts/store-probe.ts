@@ -20,14 +20,21 @@ import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/T
 import { sendMessage, createThread as startThread } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { admitEntry, appendMessages, drainEntries, settleRun, startRun } from "#runtime/scripts/store-fixtures.ts"
+import {
+  admitEntry,
+  appendMessages,
+  drainEntries,
+  settingsStores,
+  settleRun,
+  startRun,
+} from "#runtime/scripts/store-fixtures.ts"
 import { startObligation } from "#runtime/store/database.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external, type NewMessage, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer, type Stores } from "#runtime/store/sqlite.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const USAGE = `Usage: store-probe <command> --db <file> [options]
@@ -124,7 +131,7 @@ const print = (value: unknown) => console.log(JSON.stringify(value, (_, v) => (t
 
 const newClaim = () => ({ holder: crypto.randomUUID(), flowId: crypto.randomUUID() })
 const withStore = <A, E>(filename: string, use: Effect.Effect<A, E, Stores | SqlClient>) =>
-  Effect.runPromise(Effect.provide(use, Layer.provideMerge(layer, SqliteLive({ filename }))))
+  Effect.runPromise(Effect.provide(use, Layer.provideMerge(settingsStores(filename), SqliteLive({ filename }))))
 
 const runtimeCommand = (runtime: "node" | "bun") => (runtime === platformName ? process.execPath : runtime)
 
@@ -915,7 +922,7 @@ const holdImmediate = (db: string, cut: string) =>
       Effect.provide(
         Layer.mergeAll(
           Registry.layer(subagentsProject),
-          Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: db }))),
+          Layer.provideMerge(supervisorLayer(), Layer.provide(settingsStores(db), SqliteLive({ filename: db }))),
         ).pipe(Layer.provide(PlatformLive)),
       ),
     ),
@@ -1594,7 +1601,7 @@ const commands: Record<string, () => Promise<void>> = {
   "result-hold": async () => {
     process.env.SPINDLE_ATTACHMENT_MIB = "100"
     const script = fs.readFileSync(path.join(filesProject, "scripts/new_attachment.json"), "utf8")
-    const stores = Layer.provide(layer, SqliteLive({ filename: required("db") }))
+    const stores = Layer.provide(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
     await Effect.runPromise(
       Effect.gen(function* () {
         const thread = yield* startThread("assistant")
@@ -1635,7 +1642,7 @@ const commands: Record<string, () => Promise<void>> = {
   "create-hold": async () => {
     const cut = required("cut")
     const script = fs.readFileSync(subagentScript("01-spawn.json"), "utf8")
-    const stores = Layer.provide(layer, SqliteLive({ filename: required("db") }))
+    const stores = Layer.provide(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = option("thread") ?? (yield* startThread("lead")).id
@@ -1661,7 +1668,7 @@ const commands: Record<string, () => Promise<void>> = {
     if (!closeCuts.some((known) => known === cut)) fail(`--cut takes ${closeCuts.join(", ")}`)
     const db = required("db")
     const script = fs.readFileSync(subagentScript("m3b2-10-kill-mid-close.json"), "utf8")
-    const stores = Layer.provide(layer, SqliteLive({ filename: db }))
+    const stores = Layer.provide(settingsStores(db), SqliteLive({ filename: db }))
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = option("thread") ?? (yield* startThread("lead")).id
@@ -1709,7 +1716,7 @@ const commands: Record<string, () => Promise<void>> = {
     const cut = required("cut")
     if (!waitCuts.some((known) => known === cut)) fail(`--cut takes ${waitCuts.join(", ")}`)
     const db = required("db")
-    const stores = Layer.provideMerge(layer, SqliteLive({ filename: db }))
+    const stores = Layer.provideMerge(settingsStores(db), SqliteLive({ filename: db }))
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = (yield* startThread("lead")).id
@@ -1860,7 +1867,7 @@ const commands: Record<string, () => Promise<void>> = {
       },
     })
     const db = required("db")
-    const stores = Layer.provide(layer, SqliteLive({ filename: db }))
+    const stores = Layer.provide(settingsStores(db), SqliteLive({ filename: db }))
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = (yield* startThread("lead")).id
@@ -1926,7 +1933,7 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(layer, SqliteLive({ filename: required("db") })),
+            Layer.provideMerge(settingsStores(required("db")), SqliteLive({ filename: required("db") })),
           ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
