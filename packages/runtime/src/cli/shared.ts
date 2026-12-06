@@ -23,7 +23,7 @@ import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { validate } from "#runtime/registry/validate.ts"
-import { ThreadTerminated } from "#runtime/store/model.ts"
+import { type Thread, ThreadTerminated } from "#runtime/store/model.ts"
 import { databaseKey } from "#runtime/store/sealed.ts"
 import { type Stores, sealedLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -253,6 +253,28 @@ export const printsEvent = (
   modelRole: Message["role"],
 ) => event.message.role === "tool" || event.handlerOutput === true || isModelMessage(event.message, modelRole)
 
+// Design note rule 33: a registry-backed command's key comes from the startup record its registry took, so the command
+// reads neither setting again.
+const registryDatabase = (filename: string) =>
+  Layer.unwrap(Registry.use(({ configuration }) => Effect.succeed(openDatabase(filename, configuration.settings))))
+
+const ownerSides = (owner: Parameters<typeof prepareSides>[0], stored: Thread | undefined, known: Secrets) =>
+  Effect.ignore(
+    Effect.flatMap(
+      stored ? Effect.orElseSucceed(handoffEntryEnv(stored, stored.agentId), () => undefined) : Effect.undefined,
+      (env) => prepareSides(owner, known, env),
+    ),
+  )
+
+const definitionErrors = (root: string) =>
+  Effect.gen(function* () {
+    const { issues } = yield* validate
+    const errors = issues.filter((issue) => issue.severity === "error")
+    for (const issue of errors)
+      yield* Console.error(`${issue.code} ${issue.file}${issue.path === "" ? "" : `:${issue.path}`} ${issue.message}`)
+    if (errors.length) return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)
+  })
+
 export const withProject = <A, E, R>(
   dir: string,
   db: string,
@@ -270,10 +292,7 @@ export const withProject = <A, E, R>(
     const filename = db === ":memory:" ? db : path.resolve(db)
     if ("agent" in target && target.resume !== undefined && filename === ":memory:")
       return yield* fail("--thread needs --db")
-    // The registry's startup record is the key's only source, so the run reads neither setting again.
-    let database = Layer.unwrap(
-      Registry.use(({ configuration }) => Effect.succeed(openDatabase(filename, configuration.settings))),
-    )
+    let database = registryDatabase(filename)
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
     const prepareDatabase = Effect.gen(function* () {
@@ -297,19 +316,9 @@ export const withProject = <A, E, R>(
           : yield* Effect.map(ownerOf(target.thread), (thread) => ({ agent: thread.agentId, stored: thread }))
       const owner = stored?.agentId
       const ownerDefinition = owner === undefined ? requested : yield* assignedAgent(owner)
-      if (ownerDefinition)
-        yield* Effect.ignore(
-          Effect.flatMap(
-            stored ? Effect.orElseSucceed(handoffEntryEnv(stored, stored.agentId), () => undefined) : Effect.undefined,
-            (env) => prepareSides(ownerDefinition, known, env),
-          ),
-        )
+      if (ownerDefinition) yield* ownerSides(ownerDefinition, stored, known)
       const assigned = !("agent" in target) || (!requested && owner === agent)
-      const { issues } = yield* validate
-      const errors = issues.filter((issue) => issue.severity === "error")
-      for (const issue of errors)
-        yield* Console.error(`${issue.code} ${issue.file}${issue.path === "" ? "" : `:${issue.path}`} ${issue.message}`)
-      if (errors.length) return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)
+      yield* definitionErrors(root)
       const toolTimeout = yield* toolTimeoutFor(toolTimeouts)
       const side = otherSide(senderSide(yield* loadAgent(agent, assigned)))
       const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined
