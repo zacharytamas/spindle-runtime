@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { ConfigProvider, Effect, FileSystem, Result } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer, Result } from "effect"
 import { Command } from "effect/cli"
 import { spindle } from "#runtime/cli/main.ts"
 import { openDatabase } from "#runtime/cli/shared.ts"
@@ -73,8 +73,9 @@ describe("key file binding", () => {
         const snapshot = yield* takeSnapshot([]).pipe(Effect.provide(ConfigProvider.layer(provider.config)))
         provider.close()
         const id = yield* seed("sealed fixture").pipe(
-          Effect.provide(openDatabase(db, snapshot.settings)),
-          Effect.provide(ConfigProvider.layer(provider.config)),
+          Effect.provide(
+            openDatabase(db, snapshot.settings).pipe(Layer.provideMerge(ConfigProvider.layer(provider.config))),
+          ),
         )
         expect(provider.startup.sort()).toEqual([direct, fromFile].sort())
         expect(provider.late).toEqual([])
