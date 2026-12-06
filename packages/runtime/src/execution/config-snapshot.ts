@@ -94,7 +94,8 @@ export const takeSnapshot = Effect.fnUntraced(function* (definitions: ReadonlyAr
 const misses = Metric.counter("spindle.config.snapshot_misses")
 
 // Rule 29: the lookup a transaction reads configuration with. It completes synchronously. A name outside the snapshot is
-// a defect, recorded first, so a caller that catches the defect still fails the suite.
+// a defect, recorded first, so a caller that catches the defect still fails the suite. The record goes to the caller's
+// registry, in the unlabelled series the suite reads, whatever metric attributes the caller holds.
 export const snapshotEnv = (name: string): Effect.Effect<string | undefined, SetupError, Registry> =>
   Registry.use(({ configuration }) => {
     const answer = configuration.snapshot.get(name)
@@ -102,7 +103,8 @@ export const snapshotEnv = (name: string): Effect.Effect<string | undefined, Set
     const defect = new Error(
       `Spindle read ${name} inside a transaction, and the configuration snapshot does not hold it`,
     )
-    return Effect.andThen(Metric.update(misses, 1), Effect.die(defect))
+    const record = Effect.provideService(Metric.update(misses, 1), Metric.CurrentMetricAttributes, {})
+    return Effect.andThen(record, Effect.die(defect))
   })
 
 // Rule 29: every read of instance configuration. A snapshot name reads from the snapshot and any other name reads the
