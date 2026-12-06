@@ -31,6 +31,7 @@ import {
   touch,
   until,
 } from "#runtime/test/cli/processes.ts"
+import { sealedAt } from "#runtime/test/store/env-rows.ts"
 
 // A chat shares its thread with other processes, its database with other writers, and its output with whatever
 // reads it. Each test below makes one of them misbehave while the chat is at a known point.
@@ -54,13 +55,16 @@ describe("spindle chat beside other processes", () => {
         const thread = yield* threadOf(made)
         const previous = "synthetic-previous-token"
         const current = "synthetic-current-token"
-        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'TOKEN', ?, 'secret')", [
+        yield* query(db, "INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (?, 'TOKEN', ?, 'secret')", [
           thread,
-          previous,
+          sealedAt(thread, "TOKEN", previous),
         ])
         const session = yield* chat(gate, ["assistant", ...dir, "--db", db, "--thread", thread])
         yield* prompt(session, 1)
-        yield* query(db, "UPDATE thread_env SET value = ? WHERE thread_id = ? AND name = 'TOKEN'", [current, thread])
+        yield* query(db, "UPDATE thread_env SET sealed = ? WHERE thread_id = ? AND name = 'TOKEN'", [
+          sealedAt(thread, "TOKEN", current),
+          thread,
+        ])
         const content = `remote ${previous} ${current}`
         const script = at("remote.json")
         yield* (yield* FileSystem.FileSystem).writeFileString(

@@ -30,6 +30,7 @@ import {
   touch,
   until,
 } from "#runtime/test/cli/processes.ts"
+import { sealedAt } from "#runtime/test/store/env-rows.ts"
 
 // Each test runs the real command and reads what it prints. docs/plans/briefs/m1-7.md names the lines (O) and the
 // failures (F) that the titles cite.
@@ -422,9 +423,9 @@ describe("spindle chat", () => {
         expect(yield* made.exit).toBe(0)
         const thread = yield* threadOf(made)
         const token = "chat-setup-token"
-        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'TOKEN', ?, 'secret')", [
+        yield* query(db, "INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (?, 'TOKEN', ?, 'secret')", [
           thread,
-          token,
+          sealedAt(thread, "TOKEN", token),
         ])
         const session = yield* chat(gate, [
           "assistant",
@@ -468,9 +469,9 @@ describe("spindle chat", () => {
         const made = yield* spindleWith(gate, ["run", "main", "-m", "hi", "--dir", gate, "--db", db, "--script", reply])
         expect(yield* made.exit).toBe(0)
         const thread = yield* threadOf(made)
-        yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'REGION', ?, 'text')", [
+        yield* query(db, "INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (?, 'REGION', ?, 'text')", [
           thread,
-          value,
+          sealedAt(thread, "REGION", value),
         ])
         const resume = ["main", "--dir", gate, "--db", db, "--thread", thread]
 
