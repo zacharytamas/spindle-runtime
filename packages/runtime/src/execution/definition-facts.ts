@@ -11,6 +11,7 @@ import {
   isDeclaredPrompt,
   type Loaded,
   lookupCallable,
+  resolveAssignedRaw,
 } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import type { Identity } from "#runtime/store/database.ts"
@@ -28,6 +29,8 @@ export interface Declarations {
 export interface Facts {
   readonly identities: ReadonlyMap<string, Declarations>
   readonly learning: ReadonlyArray<Contribution>
+  // A stored name may be any spelling the registry assigns to its definition, such as `/assistant` for `assistant`.
+  readonly assigned: (kind: "agent" | "prompt", name: string) => string
 }
 
 const keyOf = ({ agentId, handoffEntry }: Identity) =>
@@ -42,10 +45,15 @@ const nothing = (): Declarations => ({
 
 // Rule 28: an identity outside the registry declares nothing, and an entry that no longer targets its agent scopes
 // nothing, as when each was derived on demand.
-export const declarationsOf = (facts: Facts, identity: Identity) =>
-  facts.identities.get(keyOf(identity)) ??
-  facts.identities.get(keyOf({ agentId: identity.agentId, handoffEntry: null })) ??
-  nothing()
+export const declarationsOf = (facts: Facts, { agentId, handoffEntry }: Identity) => {
+  const agent = facts.assigned("agent", agentId)
+  const entry = handoffEntry && { ...handoffEntry, prompt: facts.assigned("prompt", handoffEntry.prompt) }
+  return (
+    facts.identities.get(keyOf({ agentId: agent, handoffEntry: entry })) ??
+    facts.identities.get(keyOf({ agentId: agent, handoffEntry: null })) ??
+    nothing()
+  )
+}
 
 // A definition that throws while it is read declares what was read before. The validator reports the throw.
 const declare = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "agent">, entryEnv: EnvRecord) {
@@ -94,11 +102,17 @@ export const configured = Effect.fn("configured")(function* (
   base: Omit<Registry["Service"], "configuration" | "facts">,
 ) {
   const configuration = yield* takeSnapshot(base.definitions)
-  const startup = { ...base, configuration, facts: { identities: new Map(), learning: [] } }
+  const assigned = (kind: "agent" | "prompt", name: string) =>
+    resolveAssignedRaw(base, kind, name)?.qualifiedName ?? name
+  const startup = { ...base, configuration, facts: { identities: new Map(), learning: [], assigned } }
   const facts = yield* Effect.provideService(
     Effect.all({ identities: identityFacts(), learning: registryContributions() }, { concurrency: 1 }),
     Registry,
     startup,
   )
-  return { ...base, configuration: { ...configuration, recording: false }, facts } satisfies Registry["Service"]
+  return {
+    ...base,
+    configuration: { ...configuration, recording: false },
+    facts: { ...facts, assigned },
+  } satisfies Registry["Service"]
 })
