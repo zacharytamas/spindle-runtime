@@ -20,6 +20,10 @@ export interface Platform {
   // The holder record names the process that runs an execution, so that a person can find it.
   readonly processId: number
   readonly Interrupts: typeof import("#runtime/platform/interrupts.ts").Interrupts
+  // Design note rules 31 to 33: the synchronous cipher of thread_env and the key's identifier.
+  readonly seal: (key: Uint8Array, threadId: string, name: string, plaintext: string) => string
+  readonly open: (key: Uint8Array, threadId: string, name: string, envelope: string) => string
+  readonly keyId: (key: Uint8Array) => string
 }
 
 // Loading node:sqlite prints a warning on Node 22. Load the driver only when a command opens a database.
