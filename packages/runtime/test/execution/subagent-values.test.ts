@@ -26,6 +26,7 @@ import { createCall, invoke, results, seedChild, settled, treeSetup } from "#run
 import { calls, delivery, upwardSetup, verifyDelivery } from "#runtime/test/execution/upward-fixtures.ts"
 import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { plainSelect, plainSelectAt, sealedFor } from "#runtime/test/store/env-rows.ts"
 
 const token = "vault031" // Eight code points, exactly at the substring redaction floor.
 const textVariable = (name: string, scoped = false) => ({
@@ -49,9 +50,12 @@ const seedMarkColumn = SqlClient.use((sql) =>
   }),
 )
 const seedValue = (id: string, name: string, value: string, mark = 1, type = "text") =>
-  SqlClient.use(
-    (sql) =>
-      sql`INSERT OR REPLACE INTO thread_env(thread_id,name,value,type,transfer) VALUES(${id},${name},${value},${type},${mark})`,
+  SqlClient.use((sql) =>
+    Effect.flatMap(
+      sealedFor(sql, id, name, value),
+      (sealed) =>
+        sql`INSERT OR REPLACE INTO thread_env(thread_id,name,sealed,type,transfer) VALUES(${id},${name},${sealed},${type},${mark})`,
+    ),
   )
 const scoped = {
   agent: "notes",
@@ -61,7 +65,7 @@ const scoped = {
   initAgentNameProperty: "label",
 }
 const storedRows = (db: string, id: string) =>
-  query(db, "SELECT name,value,type,transfer FROM thread_env WHERE thread_id=? ORDER BY name", [id])
+  plainSelectAt(db, ["name", "value", "type", "transfer"], (r) => r.thread_id === id)
 
 it.effect("a manual create transfers the winning values and display types without copying unrelated parent data", () =>
   withDatabaseFile((filename) => {
@@ -272,7 +276,9 @@ for (const mode of ["immediate", "by-name caller"] as const)
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       if (mode !== "immediate") yield* sendMessage(id, "work")
-      const rows = yield* SqlClient.use((sql) => sql`SELECT value,type,transfer FROM thread_env WHERE thread_id<>${id}`)
+      const rows = yield* SqlClient.use((sql) =>
+        plainSelect(sql, ["value", "type", "transfer"], (r) => r.thread_id !== id),
+      )
       expect(rows).toEqual([{ value: "blue", type: "text", transfer: 1 }])
     }).pipe(Effect.provide(makeLayer(setup)))
   })
@@ -1084,20 +1090,14 @@ it.effect("setEnv switches the scoped boundary when the child hands off to a new
         VALUES(${child},'a','notebook','ordinary','',0,'book','explicit')`
       const parent = yield* stateAtRest(id)
       yield* Effect.promise(() => parent.setEnv("WORK_ID", "first", { type: "text" }))
-      const before = yield* query(
-        filename,
-        "SELECT thread_id FROM thread_env WHERE name='WORK_ID' AND value='first' ORDER BY thread_id",
-      )
+      const before = yield* plainSelectAt(filename, ["thread_id"], (r) => r.name === "WORK_ID" && r.value === "first")
       const handoff = yield* invoke(child, "declarer")
       expect(handoff, handoff.error).toMatchObject({ status: "success" })
       expect((yield* (yield* ThreadStore).getThread(child)).agentId).toBe("declarer")
       yield* Effect.promise(() => parent.setEnv("WORK_ID", "second", { type: "text" }))
       expect(before.map((r) => r.thread_id)).toEqual([id, child, grand].sort())
       expect(
-        yield* query(filename, "SELECT value FROM thread_env WHERE thread_id IN (?,?) AND name='WORK_ID'", [
-          child,
-          grand,
-        ]),
+        yield* plainSelectAt(filename, ["value"], (r) => [child, grand].includes(r.thread_id) && r.name === "WORK_ID"),
       ).toEqual([{ value: "first" }, { value: "first" }])
     }).pipe(Effect.provide(makeLayer(graphSetup, { filename }))),
   ),
@@ -1119,7 +1119,7 @@ for (const bad of ["missing_agent", "missing_tool"] as const) {
             (e) => String(e),
           ),
         )
-        expect(yield* query(filename, "SELECT thread_id,value FROM thread_env WHERE name='MODE'")).toEqual([
+        expect(yield* plainSelectAt(filename, ["thread_id", "value"], (r) => r.name === "MODE")).toEqual([
           { thread_id: id, value: "before" },
         ])
         expect(result).toContain(bad)
@@ -1272,7 +1272,7 @@ it.effect("a rejected descendant write rolls back the ancestor and every earlier
         ),
       )
       expect(status).toBe("rejected")
-      expect(yield* query(filename, "SELECT value FROM thread_env WHERE name='MODE'")).toEqual(
+      expect(yield* plainSelectAt(filename, ["value"], (r) => r.name === "MODE")).toEqual(
         Array.from({ length: 3 }, () => ({ value: "before" })),
       )
     }).pipe(Effect.provide(makeLayer(graphSetup, { filename }))),
@@ -1296,7 +1296,7 @@ it.effect("reopening the same tree with a different registry uses its current sc
         const child = yield* treeNode(id, "notebook")
         const owner = yield* stateAtRest(id)
         yield* Effect.promise(() => owner.setEnv("WORK_ID", "first", { type: "text" }))
-        expect(yield* query(filename, "SELECT value FROM thread_env WHERE thread_id=?", [child])).toEqual([])
+        expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === child)).toEqual([])
         return { id, child }
       }).pipe(Effect.provide(layer(true)))
       const assign = (value: string) =>
@@ -1306,12 +1306,8 @@ it.effect("reopening the same tree with a different registry uses its current sc
         })
       yield* assign("second").pipe(Effect.provide(layer(false)))
       yield* assign("third").pipe(Effect.provide(layer(true)))
-      expect(yield* query(filename, "SELECT value FROM thread_env WHERE thread_id=?", [child])).toEqual([
-        { value: "second" },
-      ])
-      expect(yield* query(filename, "SELECT value FROM thread_env WHERE thread_id=?", [id])).toEqual([
-        { value: "third" },
-      ])
+      expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === child)).toEqual([{ value: "second" }])
+      expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === id)).toEqual([{ value: "third" }])
     })
   }),
 )

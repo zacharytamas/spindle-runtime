@@ -1,5 +1,7 @@
-import { Effect } from "effect"
+import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { PlatformLive } from "#platform"
+import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { nowMicros, queueHead } from "#runtime/store/database.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
@@ -12,7 +14,20 @@ import {
 } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { decodeQueued } from "#runtime/store/schema.ts"
+import { databaseKey } from "#runtime/store/sealed.ts"
+import { sealedLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+
+// Design note rule 33: the stores of filename with the key the process environment names, read as a command reads it at
+// startup, so a test and the probes and commands it starts on one file share the suite's key (vitest.config.ts). A test's
+// own configuration provider plays the definitions' configuration and does not hold the key.
+export const settingsStores = (filename: string) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const { settings } = yield* takeSnapshot([]).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv())))
+      return sealedLayer(yield* databaseKey(filename, settings))
+    }),
+  ).pipe(Layer.provide(PlatformLive))
 
 export const admitEntry = (threadId: string, entry: QueueEntry, claim: Claim) =>
   RunStore.use((store) => store.admit(threadId, entry, claim, external))

@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. The ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M4-1 changes no ledger entry. 1950 tests in 131 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-2, the ledger has 1011 statements: 604 covered, 28 partial, 295 planned, 58 deferred, and 26 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. 1996 tests in 139 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -29,7 +29,7 @@ M3b closed on 2026-12-05. The ledger has 1011 statements: 601 covered, 28 partia
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
 | M3b, subagents | Closed on 2026-12-05 | 115 | none |
-| M4, a server | Version 1 ends here | 0 | 8 partial, 39 planned, 3 deferred |
+| M4, a server | Version 1 ends here | 3 | 8 partial, 39 planned |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
 | M7, models and the rest | | 0 | 5 partial, 55 planned |
@@ -151,6 +151,9 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 3. `marked` in `store/database.ts` wraps only `withTransaction`. A top-level `sql.safe.withTransaction` would open an unmarked transaction, and an `afterCommit` callback still sees the mark. No store uses either route (#87, recheck 1).
 4. A handle made inside a store transaction reads `instanceEnv` live after the commit, but its `env` fails with "the transaction has already ended", because it captured the transaction's client. No shipped caller makes a handle there (#87, recheck 1).
 5. The four rule-30 witnesses run on `asOpened`, which keeps a SQL client visible, so they passed against the transaction-detection defect. Only `config-snapshot-cli.test.ts` runs on the real `openDatabase` (#87, recheck 1).
+6. A scoped value under eight code points, echoed by the child's own tool, lands whole in its stored tool result and next provider request, under the redaction floor in `DIVERGENCES.md`. That is tool-output redaction under Threads 2.3, not the Runtime 7.4 transfer, so `infrastructure:runtime:021cec7c` stays covered (#88, audit).
+7. Both SQLite drivers set WAL mode while acquiring the connection, before the key check, so a `delete`-mode backup opened with the wrong key comes back in `wal` mode. Rule 33 forbids migrations and environment statements, and this pragma is neither (#88, audit).
+8. A pre-M4 CLI that initializes a new file between M4's record-table check and its creation of `spindle_migrations` leaves the file failing M4's migration 0001 on every later keyed open. Serializing the record check with the migrator's bootstrap would make the race retryable (#88, audit).
 
 ## Rules for the next milestones
 

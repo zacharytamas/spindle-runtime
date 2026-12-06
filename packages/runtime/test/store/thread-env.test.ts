@@ -97,19 +97,19 @@ describe("thread_env store and migration 0010", () => {
             expect(columns.map((c) => [c.name, c.type, c.notnull, c.pk])).toEqual([
               ["thread_id", "TEXT", 1, 1],
               ["name", "TEXT", 1, 2],
-              ["value", "TEXT", 1, 0],
+              ["sealed", "TEXT", 1, 0],
               ["type", "TEXT", 1, 0],
               ["transfer", "INTEGER", 1, 0],
             ])
 
             // Valid inserts for both 'text' and 'secret' succeed.
-            yield* sql`INSERT INTO thread_env (thread_id, name, value, type)
+            yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type)
               VALUES (${threadId}, 'MODE', 'staging', 'text'), (${threadId}, 'TOKEN', 'sec-value-1234', 'secret')`
 
             // CHECK constraint rejects types other than 'text' and 'secret'.
             for (const badType of ["plain", "SECRET", "TEXT", ""]) {
               const checkError = yield* Effect.flip(
-                sql`INSERT INTO thread_env (thread_id, name, value, type)
+                sql`INSERT INTO thread_env (thread_id, name, sealed, type)
                   VALUES (${threadId}, ${`BAD_${badType}`}, 'v', ${badType})`,
               )
               expect(checkError._tag).toBe("SqlError")
@@ -117,7 +117,7 @@ describe("thread_env store and migration 0010", () => {
 
             // Foreign key rejects a thread_id that does not exist in threads(id).
             const fkError = yield* Effect.flip(
-              sql`INSERT INTO thread_env (thread_id, name, value, type)
+              sql`INSERT INTO thread_env (thread_id, name, sealed, type)
                 VALUES ('missing-thread', 'TOKEN', 'v', 'secret')`,
             )
             expect(fkError._tag).toBe("SqlError")

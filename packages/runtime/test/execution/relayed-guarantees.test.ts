@@ -27,6 +27,7 @@ import { classify, family, recordAdmissions } from "#runtime/test/execution/rela
 import { row, settled, toolCall, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+import { plainSelect } from "#runtime/test/store/env-rows.ts"
 
 it.effect("control C36: classifying the update id during its before hook preserves the row", () => {
   const entered = gate(),
@@ -371,7 +372,7 @@ it.effect("control C43: a publication stays redacted after its only classified r
       yield* Effect.promise(() => reached(published, pending, "result published"))
       yield* Effect.promise(() => classify(separate, "replacement value"))
       const sql = yield* SqlClient
-      expect(yield* sql`SELECT value FROM thread_env WHERE thread_id=${id} AND name='WRITER_TOKEN'`).toEqual([
+      expect(yield* plainSelect(sql, ["value"], (r) => r.thread_id === id && r.name === "WRITER_TOKEN")).toEqual([
         { value: "replacement value" },
       ])
     } finally {

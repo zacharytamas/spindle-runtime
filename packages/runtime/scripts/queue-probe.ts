@@ -11,9 +11,9 @@ import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/T
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
+import { settingsStores } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer } from "#runtime/store/sqlite.ts"
 
 const USAGE = `Usage: queue-probe <command> --dir <project> --db <file>
 
@@ -171,7 +171,10 @@ if (command === "bench") {
             Registry.layer(path.join(import.meta.dirname, "../../conformance/fixtures/step-loop")),
             Layer.provideMerge(
               supervisorLayer({ provider: scriptedProvider({ responses: [{ text: "ok" }], repeat: true }) }),
-              Layer.provide(layer, SqliteLive({ filename: path.join(dir, "bench.db") })),
+              Layer.provide(
+                settingsStores(path.join(dir, "bench.db")),
+                SqliteLive({ filename: path.join(dir, "bench.db") }),
+              ),
             ),
           ).pipe(Layer.provide(PlatformLive)),
         ),
@@ -199,7 +202,10 @@ else {
         // The supervisor captures the registry when it is built, which tree takeover needs.
         Layer.provideMerge(
           supervisorLayer(provider === undefined ? {} : { provider }),
-          Layer.provide(layer, SqliteLive({ filename: path.resolve(required("db")) })),
+          Layer.provide(
+            settingsStores(path.resolve(required("db"))),
+            SqliteLive({ filename: path.resolve(required("db")) }),
+          ),
         ).pipe(Layer.provideMerge(Registry.layer(path.resolve(required("dir")))), Layer.provide(PlatformLive)),
       ),
     ),

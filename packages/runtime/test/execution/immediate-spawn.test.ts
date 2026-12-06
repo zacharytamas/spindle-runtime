@@ -22,6 +22,7 @@ import { query, setupWithPrefix, spawn, spindle, until } from "#runtime/test/cli
 import { createCall, createChild, invoke } from "#runtime/test/execution/tree-fixtures.ts"
 import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { plainSelectAt } from "#runtime/test/store/env-rows.ts"
 
 const notebook = "private-ledger-48152"
 const names = { LABEL: "Public notebook", ABOUT: "Team records", ENABLED: "yes", WORK_ID: notebook }
@@ -187,10 +188,10 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
       [first, names],
       [nested, { WORK_ID: notebook }],
     ] as const) {
-      const values = yield* query(
+      const values = yield* plainSelectAt(
         filename,
-        "SELECT name,value,type,transfer FROM thread_env WHERE thread_id=? ORDER BY name",
-        [thread?.id],
+        ["name", "value", "type", "transfer"],
+        (r) => r.thread_id === thread?.id,
       )
       expect(values).toEqual(
         Object.entries(expected)
