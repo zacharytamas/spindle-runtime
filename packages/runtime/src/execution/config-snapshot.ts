@@ -1,4 +1,4 @@
-import { Config, Effect, Metric, Option, Predicate, Result } from "effect"
+import { Config, ConfigProvider, Effect, Metric, Option, Predicate, Result } from "effect"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { isAgentTool, relationshipsOf, SetupError, transferredNames } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
@@ -9,6 +9,14 @@ import { inStoreTransaction } from "#runtime/store/database.ts"
 
 // Rule 26: the runtime's own settings. The process reads them first, and every other reader finds them absent.
 const RUNTIME_SETTINGS: ReadonlySet<string> = new Set(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"])
+
+// Audit fix round 1, finding 5: the environment provider reads an empty variable as absent, but rule 33 refuses an empty
+// key setting beside the other, so a command's provider keeps the empty value of each runtime setting.
+const keepsEmpty = ConfigProvider.fromEnv({ preserveEmptyStrings: true })
+const environment = ConfigProvider.fromEnv()
+export const commandEnvironment = ConfigProvider.make((path) =>
+  (path.length === 1 && RUNTIME_SETTINGS.has(String(path[0])) ? keepsEmpty : environment).load(path),
+)
 
 // A provider's answer for one name: a value, absent, or the read error.
 type Answer = Result.Result<string | undefined, SetupError>

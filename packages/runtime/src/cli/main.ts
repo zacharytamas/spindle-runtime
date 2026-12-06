@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { SPEC_VERSION } from "@standardagents/spec"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { ConfigProvider, Effect, FileSystem, Path, Schema } from "effect"
 import { Command } from "effect/cli"
 import { isMain, PlatformLive, platformName, runMain } from "#platform"
 import { chatCommand } from "#runtime/cli/chat.ts"
@@ -8,6 +8,7 @@ import { runCommand } from "#runtime/cli/run.ts"
 import { sendCommand } from "#runtime/cli/send.ts"
 import { recoverCommand, statusCommand } from "#runtime/cli/status.ts"
 import { validateCommand } from "#runtime/cli/validate.ts"
+import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 
@@ -27,5 +28,5 @@ if (isMain(import.meta)) {
   Effect.gen(function* () {
     const version = yield* packageVersion
     yield* Command.run(spindle, { version: `${version} (spec ${SPEC_VERSION}, platform ${platformName})` })
-  }).pipe(Effect.provide(PlatformLive), runMain)
+  }).pipe(Effect.provide([PlatformLive, ConfigProvider.layer(commandEnvironment)]), runMain)
 }

@@ -59,7 +59,9 @@ const setting = (settings: KeySettings, name: string) => {
     : Effect.succeed(answer.success)
 }
 
-// Rule 33: the key the settings name, undefined when neither is set. A file may end in one newline.
+// Rule 33: the key the settings name, undefined when neither is set. A file may end in one newline. Audit fix round 1,
+// findings 3 and 5: the refusal never names the setting's value, which may be a key pasted there, and the file's bytes
+// are decoded with any byte order mark kept, so a mark fails the canonical check.
 const decodeKey = Effect.fnUntraced(function* (settings: KeySettings) {
   const inline = yield* setting(settings, DIRECT)
   const file = yield* setting(settings, FROM_FILE)
@@ -67,11 +69,10 @@ const decodeKey = Effect.fnUntraced(function* (settings: KeySettings) {
     return yield* new InvalidEncryptionKey({ reason: `set ${DIRECT} or ${FROM_FILE}, not both` })
   if (file === undefined) return inline === undefined ? undefined : yield* parsed(inline, DIRECT)
   const fs = yield* FileSystem.FileSystem
-  const content = yield* fs
-    .readFileString(file)
-    .pipe(
-      Effect.mapError(() => new InvalidEncryptionKey({ reason: `${FROM_FILE} names ${file}, which cannot be read` })),
-    )
+  const bytes = yield* fs
+    .readFile(file)
+    .pipe(Effect.mapError(() => new InvalidEncryptionKey({ reason: `${FROM_FILE} names a file that cannot be read` })))
+  const content = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
   return yield* parsed(content.endsWith("\n") ? content.slice(0, -1) : content, `the file ${FROM_FILE} names`)
 })
 
