@@ -18,10 +18,9 @@ import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { definitionIndex } from "#runtime/registry/resolve.ts"
 import { validate } from "#runtime/registry/validate.ts"
-import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { appendMessages, settingsStores } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer as storeLayer } from "#runtime/store/sqlite.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const definition = (kind: Kind, name: string, value: unknown, pkg?: Package): Definition => ({
@@ -120,7 +119,9 @@ export const makeLayer = (
   const db =
     options.filename === undefined
       ? (options.stores ?? inMemory)
-      : Layer.fresh(storeLayer.pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))))
+      : Layer.fresh(
+          settingsStores(options.filename).pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))),
+        )
   const registry = registryOf(buildProject(setup))
   return Layer.mergeAll(
     registry,
@@ -180,7 +181,7 @@ const inspectThread = (threadId: string) =>
     } satisfies StoredThread
   })
 
-const store = (filename: string) => Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename }))))
+const store = (filename: string) => Layer.fresh(settingsStores(filename).pipe(Layer.provide(SqliteLive({ filename }))))
 
 // Each session owns a connection and a distinct holder in this test process.
 const openSession = (
