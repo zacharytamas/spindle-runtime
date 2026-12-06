@@ -104,6 +104,7 @@ export const makeLayer = (
   setup: ExtendedSetup,
   options: {
     readonly instanceEnv?: Readonly<Record<string, string>>
+    readonly configProvider?: ConfigProvider.ConfigProvider
     readonly logs?: Array<string>
     readonly stores?: typeof inMemory
     readonly filename?: string
@@ -120,10 +121,13 @@ export const makeLayer = (
     Layer.provideMerge(supervisorLayer(options.toolTimeout ? { toolTimeout: options.toolTimeout } : {}), db).pipe(
       Layer.provide(registry),
     ),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
     options.logs
       ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
       : Layer.empty,
+  ).pipe(
+    Layer.provideMerge(
+      ConfigProvider.layer(options.configProvider ?? ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
+    ),
   )
 }
 

@@ -248,7 +248,7 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
   }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { stores })))
 })
 
-it.effect("C41: only queueTool waits for declarations before synchronous admission", () => {
+it.effect("C41: queueTool admits synchronously on the first call after handoff", () => {
   let asynchronous = false
   const config = ConfigProvider.make((path) =>
     asynchronous && path.includes("BANNER") ? Effect.promise(() => Promise.resolve(undefined)) : Effect.undefined,
@@ -272,8 +272,9 @@ it.effect("C41: only queueTool waits for declarations before synchronous admissi
     expect((yield* Effect.promise(() => own.invokeTool("successor", {}))).status).toBe("success")
     const admissions = yield* recordAdmissions
     asynchronous = true
-    expect(() => live.queueTool("noop", {})).toThrow(expect.objectContaining({ _tag: "DeclarationsPending" }))
-    expect(yield* admissions(ref)).toEqual([])
+    live.queueTool("noop", {})
+    expect(yield* admissions(ref)).toMatchObject([{ kind: "tool" }])
+    yield* settled(ref)
     expect(live.agentId).toBe("successor")
     const results = yield* Effect.promise(async () => ({
       emit: await attempt(() => live.emit("progress", {})),
@@ -283,9 +284,6 @@ it.effect("C41: only queueTool waits for declarations before synchronous admissi
       models: await attempt(() => expect(live.getModelNames()).toEqual(own.getModelNames())),
     }))
     yield* Effect.promise(() => live.getValue("heading"))
-    live.queueTool("noop", {})
-    expect(yield* admissions(ref)).toMatchObject([{ kind: "tool" }])
-    yield* settled(ref)
     expect(results).toEqual({
       emit: "done",
       runCode: yield* Effect.promise(() => attempt(() => own.runCode(""))),
@@ -293,10 +291,7 @@ it.effect("C41: only queueTool waits for declarations before synchronous admissi
       prompts: "done",
       models: "done",
     })
-  }).pipe(
-    Effect.provideService(ConfigProvider.ConfigProvider, config),
-    Effect.provide(makeLayer({ ...setup, agents, prompts })),
-  )
+  }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts }, { configProvider: config })))
 })
 
 // Between setup and entry, a function tool's variable read is a wait of the runtime (audit question 8).
