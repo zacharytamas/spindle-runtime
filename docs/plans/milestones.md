@@ -144,6 +144,14 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 9. ~~A memo keyed on a provider snapshot.~~ Closed by M4-1. The memo is gone. Configuration is read once at startup into a snapshot, and each identity's declarations are facts computed then, so a provider that changes a value in place is seen at the next start (design note `server.md`, rules 27 to 29).
 10. ~~Read configuration outside every transaction.~~ Closed by M4-1. A transaction reads configuration from the snapshot alone, synchronously, and a create's parent reads its agent's facts, so no transaction reads the provider or runs package code. The retry of B6 and `DeclarationsPending` are deleted (rules 28 to 30).
 
+### M4
+
+1. A definition getter that throws once at startup and then recovers leaves its secret contribution out until the next start, and validation reports nothing (#87, audit).
+2. The converted C41 receipt and singleton tests in `relayed-audit-fixes.test.ts` prove one call or admission, but their data do not tell the recipients' policies apart. A recipient-specific marker would test what their titles claim (#87, audit).
+3. `marked` in `store/database.ts` wraps only `withTransaction`. A top-level `sql.safe.withTransaction` would open an unmarked transaction, and an `afterCommit` callback still sees the mark. No store uses either route (#87, recheck 1).
+4. A handle made inside a store transaction reads `instanceEnv` live after the commit, but its `env` fails with "the transaction has already ended", because it captured the transaction's client. No shipped caller makes a handle there (#87, recheck 1).
+5. The four rule-30 witnesses run on `asOpened`, which keeps a SQL client visible, so they passed against the transaction-detection defect. Only `config-snapshot-cli.test.ts` runs on the real `openDatabase` (#87, recheck 1).
+
 ## Rules for the next milestones
 
 1. **The structure bar is part of the build brief.** A brief names the modules a feature may touch, the state it may share, and the size a function may reach. Fallow and the Effect checker now enforce part of this in CI.
