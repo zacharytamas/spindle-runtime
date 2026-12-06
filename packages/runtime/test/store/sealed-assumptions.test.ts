@@ -29,7 +29,7 @@ describe("pre-M4 lockout assumptions", () => {
   )
 
   for (const record of ["empty", "missing"] as const) {
-    it.effect(`an ${record} migration record replays 0001 and rolls back on the existing threads table`, () =>
+    it.effect(`a migration record that is ${record} replays 0001 and rolls back on the existing threads table`, () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient
         const migrate = Migrator.make({})({ loader: Migrator.fromRecord({ "0001_threads": threads }) })
