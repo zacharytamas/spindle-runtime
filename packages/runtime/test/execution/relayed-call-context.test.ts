@@ -635,7 +635,77 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
   )
 }
 
-it.effect("C42: a synchronous tool-argument default crossing the deadline prevents tool entry", () =>
+it.effect("C42: setup stops after a synchronous schema default crosses the deadline", () =>
+  Effect.gen(function* () {
+    const base = yield* Clock.Clock
+    let offset = 0n,
+      active = false,
+      afterDeadline = 0,
+      calls = 0
+    const monotonicTimeNanosUnsafe = () => base.monotonicTimeNanosUnsafe() + offset
+    const clock: Clock.Clock = {
+      ...base,
+      currentTimeMillisUnsafe: () => base.currentTimeMillisUnsafe(),
+      currentTimeMillis: base.currentTimeMillis,
+      currentTimeNanosUnsafe: () => base.currentTimeNanosUnsafe(),
+      currentTimeNanos: base.currentTimeNanos,
+      sleep: (d) => base.sleep(d),
+      monotonicTimeNanosUnsafe,
+      monotonicTimeNanos: Effect.sync(monotonicTimeNanosUnsafe),
+    }
+    const sibling = defineTool({
+      description: "Schema with a synchronous default",
+      args: z.object({
+        heading: z.string().default(() => {
+          if (active) {
+            if (offset > 0n) afterDeadline++
+            else offset = 101_000_000n
+          }
+          return "heading"
+        }),
+      }),
+      execute: async () => ok("unused"),
+    })
+    const work = defineTool({
+      description: "Record entry",
+      execute: async () => {
+        calls++
+        return ok("done")
+      },
+    })
+    let receipt: Promise<string> | undefined
+    const relay = defineTool({
+      description: "Ask the initialized child",
+      execute: async (s) => {
+        const child = await firstChild(s)
+        active = true
+        receipt = attempt(() => child.invokeTool("work", {}))
+        return ok(await receipt)
+      },
+    })
+    yield* Effect.gen(function* () {
+      const { root, ref, own } = yield* family
+      expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("done"))
+      yield* Effect.promise(() => root.invokeTool("relay", {}))
+      expect.assert(receipt)
+      const result = yield* Effect.promise(() => Promise.resolve(receipt))
+      active = false
+      expect(offset).toBe(101_000_000n)
+      expect(yield* row(ref)).toMatchObject({ flow_id: null, run_state: "idle" })
+      expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("done"))
+      expect({ result, afterDeadline, calls }).toEqual({ result: "HandleExpired", afterDeadline: 0, calls: 2 })
+    }).pipe(
+      Effect.provide(
+        makeLayer(treeSetup({}, { tools: { sibling, work, relay } }).setup, {
+          toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
+        }),
+      ),
+      Effect.provideService(Clock.Clock, clock),
+    )
+  }),
+)
+
+it.effect("C42: a tool-argument default that fires during setup and crosses the deadline prevents tool entry", () =>
   Effect.gen(function* () {
     const base = yield* Clock.Clock
     let offset = 0n,
