@@ -278,8 +278,8 @@ const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinitio
   if (typeof side?.prompt === "string") return yield* lookup("prompt", side.prompt, target)
 })
 
-const resolveAssignedRaw = <K extends Kind>(
-  registry: Registry["Service"],
+export const resolveAssignedRaw = <K extends Kind>(
+  registry: Pick<Registry["Service"], "resolve">,
   kind: K,
   name: string,
 ): Loaded<unknown, K> | undefined => {
