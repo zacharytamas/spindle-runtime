@@ -12,6 +12,7 @@ import {
 import {
   HandleExpired,
   KeyNotWellFormed,
+  loneSurrogate,
   type NewThread,
   type Thread,
   type ThreadEnv,
@@ -19,9 +20,6 @@ import {
 } from "#runtime/store/model.ts"
 import { stored, type ThreadRow, text, textColumn, threadColumns, toThread } from "#runtime/store/schema.ts"
 import { envRows, sealEnv } from "#runtime/store/sealed.ts"
-
-// A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
-const loneSurrogate = /[\uD800-\uDFFF]/u
 
 // A key-value write. A crossing's key and value are checked after the fence, with no yield before the commit, so the check
 // reads the full set as it is at that moment (design note rules C17 and C36, review finding 2).
