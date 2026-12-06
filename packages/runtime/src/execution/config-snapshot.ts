@@ -1,6 +1,6 @@
 import { Config, Effect, Metric, Option, Predicate, Result } from "effect"
 import { isPlain } from "#runtime/execution/redact.ts"
-import { SetupError } from "#runtime/execution/turn.ts"
+import { isAgentTool, relationshipsOf, SetupError, transferredNames } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { inStoreTransaction } from "#runtime/store/database.ts"
@@ -43,8 +43,22 @@ const tolerant = <A>(read: () => A, otherwise: A) => {
   }
 }
 
+// Audit fix round 1, P2: the names an agent's relationships read, as its flags, display names and transfers, taken as
+// the create path and the lifecycle tools take them, so any string the validator accepts, held by an object of any
+// class, is a name.
+const relationshipNames = (definition: Definition) =>
+  !isAgentTool(definition)
+    ? []
+    : [definition.value.sideA, definition.value.sideB].flatMap((side) =>
+        relationshipsOf(side).flatMap(({ declared }) => {
+          const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
+          return [declared.optional, form.nameEnv, form.descriptionEnv, ...transferredNames(declared)]
+        }),
+      )
+
 // Rule 27: every name-shaped string in the definitions' data, keys and values, through plain objects, arrays, and the own
-// properties of functions. Any other object, such as a schema, is read when the facts are computed.
+// properties of functions, and every name a relationship reads. Any other object, such as a schema, is read when the
+// facts are computed.
 const namesIn = (definitions: ReadonlyArray<Definition>) => {
   const names = new Set<string>()
   const seen = new Set<object>()
@@ -62,7 +76,10 @@ const namesIn = (definitions: ReadonlyArray<Definition>) => {
       visit(tolerant(() => Reflect.get(value, key), undefined))
     }
   }
-  for (const definition of definitions) if (Object.hasOwn(definition, "value")) visit(definition.value)
+  for (const definition of definitions) {
+    if (Object.hasOwn(definition, "value")) visit(definition.value)
+    for (const name of tolerant(() => relationshipNames(definition), [])) if (typeof name === "string") names.add(name)
+  }
   return names
 }
 

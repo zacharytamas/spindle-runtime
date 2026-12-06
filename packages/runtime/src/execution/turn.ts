@@ -78,6 +78,12 @@ export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): R
   )
 }
 
+// R1: the relationship's scopedEnv, then the immediate object form's, in declaration order without repeats.
+export const transferredNames = (declared: SubagentRelationship) => {
+  const immediate = Predicate.isObject(declared.immediate) ? declared.immediate.scopedEnv : undefined
+  return [...new Set([...(declared.scopedEnv ?? []), ...(immediate ?? [])])]
+}
+
 type Defined = Loaded<FunctionTool, "tool"> | Loaded<PromptDefinition, "prompt"> | Loaded<AgentDefinition, "agent">
 export type Callable = Defined | LifecycleTool
 export type ToolEntry = PromptToolConfig & SubpromptConfig
