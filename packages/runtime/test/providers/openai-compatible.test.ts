@@ -13,7 +13,7 @@ import {
   providerConst,
   providerEnv,
 } from "@standardagents/spec"
-import { ConfigProvider, Effect, Exit } from "effect"
+import { ConfigProvider, Effect, Exit, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { png } from "#conformance/fixtures/files/png.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -25,7 +25,7 @@ import { SetupError } from "#runtime/execution/turn.ts"
 import { providerFor } from "#runtime/providers/config.ts"
 import { openaiCompatible, requestBody } from "#runtime/providers/openai-compatible.ts"
 import { groupsAreContiguous } from "#runtime/test/execution/image-assertions.ts"
-import { spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { registryLayer, spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 interface Sent {
   readonly url: string
@@ -517,7 +517,9 @@ describe("provider config slots", () => {
       return { sent, secrets }
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
-      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
+      Effect.provide(
+        registryLayer([loaded(provider)]).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))),
+      ),
     )
   }
 
@@ -597,7 +599,8 @@ describe("provider config slots", () => {
         },
       })
       const state = { threadId: "thread-1" }
-      const next = yield* providerFor(loaded(perRequest), state as never, newSecrets())
+      const model = loaded(perRequest)
+      const next = yield* providerFor(model, state as never, newSecrets()).pipe(Effect.provide(registryLayer([model])))
       assert(next.lifetime === "perRequest")
       for (const _ of [1, 2]) {
         const instance = yield* next.build
@@ -630,8 +633,10 @@ describe("provider config slots", () => {
       })
       const { fetch } = transport((entry) => (entry.body.stream === true ? sse(streamed) : Response.json(generated)))
       const state = { threadId: "thread-2" }
-      const configured = yield* providerFor(loaded(overridden), state as never, newSecrets()).pipe(
+      const model = loaded(overridden)
+      const configured = yield* providerFor(model, state as never, newSecrets()).pipe(
         Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
+        Effect.provide(registryLayer([model])),
       )
       assert(configured.lifetime === "shared")
       const instance = configured.provider
@@ -653,7 +658,10 @@ describe("provider config slots", () => {
           throw new Error("no credentials")
         },
       ]) {
-        const exit = yield* Effect.exit(providerFor(loaded(factory as never), {} as never, newSecrets()))
+        const model = loaded(factory as never)
+        const exit = yield* Effect.exit(
+          providerFor(model, {} as never, newSecrets()).pipe(Effect.provide(registryLayer([model]))),
+        )
         const reason = Exit.isFailure(exit) ? exit.cause.reasons.find((r) => r._tag === "Fail") : undefined
         failures.push(reason?._tag === "Fail" ? (reason.error as SetupError).message : "succeeded")
       }

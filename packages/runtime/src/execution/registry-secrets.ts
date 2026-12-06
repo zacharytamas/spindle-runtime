@@ -1,7 +1,15 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
-import { pastSpan } from "#runtime/execution/abort-link.ts"
-import { instanceEnv, newSecrets, type Secrets, variablesOf } from "#runtime/execution/env.ts"
+import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
+import {
+  type Learned,
+  learnFacts,
+  learnValue,
+  newSecrets,
+  recording,
+  type Secrets,
+  variablesOf,
+} from "#runtime/execution/env.ts"
 import {
   declaredPromptTurn,
   declaredSides,
@@ -10,6 +18,7 @@ import {
   prepareSides,
 } from "#runtime/execution/prepare-sides.ts"
 import {
+  type DeclaredAgent,
   type DeclaredPrompt,
   isAgentTool,
   isDeclaredAgent,
@@ -20,94 +29,111 @@ import {
   type PromptSideValue,
 } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { everyIndex } from "#runtime/untrusted.ts"
+
+// Design note rule 28: what registry-wide learning contributes, recorded once at startup. An exemption skips a group's
+// value only when its list of exempt agents names every agent of the group's scope. A null scope is a prompt no agent
+// owns, which only learning with no such list exempts.
+export interface Contribution {
+  readonly scope: ReadonlyArray<string> | null
+  readonly learned: ReadonlyArray<Learned>
+}
+
+type Scope = Contribution["scope"]
+
+const group = (into: Array<Contribution>, scope: Scope) => {
+  const learned: Array<Learned> = []
+  into.push({ scope, learned })
+  return recording(learned)
+}
 
 // Speculative invocations share redaction values, not declarations learned by sibling calls.
 const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names) })
 
-const exemptFor = (secrets: Secrets, agent: string, exemptAgents?: ReadonlySet<string>) =>
-  exemptAgents === undefined || exemptAgents.has(agent) ? secrets.exempt : undefined
-
 const learnEntries = Effect.fnUntraced(function* (
   turn: PromptSideValue,
   secrets: Secrets,
-  exemptAgents?: ReadonlySet<string>,
+  scope: Scope,
+  into: Array<Contribution>,
 ) {
   for (const { tool, entry } of turn.tools.values()) {
     if (!entry?.env) continue
-    if (isAgentTool(tool))
-      yield* Effect.ignoreCause(
-        prepareSides(tool, newSecrets(secrets.values, exemptFor(secrets, tool.qualifiedName, exemptAgents)), entry.env),
-      )
-    else if (!isFunctionTool(tool))
+    if (isAgentTool(tool)) {
+      const target = newSecrets(group(into, scope && [...scope, tool.qualifiedName]))
+      yield* Effect.ignoreCause(prepareSides(tool, target, entry.env))
+    } else if (!isFunctionTool(tool))
       yield* Effect.ignoreCause(preparePromptTool(turn, tool, forPrompt(secrets), entry.env))
   }
 })
 
+type Caller = { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" }
+
 const learnUnowned = Effect.fnUntraced(function* (
-  caller: { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" },
+  caller: Caller,
   prompts: ReadonlySet<Loaded<DeclaredPrompt>>,
-  secrets: Secrets,
-  exemptAgents?: ReadonlySet<string>,
+  into: Array<Contribution>,
 ) {
-  const exempt = exemptAgents === undefined ? secrets.exempt : undefined
-  for (const prompt of prompts) {
+  const values = group(into, null)
+  // A prompt that throws while it is read contributes what was read before, as the validator reports it.
+  const learnPrompt = Effect.fnUntraced(function* (prompt: Loaded<DeclaredPrompt>) {
     const nested = isPromptTool(prompt)
-      ? yield* Effect.catchCause(
-          preparePromptTool(caller, prompt, newSecrets(secrets.values, exempt)),
-          () => Effect.undefined,
-        )
+      ? yield* Effect.catchCause(preparePromptTool(caller, prompt, newSecrets(values)), () => Effect.undefined)
       : undefined
-    if (nested) {
-      yield* Effect.ignoreCause(learnEntries(nested.turn, nested.secrets, exemptAgents))
-      continue
-    }
+    if (nested) return yield* learnEntries(nested.turn, nested.secrets, null, into)
     const turn = yield* Effect.catchCause(declaredPromptTurn(caller.agent, prompt), () => Effect.undefined)
-    if (turn) yield* Effect.ignoreCause(learnSideSecrets([turn], newSecrets(secrets.values, exempt), caller.agent))
-  }
+    if (turn) yield* learnSideSecrets([turn], newSecrets(values), caller.agent)
+  })
+  for (const prompt of prompts) yield* Effect.ignoreCause(learnPrompt(prompt))
 })
 
-// Redaction follows values across owners. Interpolation and envType still use the active owner's declarations.
-export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secrets, exemptAgents?: ReadonlySet<string>) {
+// The instance values of every function tool's variables, which every exemption may skip.
+const learnToolVariables = Effect.fnUntraced(function* (into: Array<Contribution>) {
   const { definitions } = yield* Registry
-  const prompts = new Set<Loaded<DeclaredPrompt>>()
-  const instanceNames = new Set<string>()
+  const secrets = newSecrets(group(into, []))
+  const names = new Set<string>()
   for (const definition of definitions) {
-    if (isDeclaredPrompt(definition)) prompts.add(definition)
     if (definition.kind !== "tool") continue
     yield* Effect.ignoreCause(
       Effect.sync(() => {
         if (isFunctionTool(definition))
-          for (const variable of variablesOf(definition.value.variables)) instanceNames.add(variable.name)
+          for (const variable of variablesOf(definition.value.variables)) names.add(variable.name)
       }),
     )
   }
-  for (const name of instanceNames) {
+  for (const name of names) {
     const value = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
-    const skip =
-      value !== undefined &&
-      secrets.exempt?.fromInstance === true &&
-      name === secrets.exempt.name &&
-      value === secrets.exempt.value
-    if (value !== undefined && !skip) secrets.values.add(value)
+    if (value !== undefined) learnValue(secrets, value, name, true)
   }
-  let caller: { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" } | undefined
+})
+
+// One agent's own contributions and those of its handoff entries. It returns the sides it prepared, if any.
+const learnAgent = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "agent">, into: Array<Contribution>) {
+  const local = newSecrets(group(into, [agent.qualifiedName]))
+  const sides = isAgentTool(agent)
+    ? yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
+    : undefined
+  if (!sides) {
+    const declared = yield* Effect.catchCause(declaredSides(agent), () => Effect.succeed([]))
+    yield* Effect.ignoreCause(learnSideSecrets(declared, local, agent))
+    return undefined
+  }
+  for (const side of [sides.a, sides.b])
+    if (side.kind === "prompt") yield* Effect.ignoreCause(learnEntries(side, local, [agent.qualifiedName], into))
+  return sides
+})
+
+// Rule 28: every agent's contributions, computed outside SQLite once. Preparing a side runs the definition's code.
+export const registryContributions = Effect.fnUntraced(function* () {
+  const { definitions } = yield* Registry
+  const into: Array<Contribution> = []
+  yield* learnToolVariables(into)
+  const prompts = new Set<Loaded<DeclaredPrompt>>(definitions.filter(isDeclaredPrompt))
+  let caller: Caller | undefined
   for (const agent of definitions) {
     if (!isDeclaredAgent(agent)) continue
-    // Rule C42: preparing a side runs Zod default factories, so the span is read before the next agent's.
-    yield* pastSpan
-    const local = newSecrets(secrets.values, exemptFor(secrets, agent.qualifiedName, exemptAgents))
-    const sides = isAgentTool(agent)
-      ? yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
-      : undefined
-    if (!sides) {
-      yield* Effect.ignoreCause(learnSideSecrets(yield* declaredSides(agent), local, agent))
-      continue
-    }
-    for (const side of [sides.a, sides.b]) {
-      if (side.kind !== "prompt") continue
-      yield* Effect.ignoreCause(learnEntries(side, local, exemptAgents))
-      prompts.delete(side.prompt)
-    }
+    const sides = yield* Effect.catchCause(learnAgent(agent, into), () => Effect.undefined)
+    if (!sides) continue
+    for (const side of [sides.a, sides.b]) if (side.kind === "prompt") prompts.delete(side.prompt)
     const owner = sides.a.kind === "human" ? sides.b : sides.a
     if (caller === undefined && owner.kind !== "human") {
       // A by-name candidate has no known caller. Don't classify one agent's defaults under another agent's prompt.
@@ -115,6 +141,17 @@ export const learnRegistrySecrets = Effect.fnUntraced(function* (secrets: Secret
       caller = { agent: { ...agent, value }, side: owner.side }
     }
   }
-  yield* pastSpan
-  if (caller !== undefined && prompts.size) yield* learnUnowned(caller, prompts, secrets, exemptAgents)
+  if (caller !== undefined && prompts.size) yield* learnUnowned(caller, prompts, into)
+  return into
 })
+
+// Redaction follows values across owners. Interpolation and envType still use the active owner's declarations. Rule 28:
+// learning reads the recorded contributions, so it runs no definition code, and an exemption filters them.
+export const learnRegistrySecrets = (secrets: Secrets, exemptAgents?: ReadonlySet<string>) =>
+  Registry.useSync(({ facts }) => {
+    for (const { scope, learned } of facts.learning) {
+      const applies =
+        exemptAgents === undefined || (scope !== null && everyIndex(scope, (agent) => exemptAgents.has(agent)))
+      learnFacts(secrets.values, learned, applies ? secrets.exempt : undefined)
+    }
+  })

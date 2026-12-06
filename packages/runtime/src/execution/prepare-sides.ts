@@ -1,14 +1,8 @@
 import { Effect, Predicate, Result } from "effect"
 import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { promptScope } from "#runtime/execution/assemble.ts"
-import {
-  instanceEnv,
-  learnDefaults,
-  learnVariable,
-  registerVariables,
-  type Secrets,
-  variablesOf,
-} from "#runtime/execution/env.ts"
+import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
+import { learnDefaults, learnVariable, registerVariables, type Secrets, variablesOf } from "#runtime/execution/env.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
 import {
   type AgentSides,
@@ -69,7 +63,7 @@ const secretScopes = (turn: DeclaredTurn, shared: Secrets) => {
   ]
 }
 
-const readable = <A, E>(read: Effect.Effect<A | undefined, E>) => Effect.orElseSucceed(read, () => undefined)
+const readable = <A, E, R>(read: Effect.Effect<A | undefined, E, R>) => Effect.orElseSucceed(read, () => undefined)
 
 const learnPromptSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],

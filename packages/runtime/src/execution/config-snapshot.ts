@@ -1,0 +1,111 @@
+import { Config, Effect, Metric, Option, Predicate, Result } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { isPlain } from "#runtime/execution/redact.ts"
+import { SetupError } from "#runtime/execution/turn.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
+import { Registry } from "#runtime/registry/service.ts"
+
+// Design note section 7, rules 26 to 29: configuration is read once, at startup, where the registry is built.
+
+// Rule 26: the runtime's own settings. The process reads them first, and every other reader finds them absent.
+const RUNTIME_SETTINGS: ReadonlySet<string> = new Set(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"])
+
+// A provider's answer for one name: a value, absent, or the read error.
+type Answer = Result.Result<string | undefined, SetupError>
+
+export interface Configuration {
+  // Rule 26: the private record of the runtime settings, which M4-2 consumes.
+  readonly settings: ReadonlyMap<string, Answer>
+  // Rule 27: the answer to every name a definition can make the runtime read.
+  readonly snapshot: Map<string, Answer>
+  // Rule 27: while the facts are computed, a name read for the first time joins the snapshot.
+  readonly recording: boolean
+}
+
+const read = (name: string): Effect.Effect<Answer> =>
+  Config.option(Config.String(name)).pipe(
+    Effect.map(Option.getOrUndefined),
+    Effect.mapError(() => new SetupError({ message: `Instance environment read failed for ${name}` })),
+    Effect.result,
+  )
+
+// Rule 26: the provider every reader but the process gets.
+const live = (name: string) => (RUNTIME_SETTINGS.has(name) ? Effect.succeed(Result.succeed(undefined)) : read(name))
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+// A definition's getter is module code, and one that throws holds no name. The validator reports it.
+const tolerant = <A>(read: () => A, otherwise: A) => {
+  try {
+    return read()
+  } catch {
+    return otherwise
+  }
+}
+
+// Rule 27: every name-shaped string in the definitions' data, keys and values, through plain objects, arrays, and the own
+// properties of functions. Any other object, such as a schema, is read when the facts are computed.
+const namesIn = (definitions: ReadonlyArray<Definition>) => {
+  const names = new Set<string>()
+  const seen = new Set<object>()
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") {
+      if (NAME.test(value)) names.add(value)
+      return
+    }
+    const walked =
+      Predicate.isFunction(value) || (Predicate.isObjectOrArray(value) && tolerant(() => isPlain(value), false))
+    if (!walked || seen.has(value)) return
+    seen.add(value)
+    for (const key of tolerant(() => Object.keys(value), [])) {
+      visit(key)
+      visit(tolerant(() => Reflect.get(value, key), undefined))
+    }
+  }
+  for (const definition of definitions) if (Object.hasOwn(definition, "value")) visit(definition.value)
+  return names
+}
+
+export const takeSnapshot = Effect.fnUntraced(function* (definitions: ReadonlyArray<Definition>) {
+  const settings = new Map<string, Answer>()
+  for (const name of RUNTIME_SETTINGS) settings.set(name, yield* read(name))
+  const snapshot = new Map<string, Answer>()
+  for (const name of namesIn(definitions)) snapshot.set(name, yield* live(name))
+  return { settings, snapshot, recording: true } satisfies Configuration
+})
+
+const misses = Metric.counter("spindle.config.snapshot_misses")
+
+// Rule 29: the lookup a transaction reads configuration with. It completes synchronously. A name outside the snapshot is
+// a defect, recorded first, so a caller that catches the defect still fails the suite.
+export const snapshotEnv = (name: string): Effect.Effect<string | undefined, SetupError, Registry> =>
+  Registry.use(({ configuration }) => {
+    const answer = configuration.snapshot.get(name)
+    if (answer !== undefined) return Effect.fromResult(answer)
+    const defect = new Error(
+      `Spindle read ${name} inside a transaction, and the configuration snapshot does not hold it`,
+    )
+    return Effect.andThen(Metric.update(misses, 1), Effect.die(defect))
+  })
+
+const inTransaction = Effect.flatMap(Effect.serviceOption(SqlClient), (sql) =>
+  Option.isNone(sql)
+    ? Effect.succeed(false)
+    : Effect.map(Effect.serviceOption(sql.value.transactionService), Option.isSome),
+)
+
+// Rule 29: every read of instance configuration. A snapshot name reads from the snapshot and any other name reads the
+// live provider, except inside a transaction, which reads the snapshot alone.
+export const instanceEnv = (name: string): Effect.Effect<string | undefined, SetupError, Registry> =>
+  Effect.flatMap(inTransaction, (inside) =>
+    inside
+      ? snapshotEnv(name)
+      : Registry.use(({ configuration }) => {
+          const answer = configuration.snapshot.get(name)
+          if (answer !== undefined) return Effect.fromResult(answer)
+          return Effect.flatMap(live(name), (found) => {
+            if (configuration.recording) configuration.snapshot.set(name, found)
+            return Effect.fromResult(found)
+          })
+        }),
+  )

@@ -1,6 +1,6 @@
 import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
-import { Config, type Context, Effect, Option, Predicate } from "effect"
-import { SetupError } from "#runtime/execution/turn.ts"
+import { type Context, Effect, Predicate } from "effect"
+import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -180,11 +180,38 @@ export const newSecrets = (values: Set<string> = new Set(), exempt?: SecretExemp
   }
 }
 
+// Design note rule 28: a value a definition contributes, with the name an exemption skips it by. A value with no name,
+// such as a provider setting's, is never skipped.
+export interface Learned {
+  readonly value: string
+  readonly name: string | undefined
+  readonly instance: boolean
+}
+
+const skips = (exempt: SecretExemption | undefined, { name, value, instance }: Learned) =>
+  exempt !== undefined && name === exempt.name && value === exempt.value && (!instance || exempt.fromInstance === true)
+
 const exempted = (secrets: Secrets, name: string, value: string, instance = false) =>
-  secrets.exempt !== undefined &&
-  name === secrets.exempt.name &&
-  value === secrets.exempt.value &&
-  (!instance || secrets.exempt.fromInstance === true)
+  skips(secrets.exempt, { name, value, instance })
+
+// Rule 28: the facts record what learning contributes into a set, so a later exemption filters it without learning again.
+const sinks = new WeakMap<Set<string>, Array<Learned>>()
+
+export const recording = (learned: Array<Learned>) => {
+  const values = new Set<string>()
+  sinks.set(values, learned)
+  return values
+}
+
+export const learnValue = (secrets: Secrets, value: string, name?: string, instance = false) => {
+  if (name !== undefined && exempted(secrets, name, value, instance)) return
+  secrets.values.add(value)
+  sinks.get(secrets.values)?.push({ value, name, instance })
+}
+
+export const learnFacts = (values: Set<string>, learned: Iterable<Learned>, exempt?: SecretExemption) => {
+  for (const item of learned) if (!skips(exempt, item)) values.add(item.value)
+}
 
 // Secrets are learned before validation runs, so a malformed declaration list contributes nothing.
 export const variablesOf = (variables: unknown): Array<VariableDefinition> =>
@@ -232,12 +259,6 @@ export const loadThreadSecrets = Effect.fnUntraced(function* (
 const own = (record: EnvRecord, name: string) =>
   record !== undefined && Object.hasOwn(record, name) && typeof record[name] === "string" ? record[name] : undefined
 
-export const instanceEnv = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.map(Option.getOrUndefined),
-    Effect.mapError(() => new SetupError({ message: `Instance environment read failed for ${name}` })),
-  )
-
 function secretDefault(secrets: Secrets, name: string, source: keyof EnvScope) {
   return (
     secrets.names.has(name) || !(secrets.declaredText.has(name) || (source === "agent" && secrets.agentText.has(name)))
@@ -249,8 +270,7 @@ const sources = ["agent", "toolEntry", "prompt"] as const
 function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord) {
   if (!Predicate.isObject(record)) return
   for (const [name, value] of Object.entries(record)) {
-    if (typeof value === "string" && !exempted(secrets, name, value) && secretDefault(secrets, name, source))
-      secrets.values.add(value)
+    if (typeof value === "string" && secretDefault(secrets, name, source)) learnValue(secrets, value, name)
   }
 }
 
@@ -301,9 +321,8 @@ export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name:
   if (row) learnRow(secrets, row)
   for (const source of sources) {
     const value = own(scope[source], name)
-    if (value !== undefined && !exempted(secrets, name, value) && secretDefault(secrets, name, source))
-      secrets.values.add(value)
+    if (value !== undefined && secretDefault(secrets, name, source)) learnValue(secrets, value, name)
   }
   const instance = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
-  if (instance !== undefined && !exempted(secrets, name, instance, true)) secrets.values.add(instance)
+  if (instance !== undefined) learnValue(secrets, instance, name, true)
 })

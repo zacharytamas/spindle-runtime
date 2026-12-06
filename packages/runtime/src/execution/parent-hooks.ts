@@ -1,5 +1,5 @@
 import type { AgentDefinition, HookExecutionSource, PackageSignature } from "@standardagents/spec"
-import { Effect, Predicate } from "effect"
+import { type Context, Effect, Predicate } from "effect"
 import { type EnvScope, flagEnabled, loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
 import {
   agentHooks,
@@ -159,7 +159,8 @@ const enabled = Effect.fnUntraced(function* <R>(
 const composition = (
   sources: ReadonlyArray<Source>,
   secrets: Secrets,
-  reload: Effect.Effect<void>,
+  reload: Effect.Effect<void, never, ThreadStore>,
+  services: Context.Context<Registry | ThreadStore>,
 ): Composition | undefined => {
   if (sources.length === 0) return undefined
   const counts = new Map<string, number>()
@@ -178,11 +179,14 @@ const composition = (
     at: (position, base) =>
       count(position) === 0
         ? Effect.succeed(base)
-        : Effect.map(enabled(sources.filter(reaches(position)), secrets, reload), (live) => [
-            ...live.flatMap((source) => source.before.get(position) ?? []),
-            ...base,
-            ...live.flatMap((source) => source.after.get(position) ?? []),
-          ]),
+        : Effect.map(
+            Effect.provideContext(enabled(sources.filter(reaches(position)), secrets, reload), services),
+            (live) => [
+              ...live.flatMap((source) => source.before.get(position) ?? []),
+              ...base,
+              ...live.flatMap((source) => source.after.get(position) ?? []),
+            ],
+          ),
   }
 }
 
@@ -195,8 +199,12 @@ const withSources = Effect.fnUntraced(function* (
   secrets: Secrets,
   threadId: string,
 ) {
-  const reload = Effect.provideContext(reloadRows(threadId, secrets), yield* Effect.context<ThreadStore>())
-  const compose = composition(sources, secrets, reload)
+  const compose = composition(
+    sources,
+    secrets,
+    reloadRows(threadId, secrets),
+    yield* Effect.context<Registry | ThreadStore>(),
+  )
   return compose ? { ...set, compose } : set
 })
 
