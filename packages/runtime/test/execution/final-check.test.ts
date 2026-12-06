@@ -20,10 +20,8 @@ import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const makeLayer = (setup: Setup, instanceEnv: Readonly<Record<string, string>> = {}) =>
-  Layer.mergeAll(
-    registryOf(project(setup)),
-    Layer.provideMerge(supervisorLayer(), inMemory),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv)),
+  Layer.mergeAll(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
+    Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv))),
   )
 
 describe("Final assembly check and provider boundary (M2b-2)", () => {
