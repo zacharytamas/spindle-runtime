@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Context, Data, Effect, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { type Database, database, marked } from "#runtime/store/database.ts"
@@ -65,15 +65,22 @@ const moveRecord = (sql: SqlClient) =>
 // Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
 // space and in WAL frames. VACUUM rebuilds the file from the live rows, and a TRUNCATE checkpoint empties the WAL.
 // binding.scrubbed records that both finished, so an open after a crash between 0017's commit and the scrub runs it
-// again. A reader that holds a transaction past the busy timeout leaves the checkpoint unfinished, and the next open
-// scrubs again.
+// again. Recheck 1: a reader that holds a transaction past the busy timeout leaves the checkpoint unfinished, so the
+// open refuses rather than report success with legacy bytes on disk, and the next open scrubs again.
+class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
+  override get message() {
+    return "another connection holds a read transaction on the database, so Spindle could not finish removing the plain text that encryption replaced. Close that connection and run the command again."
+  }
+}
+
 const scrub = (sql: SqlClient) =>
   Effect.gen(function* () {
     const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`
     if (binding?.scrubbed !== 0) return
     yield* sql`VACUUM`
     const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`
-    if (checkpoint?.busy === 0) yield* sql`UPDATE binding SET scrubbed = 1`
+    if (checkpoint?.busy !== 0) return yield* new ScrubUnfinished()
+    yield* sql`UPDATE binding SET scrubbed = 1`
   })
 
 export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore
