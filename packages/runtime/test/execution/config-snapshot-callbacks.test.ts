@@ -1,34 +1,15 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook, defineTool, type ProviderFactory } from "@standardagents/spec"
-import { ConfigProvider, Context, Effect, Layer, Result } from "effect"
+import { ConfigProvider, Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ok } from "#conformance/scenarios/harness.ts"
-import { SqliteLive } from "#platform"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
-import { entries, fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
+import { entries, fromRegistry, lockProbe } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-
-// The peer attempts to acquire SQLite's actual lock. This also detects a callback run in a fresh Effect fiber
-// which no longer carries the transaction service of its caller.
-const lockProbe = (filename: string) =>
-  Effect.gen(function* () {
-    const peer = Context.get(yield* Layer.build(SqliteLive({ filename })), SqlClient)
-    yield* peer`PRAGMA busy_timeout=0`
-    const run = Effect.runSyncWith(yield* Effect.context<never>())
-    return () => {
-      const acquired = run(Effect.result(peer`BEGIN IMMEDIATE`))
-      if (Result.isFailure(acquired)) {
-        expect(String(acquired.failure.cause.cause)).toMatch(/locked|busy/i)
-        return true
-      }
-      run(peer`ROLLBACK`)
-      return false
-    }
-  })
 
 const callbacks = (record: (kind: string) => void) => {
   const provider = new ScriptedProvider([{ text: "done" }])

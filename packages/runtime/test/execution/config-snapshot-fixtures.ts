@@ -1,12 +1,13 @@
 import { expect } from "@effect/vitest"
-import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
+import { ConfigProvider, Context, Effect, FileSystem, Layer, Result } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { project } from "#conformance/scenarios/harness.ts"
-import { PlatformLive } from "#platform"
+import { PlatformLive, SqliteLive } from "#platform"
 import { commandRegistry } from "#runtime/cli/shared.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
-import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+import { asOpened, inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 export type Entry = "commandRegistry" | "Registry.layer" | "makeLayer"
 export const entries: readonly Entry[] = ["commandRegistry", "Registry.layer", "makeLayer"]
@@ -39,16 +40,15 @@ const projectDirectory = Effect.fnUntraced(function* (setup: ExtendedSetup) {
   return root
 })
 
-export const fromRegistry = <A, E, R>(
-  entry: Entry,
+// A disk loader's runtime over the given stores.
+export const onDisk = <A, E, R, ROut, E2, R2>(
+  entry: Exclude<Entry, "makeLayer">,
   setup: ExtendedSetup,
   config: ConfigProvider.ConfigProvider,
   body: Effect.Effect<A, E, R>,
-  stores = inMemory,
+  stores: Layer.Layer<ROut, E2, R2>,
 ) =>
   Effect.gen(function* () {
-    if (entry === "makeLayer")
-      return yield* body.pipe(Effect.provide(makeLayer(setup, { stores, configProvider: config })))
     const root = yield* projectDirectory(setup)
     const layer = entry === "commandRegistry" ? commandRegistry(root, 30) : Registry.layer(root)
     const runtime = Layer.provideMerge(supervisorLayer(), stores).pipe(
@@ -59,7 +59,40 @@ export const fromRegistry = <A, E, R>(
       expect((yield* Registry).issues).toEqual([])
       return yield* body
     }).pipe(Effect.provide(runtime))
+  })
+
+// The commandRegistry entry runs over the stores as `openDatabase` gives them to the CLI.
+export const fromRegistry = <A, E, R>(
+  entry: Entry,
+  setup: ExtendedSetup,
+  config: ConfigProvider.ConfigProvider,
+  body: Effect.Effect<A, E, R>,
+  stores = inMemory,
+) =>
+  Effect.gen(function* () {
+    if (entry === "makeLayer")
+      return yield* body.pipe(Effect.provide(makeLayer(setup, { stores, configProvider: config })))
+    if (entry === "commandRegistry") return yield* onDisk(entry, setup, config, body, asOpened(stores))
+    return yield* onDisk(entry, setup, config, body, stores)
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+
+// The peer attempts to acquire SQLite's actual lock. This also detects a callback run in a fresh Effect fiber
+// which no longer carries the transaction service of its caller.
+export const lockProbe = (filename: string) =>
+  Effect.gen(function* () {
+    const peer = Context.get(yield* Layer.build(SqliteLive({ filename })), SqlClient)
+    yield* peer`PRAGMA busy_timeout=0`
+    const run = Effect.runSyncWith(yield* Effect.context<never>())
+    return () => {
+      const acquired = run(Effect.result(peer`BEGIN IMMEDIATE`))
+      if (Result.isFailure(acquired)) {
+        expect(String(acquired.failure.cause.cause)).toMatch(/locked|busy/i)
+        return true
+      }
+      run(peer`ROLLBACK`)
+      return false
+    }
+  })
 
 export const startupOnly = (values: Readonly<Record<string, string>> = {}) => {
   let closed = false
