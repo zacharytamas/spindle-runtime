@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-2, the ledger has 1011 statements: 604 covered, 28 partial, 295 planned, 58 deferred, and 26 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. 1988 tests in 139 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-2, the ledger has 1011 statements: 604 covered, 28 partial, 295 planned, 58 deferred, and 26 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. 1995 tests in 139 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
