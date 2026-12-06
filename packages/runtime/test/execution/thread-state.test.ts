@@ -474,7 +474,7 @@ describe("ThreadState", () => {
             ConfigProvider.make((path) =>
               path[0] === "SPINDLE_UNREADABLE"
                 ? Effect.fail(new ConfigProvider.SourceError({ message: "the configuration store is offline" }))
-                : Effect.succeed(undefined),
+                : Effect.undefined,
             ),
           ),
         ),

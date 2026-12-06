@@ -441,12 +441,14 @@ export const makeRunStore = (db: Database) => {
     message.attachments?.length
       ? writeRefs(threadId, { content: message.content, attachments: message.attachments }, [], { redact }).pipe(
           Effect.map((kept): RepairedResult => ({ ...message, ...kept })),
-          Effect.catchTag("FileRefused", (error) => {
-            const retry = refusedResult(message, [], error, redact)
-            return retry === undefined ? Effect.die(error) : keptRepair(threadId, retry, redact)
+          Effect.catchTags({
+            FileRefused: (error) => {
+              const retry = refusedResult(message, [], error, redact)
+              return retry === undefined ? Effect.die(error) : keptRepair(threadId, retry, redact)
+            },
+            // A repair writes no pending file, so no file metadata can fail to encode.
+            ValueNotJson: Effect.die,
           }),
-          // A repair writes no pending file, so no file metadata can fail to encode.
-          Effect.catchTag("ValueNotJson", Effect.die),
         )
       : Effect.succeed(message)
   // Ownership decision 4 and review R9: a wait's answer repairs its call with the text the parent's own classification

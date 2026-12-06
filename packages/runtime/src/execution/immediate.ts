@@ -241,10 +241,9 @@ export const announceChildren = Effect.fnUntraced(
       })
     }
   },
-  Effect.catch((error) =>
-    error instanceof SetupError
-      ? Effect.fail(error)
-      : Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`),
+  Effect.catchIf(
+    (error) => !(error instanceof SetupError),
+    (error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`),
   ),
 )
 

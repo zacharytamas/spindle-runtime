@@ -198,8 +198,9 @@ it.effect("finding 7 rule C3 sibling sends install their tree's settings in comm
     const address = yield* stateAtRest(root.id)
     const seen: Array<string> = []
     // Send A pauses at its first yield point after its queue row commits, and send B commits after it.
+    const services = yield* Effect.context<never>()
     const rows = sql`SELECT seq FROM queue WHERE thread_id = ${root.id}`
-    const pause = pausing(() => Effect.runSync(rows).length > 0)
+    const pause = pausing(() => Effect.runSyncWith(services)(rows).length > 0)
     const sendA = supervisor.send(root.id, "A", observing(seen, "A", "final marker"))
     const a = yield* Effect.forkChild(sendA.pipe(Effect.provideService(Scheduler.Scheduler, pause.scheduler)))
     yield* Effect.promise(() => pause.cut.opened)

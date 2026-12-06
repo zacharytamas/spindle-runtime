@@ -586,10 +586,8 @@ function environment(
     envType: async (name) => {
       if (typeof name !== "string") return invalid("envType takes a string name")
       return read(
-        Effect.flatMap(classified, (known) =>
-          Effect.map(store.getEnv(state.thread.id, name, origin), (row) =>
-            row ? learnRow(known.secrets, row) : "secret",
-          ),
+        Effect.zipWith(classified, store.getEnv(state.thread.id, name, origin), (known, row) =>
+          row ? learnRow(known.secrets, row) : "secret",
         ),
       )
     },
@@ -1055,7 +1053,8 @@ const relayedState = (authority: Authority, control: ThreadControl) =>
     const agent = yield* assignedAgent(target.agentId)
     const hooks: HookScope = {
       set: { byPosition: new Map() },
-      stateFor: () => Effect.runSync(Effect.die(new Error("A handle on another thread runs no hook of its target"))),
+      stateFor: () =>
+        Effect.runSyncWith(services)(Effect.die(new Error("A handle on another thread runs no hook of its target"))),
     }
     return makeThreadState({
       thread: target,
