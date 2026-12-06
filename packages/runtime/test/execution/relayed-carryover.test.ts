@@ -151,10 +151,7 @@ it.effect("C36: queueTool refuses a classified name before formatting an invalid
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 
-// Fix round 2, T5: a synchronous member completes with the declarations of the agent its gate identified, or refuses
-// before any admission. Here the new agent's declarations need an asynchronous configuration read, so a synchronous
-// queueTool refuses and agentId reports the new agent. After an await the same call admits under the new policy.
-it.effect("C32: a synchronous member refuses when its gate's agent cannot be classified synchronously", () => {
+it.effect("C32: the first synchronous queueTool after handoff admits under the new policy", () => {
   const noop = defineTool({ description: "Acknowledge", execute: async () => ok("acknowledged") })
   const { setup } = treeSetup({}, { tools: { noop } })
   const project = {
@@ -208,18 +205,13 @@ it.effect("C32: a synchronous member refuses when its gate's agent cannot be cla
     asynchronous = true
     const admissions = yield* recordAdmissions
     const visible = live.agentId
-    expect(() => live.queueTool("noop", {})).toThrow(expect.objectContaining({ _tag: "DeclarationsPending" }))
-    expect({ reads: reads > 0, visible, covered, admitted: yield* admissions(ref) }).toEqual({
-      reads: true,
-      visible: "successor",
-      covered: undefined,
-      admitted: [],
-    })
-    yield* Effect.promise(() => live.getValue("after-an-await"))
     live.queueTool("noop", {})
-    expect({ covered, admitted: (yield* admissions(ref)).length }).toEqual({ covered: true, admitted: 1 })
-  }).pipe(
-    Effect.provideService(ConfigProvider.ConfigProvider, settings),
-    Effect.provide(makeLayer(project, { stores })),
-  )
+    expect({ reads, visible, covered, admitted: yield* admissions(ref) }).toMatchObject({
+      reads: 0,
+      visible: "successor",
+      covered: true,
+      admitted: [{ kind: "tool" }],
+    })
+    yield* settled(ref)
+  }).pipe(Effect.provide(makeLayer(project, { stores, configProvider: settings })))
 })

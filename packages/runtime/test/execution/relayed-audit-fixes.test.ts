@@ -561,7 +561,7 @@ for (const position of [
 }
 
 for (const exit of ["success", "rejection", "publication"] as const) {
-  it.effect(`Recheck 3 C41: the fourth declaration miss is final on ${exit}`, () => {
+  it.effect(`Recheck 3 C41: the first transaction classifies its new identity on ${exit}`, () => {
     const identities = ["recipient1", "recipient2", "recipient3", "recipient4"]
     let reads = 0
     let calls = 0
@@ -610,35 +610,20 @@ for (const exit of ["success", "rejection", "publication"] as const) {
       caller = id
       const input: Record<string, unknown> = {}
       if (exit === "rejection") input.loop = input
-      let message = ""
-      const result = yield* Effect.promise(() =>
-        attempt(() =>
-          live.invokeTool("worker", input).catch((error: Error) => {
-            message = error.message
-            throw error
-          }),
-        ),
-      )
+      const result = yield* Effect.promise(() => live.invokeTool("worker", input).catch((error: Error) => error.name))
       const target = yield* row(ref)
-      // Final recheck blocker 1: a refusal after the tool ran must not tell the caller to retry it.
-      expect(message).toContain(
-        exit === "rejection" ? "Call it again after an await" : "Calling it again runs the tool again",
-      )
       expect({ result, reads, calls, state: target?.run_state, reason: target?.run_reason }).toMatchObject({
-        result: "DeclarationsPending",
-        reads: 4,
+        result: exit === "rejection" ? "ValueNotJson" : ok("1"),
+        reads: 1,
         calls: exit === "rejection" ? 0 : 1,
         state: "idle",
         ...(exit === "rejection" ? {} : { reason: "direct_tool" }),
       })
-    }).pipe(
-      Effect.provideService(ConfigProvider.ConfigProvider, config),
-      Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores })),
-    )
+    }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores, configProvider: config })))
   })
 }
 
-it.effect("Recheck 4 C41: a singleton continuation stops after four consecutive recipient misses", () => {
+it.effect("Recheck 4 C41: a singleton continuation admits once under the recipient at commit", () => {
   const admitted = gate()
   const identities = ["recipient1", "recipient2", "recipient3", "recipient4"]
   let child = ""
@@ -693,14 +678,11 @@ it.effect("Recheck 4 C41: a singleton continuation stops after four consecutive 
     try {
       yield* Effect.promise(() => Promise.race([admitted.opened, outcome]))
       const messages = (yield* entries(child)).filter((r) => r.kind === "message")
-      expect({ attempts, admissions: messages.length }).toEqual({ attempts: 4, admissions: 0 })
+      expect({ attempts, admissions: messages.length }).toEqual({ attempts: 1, admissions: 1 })
     } finally {
       yield* ThreadSupervisor.use((s) => s.abort(ref))
       yield* TestClock.adjust("251 millis")
       yield* Effect.promise(() => outcome)
     }
-  }).pipe(
-    Effect.provideService(ConfigProvider.ConfigProvider, config),
-    Effect.provide(makeLayer({ ...setup, prompts, agents }, { stores })),
-  )
+  }).pipe(Effect.provide(makeLayer({ ...setup, prompts, agents }, { stores, configProvider: config })))
 })
