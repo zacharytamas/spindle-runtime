@@ -21,6 +21,7 @@ import {
   verifyDelivery,
 } from "#runtime/test/execution/upward-fixtures.ts"
 import { storeAt, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { plainSelect, sealedFor } from "#runtime/test/store/env-rows.ts"
 
 const keeper = defineHook({
   id: "learn",
@@ -32,7 +33,7 @@ const keeper = defineHook({
 const tokenOf = (ref: string) =>
   SqlClient.use((sql) =>
     Effect.map(
-      sql<{ value: string }>`SELECT value FROM thread_env WHERE thread_id=${ref} AND name='TOKEN' AND type='secret'`,
+      plainSelect(sql, ["value"], (r) => r.thread_id === ref && r.name === "TOKEN" && r.type === "secret"),
       (rows) => {
         expect(rows).toHaveLength(1)
         const [row] = rows
@@ -133,7 +134,8 @@ it.effect("rule 43 and decision 7 a failed start redacts a hook id known as a se
     const parent = yield* env.park,
       ref = yield* childOf(parent.id),
       sql = yield* SqlClient
-    yield* sql`INSERT INTO thread_env(thread_id,name,value,type) VALUES (${ref},'HOOK',${name},'secret')`
+    yield* sql`INSERT INTO thread_env(thread_id,name,sealed,type)
+      VALUES (${ref},'HOOK',${yield* sealedFor(sql, ref, "HOOK", name)},'secret')`
     yield* sendMessage(ref, "go")
     expect((yield* row(ref))?.start_failed_at).toEqual(expect.any(Number))
     yield* clean(parent.id, ref, name)
@@ -251,7 +253,8 @@ it.live(
               (yield* storedMessages(child)).messages.some((m) => m.role === "assistant" && m.content === token),
             ).toBe(true)
             expect(yield* row(child)).toMatchObject({ run_state: "idle", session_turns: 1 })
-            yield* sql`UPDATE thread_env SET value=${crypto.randomUUID()} WHERE thread_id=${child} AND name='TOKEN'`
+            const rotated = yield* sealedFor(sql, child, "TOKEN", crypto.randomUUID())
+            yield* sql`UPDATE thread_env SET sealed=${rotated} WHERE thread_id=${child} AND name='TOKEN'`
           }
         }
         expect((yield* row(child))?.run_reason).toBe("max_session_turns")

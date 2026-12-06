@@ -20,13 +20,10 @@ import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+import { plainSelect } from "#runtime/test/store/env-rows.ts"
 
 const rawEnvRows = (threadId: string) =>
-  SqlClient.use(
-    (sql) =>
-      sql<{ name: string; value: string; type: string }>`
-        SELECT name, value, type FROM thread_env WHERE thread_id = ${threadId} ORDER BY name`,
-  )
+  SqlClient.use((sql) => plainSelect(sql, ["name", "value", "type"], (row) => row.thread_id === threadId))
 
 describe("Typed thread values, setEnv, and secret classification", () => {
   it.effect(
