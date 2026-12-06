@@ -7,11 +7,11 @@ import { direct, fromFile } from "#runtime/test/store/sealed-fixtures.ts"
 
 export const peer = new URL("sealed-peer.ts", import.meta.url).pathname
 
-export const launch = (runtime: string, script: string, args: readonly string[], key?: string) =>
+export const launch = (runtime: string, script: string, args: readonly string[], key?: string, file?: string) =>
   Effect.gen(function* () {
     const child = yield* ChildProcess.make(runtime, ["--conditions=spindle-source", script, ...args], {
       extendEnv: true,
-      env: { [direct]: key, [fromFile]: undefined, NODE_NO_WARNINGS: "1" },
+      env: { [direct]: key, [fromFile]: file, NODE_NO_WARNINGS: "1" },
     })
     return yield* Effect.all(
       {

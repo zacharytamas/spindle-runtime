@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Effect, FileSystem, Layer, Result } from "effect"
 import { Command } from "effect/cli"
+import { platformName } from "#platform"
 import { spindle } from "#runtime/cli/main.ts"
 import { openDatabase } from "#runtime/cli/shared.ts"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { main } from "#runtime/test/cli/processes.ts"
 import { startupOnly } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import {
@@ -17,6 +19,7 @@ import {
   seed,
   settings,
 } from "#runtime/test/store/sealed-fixtures.ts"
+import { launch } from "#runtime/test/store/sealed-process-fixtures.ts"
 
 const noncanonical = (key: string) => {
   // A 32-byte key ends with one '=' and two zero pad bits. Set one ignored bit.
@@ -123,5 +126,70 @@ describe("CLI startup settings", () => {
         }),
       ),
     10000,
+  )
+})
+
+// Audit fix round 1, findings 3 and 5: a real `spindle status` reads the two settings from its own environment.
+const status = (db: string, key: string | undefined, file: string | undefined) =>
+  launch(platformName, main, ["status", "missing", "--db", db], key, file)
+const refusedBeforeSchema = (db: string, result: Effect.Success<ReturnType<typeof status>>) =>
+  Effect.gen(function* () {
+    expect(result.code, result.err).not.toBe(0)
+    expect(result.err).toMatch(/encryption key/i)
+    if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db)))
+      expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toEqual([])
+  })
+
+describe("key settings at command startup", () => {
+  it.live(
+    "a key pasted into the key file setting is named in no refusal",
+    () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          const pasted = randomKey()
+          const result = yield* status(db, undefined, pasted)
+          yield* refusedBeforeSchema(db, result)
+          expect(result.err).toContain(fromFile)
+          expect(result.out + result.err).not.toContain(pasted)
+          const refused = yield* Effect.flip(
+            ThreadStore.pipe(Effect.provide(openDatabase(db, settings(undefined, pasted)))),
+          )
+          expect(refused._tag).toBe("InvalidEncryptionKey")
+          for (const text of [refused.message, String(refused), JSON.stringify(refused)])
+            expect(text).not.toContain(pasted)
+        }),
+      ),
+    15000,
+  )
+
+  it.live(
+    "a key file that starts with a UTF-8 byte order mark refuses to start",
+    () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          const key = randomKey()
+          const file = `${db}.key`
+          yield* FileSystem.FileSystem.use((fs) => fs.writeFileString(file, `\uFEFF${key}\n`))
+          const result = yield* status(db, undefined, file)
+          yield* refusedBeforeSchema(db, result)
+          expect(result.out + result.err).not.toContain(key)
+        }),
+      ),
+    15000,
+  )
+
+  it.live(
+    "an empty key file setting beside an inline key refuses as both set",
+    () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          const key = randomKey()
+          const result = yield* status(db, key, "")
+          yield* refusedBeforeSchema(db, result)
+          expect(result.err).toContain(`set ${direct} or ${fromFile}, not both`)
+          expect(result.out + result.err).not.toContain(key)
+        }),
+      ),
+    15000,
   )
 })
