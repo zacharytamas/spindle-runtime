@@ -52,6 +52,61 @@ function callerAbort() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
+// Fix round 1, F5: a caller abort rejects with fixed text, before dispatch and during it, so the signal's reason, its
+// nested cause and its stack never come back through the rejection.
+const abortReason = () => {
+  const reason = new Error("fixture-abort-reason", { cause: new Error("fixture-abort-origin") })
+  reason.stack = "fixture-abort-stack"
+  return reason
+}
+const disclosed = (error: unknown) =>
+  JSON.stringify(error, (_, item) =>
+    item instanceof Error ? { ...item, message: item.message, stack: item.stack, cause: item.cause } : item,
+  )
+
+function abortText() {
+  const before = new AbortController()
+  before.abort(abortReason())
+  const during = new AbortController()
+  const entered = gate()
+  const finish = gate()
+  const provider = new ScriptedDecisionProvider([
+    async () => {
+      entered.release()
+      await finish.opened
+      return answer()
+    },
+  ])
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const early = yield* Effect.promise(() =>
+      state.decide({ ...optionsFor(provider.factory), signal: before.signal }).catch((error: unknown) => error),
+    )
+    const call = state
+      .decide({ ...optionsFor(provider.factory), signal: during.signal })
+      .catch((error: unknown) => error)
+    yield* Effect.promise(() => reached(entered, call, "decision provider entry"))
+    during.abort(abortReason())
+    finish.release()
+    const late = yield* Effect.promise(() => call)
+    expect(
+      [early, late].map((error) => ({
+        tag: Reflect.get(Object(error), "_tag"),
+        message: Reflect.get(Object(error), "message"),
+        cause: Reflect.get(Object(error), "cause"),
+        discloses: disclosed(error).includes("fixture-abort"),
+      })),
+    ).toEqual(
+      Array.from({ length: 2 }, () => ({
+        tag: "DecisionAborted",
+        message: "The caller's signal aborted this decision",
+        cause: undefined,
+        discloses: false,
+      })),
+    )
+  }).pipe(Effect.provide(decisionLayer))
+}
+
 function callbackReturn() {
   const entered = gate()
   const leave = gate()
@@ -92,6 +147,8 @@ function callbackReturn() {
 
 describe("decision lifetime", () => {
   it.effect("forwards a caller abort during dispatch and discards the provider's later success", callerAbort)
+
+  it.effect("rejects a caller abort with fixed text that carries none of the signal's reason", abortText)
 
   it.effect("discards a receipt after an at-rest hook returns with no flow abort or clock advance", callbackReturn)
 

@@ -35,8 +35,9 @@ class DecisionFailed extends Data.TaggedError("DecisionFailed")<{ readonly messa
 
 class Thrown extends Data.TaggedError("Thrown")<{ readonly cause: unknown }> {}
 
-// The caller's signal ended the call. The cause is the signal's reason, which the caller supplied.
-class DecisionAborted extends Data.TaggedError("DecisionAborted")<{ readonly cause: unknown }> {
+// The caller's signal ended the call. Fix round 1, F5: the rejection carries fixed text only, never the signal's reason,
+// its cause or its stack, which the caller still holds on its own signal.
+class DecisionAborted extends Data.TaggedError("DecisionAborted") {
   override get message() {
     return "The caller's signal aborted this decision"
   }
@@ -136,7 +137,7 @@ const build = (factory: DecisionProviderFactory, config: ProviderFactoryConfig, 
 // The caller's signal ends the call, which interrupts the dispatch and so aborts the provider's signal.
 const callerAbort = (signal: AbortSignal) =>
   Effect.callback<never, DecisionAborted>((resume) => {
-    const abort = () => resume(Effect.fail(new DecisionAborted({ cause: signal.reason })))
+    const abort = () => resume(Effect.fail(new DecisionAborted()))
     signal.addEventListener("abort", abort, { once: true })
     return Effect.sync(() => signal.removeEventListener("abort", abort))
   })
@@ -186,7 +187,7 @@ const decision = <Q extends DecisionQuestions>(state: StateContext, origin: Writ
       secrets.values,
     )
     const { signal } = options
-    if (signal?.aborted) return yield* new DecisionAborted({ cause: signal.reason })
+    if (signal?.aborted) return yield* new DecisionAborted()
     const deadline = state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
     const settled = yield* dispatch(instance, request, signal, deadline).pipe(
       Effect.map((result): Result.Result<DecisionResult<Q>, Thrown> => Result.succeed(result)),
