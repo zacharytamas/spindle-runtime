@@ -1,0 +1,126 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import * as Statement from "effect/sql/Statement"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { pendingWake } from "#runtime/test/execution/durable-work-fixtures.ts"
+import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+
+const seedIdle = SqlClient.use((sql) =>
+  Effect.gen(function* () {
+    // Both the 0017 baseline and the migrated schema can run the identical workload.
+    const rooted = (yield* sql`PRAGMA table_info(threads)`).some((column) => column.name === "root_id")
+    const id = "'idle-' || n"
+    const parent = "CASE WHEN n%2=0 THEN 'idle-' || (n-1) END"
+    yield* sql.unsafe(`WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<10000)
+    INSERT INTO threads(id,parent_id,agent_id,arguments,created_at,initialized_at${rooted ? ",root_id" : ""})
+    SELECT ${id},${parent},'assistant','{}',0,CASE WHEN n%2=0 THEN 1 END${rooted ? `,coalesce(${parent},${id})` : ""} FROM ids`)
+    yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake)
+    SELECT id,'message','{"role":"user","content":"parked"}',0,0 FROM threads`
+    yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake,disposition)
+      SELECT id,'message','null',0,1,'failed_delivery' FROM threads`
+    expect(yield* sql`SELECT count(*) AS idle FROM threads WHERE run_state='idle'`).toEqual([{ idle: 10000 }])
+  }),
+)
+
+// Count the fixture rows selected by each partial index's actual predicate. An index
+// covering every pending entry or every child is still proportional to idle threads.
+const sparseIndexes = (table: "threads" | "queue", members: number) =>
+  SqlClient.use((sql) =>
+    Effect.gen(function* () {
+      const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema
+    WHERE type='index' AND tbl_name=${table} AND sql IS NOT NULL`
+      const names: string[] = []
+      for (const index of schema) {
+        const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/i)?.[1]
+        if (!predicate) continue
+        const [count] = yield* sql.unsafe<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${predicate}`)
+        if (count?.n === members) names.push(index.name)
+      }
+      return names
+    }),
+  )
+
+// SQLite can print "SCAN c" for either a base table or a bounded materialized CTE aliased c.
+// The bytecode identifies the physical b-tree. Temporary cursors have no sqlite_schema root page.
+const plansFor = (statements: ReadonlyArray<ReturnType<Statement.Statement<unknown>["compile"]>>) =>
+  SqlClient.use((sql) =>
+    Effect.gen(function* () {
+      const schema = yield* sql<{
+        rootpage: number
+        name: string
+      }>`SELECT rootpage,name FROM sqlite_schema WHERE rootpage>0`
+      const names = new Map(schema.map((row) => [row.rootpage, row.name]))
+      const details: string[] = [],
+        walks: string[] = []
+      for (const [query, params] of statements) {
+        const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params)
+        details.push(...plan.map((row) => row.detail))
+        const code = yield* sql.unsafe<{ opcode: string; p1: number; p2: number; p3: number }>(
+          `EXPLAIN ${query}`,
+          params,
+        )
+        const cursors = new Map<number, string>()
+        for (const { opcode, p1, p2, p3 } of code) {
+          if (opcode === "OpenRead" && p3 === 0) {
+            const name = names.get(p2)
+            if (name) cursors.set(p1, name)
+          } else if (opcode.startsWith("Open") || opcode === "Close") cursors.delete(p1)
+          else if (opcode === "Rewind" || opcode === "Last") {
+            const name = cursors.get(p1)
+            if (name) walks.push(name)
+          }
+        }
+      }
+      return { details, walks }
+    }),
+  )
+
+describe("database obligations", () => {
+  it.effect("the production read finds both kinds of work through partial indexes among 10,000 idle threads", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      const runs = yield* RunStore
+      const sql = yield* SqlClient
+      yield* seedIdle
+      const root = yield* threads.createThread({ agentId: "assistant" })
+      const other = yield* threads.createThread({ agentId: "assistant" })
+      const child = yield* seedChild(other.id)
+      yield* pendingWake(root.id, "one")
+      yield* pendingWake(root.id, "two")
+      yield* sql`ANALYZE`
+      const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = []
+      const ids = yield* runs.treeObligations(null).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          Effect.sync(() => {
+            statements.push(statement.compile())
+            return statement
+          }),
+        ),
+      )
+      const { details, walks } = yield* plansFor(statements)
+      const queueIndexes = yield* sparseIndexes("queue", 2)
+      const childIndexes = yield* sparseIndexes("threads", 1)
+      const used = (name: string) =>
+        details.some((line) => line.includes(`INDEX ${name}`) && line.split(`INDEX ${name}`)[1]?.match(/^(?:\s|$)/))
+      const indexes = [...childIndexes, ...queueIndexes]
+      const fullScans = walks.filter((name) => !indexes.includes(name))
+      expect(
+        {
+          ids: [...ids].sort(),
+          queue: queueIndexes.some(used),
+          children: childIndexes.some(used),
+          fullScans,
+        },
+        details.join("\n"),
+      ).toEqual({
+        ids: [root.id, child.id].sort(),
+        queue: true,
+        children: true,
+        fullScans: [],
+      })
+    }).pipe(Effect.provide(inMemory)),
+  )
+})
