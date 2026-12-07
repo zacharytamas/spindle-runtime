@@ -646,7 +646,8 @@ export const makeRunStore = (db: Database) => {
             ? sql<{ id: string }>`SELECT t.id FROM threads t WHERE t.id IN (
                 SELECT thread_id FROM queue INDEXED BY queue_woken WHERE disposition = 'pending' AND wake = 1
                 UNION SELECT id FROM threads INDEXED BY threads_unstarted
-                WHERE parent_id IS NOT NULL AND initialized_at IS NULL)
+                WHERE parent_id IS NOT NULL AND initialized_at IS NULL AND terminated_at IS NULL
+                  AND start_failed_at IS NULL)
               AND ${startable(holder)}`
             : sql<{ id: string }>`WITH RECURSIVE tree(id) AS (SELECT root_id FROM threads WHERE id = ${threadId}
                 UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)

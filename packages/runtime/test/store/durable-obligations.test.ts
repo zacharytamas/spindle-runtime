@@ -124,3 +124,34 @@ describe("database obligations", () => {
     }).pipe(Effect.provide(inMemory)),
   )
 })
+
+// Audit finding 11: a child that terminated or failed to start before its initialization is no obligation, so the
+// file-wide read must not visit it. A zero-work file with 10,000 such children leaves both partial indexes empty.
+it.effect("the production read visits no terminal child among 10,000 terminated or failed-start children", () =>
+  Effect.gen(function* () {
+    const runs = yield* RunStore
+    const sql = yield* SqlClient
+    const root = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
+    yield* sql.unsafe(`WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<10000)
+      INSERT INTO threads(id,parent_id,agent_id,arguments,created_at,terminated_at,start_failed_at)
+      SELECT 'ended-' || n,'${root.id}','assistant','{}',0,CASE WHEN n%2=0 THEN 1 END,CASE WHEN n%2=1 THEN 1 END
+      FROM ids`)
+    yield* sql`ANALYZE`
+    const ids = yield* runs.treeObligations(null)
+    const members = yield* SqlClient.use((sql) =>
+      Effect.gen(function* () {
+        const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema
+          WHERE type='index' AND name IN ('threads_unstarted','queue_woken')`
+        const counts: Record<string, number> = {}
+        for (const index of schema) {
+          const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/i)?.[1] ?? "1"
+          const table = index.name === "queue_woken" ? "queue" : "threads"
+          const [row] = yield* sql.unsafe<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${predicate}`)
+          counts[index.name] = row?.n ?? -1
+        }
+        return counts
+      }),
+    )
+    expect({ ids, members }).toEqual({ ids: [], members: { threads_unstarted: 0, queue_woken: 0 } })
+  }).pipe(Effect.provide(inMemory)),
+)

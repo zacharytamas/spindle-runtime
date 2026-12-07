@@ -21,6 +21,8 @@ export default Effect.gen(function* () {
       WHERE id = NEW.id;
     END`
   yield* sql`CREATE INDEX queue_woken ON queue (thread_id) WHERE disposition = 'pending' AND wake = 1`
-  yield* sql`CREATE INDEX threads_unstarted ON threads (id) WHERE parent_id IS NOT NULL AND initialized_at IS NULL`
+  // Audit finding 11: only an eligible child, so a terminated or failed start adds nothing to a poll.
+  yield* sql`CREATE INDEX threads_unstarted ON threads (id) WHERE parent_id IS NOT NULL AND initialized_at IS NULL
+    AND terminated_at IS NULL AND start_failed_at IS NULL`
   yield* sql`CREATE INDEX threads_scripted ON threads (script_holder) WHERE script_holder IS NOT NULL`
 })
