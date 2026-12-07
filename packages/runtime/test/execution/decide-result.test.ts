@@ -29,6 +29,31 @@ function malformedResults(): Record<string, DecisionStep> {
   }
 }
 
+// Fix round 2, F8: the recheck's results that fulfilled the typed API with missing or non-numeric counts, or with maps
+// that describe no choice or level of the question, and a legend description that is not decision context.
+function offSchemaResults(): Record<string, DecisionStep> {
+  const result = answer()
+  const { route, grade, ready } = result.answers
+  const answers = (given: Record<string, unknown>) => raw({ ...result, answers: given })
+  return {
+    "empty usage": raw({ ...result, usage: {} }),
+    "string token count": raw({ ...result, usage: { ...result.usage, totalTokens: "9" } }),
+    "string cost": raw({ ...result, usage: { ...result.usage, cost: "0.001" } }),
+    "probability key outside the options": answers({
+      route: { ...route, probabilities: { unknown: 1 } },
+      grade,
+      ready,
+    }),
+    "probability key outside the levels": answers({ route, grade: { ...grade, probabilities: { "2": 1 } }, ready }),
+    "legend index outside the levels": answers({
+      route,
+      grade: { ...grade, legend: { "0": "low", "200": "x" } },
+      ready,
+    }),
+    "legend description not context": answers({ route, grade: { ...grade, legend: { "0": 5 } }, ready }),
+  }
+}
+
 describe("decision result", () => {
   it.effect(
     "returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged",
@@ -52,5 +77,31 @@ describe("decision result", () => {
       })
       expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
     }).pipe(Effect.provide(decisionLayer)),
+  )
+
+  it.effect(
+    "refuses counts that are not numbers and keys outside the question, and returns a partial map as given",
+    () =>
+      Effect.gen(function* () {
+        const state = yield* resting
+        const cases = offSchemaResults()
+        const base = answer()
+        const partial = {
+          ...base,
+          answers: { ...base.answers, route: { ...base.answers.route, probabilities: { middle: 1 } } },
+        }
+        const outcomes = yield* Effect.promise(async () => {
+          const seen: Record<string, unknown> = {}
+          for (const [name, step] of Object.entries(cases))
+            seen[name] = await attempt(() => state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)))
+          seen.partial = await state.decide(optionsFor(new ScriptedDecisionProvider([partial]).factory))
+          return seen
+        })
+        expect(outcomes).toEqual({
+          ...Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])),
+          partial,
+        })
+        expect(outcomes.partial).toBe(partial)
+      }).pipe(Effect.provide(decisionLayer)),
   )
 })
