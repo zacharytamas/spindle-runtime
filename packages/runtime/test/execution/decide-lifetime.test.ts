@@ -9,10 +9,11 @@ import { attempt, gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { answer, decisionLayer, heldFlow, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
-import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { reached, recover } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 function ignoringSignal() {
   const entered = gate()
@@ -265,6 +266,67 @@ function reusedSignal() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
+// Fix round 2, F3: two relayed decisions wait in their providers while another process recovers their source flow. The
+// one that answers and the one that throws a diagnostic both reject with HandleExpired, so the caller sees nothing of
+// what either provider returned.
+const releasedAfterRecovery = (resume: ReturnType<typeof gate>) => {
+  const success = gate()
+  const failure = gate()
+  const answering = new ScriptedDecisionProvider([
+    async () => {
+      success.release()
+      await resume.opened
+      return answer()
+    },
+  ])
+  const throwing = new ScriptedDecisionProvider([
+    async () => {
+      failure.release()
+      await resume.opened
+      throw new Error("public provider diagnostic")
+    },
+  ])
+  return { success, failure, answering, throwing }
+}
+
+function recoveredSource() {
+  const hold = heldFlow()
+  const resume = gate()
+  const { setup } = treeSetup({}, { tools: { hold: hold.tool } })
+  const providers = releasedAfterRecovery(resume)
+  return withDatabaseFile((filename) =>
+    Effect.gen(function* () {
+      const { id, root, ref } = yield* family
+      const flow = yield* Effect.promise(() => hold.open(root))
+      try {
+        const relay = yield* Effect.promise(() => childHandle(flow.state, ref))
+        const succeeded = attempt(() => relay.decide(optionsFor(providers.answering.factory)))
+        const failed = relay.decide(optionsFor(providers.throwing.factory)).then(
+          () => "returned",
+          (error: unknown) => ({
+            tag: Reflect.get(Object(error), "_tag"),
+            message: Reflect.get(Object(error), "message"),
+          }),
+        )
+        yield* Effect.promise(() => reached(providers.success, succeeded, "answering provider"))
+        yield* Effect.promise(() => reached(providers.failure, failed, "throwing provider"))
+        yield* recover(filename, id)
+        resume.release()
+        const [answered, diagnostic] = yield* Effect.promise(() => Promise.all([succeeded, failed]))
+        expect({ answered, diagnostic }).toMatchObject({
+          answered: "HandleExpired",
+          diagnostic: { tag: "HandleExpired" },
+        })
+        expect(JSON.stringify(diagnostic)).not.toContain("public provider diagnostic")
+      } finally {
+        resume.release()
+        flow.release()
+        yield* Effect.promise(() => flow.done.catch(() => undefined))
+      }
+    }).pipe(Effect.provide(makeLayer(setup, { filename }))),
+  )
+}
+
 describe("decision lifetime", () => {
   it.effect(
     "rejects a caller abort that arrives while the receipt is screened, after the provider answered",
@@ -272,6 +334,10 @@ describe("decision lifetime", () => {
   )
 
   it.effect("leaves nothing of a settled decision on a caller signal reused for the next ones", reusedSignal)
+
+  it.effect("rejects both a provider's answer and its diagnostic once another process recovers the source flow", () =>
+    recoveredSource(),
+  )
 
   it.effect("forwards a caller abort during dispatch and discards the provider's later success", callerAbort)
 

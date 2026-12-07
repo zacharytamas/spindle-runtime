@@ -290,7 +290,8 @@ const taken = <Q extends DecisionQuestions>(options: DecideOptions<Q>): DecideOp
 
 // Fix round 2: the one entry of every handle kind. F7: a relayed handle calls it before its gate, so its options are
 // taken at the call. F6: the caller's signal can end the call until it returns, the receipt's screen included, and is
-// read again at the return.
+// read again at the return. F3: the call's outcome, a refusal or a provider's diagnostic as much as a result, is data
+// until the handle's liveness read and expiry check pass, so a handle whose flow ended returns nothing of the provider's.
 export const decideOn =
   (state: DecisionState, caller: Caller) =>
   async <const Q extends DecisionQuestions>(options: DecideOptions<Q>): Promise<DecisionResult<Q>> => {
@@ -298,9 +299,9 @@ export const decideOn =
     if (typeof call === "string") return invalid(call)
     const { signal } = call
     const work = decision(state, caller.origin, call)
-    const result = await caller.read(signal ? Effect.raceFirst(callerAbort(signal), work) : work)
-    // A receipt that arrives after the handle expired is discarded, even from a provider that ignored its signal.
+    const outcome = await caller.read(Effect.result(signal ? Effect.raceFirst(callerAbort(signal), work) : work))
     caller.check()
     if (signal?.aborted) throw new DecisionAborted()
-    return result
+    if (Result.isFailure(outcome)) throw outcome.failure
+    return outcome.success
   }
