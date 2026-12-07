@@ -2,10 +2,12 @@ import type { AgentDefinition } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
+import { declarationsOf } from "#runtime/execution/definition-facts.ts"
 import {
   type EnvScope,
   flagEnabled,
   hasLearnedOutside,
+  learnFacts,
   learnRow,
   lookupEnv,
   newSecrets,
@@ -14,7 +16,7 @@ import {
 } from "#runtime/execution/env.ts"
 import { agentHooks, countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
 import { requireParentHooks } from "#runtime/execution/parent-hooks.ts"
-import { declaredSides, learnSideSecrets, promptSecrets } from "#runtime/execution/prepare-sides.ts"
+import { promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { descriptionOf } from "#runtime/execution/relationships.ts"
@@ -28,7 +30,7 @@ import {
   relationshipsOf,
   SetupError,
 } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { ValueNotJson } from "#runtime/store/model.ts"
 import { type ChildRows, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -77,7 +79,8 @@ export interface Spawned {
 type SideConfig = AgentDefinition["sideA"]
 
 // R2: the parent's transfers are seeded before its flags, hints and relationships are read, and its declarations
-// classify what it holds as a run would.
+// classify what it holds as a run would. Design note rule 28: the declarations are its agent's facts, which an
+// exemption filters, so the create's transaction derives nothing.
 const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: SecretExemption) {
   const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
   const secrets: Secrets = {
@@ -85,9 +88,13 @@ const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: Secr
     threadEnv: (name) => Effect.succeed(rows.get(name)),
   }
   for (const row of rows.values()) learnRow(secrets, row)
-  const sides = yield* Effect.orElseSucceed(declaredSides(parent.agent), () => [])
-  yield* Effect.ignore(learnSideSecrets(sides, secrets, parent.agent))
-  return { secrets, sides }
+  const { facts } = yield* Registry
+  const declared = declarationsOf(facts, { agentId: parent.agent.qualifiedName, handoffEntry: null })
+  for (const name of declared.secrets.names) secrets.names.add(name)
+  for (const name of declared.secrets.agentText) secrets.agentText.add(name)
+  for (const name of declared.secrets.declaredText) secrets.declaredText.add(name)
+  learnFacts(secrets.values, declared.learned, exempt)
+  return { secrets, sides: declared.sides }
 })
 
 // Review finding 8: a side reads with its own prompt's declarations, as that side's run would.

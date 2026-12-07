@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     name: runtime,
+    setupFiles: ["packages/runtime/test/setup.ts"],
     include: ["packages/*/test/**/*.test.ts"],
   },
 })

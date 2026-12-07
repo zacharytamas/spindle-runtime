@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. The ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. 1917 tests in 122 files run on `main` on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. The ledger has 1011 statements: 601 covered, 28 partial, 295 planned, 61 deferred, and 26 not testable. M4-1 changes no ledger entry. 1950 tests in 131 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -141,8 +141,16 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 6. A child's implicit result entry (`execution/upward.ts`) enters the parent's queue without D1's existence check. Its references get the secret-path check at delivery, but not the check that the file exists (#76, fix round 1).
 7. R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
 8. The M3b-6 brief's 16 MiB relayed `writeFile` and three-link `setValue` benchmarks were never run. The thread-length guard passed (#79).
-9. A memo keyed on a provider snapshot. The declaration memo is keyed by the configuration provider, so a live provider that an embedder supplies and that changes a value in place keeps the declarations of its first value (M3b-6c brief, known limit B5).
-10. Read configuration outside every transaction. A create still resolves its transfers' provider fallback, classifies its new child, and spawns the child's tree inside its write transaction, so an asynchronous provider holds the connection (M3b-6c brief, known limits). One design should cover this, B5, and B6's retry.
+9. ~~A memo keyed on a provider snapshot.~~ Closed by M4-1. The memo is gone. Configuration is read once at startup into a snapshot, and each identity's declarations are facts computed then, so a provider that changes a value in place is seen at the next start (design note `server.md`, rules 27 to 29).
+10. ~~Read configuration outside every transaction.~~ Closed by M4-1. A transaction reads configuration from the snapshot alone, synchronously, and a create's parent reads its agent's facts, so no transaction reads the provider or runs package code. The retry of B6 and `DeclarationsPending` are deleted (rules 28 to 30).
+
+### M4
+
+1. A definition getter that throws once at startup and then recovers leaves its secret contribution out until the next start, and validation reports nothing (#87, audit).
+2. The converted C41 receipt and singleton tests in `relayed-audit-fixes.test.ts` prove one call or admission, but their data do not tell the recipients' policies apart. A recipient-specific marker would test what their titles claim (#87, audit).
+3. `marked` in `store/database.ts` wraps only `withTransaction`. A top-level `sql.safe.withTransaction` would open an unmarked transaction, and an `afterCommit` callback still sees the mark. No store uses either route (#87, recheck 1).
+4. A handle made inside a store transaction reads `instanceEnv` live after the commit, but its `env` fails with "the transaction has already ended", because it captured the transaction's client. No shipped caller makes a handle there (#87, recheck 1).
+5. The four rule-30 witnesses run on `asOpened`, which keeps a SQL client visible, so they passed against the transaction-detection defect. Only `config-snapshot-cli.test.ts` runs on the real `openDatabase` (#87, recheck 1).
 
 ## Rules for the next milestones
 

@@ -33,7 +33,7 @@ import {
   type ToolEntry,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import type { Registry } from "#runtime/registry/Registry.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
 import { toJson } from "#runtime/store/json.ts"
 import type { Chain, FileRefused, KeyNotWellFormed, NewMessage, WriteOrigin } from "#runtime/store/model.ts"

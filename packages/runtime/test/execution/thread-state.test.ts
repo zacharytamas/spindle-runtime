@@ -370,10 +370,8 @@ describe("ThreadState", () => {
       expect(stored.messages.map((message) => message.content)).toEqual(["[redacted]"])
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          registryOf(setup),
-          Layer.provideMerge(supervisorLayer(), inMemory),
-          ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SIDE_TOKEN: "marker-one" })),
+        Layer.mergeAll(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
+          Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SIDE_TOKEN: "marker-one" }))),
         ),
       ),
     )
@@ -396,14 +394,14 @@ describe("ThreadState", () => {
       expect(delivery.outcome?.error?.message).toContain("Instance environment read failed for UNREADABLE")
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          registryOf(project({ provider })),
-          Layer.provideMerge(supervisorLayer(), inMemory),
-          ConfigProvider.layer(
-            ConfigProvider.make((path) =>
-              path[0] === "UNREADABLE"
-                ? Effect.fail(new ConfigProvider.SourceError({ message: "read failed" }))
-                : Effect.succeed(path[0] === "READABLE" ? ConfigProvider.makeValue("marker-two") : undefined),
+        Layer.mergeAll(registryOf(project({ provider })), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
+          Layer.provideMerge(
+            ConfigProvider.layer(
+              ConfigProvider.make((path) =>
+                path[0] === "UNREADABLE"
+                  ? Effect.fail(new ConfigProvider.SourceError({ message: "read failed" }))
+                  : Effect.succeed(path[0] === "READABLE" ? ConfigProvider.makeValue("marker-two") : undefined),
+              ),
             ),
           ),
         ),

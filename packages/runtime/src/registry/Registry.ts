@@ -1,6 +1,7 @@
-import { Context, Effect, type FileSystem, Layer, type Path, Result } from "effect"
+import { Effect, type FileSystem, Layer, type Path, Result } from "effect"
 import { readDefinition } from "#platform"
-import { type Definition, type Issue, issue, type Kind, type Package } from "#runtime/registry/definition.ts"
+import { configured } from "#runtime/execution/definition-facts.ts"
+import { type Definition, type Issue, issue, type Kind } from "#runtime/registry/definition.ts"
 import { loadDirectory } from "#runtime/registry/load-directory.ts"
 import {
   describeImportFailure,
@@ -11,18 +12,12 @@ import {
 } from "#runtime/registry/load-error.ts"
 import { loadPackages, packageDirs } from "#runtime/registry/load-packages.ts"
 import { definitionIndex, indexName } from "#runtime/registry/resolve.ts"
+import { Registry as Service } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
-export class Registry extends Context.Service<
-  Registry,
-  ReturnType<typeof definitionIndex> & {
-    readonly root: string
-    readonly definitions: ReadonlyArray<Definition>
-    readonly packages: ReadonlyArray<Package>
-    readonly issues: ReadonlyArray<Issue>
-  }
->()("spindle/Registry") {
-  static readonly layer = (root: string): Layer.Layer<Registry, never, FileSystem.FileSystem | Path.Path> =>
+// The registry service with the layer that loads it from a project directory.
+export class Registry extends Service {
+  static readonly layer = (root: string): Layer.Layer<Service, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Registry,
       Effect.gen(function* () {
@@ -44,13 +39,13 @@ export class Registry extends Context.Service<
           }
           return definition
         })
-        return {
+        return yield* configured({
           root,
           definitions,
           issues,
           packages: packed.packages,
           ...definitionIndex(definitions, packed.packages, issues, packed.declared),
-        }
+        })
       }),
     )
 }

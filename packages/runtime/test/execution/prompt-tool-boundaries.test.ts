@@ -51,8 +51,7 @@ const makeLayer = (
       }),
       options.stores ?? inMemory,
     ),
-    ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
-  )
+  ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {}))))
 
 const waitForOrSettled = <A, E>(entered: ReturnType<typeof gate>, fiber: Fiber.Fiber<A, E>, label: string) =>
   Effect.raceFirst(

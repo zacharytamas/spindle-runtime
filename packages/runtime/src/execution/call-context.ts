@@ -1,42 +1,18 @@
-import { Cause, ConfigProvider, Context, Effect, Exit, Fiber } from "effect"
+import { Context, Effect, Fiber } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { chainExpired, pastSpan, SpanDeadline, untilDeadline } from "#runtime/execution/abort-link.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
-import { type EnvRecord, loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
-import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
-import { isDeclaredAgent, lookupAssignedRaw } from "#runtime/execution/turn.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { type Declarations, declarationsOf, type Facts } from "#runtime/execution/definition-facts.ts"
+import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { crossingThreads, type Identity, identitiesAt } from "#runtime/store/database.ts"
-import { DeclarationsPending, HandleExpired, originFlow, type Thread, type WriteOrigin } from "#runtime/store/model.ts"
+import { HandleExpired, originFlow, type Thread, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
-import type { Stores } from "#runtime/store/sqlite.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note rules C39 to C44: the context of one call through a relayed handle. Its gate makes it, and its check,
 // every commit, and its receipt read it. Nothing of it is stored on the handle, so no other call can change it.
-
-// What an identity declares: the names its sides declare secret or text, the values its definitions and the
-// configuration hold as secret, and the agent's env, which an env read through a handle resolves in (rule C18).
-interface Declarations {
-  readonly secrets: Pick<Secrets, "names" | "agentText" | "declaredText" | "values">
-  readonly env: EnvRecord
-}
-
-// Design note rule C4: the target's declarations read as loaded, preparing no side, so no schema is converted and a tool
-// or a model that no longer resolves drops no declaration (review findings 3 and 5). It reads no thread row, which each
-// check classifies with these names when it runs.
-const derive = Effect.fnUntraced(function* (threadId: string, identity: Identity) {
-  const secrets = newSecrets()
-  const agent = yield* lookupAssignedRaw("agent", identity.agentId)
-  if (agent === undefined || !isDeclaredAgent(agent)) return { secrets, env: undefined } satisfies Declarations
-  const entryEnv = yield* Effect.orElseSucceed(
-    handoffEntryEnv({ id: threadId, ...identity }, identity.agentId),
-    () => undefined,
-  )
-  yield* Effect.ignore(learnSideSecrets(yield* declaredSides(agent, entryEnv), secrets, agent, entryEnv))
-  return { secrets, env: agent.value.env } satisfies Declarations
-})
 
 // The declarations over a live set: their values join it, so redaction only widens (rule C28).
 const secretsOver = ({ secrets }: Declarations, values: Set<string>): Secrets => {
@@ -49,52 +25,23 @@ const secretsOver = ({ secrets }: Declarations, values: Set<string>): Secrets =>
   }
 }
 
-// Rule C41: a memo keyed by the registry, the identity, and the configuration it read, so an entry stands only for what
-// it was derived from.
-const memos = new WeakMap<object, WeakMap<object, Map<string, Declarations>>>()
-const memoOf = Effect.gen(function* () {
-  const registry = yield* Registry
-  const config = yield* ConfigProvider.ConfigProvider
-  const byConfig = memos.get(registry) ?? new WeakMap<object, Map<string, Declarations>>()
-  memos.set(registry, byConfig)
-  const memo = byConfig.get(config) ?? new Map<string, Declarations>()
-  byConfig.set(config, memo)
-  return memo
-})
-const keyOf = ({ agentId, handoffEntry }: Identity) => JSON.stringify([agentId, handoffEntry])
+// Design note rule 28: an identity's declarations are facts computed at startup, so reading them never waits.
+const knownFacts = Registry.useSync(({ facts }) => facts)
+const declarations = (identity: Identity) => Effect.map(knownFacts, (facts) => declarationsOf(facts, identity))
 
 const classified = (target: Thread, declared: Declarations, values: Set<string>) =>
   Effect.map(loadThreadSecrets(target.id, secretsOver(declared, values)), (secrets) => ({ secrets, env: declared.env }))
 
 // Rule C4: what a crossing learns of its target, every row it classifies and every value its agent declares, into the
-// source's live set. It also returns the agent's env, the scope an env read through the handle resolves in.
-export const classify = Effect.fnUntraced(function* (target: Thread, values: Set<string>) {
-  const memo = yield* memoOf
-  const declared = memo.get(keyOf(target)) ?? (yield* derive(target.id, target))
-  memo.set(keyOf(target), declared)
-  return yield* classified(target, declared, values)
-})
-
-// Rule C41 and fix round 1, B6: classify inside a transaction, which cannot wait. It derives with the services of the
-// code outside the transaction, and is undefined when that would wait, so the caller ends the transaction and classifies
-// outside it before it runs again.
-export const classifyNow = Effect.fnUntraced(function* (
-  services: Context.Context<Registry>,
-  target: Thread,
-  values: Set<string>,
-) {
-  const memo = yield* memoOf
-  const declared = memo.get(keyOf(target)) ?? derivedNow(services, target.id, target)
-  if (declared === undefined) return undefined
-  memo.set(keyOf(target), declared)
-  return yield* classified(target, declared, values)
-})
+// source's live set. It also returns the agent's env, the scope an env read through the handle resolves in. Inside a
+// transaction it reads that transaction's rows.
+export const classify = (target: Thread, values: Set<string>) =>
+  Effect.flatMap(declarations(target), (declared) => classified(target, declared, values))
 
 export interface Call {
   readonly authority: Authority
-  readonly memo: Map<string, Declarations>
-  // The services a transaction derives a missing identity with, when it can without waiting.
-  readonly services: Context.Context<Registry>
+  // Rule 28: the facts its transactions classify with, read without the registry service.
+  readonly facts: Facts
   // What the gate read: the target's agent and termination, and the identity of every thread of the crossing.
   readonly agentId: string
   readonly terminated: number | null
@@ -106,16 +53,11 @@ export interface Call {
 
 const threadsOf = (authority: Authority) => crossingThreads(authority.target.id, authority.chain)
 
-const made = (
-  authority: Authority,
-  memo: Call["memo"],
-  services: Call["services"],
-  gate: Pick<Call, "agentId" | "terminated" | "identities">,
-) => {
+const made = (authority: Authority, facts: Facts, gate: Pick<Call, "agentId" | "terminated" | "identities">) => {
   const names = new Map<string, Set<string>>()
   for (const threadId of threadsOf(authority)) names.set(threadId, new Set())
   for (const link of authority.chain) for (const name of link.names ?? []) names.get(link.threadId)?.add(name)
-  return { authority, memo, services, ...gate, names } satisfies Call
+  return { authority, facts, ...gate, names } satisfies Call
 }
 
 const learn = (call: Call, threadId: string, declared: Declarations) => {
@@ -125,23 +67,11 @@ const learn = (call: Call, threadId: string, declared: Declarations) => {
   for (const value of declared.secrets.values) call.authority.secrets.add(value)
 }
 
-// Rule C41: deriving can wait, so it runs outside any transaction, and each derivation is memoized for the next.
+// Rule C41: each thread's declared names widen with the declarations of every identity the call reads for it.
 const declare = (call: Call, identities: ReadonlyMap<string, Identity>) =>
-  Effect.forEach(
-    identities,
-    ([threadId, identity]) =>
-      Effect.map(
-        Effect.suspend(() => {
-          const known = call.memo.get(keyOf(identity))
-          return known ? Effect.succeed(known) : derive(threadId, identity)
-        }),
-        (declared) => {
-          call.memo.set(keyOf(identity), declared)
-          learn(call, threadId, declared)
-        },
-      ),
-    { concurrency: 1, discard: true },
-  )
+  Effect.sync(() => {
+    for (const [threadId, identity] of identities) learn(call, threadId, declarationsOf(call.facts, identity))
+  })
 
 const expiry = (deadline: bigint) => Effect.andThen(untilDeadline(deadline), Effect.fail(new HandleExpired()))
 
@@ -163,61 +93,31 @@ export const detachedUntil = <A, E, R>(deadline: bigint | undefined, effect: Eff
     ? effect
     : Effect.flatMap(Effect.forkDetach(effect), (fiber) => Effect.raceFirst(Fiber.join(fiber), expiry(deadline)))
 
-const madeWith = (authority: Authority, gate: Pick<Call, "agentId" | "terminated" | "identities">) =>
-  Effect.zipWith(memoOf, Effect.context<Registry>(), (memo, services) => made(authority, memo, services, gate))
-
 // Rule C39: the call a relayed handle's gate makes.
 export const open = <E, R>(
   authority: Authority,
   gate: Effect.Effect<Pick<Call, "agentId" | "terminated" | "identities">, E, R>,
-) => Effect.flatMap(gate, (row) => madeWith(authority, row))
+) => Effect.zipWith(gate, knownFacts, (row, facts) => made(authority, facts, row))
 
 // A call that no member's gate made, whose transactions read the identities themselves (rule C41).
 const fresh = (authority: Authority) =>
-  madeWith(authority, { agentId: authority.target.agentId, terminated: authority.terminated, identities: new Map() })
+  Effect.map(knownFacts, (facts) =>
+    made(authority, facts, {
+      agentId: authority.target.agentId,
+      terminated: authority.terminated,
+      identities: new Map(),
+    }),
+  )
 
 // The call a relayed write runs in. Each origin a handle gives reads it, and its absence is a defect (decision D6).
 const Current = Context.Reference<Call | undefined>("spindle/Call", { defaultValue: () => undefined })
 
-// Rule C41: a transaction that misses the memo ends with no effect, the call derives what it read outside any
-// transaction, and the transaction runs again. A few retries, then the refusal, bound a run of handoffs with no deadline.
-export const RETRIES = 3
-
-// Fix round 1, B1: a refusal whose transaction already used its retries is final, so no enclosing retry runs the work
-// before that transaction again, such as a direct run's producer or a hook whose writes committed.
-const exhausted = new WeakSet<DeclarationsPending>()
-
-const isPending = (error: unknown): error is DeclarationsPending =>
-  error instanceof DeclarationsPending && !exhausted.has(error)
-
-const refresh = (call: Call) =>
-  Effect.flatMap(
-    RunStore.use((runs) => runs.readGate(call.authority.target.id, originOf(call.authority))),
-    (gate) => declare(call, gate.identities),
-  )
-
-type Refreshed = Effect.Error<ReturnType<typeof refresh>>
-
-const retrying = <A, E, R>(call: Call, effect: Effect.Effect<A, E, R>) => {
-  const attempt = (left: number): Effect.Effect<A, E | Refreshed | HandleExpired, R | Registry | Stores> =>
-    Effect.catchIf(effect, isPending, (pending) => {
-      if (left > 0) return Effect.andThen(spanned(call.authority.deadline, refresh(call)), attempt(left - 1))
-      if (pending instanceof DeclarationsPending) exhausted.add(pending)
-      return Effect.fail(pending)
-    })
-  return attempt(RETRIES)
-}
-
+// Rule C41: a call learns the declarations of the identities its gate read before its work runs in its context.
 export const within = <A, E, R>(call: Call, effect: Effect.Effect<A, E, R>) =>
   Effect.andThen(
     spanned(call.authority.deadline, declare(call, call.identities)),
-    retrying(call, Effect.provideService(effect, Current, call)),
+    Effect.provideService(effect, Current, call),
   )
-
-// Rule C41 and fix round 1, B1: a transaction that runs after target code retries alone, so a miss never runs that code
-// again. Outside a call it runs once.
-export const transaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(Current, (call) => (call === undefined ? effect : retrying(call, effect)))
 
 // Rule C40: work that checks crossed data outside a member's call, such as the error a member rejects with (R5).
 export const freshly = <A, E, R>(authority: Authority, effect: Effect.Effect<A, E, R>) =>
@@ -228,7 +128,7 @@ export const freshly = <A, E, R>(authority: Authority, effect: Effect.Effect<A, 
 export const ownCall = <A, E, R>(authority: Authority, effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(Current, (call) => (call?.authority === authority ? effect : freshly(authority, effect)))
 
-// Rule C41 and T5: queueTool cannot wait, so its transactions derive what they miss without waiting, or refuse.
+// Rule C41 and T5: queueTool cannot wait, so its transactions read the identities themselves, from the facts.
 export const synchronously = <A, E, R>(authority: Authority, effect: Effect.Effect<A, E, R>) =>
   Effect.provideServiceEffect(effect, Current, fresh(authority))
 
@@ -238,28 +138,13 @@ export const currentCall = Effect.filterOrElse(
   () => Effect.die(new Error("Spindle ran a relayed call outside its context")),
 )
 
-// Rule C41: a transaction cannot wait while it holds the connection. A derivation that completes without waiting runs in
-// place, and one that would wait leaves the identity missing.
-const derivedNow = (services: Context.Context<Registry>, threadId: string, identity: Identity) => {
-  const exit = Effect.runSyncExitWith(services)(derive(threadId, identity))
-  if (Exit.isSuccess(exit)) return exit.value
-  const failure = Cause.squash(exit.cause)
-  if (Cause.isAsyncFiberError(failure)) failure.fiber.interruptUnsafe()
-  return undefined
-}
-
 // Rule C36: the full set of the call at one transaction, the live set joined with what every thread of the crossing
 // classifies then. Rule C41: each thread classifies with the call's names and the declarations of the identity the
 // transaction reads for it.
 export const fullSetAt = (call: Call, sql: SqlClient) =>
   Effect.gen(function* () {
     const threads = threadsOf(call.authority)
-    for (const [threadId, identity] of yield* identitiesAt(sql, threads)) {
-      const declared = call.memo.get(keyOf(identity)) ?? derivedNow(call.services, threadId, identity)
-      if (declared === undefined) return yield* new DeclarationsPending()
-      call.memo.set(keyOf(identity), declared)
-      learn(call, threadId, declared)
-    }
+    yield* declare(call, yield* identitiesAt(sql, threads))
     const values = call.authority.secrets
     const none: ReadonlySet<string> = new Set()
     const sets = yield* Effect.forEach(
@@ -272,7 +157,7 @@ export const fullSetAt = (call: Call, sql: SqlClient) =>
 
 // Rule C7: the origin the store fences a relayed write on. A relayed handle acts as an external caller (rule 28), so its
 // flow is null. Rule C19: it carries the termination snapshot that cross read. Fix round 2, recheck finding 1: without
-// a full set it checks liveness alone, so a guard that reads it derives nothing and cannot miss the memo.
+// a full set it checks liveness alone, so a guard that reads it classifies nothing.
 export const fencedOrigin = (authority: Authority) =>
   ({
     kind: "handle",
@@ -299,7 +184,7 @@ export const callOrigin = (call: Call): WriteOrigin => ({
   fullSet: (sql) => fullSetAt(call, sql),
 })
 
-// Rule C41: a handoff's commit classifies with the identity it makes its thread's, derived before its transaction.
+// Rule C41: a handoff's commit classifies with the identity it makes its thread's.
 export const declareFor = (call: Call, threadId: string, identity: Identity) =>
   spanned(call.authority.deadline, declare(call, new Map([[threadId, identity]])))
 
@@ -325,7 +210,7 @@ export const classification = (authority: Authority) =>
     const call = yield* Current
     const target = authority.target
     const identity = call?.identities.get(target.id) ?? target
-    const declared = call?.memo.get(keyOf(identity)) ?? (yield* derive(target.id, identity))
+    const declared = yield* declarations(identity)
     const secrets = yield* loadThreadSecrets(target.id, secretsOver(declared, authority.secrets))
     return { secrets, scope: { agent: declared.env, toolEntry: undefined, prompt: undefined } }
   })

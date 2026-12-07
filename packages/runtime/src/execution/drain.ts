@@ -16,7 +16,7 @@ import {
   otherSide,
   roleOf,
 } from "#runtime/execution/turn.ts"
-import { Registry } from "#runtime/registry/Registry.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"

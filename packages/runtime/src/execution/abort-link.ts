@@ -2,7 +2,6 @@ import { Clock, Context, Duration, Effect, Exit, Fiber } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import {
   type Chain,
-  type DeclarationsPending,
   type FlowEnded,
   HandleExpired,
   type ThreadNotFound,
@@ -102,7 +101,7 @@ const onTerminated = (database: Database, threadId: string, end: (terminated: Th
   }
 }
 
-type Ended = HandleExpired | ThreadTerminated | SqlError | ThreadNotFound | FlowEnded | DeclarationsPending
+type Ended = HandleExpired | ThreadTerminated | SqlError | ThreadNotFound | FlowEnded
 
 // Fix round 1, S2: a relayed message write's termination condition on its target. A target hook may enter, continue,
 // and authorize writes through its own handles only while the condition and the chain hold. Its link joins the hooks'
