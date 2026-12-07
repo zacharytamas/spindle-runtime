@@ -50,17 +50,28 @@ const group = (into: Array<Contribution>, scope: Scope) => {
 // Speculative invocations share redaction values, not declarations learned by sibling calls.
 const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names) })
 
+// Quality review finding 1: a handoff target's contribution for a prompt's entry, keyed by target, prompt and entry name.
+// Every owner of the prompt scopes the same values, so the target's code runs once for the entry.
+type Prepared = Map<string, Array<Learned>>
+
 const learnEntries = Effect.fnUntraced(function* (
   turn: PromptSideValue,
   secrets: Secrets,
   scope: Scope,
   into: Array<Contribution>,
+  prepared: Prepared,
 ) {
   for (const { tool, entry } of turn.tools.values()) {
     if (!entry?.env) continue
     if (isAgentTool(tool)) {
-      const target = newSecrets(group(into, scope && [...scope, tool.qualifiedName]))
-      yield* Effect.ignoreCause(prepareSides(tool, target, entry.env))
+      const key = JSON.stringify([tool.qualifiedName, turn.prompt.qualifiedName, entry.name])
+      const learned = prepared.get(key) ?? []
+      if (!prepared.has(key)) {
+        prepared.set(key, learned)
+        // What the target learns before a failure stays in the shared values, as it does in a group.
+        yield* Effect.ignoreCause(prepareSides(tool, newSecrets(recording(learned)), entry.env))
+      }
+      into.push({ scope: scope && [...scope, tool.qualifiedName], learned })
     } else if (!isFunctionTool(tool))
       yield* Effect.ignoreCause(preparePromptTool(turn, tool, forPrompt(secrets), entry.env))
   }
@@ -72,6 +83,7 @@ const learnUnowned = Effect.fnUntraced(function* (
   caller: Caller,
   prompts: ReadonlySet<Loaded<DeclaredPrompt>>,
   into: Array<Contribution>,
+  prepared: Prepared,
 ) {
   const values = group(into, null)
   // A prompt that throws while it is read contributes what was read before, as the validator reports it.
@@ -79,7 +91,7 @@ const learnUnowned = Effect.fnUntraced(function* (
     const nested = isPromptTool(prompt)
       ? yield* Effect.catchCause(preparePromptTool(caller, prompt, newSecrets(values)), () => Effect.undefined)
       : undefined
-    if (nested) return yield* learnEntries(nested.turn, nested.secrets, null, into)
+    if (nested) return yield* learnEntries(nested.turn, nested.secrets, null, into, prepared)
     const turn = yield* Effect.catchCause(declaredPromptTurn(caller.agent, prompt), () => Effect.undefined)
     if (turn) yield* learnSideSecrets([turn], newSecrets(values), caller.agent)
   })
@@ -107,7 +119,11 @@ const learnToolVariables = Effect.fnUntraced(function* (into: Array<Contribution
 })
 
 // One agent's own contributions and those of its handoff entries. It returns the sides it prepared, if any.
-const learnAgent = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "agent">, into: Array<Contribution>) {
+const learnAgent = Effect.fnUntraced(function* (
+  agent: Loaded<DeclaredAgent, "agent">,
+  into: Array<Contribution>,
+  prepared: Prepared,
+) {
   const local = newSecrets(group(into, [agent.qualifiedName]))
   const sides = isAgentTool(agent)
     ? yield* Effect.catchCause(prepareSides(agent, local), () => Effect.undefined)
@@ -118,7 +134,8 @@ const learnAgent = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "ag
     return undefined
   }
   for (const side of [sides.a, sides.b])
-    if (side.kind === "prompt") yield* Effect.ignoreCause(learnEntries(side, local, [agent.qualifiedName], into))
+    if (side.kind === "prompt")
+      yield* Effect.ignoreCause(learnEntries(side, local, [agent.qualifiedName], into, prepared))
   return sides
 })
 
@@ -126,12 +143,13 @@ const learnAgent = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "ag
 export const registryContributions = Effect.fnUntraced(function* () {
   const { definitions } = yield* Registry
   const into: Array<Contribution> = []
+  const prepared: Prepared = new Map()
   yield* learnToolVariables(into)
   const prompts = new Set<Loaded<DeclaredPrompt>>(definitions.filter(isDeclaredPrompt))
   let caller: Caller | undefined
   for (const agent of definitions) {
     if (!isDeclaredAgent(agent)) continue
-    const sides = yield* Effect.catchCause(learnAgent(agent, into), () => Effect.undefined)
+    const sides = yield* Effect.catchCause(learnAgent(agent, into, prepared), () => Effect.undefined)
     if (!sides) continue
     for (const side of [sides.a, sides.b]) if (side.kind === "prompt") prompts.delete(side.prompt)
     const owner = sides.a.kind === "human" ? sides.b : sides.a
@@ -141,7 +159,7 @@ export const registryContributions = Effect.fnUntraced(function* () {
       caller = { agent: { ...agent, value }, side: owner.side }
     }
   }
-  if (caller !== undefined && prompts.size) yield* learnUnowned(caller, prompts, into)
+  if (caller !== undefined && prompts.size) yield* learnUnowned(caller, prompts, into, prepared)
   return into
 })
 
