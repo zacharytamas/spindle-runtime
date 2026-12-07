@@ -8,6 +8,8 @@ import { attempt, gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { answer, decisionLayer, heldFlow, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { childHandle, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 function ignoringSignal() {
@@ -107,6 +109,52 @@ function abortText() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
+// Fix round 1, F6: a caller abort while the provider is being entered reaches the provider and wins over its answer.
+function entryAbort() {
+  const caller = new AbortController()
+  const provider = new ScriptedDecisionProvider([
+    () => {
+      caller.abort()
+      return answer()
+    },
+  ])
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const outcome = yield* Effect.promise(() =>
+      attempt(() => state.decide({ ...optionsFor(provider.factory), signal: caller.signal })),
+    )
+    expect({ outcome, providerAborted: provider.requests[0]?.request.signal?.aborted }).toEqual({
+      outcome: "DecisionAborted",
+      providerAborted: true,
+    })
+  }).pipe(Effect.provide(decisionLayer))
+}
+
+// Fix round 1, F6: a relayed handle has no flow of its own, so the abort of its source flow, which its chain carries,
+// signals the provider and discards its late success.
+function relayedSourceAbort() {
+  const hold = heldFlow()
+  const pending = ignoringSignal()
+  return Effect.gen(function* () {
+    const { root, ref } = yield* family
+    const flow = yield* Effect.promise(() => hold.open(root))
+    try {
+      const relay = yield* Effect.promise(() => childHandle(flow.state, ref))
+      const { received, outcome } = yield* Effect.promise(() => pending.begin(relay))
+      yield* ThreadSupervisor.use((supervisor) => supervisor.abort(root.threadId))
+      yield* TestClock.adjust("1 millis")
+      expect(received.aborted).toBe(true)
+      pending.finish()
+      yield* Effect.promise(() => pending.returned)
+      expect(yield* Effect.promise(() => outcome)).toBe("HandleExpired")
+    } finally {
+      pending.finish()
+      flow.release()
+      yield* Effect.promise(() => flow.done)
+    }
+  }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
+}
+
 function callbackReturn() {
   const entered = gate()
   const leave = gate()
@@ -149,6 +197,12 @@ describe("decision lifetime", () => {
   it.effect("forwards a caller abort during dispatch and discards the provider's later success", callerAbort)
 
   it.effect("rejects a caller abort with fixed text that carries none of the signal's reason", abortText)
+
+  it.effect("rejects a caller abort that arrives while the provider is being entered", entryAbort)
+
+  it.effect("signals the provider of a relayed handle at its source flow's abort and discards its late success", () =>
+    relayedSourceAbort(),
+  )
 
   it.effect("discards a receipt after an at-rest hook returns with no flow abort or clock advance", callbackReturn)
 

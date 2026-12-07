@@ -9,6 +9,7 @@ import type {
 } from "@standardagents/spec"
 import { Data, Effect, Predicate, Result } from "effect"
 import { FetchHttpClient } from "effect/http"
+import { untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { liveEnv } from "#runtime/execution/config-snapshot.ts"
 import { loadThreadSecrets, recordSecret, type Secrets } from "#runtime/execution/env.ts"
@@ -17,7 +18,7 @@ import type { StateContext } from "#runtime/execution/thread-state.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import { coerce } from "#runtime/providers/config.ts"
 import type { Registry } from "#runtime/registry/service.ts"
-import { invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
+import { type Chain, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -134,27 +135,34 @@ const build = (factory: DecisionProviderFactory, config: ProviderFactoryConfig, 
     ),
   )
 
-// The caller's signal ends the call, which interrupts the dispatch and so aborts the provider's signal.
+// The caller's signal ends the call, which interrupts the dispatch and so aborts the provider's signal. Fix round 1, F6:
+// a signal that aborted before the listener was added ends the call at once.
 const callerAbort = (signal: AbortSignal) =>
   Effect.callback<never, DecisionAborted>((resume) => {
     const abort = () => resume(Effect.fail(new DecisionAborted()))
-    signal.addEventListener("abort", abort, { once: true })
+    if (signal.aborted) abort()
+    else signal.addEventListener("abort", abort, { once: true })
     return Effect.sync(() => signal.removeEventListener("abort", abort))
   })
 
 // Rule 41: the provider's signal aborts at the caller's signal, the handle's deadline, and the owning flow's abort, which
-// interrupts the bridge's run. None of them waits for a provider that ignores its signal.
+// interrupts the bridge's run. None of them waits for a provider that ignores its signal. Fix round 1, F6: the caller's
+// signal joins the provider's before the provider is entered, so an abort during its entry reaches it, and the abort of
+// any flow of the chain a relayed handle carries ends the call as its own flow's abort does.
 const dispatch = <Q extends DecisionQuestions>(
   instance: DecisionProviderInterface,
   request: DecisionRequest<Q>,
   signal: AbortSignal | undefined,
   deadline: bigint | undefined,
+  chain: Chain,
 ) => {
   const call = Effect.tryPromise({
-    try: async (aborted) => instance.decide({ ...request, signal: aborted }),
+    try: async (interrupted) =>
+      instance.decide({ ...request, signal: signal ? AbortSignal.any([interrupted, signal]) : interrupted }),
     catch: (cause) => new Thrown({ cause }),
   })
-  return spanned(deadline, signal === undefined ? call : Effect.raceFirst(call, callerAbort(signal)))
+  const watched = signal === undefined ? call : Effect.raceFirst(callerAbort(signal), call)
+  return untilChainAbort(chain, spanned(deadline, watched), () => undefined)
 }
 
 // Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole, so
@@ -189,10 +197,18 @@ const decision = <Q extends DecisionQuestions>(state: StateContext, origin: Writ
     const { signal } = options
     if (signal?.aborted) return yield* new DecisionAborted()
     const deadline = state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
-    const settled = yield* dispatch(instance, request, signal, deadline).pipe(
+    const settled = yield* dispatch(
+      instance,
+      request,
+      signal,
+      deadline,
+      state.authority?.chain ?? state.chain ?? [],
+    ).pipe(
       Effect.map((result): Result.Result<DecisionResult<Q>, Thrown> => Result.succeed(result)),
       Effect.catchTag("Thrown", (thrown) => Effect.succeed(Result.fail(thrown))),
     )
+    // Fix round 1, F6: a caller abort at any moment of the call wins over what the provider answered.
+    if (signal?.aborted) return yield* new DecisionAborted()
     // What the thread classified while the provider ran screens the receipt too.
     yield* learned(state, origin)
     return yield* screenReceipt(settled, secrets.values)
