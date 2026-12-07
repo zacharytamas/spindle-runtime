@@ -2,10 +2,12 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineHook, type ThreadState } from "@standardagents/spec"
 import { Duration, Effect } from "effect"
 import { TestClock } from "effect/testing"
+import { vi } from "vitest"
 import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { answer, decisionLayer, heldFlow, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
@@ -193,7 +195,84 @@ function callbackReturn() {
   }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]), agent: { hooks: [hook.id] }, hooks: [hook] })))
 }
 
+// Fix round 2, F6: a caller abort that arrives while the receipt's rows are read, after the provider answered, ends the
+// call, which never returns the answer.
+function receiptAbort() {
+  const reading = gate()
+  const resume = gate()
+  const caller = new AbortController()
+  let answered = false
+  const provider = new ScriptedDecisionProvider([
+    () => {
+      answered = true
+      return answer()
+    },
+  ])
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const store = yield* ThreadStore
+    const list = store.listEnv.bind(store)
+    const spy = vi.spyOn(store, "listEnv").mockImplementation((threadId, origin) =>
+      answered
+        ? Effect.andThen(
+            Effect.promise(() => {
+              reading.release()
+              return resume.opened
+            }),
+            list(threadId, origin),
+          )
+        : list(threadId, origin),
+    )
+    try {
+      const outcome = attempt(() => state.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
+      yield* Effect.promise(() => reached(reading, outcome, "receipt read"))
+      caller.abort()
+      resume.release()
+      expect(yield* Effect.promise(() => outcome)).toBe("DecisionAborted")
+    } finally {
+      resume.release()
+      spy.mockRestore()
+    }
+  }).pipe(Effect.provide(decisionLayer))
+}
+
+// Fix round 2, F6: a provider's signal belongs to its call. A caller that reuses one signal for 32 decisions and aborts
+// it after they all settled reaches none of the providers' abort callbacks.
+function reusedSignal() {
+  const caller = new AbortController()
+  let fired = 0
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const signals: Array<AbortSignal> = []
+    for (let call = 0; call < 32; call++) {
+      const provider = new ScriptedDecisionProvider([
+        ({ request }) => {
+          request.signal?.addEventListener("abort", () => fired++, { once: true })
+          if (request.signal) signals.push(request.signal)
+          return answer()
+        },
+      ])
+      yield* Effect.promise(() => state.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
+    }
+    const before = fired
+    caller.abort()
+    expect({ calls: signals.length, before, after: fired, aborted: signals.filter((s) => s.aborted).length }).toEqual({
+      calls: 32,
+      before: 0,
+      after: 0,
+      aborted: 0,
+    })
+  }).pipe(Effect.provide(decisionLayer))
+}
+
 describe("decision lifetime", () => {
+  it.effect(
+    "rejects a caller abort that arrives while the receipt is screened, after the provider answered",
+    receiptAbort,
+  )
+
+  it.effect("leaves nothing of a settled decision on a caller signal reused for the next ones", reusedSignal)
+
   it.effect("forwards a caller abort during dispatch and discards the provider's later success", callerAbort)
 
   it.effect("rejects a caller abort with fixed text that carries none of the signal's reason", abortText)

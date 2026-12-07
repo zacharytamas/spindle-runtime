@@ -9,7 +9,7 @@ import type {
 } from "@standardagents/spec"
 import { Context, Data, Effect, Predicate, Result } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { untilChainAbort } from "#runtime/execution/abort-link.ts"
+import { joinedSignal, untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { liveEnv } from "#runtime/execution/config-snapshot.ts"
 import { answersRequest, echoesOf, screen } from "#runtime/execution/decide-receipt.ts"
@@ -186,8 +186,8 @@ const build = (factory: DecisionProviderFactory, config: ProviderFactoryConfig, 
     ),
   )
 
-// The caller's signal ends the call, which interrupts the dispatch and so aborts the provider's signal. Fix round 1, F6:
-// a signal that aborted before the listener was added ends the call at once.
+// The caller's signal ends the call, which interrupts it and so aborts the provider's signal. A signal that aborted
+// before the listener was added ends the call at once. The listener is removed when the call ends.
 const callerAbort = (signal: AbortSignal) =>
   Effect.callback<never, DecisionAborted>((resume) => {
     const abort = () => resume(Effect.fail(new DecisionAborted()))
@@ -197,9 +197,9 @@ const callerAbort = (signal: AbortSignal) =>
   })
 
 // Rule 41: the provider's signal aborts at the caller's signal, the handle's deadline, and the owning flow's abort, which
-// interrupts the bridge's run. None of them waits for a provider that ignores its signal. Fix round 1, F6: the caller's
-// signal joins the provider's before the provider is entered, so an abort during its entry reaches it, and the abort of
-// any flow of the chain a relayed handle carries ends the call as its own flow's abort does.
+// interrupts the bridge's run. None of them waits for a provider that ignores its signal. Fix round 2, F6: the provider's
+// signal is the call's own, joined to the caller's before the provider is entered, and the call's end detaches it. The
+// abort of any flow of the chain a relayed handle carries ends the call as its own flow's abort does.
 const dispatch = <Q extends DecisionQuestions>(
   instance: DecisionProviderInterface,
   request: DecisionRequest<Q>,
@@ -207,13 +207,15 @@ const dispatch = <Q extends DecisionQuestions>(
   deadline: bigint | undefined,
   chain: Chain,
 ) => {
-  const call = Effect.tryPromise({
-    try: async (interrupted) =>
-      instance.decide({ ...request, signal: signal ? AbortSignal.any([interrupted, signal]) : interrupted }),
-    catch: (cause) => new Thrown({ cause }),
-  })
-  const watched = signal === undefined ? call : Effect.raceFirst(callerAbort(signal), call)
-  return untilChainAbort(chain, spanned(deadline, watched), () => undefined)
+  const call = Effect.scoped(
+    Effect.flatMap(joinedSignal(signal), (joined) =>
+      Effect.tryPromise({
+        try: async () => instance.decide({ ...request, signal: joined }),
+        catch: (cause) => new Thrown({ cause }),
+      }),
+    ),
+  )
+  return untilChainAbort(chain, spanned(deadline, call), () => undefined)
 }
 
 // Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole, so
@@ -265,21 +267,12 @@ const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: Wri
     const request = yield* screenRequest(options, values)
     const resolved = { ...config, apiKey: typeof config.apiKey === "string" ? config.apiKey : "" }
     const instance = yield* build(options.provider, { ...resolved, fetch: yield* FetchHttpClient.Fetch }, values)
-    const { signal } = options
-    if (signal?.aborted) return yield* new DecisionAborted()
     const deadline = state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
-    const settled = yield* dispatch(
-      instance,
-      request,
-      signal,
-      deadline,
-      state.authority?.chain ?? state.chain ?? [],
-    ).pipe(
+    const chain = state.authority?.chain ?? state.chain ?? []
+    const settled = yield* dispatch(instance, request, options.signal, deadline, chain).pipe(
       Effect.map((result): Result.Result<DecisionResult<Q>, Thrown> => Result.succeed(result)),
       Effect.catchTag("Thrown", (thrown) => Effect.succeed(Result.fail(thrown))),
     )
-    // Fix round 1, F6: a caller abort at any moment of the call wins over what the provider answered.
-    if (signal?.aborted) return yield* new DecisionAborted()
     // What the crossing classified while the provider ran screens the receipt too.
     return yield* screenReceipt(settled, yield* screenSet(state, origin), request.questions)
   })
@@ -296,14 +289,18 @@ const taken = <Q extends DecisionQuestions>(options: DecideOptions<Q>): DecideOp
 }
 
 // Fix round 2: the one entry of every handle kind. F7: a relayed handle calls it before its gate, so its options are
-// taken at the call.
+// taken at the call. F6: the caller's signal can end the call until it returns, the receipt's screen included, and is
+// read again at the return.
 export const decideOn =
   (state: DecisionState, caller: Caller) =>
   async <const Q extends DecisionQuestions>(options: DecideOptions<Q>): Promise<DecisionResult<Q>> => {
     const call = taken(options)
     if (typeof call === "string") return invalid(call)
-    const result = await caller.read(decision(state, caller.origin, call))
+    const { signal } = call
+    const work = decision(state, caller.origin, call)
+    const result = await caller.read(signal ? Effect.raceFirst(callerAbort(signal), work) : work)
     // A receipt that arrives after the handle expired is discarded, even from a provider that ignored its signal.
     caller.check()
+    if (signal?.aborted) throw new DecisionAborted()
     return result
   }

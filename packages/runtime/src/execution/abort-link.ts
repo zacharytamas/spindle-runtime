@@ -79,6 +79,28 @@ export const onChainAbort = (chain: Chain, abort: () => void) => {
   return unlink
 }
 
+// M4-5 fix round 2, F6: the signal a call hands to code it awaits, owned by the call's scope. It aborts with the caller's
+// signal, with that signal's reason, and when the call is interrupted, at a deadline or a flow's abort. The scope's end
+// removes the one listener it adds to the caller's signal, so a signal the caller reuses holds nothing of an ended call.
+export const joinedSignal = (caller: AbortSignal | undefined) =>
+  Effect.map(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const controller = new AbortController()
+        const forward = () => controller.abort(caller?.reason)
+        if (caller?.aborted) forward()
+        else caller?.addEventListener("abort", forward, { once: true })
+        return { controller, forward }
+      }),
+      ({ controller, forward }, exit) =>
+        Effect.sync(() => {
+          caller?.removeEventListener("abort", forward)
+          if (Exit.hasInterrupts(exit)) controller.abort()
+        }),
+    ),
+    ({ controller }) => controller.signal,
+  )
+
 // Fix round 1, S2: the terminations this process commits, by thread, which end the target hooks that they govern. Fix
 // round 2, T1: a notice names its database, by the store that committed it, and its thread, so it ends only the guards
 // of that durable thread. Another store on the same file is reached by the guard's poll instead (T2).
