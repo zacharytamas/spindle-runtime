@@ -363,9 +363,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:e4001a8f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-handles.test.ts > decision handles > the member and spec helper dispatch the same request and return the same answer on all three handles"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:5012a6bc": {
@@ -3881,93 +3883,143 @@
 		"reason": ""
 	},
 	"specification:threads/decisions:19102d02": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-handles.test.ts > decision handles > the member and spec helper dispatch the same request and return the same answer on all three handles"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:1d4a469a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-screen.test.ts > decision request > preserves structured context and every question field while redacting string values"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:826e27a3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-screen.test.ts > decision request > preserves structured context and every question field while redacting string values"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:d6a8fa2c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-screen.test.ts > decision request > preserves structured context and every question field while redacting string values"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:b696acd6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-screen.test.ts > decision request > preserves structured context and every question field while redacting string values"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:101d5668": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M4",
 		"tests": [],
-		"reason": ""
+		"reason": "A decision provider's duty. Translating a request faithfully and rejecting an input the backend cannot represent happen inside provider code, and Spindle ships no decision provider (docs/design/server.md rule 43). DIVERGENCES.md records this under A decision provider's duties."
 	},
 	"specification:threads/decisions:7957b9cc": {
-		"status": "planned",
-		"milestone": "M4",
-		"tests": [],
-		"reason": ""
+		"status": "partial",
+		"milestone": "none",
+		"tests": [
+			"packages/runtime/test/execution/decide-result.test.ts > decision result > returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged"
+		],
+		"reason": "Spindle passes a fractional score through unchanged, which the scripted fixture shows. Computing the probability-weighted value over the zero-based levels is the provider's half, and Spindle ships no decision provider (docs/design/server.md rule 43). DIVERGENCES.md records this under A decision provider's duties."
 	},
 	"specification:threads/decisions:c9e5fbf1": {
-		"status": "planned",
-		"milestone": "M4",
-		"tests": [],
-		"reason": ""
+		"status": "partial",
+		"milestone": "none",
+		"tests": [
+			"packages/runtime/test/execution/decide-result.test.ts > decision result > returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged"
+		],
+		"reason": "Spindle passes every probability, legend and confidence value a provider returns through unchanged, which the scripted fixture shows. Generating the complete distribution, the legend and any available confidence is the provider's half, and Spindle ships no decision provider (docs/design/server.md rule 43). DIVERGENCES.md records this under A decision provider's duties."
 	},
 	"specification:threads/decisions:13a1205f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-result.test.ts > decision result > returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:3ed91480": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > requires both the decision kind and a callable decide on the instance"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:25faa539": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > dispatches through one factory with the current credential and destination of each thread",
+			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > reads instance slots live even for a name captured at startup and passes the host transport",
+			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > dispatches only after every destination and credential slot comes from the same scope"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:9e8b1434": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone at rest",
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone in a flow"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:1932833d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone at rest",
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone in a flow"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:261d6711": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone at rest",
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone in a flow"
+		],
 		"reason": ""
 	},
 	"specification:threads/decisions:fb332b10": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone at rest",
+			"packages/runtime/test/execution/decide-handles.test.ts > decision history > leaves history, queued tools and run state alone in a flow"
+		],
+		"reason": ""
+	},
+	"specification:threads/decisions:4b0914a9": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/decide-handles.test.ts > decision handles > the member and spec helper dispatch the same request and return the same answer on all three handles"
+		],
+		"reason": ""
+	},
+	"specification:threads/decisions:b84ec470": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/decide-result.test.ts > decision result > returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:565fde58": {

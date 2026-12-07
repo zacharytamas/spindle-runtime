@@ -2118,5 +2118,17 @@
     "section": "6. Capabilities",
     "level": "MUST",
     "text": "Handlers need no tool grants for children: the side's `subagents` declarations establish existence and lifecycle, and the handler reaches children through `ThreadState` directly."
+  },
+  {
+    "page": "specification:threads/decisions",
+    "section": "1. Thread Interface",
+    "level": "MUST",
+    "text": "The `decide(state, options)` helper exported by `@standardagents/spec` is equivalent to `state.decide(options)`."
+  },
+  {
+    "page": "specification:threads/decisions",
+    "section": "4.1 Answer Semantics",
+    "level": "MUST",
+    "text": "`probability` on a boolean answer is P(true). Probabilities and `confidence` values are numbers in **[0, 1]**."
   }
 ]
