@@ -350,18 +350,22 @@ it.effect(
       },
     })
     const base = treeSetup({}, { tools: { learn }, hooks: [initialize] })
-    const layer = makeLayer({
-      ...base.setup,
-      agents: (base.setup.agents ?? []).map((agent) =>
-        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["init_secret"] }) : agent,
-      ),
-    })
+    // Server rule 23: the printing set is the claiming process's, so the supervisor holds it, not one send.
+    const layer = makeLayer(
+      {
+        ...base.setup,
+        agents: (base.setup.agents ?? []).map((agent) =>
+          agent.name === "asker" ? defineAgent({ ...agent, hooks: ["init_secret"] }) : agent,
+        ),
+      },
+      { defaults: { secrets: printing } },
+    )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const ref = yield* createChild(id, "asker")
       yield* settled(ref)
       const retained = yield* stateAtRest(ref)
-      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "replace the settings", { secrets: printing }))
+      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "replace the settings"))
       const result = yield* Effect.promise(() => retained.invokeTool("learn", {}))
       expect(result, result.error).toMatchObject({ status: "success" })
       expect(seen).toEqual({ init: true, tool: true })
@@ -573,9 +577,12 @@ it.effect("finding 6 rule C6 a direct run at rest redacts a value its tree's pri
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const retained = yield* stateAtRest(id)
-    yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install", { secrets: new Set([printed]) }))
+    // Server rule 23: the printing set is the claiming process's, so the supervisor holds it, not one send.
+    yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install"))
     const result = yield* Effect.promise(() => retained.invokeTool("echo", {}))
     expect(result, result.error).toMatchObject({ status: "success" })
     expect(yield* delivered(id)).toContain("echo [redacted]")
-  }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer))
+  }).pipe(
+    Effect.provide(makeLayer(treeSetup({}, { tools: { echo } }).setup, { defaults: { secrets: new Set([printed]) } })),
+  )
 })

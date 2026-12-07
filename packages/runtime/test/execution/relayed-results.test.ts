@@ -239,14 +239,19 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
   const { setup } = treeSetup({}, { tools: { learn }, hooks: [observer] })
   return Effect.gen(function* () {
     const { id, root, live } = yield* family
-    yield* ThreadSupervisor.use((s) => s.send(id, "install printer", { secrets: printing }))
+    // Server rule 23: the printing set is the claiming process's, so the supervisor holds it, not one send.
+    yield* ThreadSupervisor.use((s) => s.send(id, "install printer"))
     expect(yield* Effect.promise(() => live.invokeTool("learn", {}))).toEqual(ok("learned"))
     expect(logs.join("\n")).toContain("Hook report_[redacted] (after_create_message")
     expect(logs.join("\n")).not.toContain(learned)
     expect(printing.has(learned)).toBe(true)
     const m = yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: `derived ${learned}` }))
     expect(m.content).toBe("derived [redacted]")
-  }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: [observer.id] }), { logs })))
+  }).pipe(
+    Effect.provide(
+      makeLayer(withAgentHooks(setup, { asker: [observer.id] }), { logs, defaults: { secrets: printing } }),
+    ),
+  )
 })
 
 // Fix round 1, S1: the return requires every link of the caller's chain, with or without attachments. A hook that

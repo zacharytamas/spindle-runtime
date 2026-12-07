@@ -12,6 +12,7 @@ import { project, type Setup } from "#conformance/scenarios/harness.ts"
 import { PlatformLive, SqliteLive } from "#platform"
 import { configured } from "#runtime/execution/definition-facts.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
+import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
@@ -114,6 +115,8 @@ export const makeLayer = (
     readonly stores?: typeof inMemory
     readonly filename?: string
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
+    // Server rule 23: the supervisor's own settings, such as the process's printing set.
+    readonly defaults?: ExecutionOptions
   } = {},
 ) => {
   const db =
@@ -125,9 +128,10 @@ export const makeLayer = (
   const registry = registryOf(buildProject(setup))
   return Layer.mergeAll(
     registry,
-    Layer.provideMerge(supervisorLayer(options.toolTimeout ? { toolTimeout: options.toolTimeout } : {}), db).pipe(
-      Layer.provide(registry),
-    ),
+    Layer.provideMerge(
+      supervisorLayer({ ...options.defaults, ...(options.toolTimeout && { toolTimeout: options.toolTimeout }) }),
+      db,
+    ).pipe(Layer.provide(registry)),
     options.logs
       ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
       : Layer.empty,
