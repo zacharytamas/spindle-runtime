@@ -122,6 +122,9 @@ export class SecretInValue extends Data.TaggedError("SecretInValue") {
   }
 }
 
+// A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
+export const loneSurrogate = /[\uD800-\uDFFF]/u
+
 export class KeyNotWellFormed extends Data.TaggedError("KeyNotWellFormed")<{ readonly key: string }> {
   override get message() {
     return `key ${JSON.stringify(this.key)} holds a lone surrogate, so it is not well-formed Unicode and cannot be stored as UTF-8`

@@ -3,10 +3,9 @@ import type { Message } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { PlatformLive, SqliteLive } from "#platform"
 import { CLOSING } from "#runtime/execution/run-status.ts"
-import { peekQueued } from "#runtime/scripts/store-fixtures.ts"
+import { peekQueued, settingsStores } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer as storeLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 import {
@@ -24,7 +23,8 @@ import {
   until,
 } from "#runtime/test/cli/processes.ts"
 
-const storeAt = (filename: string) => Layer.fresh(storeLayer.pipe(Layer.provideMerge(SqliteLive({ filename }))))
+const storeAt = (filename: string) =>
+  Layer.fresh(settingsStores(filename).pipe(Layer.provideMerge(SqliteLive({ filename }))))
 
 const shape = (messages: ReadonlyArray<Message>) =>
   messages.map((message) => [message.role, message.role === "tool" ? message.tool_status : message.content])

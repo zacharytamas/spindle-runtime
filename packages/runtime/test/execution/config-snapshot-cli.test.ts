@@ -11,6 +11,7 @@ import { fromRegistry, lockProbe, onDisk } from "#runtime/test/execution/config-
 import { settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { checkSnapshotMisses } from "#runtime/test/snapshot-misses.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { suiteSettings } from "#runtime/test/store/env-rows.ts"
 
 // Audit fix round 1, P1: the CLI opens its stores with `openDatabase`, so its callers hold no SqlClient.
 
@@ -81,7 +82,13 @@ const immediateCreate = (names: Names, relationship: (typeof relationships)[keyo
             .map((name) => ({ name, phase: "startup", held: false })),
         )
       })
-      yield* onDisk("commandRegistry", immediateSetup(relationship), config, body, openDatabase(filename))
+      yield* onDisk(
+        "commandRegistry",
+        immediateSetup(relationship),
+        config,
+        body,
+        openDatabase(filename, suiteSettings),
+      )
     }),
   )
 
@@ -114,7 +121,7 @@ describe("the CLI's database layer", () => {
           expect(reads.slice(startup)).toEqual([])
           expect(Exit.isFailure(yield* Effect.exit(check()))).toBe(true)
         }),
-        openDatabase(filename),
+        openDatabase(filename, suiteSettings),
       ),
     ).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
   })

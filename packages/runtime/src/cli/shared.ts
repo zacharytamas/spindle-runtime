@@ -2,6 +2,7 @@ import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderTo
 import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
+import { type Configuration, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
@@ -22,8 +23,9 @@ import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { validate } from "#runtime/registry/validate.ts"
-import { ThreadTerminated } from "#runtime/store/model.ts"
-import { type Stores, layer as sqliteStore } from "#runtime/store/sqlite.ts"
+import { type Thread, ThreadTerminated } from "#runtime/store/model.ts"
+import { databaseKey } from "#runtime/store/sealed.ts"
+import { type Stores, sealedLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -137,8 +139,10 @@ const loadScript = (file: string) =>
     return scriptedProvider(script)
   })
 
-// SQLite says only that it cannot open the file, so the command names a missing directory or a directory first.
-export const openDatabase = (filename: string) =>
+// SQLite says only that it cannot open the file, so the command names a missing directory or a directory first. Design
+// note rule 33: the key comes from the settings record a registry-backed command took at startup. A command without a
+// registry reads the two settings here, once.
+export const openDatabase = (filename: string, settings?: Configuration["settings"]) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -150,7 +154,8 @@ export const openDatabase = (filename: string) =>
         const directory = path.dirname(filename)
         if (!(yield* fs.exists(directory))) return yield* problem(`the directory ${directory} does not exist`)
       }
-      return Layer.provide(sqliteStore, SqliteLive({ filename })).pipe(
+      const key = yield* databaseKey(filename, settings ?? (yield* takeSnapshot([])).settings)
+      return Layer.provide(sealedLayer(key), SqliteLive({ filename })).pipe(
         Layer.catchTag("SqlError", (error) =>
           Layer.effectContext<Stores, CommandFailed, never>(problem(describeCause(error.cause.cause ?? error))),
         ),
@@ -248,6 +253,28 @@ export const printsEvent = (
   modelRole: Message["role"],
 ) => event.message.role === "tool" || event.handlerOutput === true || isModelMessage(event.message, modelRole)
 
+// Design note rule 33: a registry-backed command's key comes from the startup record its registry took, so the command
+// reads neither setting again.
+const registryDatabase = (filename: string) =>
+  Layer.unwrap(Registry.use(({ configuration }) => Effect.succeed(openDatabase(filename, configuration.settings))))
+
+const ownerSides = (owner: Parameters<typeof prepareSides>[0], stored: Thread | undefined, known: Secrets) =>
+  Effect.ignore(
+    Effect.flatMap(
+      stored ? Effect.orElseSucceed(handoffEntryEnv(stored, stored.agentId), () => undefined) : Effect.undefined,
+      (env) => prepareSides(owner, known, env),
+    ),
+  )
+
+const definitionErrors = (root: string) =>
+  Effect.gen(function* () {
+    const { issues } = yield* validate
+    const errors = issues.filter((issue) => issue.severity === "error")
+    for (const issue of errors)
+      yield* Console.error(`${issue.code} ${issue.file}${issue.path === "" ? "" : `:${issue.path}`} ${issue.message}`)
+    if (errors.length) return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)
+  })
+
 export const withProject = <A, E, R>(
   dir: string,
   db: string,
@@ -265,7 +292,7 @@ export const withProject = <A, E, R>(
     const filename = db === ":memory:" ? db : path.resolve(db)
     if ("agent" in target && target.resume !== undefined && filename === ":memory:")
       return yield* fail("--thread needs --db")
-    let database = openDatabase(filename)
+    let database = registryDatabase(filename)
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
     const prepareDatabase = Effect.gen(function* () {
@@ -289,19 +316,9 @@ export const withProject = <A, E, R>(
           : yield* Effect.map(ownerOf(target.thread), (thread) => ({ agent: thread.agentId, stored: thread }))
       const owner = stored?.agentId
       const ownerDefinition = owner === undefined ? requested : yield* assignedAgent(owner)
-      if (ownerDefinition)
-        yield* Effect.ignore(
-          Effect.flatMap(
-            stored ? Effect.orElseSucceed(handoffEntryEnv(stored, stored.agentId), () => undefined) : Effect.undefined,
-            (env) => prepareSides(ownerDefinition, known, env),
-          ),
-        )
+      if (ownerDefinition) yield* ownerSides(ownerDefinition, stored, known)
       const assigned = !("agent" in target) || (!requested && owner === agent)
-      const { issues } = yield* validate
-      const errors = issues.filter((issue) => issue.severity === "error")
-      for (const issue of errors)
-        yield* Console.error(`${issue.code} ${issue.file}${issue.path === "" ? "" : `:${issue.path}`} ${issue.message}`)
-      if (errors.length) return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)
+      yield* definitionErrors(root)
       const toolTimeout = yield* toolTimeoutFor(toolTimeouts)
       const side = otherSide(senderSide(yield* loadAgent(agent, assigned)))
       const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined

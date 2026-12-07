@@ -6,7 +6,7 @@ import { PlatformLive, SqliteLive } from "#platform"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { layer } from "#runtime/store/sqlite.ts"
+import { settingsStores } from "#runtime/scripts/store-fixtures.ts"
 
 const USAGE = `Usage: hook-probe inject --dir <project> --db <file> --agent <name> --role <role> --content <text> [--silent]
 
@@ -52,7 +52,10 @@ const inject = async () => {
       Effect.provide(
         Layer.mergeAll(
           Registry.layer(root),
-          Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: path.resolve(db) }))),
+          Layer.provideMerge(
+            supervisorLayer(),
+            Layer.provide(settingsStores(path.resolve(db)), SqliteLive({ filename: path.resolve(db) })),
+          ),
         ).pipe(Layer.provide(PlatformLive)),
       ),
     ),

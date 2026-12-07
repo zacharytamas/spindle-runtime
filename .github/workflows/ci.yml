@@ -33,7 +33,6 @@ jobs:
             platform: node
           - runtime: bun 1.4.5
             node: 22.19.0
-            bun: 1.4.5
             check: bun --bun run check
             platform: bun
     steps:
@@ -43,10 +42,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-      - if: matrix.bun
-        uses: oven-sh/setup-bun@v2
+      # The cross-runtime tests spawn the other runtime, so every job has Bun.
+      - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ matrix.bun }}
+          bun-version: 1.4.5
       - run: pnpm install --frozen-lockfile
       - run: ${{ matrix.check }}
       - run: pnpm build

@@ -11,13 +11,14 @@ import { requestText, withProject } from "#runtime/cli/shared.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
+import { settingsStores } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer as sqliteStore } from "#runtime/store/sqlite.ts"
 import { query, until } from "#runtime/test/cli/processes.ts"
 import { groupsAreContiguous } from "#runtime/test/execution/image-assertions.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
+import { sealedAt, suiteEnv } from "#runtime/test/store/env-rows.ts"
 
 const invoke = (
   subcommand: "run" | "send",
@@ -45,7 +46,7 @@ const invoke = (
     const argv = args.map((arg) => (arg.startsWith("@") ? path.join(project, "scripts", arg.slice(1)) : arg))
     const command = Command.runWith(spindle, { version: "test" })([subcommand, "--dir", project, ...argv]).pipe(
       Effect.provideService(Console.Console, capture),
-      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...suiteEnv, ...env }))),
     )
     const exit = yield* (interrupts ? command.pipe(Effect.provideService(Interrupts, interrupts)) : command).pipe(
       Effect.exit,
@@ -61,7 +62,7 @@ const storedMessages = (filename: string, err: ReadonlyArray<string>) =>
     const threadId = err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
-  }).pipe(Effect.provide(Layer.provide(sqliteStore, SqliteLive({ filename }))))
+  }).pipe(Effect.provide(Layer.provide(settingsStores(filename), SqliteLive({ filename }))))
 
 const billingThread = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -651,9 +652,9 @@ describe("spindle run", () => {
       const first = yield* run(["main", "-m", "hi", "--script", reply, "--db", db], {}, root)
       expect(Exit.isSuccess(first.exit)).toBe(true)
       const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
-      yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'REGION', ?, 'text')", [
+      yield* query(db, "INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (?, 'REGION', ?, 'text')", [
         threadId,
-        value,
+        sealedAt(threadId, "REGION", value),
       ])
 
       const missing = path.join(root, `${value}.json`)
@@ -692,9 +693,9 @@ describe("spindle run", () => {
     Effect.gen(function* () {
       const { root, db, id } = yield* billingThread
       const sample = "synthetic-region"
-      yield* query(db, "INSERT INTO thread_env (thread_id, name, value, type) VALUES (?, 'REGION', ?, 'text')", [
+      yield* query(db, "INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (?, 'REGION', ?, 'text')", [
         id,
-        sample,
+        sealedAt(id, "REGION", sample),
       ])
       const edited = yield* editBillingEntry(root, [])
       const masked = yield* withProject(edited, db, { thread: id }, Option.none(), [], 30, new Set(), (_, __, known) =>
@@ -901,7 +902,7 @@ describe("spindle run", () => {
       )
 
       const checkQueue = RunStore.use((store) => store.queueLength(threadId)).pipe(
-        Effect.provide(Layer.provide(sqliteStore, SqliteLive({ filename: db }))),
+        Effect.provide(Layer.provide(settingsStores(db), SqliteLive({ filename: db }))),
       )
       yield* until(
         "the third send to queue its message",

@@ -757,10 +757,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:021cec7c": {
-		"status": "deferred",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "Spindle stores thread environment values, transferred ones included, in plain text in local SQLite. M4 adds at-rest encryption, with the key source its design note settles (operator, 2026-12-04). DIVERGENCES.md records the gap until then. The runtime-only half holds: a transferred value never reaches a model (design note rule 47)."
+		"tests": [
+			"packages/runtime/test/store/sealed-rows.test.ts > infrastructure:runtime:021cec7c > immediate scopedEnv transfers stay encrypted and runtime-only through the child's provider request"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:aa3bc01f": {
 		"status": "covered",
@@ -2840,10 +2842,12 @@
 		"reason": ""
 	},
 	"specification:threads:274ed7a7": {
-		"status": "deferred",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "Spindle stores thread environment values in plain text in local SQLite. M4 adds at-rest encryption, with the key source its design note settles (operator, 2026-12-04). DIVERGENCES.md records the gap until then."
+		"tests": [
+			"packages/runtime/test/store/sealed-rows.test.ts > specification:threads:274ed7a7 > thread text and secret values reopen with their display types and authenticated bytes"
+		],
+		"reason": ""
 	},
 	"specification:threads:682ba8c5": {
 		"status": "planned",
@@ -4476,10 +4480,12 @@
 		"reason": ""
 	},
 	"specification:tools:462ec47b": {
-		"status": "deferred",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "Spindle stores thread environment values in plain text in local SQLite. M4 adds at-rest encryption, with the key source its design note settles (operator, 2026-12-04). DIVERGENCES.md records the gap until then."
+		"tests": [
+			"packages/runtime/test/store/sealed-rows.test.ts > specification:tools:462ec47b > a tool's declared secret is readable in the tool and encrypted at rest"
+		],
+		"reason": ""
 	},
 	"specification:tools:f50277e6": {
 		"status": "covered",

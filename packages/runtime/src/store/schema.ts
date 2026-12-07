@@ -1,6 +1,6 @@
 import type { AttachmentRef, FileRecord, Message, ThreadStatus } from "@standardagents/spec"
 import { Option, Predicate, Schema } from "effect"
-import type { NewMessage, Queued, QueuedMessage, QueueEntry, Thread, ThreadEnv } from "#runtime/store/model.ts"
+import type { NewMessage, Queued, QueuedMessage, QueueEntry, Thread } from "#runtime/store/model.ts"
 
 export type Text = string | Uint8Array
 
@@ -26,21 +26,6 @@ export function stored(value: string | null) {
 // node:sqlite cuts a TEXT value at its first NUL when it reads it, so such a value is read as its bytes.
 export const textColumn = (name: string, alias = name) =>
   `CASE WHEN instr(CAST(${name} AS BLOB), x'00') > 0 THEN CAST(${name} AS BLOB) ELSE ${name} END AS ${alias}`
-
-export interface ThreadEnvRow {
-  readonly name: Text
-  readonly value: Text
-  readonly type: ThreadEnv["type"]
-  readonly transfer: 0 | 1
-}
-
-export const threadEnvColumns = [textColumn("name"), textColumn("value"), "type", "transfer"].join(", ")
-export const toThreadEnv = (row: ThreadEnvRow): ThreadEnv => ({
-  name: text(row.name),
-  value: text(row.value),
-  type: row.type,
-  transfer: row.transfer === 1,
-})
 
 export interface ThreadRow {
   readonly id: string

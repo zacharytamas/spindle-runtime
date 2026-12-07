@@ -12,25 +12,14 @@ import {
 import {
   HandleExpired,
   KeyNotWellFormed,
+  loneSurrogate,
   type NewThread,
   type Thread,
   type ThreadEnv,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import {
-  stored,
-  type ThreadEnvRow,
-  type ThreadRow,
-  text,
-  textColumn,
-  threadColumns,
-  threadEnvColumns,
-  toThread,
-  toThreadEnv,
-} from "#runtime/store/schema.ts"
-
-// A lone surrogate has no UTF-8 encoding and would collide with a different SQLite key.
-const loneSurrogate = /[\uD800-\uDFFF]/u
+import { stored, type ThreadRow, text, textColumn, threadColumns, toThread } from "#runtime/store/schema.ts"
+import { envRows, sealEnv } from "#runtime/store/sealed.ts"
 
 // A key-value write. A crossing's key and value are checked after the fence, with no yield before the commit, so the check
 // reads the full set as it is at that moment (design note rules C17 and C36, review finding 2).
@@ -67,8 +56,8 @@ class EnvNotInherited extends Data.TaggedError("EnvNotInherited")<{ readonly mes
 
 type Written = Pick<ThreadEnv, "name" | "value" | "type"> & { readonly transfer: 0 | 1 }
 
-// One statement finds the live descendants below T that inherit, and one writes them all. T's own type wins, and a
-// transferred mark on either side stays, so setEnv never strips the protection of rule 47.
+// One statement finds the live descendants below T that inherit, and each gets its own sealed row (design note rule 32).
+// T's own type wins, and a transferred mark on either side stays, so setEnv never strips the protection of rule 47.
 const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritance) =>
   Effect.gen(function* () {
     const reached = yield* sql<{ id: string; agent_id: string | Uint8Array }>`
@@ -80,12 +69,11 @@ const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritan
       const problem = walk.problem(text(agent_id))
       if (problem !== undefined) return yield* new EnvNotInherited({ message: problem })
     }
-    if (reached.length === 0) return
-    yield* sql`INSERT INTO thread_env (thread_id, name, value, type, transfer)
-      SELECT value, ${row.name}, ${row.value}, ${row.type}, ${row.transfer}
-      FROM json_each(${JSON.stringify(reached.map((descendant) => descendant.id))}) WHERE true
-      ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = excluded.type,
-        transfer = max(thread_env.transfer, excluded.transfer)`
+    for (const { id } of reached)
+      yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, transfer)
+        VALUES (${id}, ${row.name}, ${sealEnv(sql, id, row.name, row.value)}, ${row.type}, ${row.transfer})
+        ON CONFLICT (thread_id, name) DO UPDATE SET sealed = excluded.sealed, type = excluded.type,
+          transfer = max(thread_env.transfer, excluded.transfer)`
   })
 
 // Rule 61 and R2: within runs in the creation's transaction, so the immediate tree commits with the thread or not at
@@ -142,8 +130,9 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
         Effect.map(storedType, (stores) => (stores === "text" ? [name, value] : [name])),
       )
       const rows = yield* sql<Pick<Written, "type" | "transfer">>`
-        INSERT INTO thread_env (thread_id, name, value, type) VALUES (${threadId}, ${name}, ${value}, ${type ?? "secret"})
-        ON CONFLICT (thread_id, name) DO UPDATE SET value = excluded.value, type = coalesce(${type ?? null}, thread_env.type)
+        INSERT INTO thread_env (thread_id, name, sealed, type)
+        VALUES (${threadId}, ${name}, ${sealEnv(sql, threadId, name, value)}, ${type ?? "secret"})
+        ON CONFLICT (thread_id, name) DO UPDATE SET sealed = excluded.sealed, type = coalesce(${type ?? null}, thread_env.type)
         RETURNING type, transfer`
       const row = { name, value, ...(yield* requireThread(threadId, rows)) }
       if (walk) yield* inherit(sql, threadId, row, walk)
@@ -206,23 +195,12 @@ export const makeThreadStore = (db: Database) => {
 
     getEnv: Effect.fn("ThreadStore.getEnv")(function* (threadId: string, name: string, origin?: WriteOrigin) {
       if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
-      const [row] = yield* readEnv(
-        threadId,
-        origin,
-        sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env
-        WHERE thread_id = ${threadId} AND name = ${name}`,
-      )
-      return row && toThreadEnv(row)
+      const [row] = yield* readEnv(threadId, origin, envRows(sql, threadId, name))
+      return row
     }, unyielding),
 
     listEnv: Effect.fn("ThreadStore.listEnv")(function* (threadId: string, origin?: WriteOrigin) {
-      const rows = yield* readEnv(
-        threadId,
-        origin,
-        sql<ThreadEnvRow>`SELECT ${sql.literal(threadEnvColumns)} FROM thread_env
-        WHERE thread_id = ${threadId} ORDER BY name`,
-      )
-      return rows.map(toThreadEnv)
+      return yield* readEnv(threadId, origin, envRows(sql, threadId))
     }, unyielding),
 
     setEnv: envWrite(db),
