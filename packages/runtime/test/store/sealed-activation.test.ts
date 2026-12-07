@@ -262,6 +262,37 @@ describe("activation scrub", () => {
     ),
   )
 
+  it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
+    withDatabaseFile((db) =>
+      Effect.gen(function* () {
+        const key = randomKey()
+        yield* Effect.gen(function* () {
+          yield* legacyPages
+          // The activation's steps up to 0017's commit, and then its process ends with the older connection still open.
+          yield* Effect.gen(function* () {
+            const sql = keyed(yield* SqlClient, bytesOf(key))
+            yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
+            yield* Migrator.make({})({
+              loader: Migrator.fromRecord({ "0017_sealed_env": sealedEnv }),
+              table: "spindle_migrations",
+            })
+          }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
+          expect((yield* leaked(db)).length, "legacy markers a dead activation leaves").toBeGreaterThan(0)
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* Layer.build(opened(db, key))
+              expect(yield* leaked(db), "while the next open's connection is open").toEqual([])
+            }),
+          )
+        }).pipe(Effect.provide(SqliteLive({ filename: db })))
+        expect(yield* leaked(db), "after every connection closed").toEqual([])
+        yield* readsBack(db, key)
+      }),
+    ),
+  )
+})
+
+describe("activation scrub beside a pre-M4 opener", () => {
   // Fix round 2, item A: the open starts on an empty file, and a pre-M4 opener migrates it to version 16 just before the
   // open's first transaction. Only the migrator's run, under its write lock, can tell that the file is an upgrade, so
   // the open scrubs it although it holds no environment row. The trace counts the scrub's statements.
@@ -308,34 +339,5 @@ describe("activation scrub", () => {
           })
         }),
       ),
-  )
-
-  it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
-    withDatabaseFile((db) =>
-      Effect.gen(function* () {
-        const key = randomKey()
-        yield* Effect.gen(function* () {
-          yield* legacyPages
-          // The activation's steps up to 0017's commit, and then its process ends with the older connection still open.
-          yield* Effect.gen(function* () {
-            const sql = keyed(yield* SqlClient, bytesOf(key))
-            yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
-            yield* Migrator.make({})({
-              loader: Migrator.fromRecord({ "0017_sealed_env": sealedEnv }),
-              table: "spindle_migrations",
-            })
-          }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
-          expect((yield* leaked(db)).length, "legacy markers a dead activation leaves").toBeGreaterThan(0)
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              yield* Layer.build(opened(db, key))
-              expect(yield* leaked(db), "while the next open's connection is open").toEqual([])
-            }),
-          )
-        }).pipe(Effect.provide(SqliteLive({ filename: db })))
-        expect(yield* leaked(db), "after every connection closed").toEqual([])
-        yield* readsBack(db, key)
-      }),
-    ),
   )
 })

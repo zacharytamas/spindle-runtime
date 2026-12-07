@@ -322,6 +322,33 @@ describe("chat --thread", () => {
     )
 })
 
+// Fix round 2, item C: an owed entry on a root, the root's hold, and what the root holds after a stop.
+const owe = (db: string, id: string, content: string) =>
+  query(db, "INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (?,'message',?,0,1)", [
+    id,
+    JSON.stringify({ role: "user", content }),
+  ])
+const heldIn = (db: string, id: string) =>
+  Effect.map(query(db, "SELECT work_held FROM threads WHERE id=?", [id]), (rows) => rows[0]?.work_held)
+const rootAfter = (db: string, id: string) =>
+  Effect.gen(function* () {
+    const pending = yield* query(
+      db,
+      "SELECT json_extract(payload,'$.content') AS content FROM queue WHERE thread_id=? AND disposition='pending'",
+      [id],
+    )
+    const replies = yield* query(
+      db,
+      "SELECT content FROM messages WHERE thread_id=? AND role='assistant' ORDER BY seq",
+      [id],
+    )
+    return {
+      held: yield* heldIn(db, id),
+      pending: pending.map((r) => r.content),
+      replies: replies.map((r) => r.content),
+    }
+  })
+
 // Fix round 2, item C: chat --thread runs its tree's owed work while it sits at the prompt. The first Ctrl-C there stops
 // that run and holds the tree durably, and the chat exits once the run settles, so a later chat leaves the queued work
 // for a human's send.
@@ -335,49 +362,28 @@ describe("Ctrl-C at the prompt of chat --thread", () => {
         const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...flags])
         expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
         const id = yield* threadIn(seed)
-        const owe = (content: string) =>
-          query(db, "INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (?,'message',?,0,1)", [
-            id,
-            JSON.stringify({ role: "user", content }),
-          ])
-        const held = Effect.map(
-          query(db, "SELECT work_held FROM threads WHERE id=?", [id]),
-          (rows) => rows[0]?.work_held,
-        )
-        yield* owe("background input")
+        yield* owe(db, id, "background input")
         yield* touch(at("hold-model"))
         const first = yield* chat(gate, ["assistant", "--thread", id, ...flags])
         yield* until(
           "the takeover's model call",
           Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
         )
-        yield* owe("queued second")
+        yield* owe(db, id, "queued second")
         const exited = yield* Effect.forkScoped(first.exit)
         yield* first.signal("SIGINT")
         yield* until(
           "the stop's hold or the chat's exit",
-          Effect.map(held, (value) => value === 1 || exited.pollUnsafe() !== undefined),
+          Effect.map(heldIn(db, id), (held) => held === 1 || exited.pollUnsafe() !== undefined),
         )
-        const atStop = { held: yield* held, exited: exited.pollUnsafe() !== undefined }
+        const atStop = { held: yield* heldIn(db, id), exited: exited.pollUnsafe() !== undefined }
         yield* touch(at("release-model"))
         const code = yield* Fiber.join(exited)
         yield* (yield* FileSystem.FileSystem).remove(at("hold-model"))
         const second = yield* chat(gate, ["assistant", "--thread", id, ...flags])
         yield* prompt(second, 1)
         yield* Effect.sleep("1500 millis")
-        const after = {
-          held: yield* held,
-          pending: (yield* query(
-            db,
-            "SELECT json_extract(payload,'$.content') AS content FROM queue WHERE thread_id=? AND disposition='pending'",
-            [id],
-          )).map((row) => row.content),
-          replies: (yield* query(
-            db,
-            "SELECT content FROM messages WHERE thread_id=? AND role='assistant' ORDER BY seq",
-            [id],
-          )).map((row) => row.content),
-        }
+        const after = yield* rootAfter(db, id)
         yield* second.end
         expect(yield* second.exit, second.err()).toBe(0)
         expect({ atStop, code, first: first.err(), ...after }).toEqual({
