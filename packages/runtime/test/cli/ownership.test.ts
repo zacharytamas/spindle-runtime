@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import {
   type Child,
@@ -671,5 +671,32 @@ describe("spindle and a queue entry that could not be delivered", () => {
         expect(yield* stored(db, thread)).toEqual(terminated)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
+  )
+})
+
+describe("spindle status and recover on an in-memory database", () => {
+  // Audit finding 14: :memory: names SQLite's in-memory database, never a file in the working directory.
+  it.live(
+    "status and recover with --db :memory: create no file",
+    () =>
+      Effect.gen(function* () {
+        const { gate, at } = yield* setup
+        const fs = yield* FileSystem.FileSystem
+        const cwd = at("empty")
+        yield* fs.makeDirectory(cwd)
+        const results = []
+        for (const command of ["status", "recover"]) {
+          const child = yield* spindle(gate, [command, "missing", "--db", ":memory:"], { cwd })
+          results.push({ exit: yield* child.exit, err: child.err })
+        }
+        expect({ results, files: yield* fs.readDirectory(cwd) }).toEqual({
+          results: [
+            { exit: 1, err: ["spindle: no thread missing in :memory:"] },
+            { exit: 1, err: ["spindle: no thread missing in :memory:"] },
+          ],
+          files: [],
+        })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
   )
 })
