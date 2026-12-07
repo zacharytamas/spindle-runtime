@@ -8,6 +8,7 @@ import { gate } from "#conformance/scenarios/harness.ts"
 import { watching } from "#runtime/execution/blocking.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { collectGarbage } from "#runtime/scripts/collect-garbage.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { pending, pendingWake, polls } from "#runtime/test/execution/durable-work-fixtures.ts"
@@ -286,4 +287,39 @@ describe("fix round 1, the durable stop", () => {
         }).pipe(Effect.provide(makeLayer(gatedTree(named).setup, { stores: flaky })))
       },
     )
+})
+
+// Sends to the root with a secret set that only this send and its run hold, stops the run in its model call, and
+// returns a weak reference to the set once the run has settled and the sender has returned.
+const stoppedSend = (local: ThreadSupervisor["Service"], root: string, named: ReturnType<typeof gates>) =>
+  Effect.gen(function* () {
+    const secrets = new Set(["finding six secret"])
+    const sender = yield* Effect.forkChild(local.send(root, "wait:stopped", { secrets }))
+    yield* entered(named, "stopped")
+    const stopped = yield* local.stopAll
+    named("stopped").leave.release()
+    yield* Fiber.join(sender)
+    yield* settled(root)
+    return { stopped, secrets: new WeakRef(secrets) }
+  })
+
+describe("quality review, what a stop keeps", () => {
+  // Finding 6: a supervisor built with no registry runs a send whose call supplies one, so its poll takes nothing over.
+  // The first Ctrl-C stops the send's run. Once that run settles, nothing in the supervisor reaches it, so the secret
+  // set it ran with can be collected.
+  it.effect("finding 6 a supervisor with no registry keeps no reference to a stopped run once it settles", () => {
+    const named = gates()
+    return Effect.gen(function* () {
+      const local = yield* ThreadSupervisor
+      const { id: root } = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
+      const { stopped, secrets } = yield* stoppedSend(local, root, named)
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      collectGarbage()
+      expect({ stopped, held: yield* held(root), collected: secrets.deref() === undefined }).toEqual({
+        stopped: true,
+        held: 1,
+        collected: true,
+      })
+    }).pipe(Effect.provide(makeLayer(gatedTree(named).setup, { ambientRegistry: false })))
+  })
 })

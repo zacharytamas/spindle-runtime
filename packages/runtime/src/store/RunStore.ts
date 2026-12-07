@@ -349,13 +349,16 @@ const rootFacts = (sql: SqlClient, threadId: string) =>
   )
 
 // Server rule 23: the first Ctrl-C holds the trees of these threads, so no process starts their obligations until a
-// human's next send to the tree. It returns each held root with the sequence of the send that last cleared it, which
-// tells the stopping process's claims whether a later send and stop replaced its hold (fix round 1, item 5).
+// human's next send to the tree. It returns each thread's root with the sequence of the send that last cleared it,
+// which tells the stopping process's claims whether a later send and stop replaced its hold (fix round 1, item 5).
 const holdTrees = (sql: SqlClient) =>
   Effect.fn("RunStore.holdTrees")(
-    (threadIds: ReadonlyArray<string>) =>
-      sql<{ id: string; settings_seq: number | null }>`UPDATE threads SET work_held = 1
-        WHERE id IN (SELECT root_id FROM threads WHERE ${sql.in("id", threadIds)}) RETURNING id, settings_seq`,
+    function* (threadIds: ReadonlyArray<string>) {
+      yield* sql`UPDATE threads SET work_held = 1 WHERE id IN (SELECT root_id FROM threads WHERE ${sql.in("id", threadIds)})`
+      return yield* sql<{ id: string; root: string; settings_seq: number | null }>`SELECT t.id, r.id AS root,
+        r.settings_seq FROM threads t JOIN threads r ON r.id = t.root_id WHERE ${sql.in("t.id", threadIds)}`
+    },
+    sql.withTransaction,
     unyielding,
   )
 

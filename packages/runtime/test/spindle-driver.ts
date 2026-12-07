@@ -117,6 +117,8 @@ export const makeLayer = (
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
     // Server rule 23: the supervisor's own settings, such as the process's printing set.
     readonly defaults?: ExecutionOptions
+    // Quality review, finding 6: false builds the supervisor with no registry, which each call then supplies.
+    readonly ambientRegistry?: false
   } = {},
 ) => {
   const db =
@@ -126,12 +128,13 @@ export const makeLayer = (
           settingsStores(options.filename).pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))),
         )
   const registry = registryOf(buildProject(setup))
+  const supervisor = Layer.provideMerge(
+    supervisorLayer({ ...options.defaults, ...(options.toolTimeout && { toolTimeout: options.toolTimeout }) }),
+    db,
+  )
   return Layer.mergeAll(
     registry,
-    Layer.provideMerge(
-      supervisorLayer({ ...options.defaults, ...(options.toolTimeout && { toolTimeout: options.toolTimeout }) }),
-      db,
-    ).pipe(Layer.provide(registry)),
+    options.ambientRegistry === false ? supervisor : supervisor.pipe(Layer.provide(registry)),
     options.logs
       ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
       : Layer.empty,

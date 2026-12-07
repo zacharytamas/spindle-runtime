@@ -25,7 +25,7 @@ import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/e
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment, QueueRefused } from "#runtime/execution/tools.ts"
 import { claimSelection, commandLogging, runSettings, withRunContext } from "#runtime/execution/tree-settings.ts"
-import { type HoldFailed, type ScanScope, treeMethods } from "#runtime/execution/tree-work.ts"
+import { dropFlow, type Flow, type HoldFailed, type ScanScope, treeMethods } from "#runtime/execution/tree-work.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import {
@@ -165,39 +165,33 @@ interface Attachment {
   readonly watermark?: number | undefined
   readonly start?: boolean
   readonly secrets?: Set<string>
-  // Ends the claim's lease on its tree's printing set, once the run has ended (fix round 1, item 1).
-  readonly release?: () => void
 }
 
 // Reserve before the transaction. A poll can see the committed claim before attach publishes it. Server rule 23: a
 // claim runs with what its selection reads of its tree's root as it commits, unless it is a send's own claim (rule C3),
 // which runs with the send's settings and prints the addressed thread as itself. Fix round 2, item E: that claim
 // commits before its send installs the tree's printing set, so its run leases the entry once the send installed it.
+// Quality review, finding 6: the flow holds the run's lease, which ends with the flow.
 const reserving =
-  (flows: Map<string, Execution | undefined>, holderId: string, selection: ReturnType<typeof claimSelection>) =>
+  (flows: Map<string, Flow>, holderId: string, selection: ReturnType<typeof claimSelection>) =>
   <A, E>(threadId: string, take: (claim: Claim) => Effect.Effect<A, E>, send?: ExecutionOptions) =>
     Effect.gen(function* () {
       const label = send ? undefined : yield* outputLabel(threadId)
-      let chosen: ReturnType<typeof selection.select> | undefined
+      const flow: Flow = { id: crypto.randomUUID(), threadId }
+      let settings = send ?? {}
       let root: string | undefined
-      const flowId = crypto.randomUUID()
-      flows.set(flowId, undefined)
+      flows.set(flow.id, flow)
       const selected = (facts: RootFacts) => {
         root = facts.id
-        if (!send) chosen = selection.select(facts)
+        if (send) return
+        const chosen = selection.select(facts)
+        settings = chosen.settings
+        flow.lease = chosen.release
       }
-      const claim: Claim = { holder: holderId, flowId, selected }
-      const value = yield* take(claim).pipe(
-        Effect.onError(() =>
-          Effect.sync(() => {
-            flows.delete(flowId)
-            chosen?.release()
-          }),
-        ),
-      )
-      const settings = send ?? chosen?.settings ?? {}
-      const release = send && root !== undefined ? selection.lease(root) : (chosen?.release ?? (() => {}))
-      return { flowId, value, settings: label ? label(settings) : settings, release }
+      const claim: Claim = { holder: holderId, flowId: flow.id, selected }
+      const value = yield* take(claim).pipe(Effect.onError(() => Effect.sync(() => dropFlow(flows, flow.id))))
+      if (send && root !== undefined) flow.lease = selection.lease(root)
+      return { flow, value, settings: label ? label(settings) : settings }
     })
 
 // Review finding 3: a command's recovery wakes each parent that its fixed-text delivery enqueued for, after the commit,
@@ -218,7 +212,7 @@ const recoverWaking =
 const controlPoll = (deps: {
   readonly runStore: RunStore["Service"]
   readonly live: ReadonlyMap<string, Execution>
-  readonly flows: ReadonlyMap<string, Execution | undefined>
+  readonly flows: ReadonlyMap<string, Flow>
   readonly holderId: string
   readonly takeover: ReturnType<typeof treeMethods>["takeover"]
   readonly poll: Semaphore.Semaphore
@@ -375,12 +369,11 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
       // The threads that this process runs, and the flows it holds or is about to hold. A claim of this holder whose
       // flow is in neither has no execution behind it.
       const live = new Map<string, Execution>()
-      const flows = new Map<string, Execution | undefined>()
+      const flows = new Map<string, Flow>()
       const senders = new Map<number, Execution | undefined>()
       const stores = yield* Effect.context<Stores>()
       const poll = yield* Semaphore.make(1)
       const selection = claimSelection(defaults, holder.id)
-      const threadOf = new WeakMap<Execution, string>()
       const tree = treeMethods({
         runStore,
         holderId: holder.id,
@@ -388,7 +381,6 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
         flows,
         poll,
         stores,
-        threadOf: (run) => threadOf.get(run),
         ambient: Option.map(yield* Effect.serviceOption(Registry), (registry) =>
           Context.add(stores, Registry, registry),
         ),
@@ -408,8 +400,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
       const reserve = reserving(flows, holder.id, selection)
 
       const attach = (
-        threadId: string,
-        flowId: string,
+        flow: Flow,
         options: ExecutionOptions,
         prepare: (
           threadId: string,
@@ -417,12 +408,13 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
           control: ThreadControl,
           options: ExecutionOptions,
         ) => Effect.Effect<ExecutionWork>,
-        { watermark, start = false, secrets, release }: Attachment = {},
+        { watermark, start = false, secrets }: Attachment = {},
       ): Effect.Effect<Execution, never, Registry | Stores> =>
         Effect.gen(function* () {
+          const { threadId } = flow
           const settings = runSettings(options)
           const run = new Execution(
-            flowId,
+            flow.id,
             (seq, takingRun) => {
               if (senders.has(seq)) senders.set(seq, takingRun)
             },
@@ -435,8 +427,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
           const prior = live.get(threadId)
           if (prior && !prior.ended) prior.cancel("displace")
           live.set(threadId, run)
-          flows.set(flowId, run)
-          threadOf.set(run, threadId)
+          flow.run = run
           const wakeDelivered = Effect.suspend(() => (run.delivered ? tree.wake(run.delivered) : Effect.void))
           const resume = Effect.suspend(() =>
             closing
@@ -454,9 +445,8 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
               withInitialization(prepare)(threadId, run, threadControl(threadId), settings),
               resume,
               () => {
-                flows.delete(flowId)
+                dropFlow(flows, flow.id)
                 if (live.get(threadId) === run) live.delete(threadId)
-                release?.()
                 afterSettlement(live, run)
               },
               settings.onHold,
@@ -473,11 +463,9 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
         options?: ExecutionOptions,
       ): Effect.Effect<Execution | Refusal | undefined, E, Registry | Stores> =>
         Effect.gen(function* () {
-          const { flowId, value, settings, release } = yield* reserve(threadId, take, options)
-          if (tookThread(value))
-            return yield* attach(threadId, flowId, settings, prepareSteps, { start: value === "start", release })
-          flows.delete(flowId)
-          release()
+          const { flow, value, settings } = yield* reserve(threadId, take, options)
+          if (tookThread(value)) return yield* attach(flow, settings, prepareSteps, { start: value === "start" })
+          dropFlow(flows, flow.id)
           return value || undefined
         }).pipe(Effect.uninterruptible)
 
@@ -519,7 +507,6 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
                 seq = admitted.queued.seq
                 if (send && admitted.root !== undefined) {
                   release = selection.install(admitted.root, seq, send.secrets)
-                  tree.resume()
                   senders.set(seq, undefined)
                 }
                 return admitted.claimed
@@ -558,10 +545,10 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
                 const run = yield* Effect.uninterruptible(
                   Effect.gen(function* () {
                     const claim = (claim: Claim) => runStore.claimDirect(threadId, claim, origin)
-                    const { flowId, value, settings, release } = yield* reserve(threadId, claim)
+                    const { flow, value, settings } = yield* reserve(threadId, claim)
                     const { secrets } = call
-                    const attachment = { watermark: value, release, ...(secrets && { secrets: secrets.values }) }
-                    return yield* attach(threadId, flowId, settings, direct.prepare, attachment)
+                    const attachment = { watermark: value, ...(secrets && { secrets: secrets.values }) }
+                    return yield* attach(flow, settings, direct.prepare, attachment)
                   }),
                 )
                 // Design note rule C29: an abort of any flow of the chain aborts the run, which settles as any aborted

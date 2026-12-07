@@ -1,7 +1,7 @@
 import { type Context, Data, Effect, Option, Schedule, type Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
-import { awaitedStart, localWaits } from "#runtime/execution/blocking.ts"
+import { awaitedStart, localWaits, permitWaits } from "#runtime/execution/blocking.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import type { Claim, RootFacts } from "#runtime/store/model.ts"
@@ -12,19 +12,36 @@ import type { Stores } from "#runtime/store/sqlite.ts"
 // the whole file.
 export type ScanScope = "opened" | "database"
 
+// Review finding 5: a flow this process holds or reserved, for its thread, with its execution once attached. Quality
+// review, finding 6: what the flow holds ends with it, at its finalizer: the permission of a stop its run accepted, and
+// its run's lease on its tree's printing set.
+export interface Flow {
+  readonly id: string
+  readonly threadId: string
+  run?: Execution
+  permit?: (() => void) | undefined
+  lease?: (() => void) | undefined
+}
+
+// Ends a flow's reservation, and what the flow holds.
+export const dropFlow = (flows: Map<string, Flow>, flowId: string) => {
+  const flow = flows.get(flowId)
+  flows.delete(flowId)
+  flow?.permit?.()
+  flow?.lease?.()
+}
+
 export interface TreeDeps {
   readonly runStore: RunStore["Service"]
   readonly holderId: string
   readonly scanScope: ScanScope
-  // Review finding 5: every flow this process holds or reserved, with its execution until that run has published, so
-  // a run whose thread already has a successor still counts until it has woken its parent.
-  readonly flows: ReadonlyMap<string, Execution | undefined>
+  // Review finding 5: every flow this process holds or reserved, until its run has published, so a run whose thread
+  // already has a successor still counts until it has woken its parent.
+  readonly flows: ReadonlyMap<string, Flow>
   // Review R11: held by the whole control poll and by the quiet check, so no check falls inside a poll.
   readonly poll: Semaphore.Semaphore
   // The stores a claim's gate reads the waits of this process through.
   readonly stores: Context.Context<Stores>
-  // The thread a run of this process serves, for the roots a stop holds.
-  readonly threadOf: (run: Execution) => string | undefined
   readonly isClosing: () => boolean
   readonly claimStart: (threadId: string) => Effect.Effect<unknown, never, Registry | Stores>
   // The services the control poll starts a run with. A supervisor built without a registry cannot take over a tree.
@@ -75,13 +92,14 @@ const holdStopped = (runStore: RunStore["Service"], threads: ReadonlyArray<strin
     }),
   )
 
-// The stop of this process: whether a stop's hold is being written, whether a second Ctrl-C aborted, each root its
-// stop held, with the sequence of the send that had last cleared it, and the runs that accepted it and have not settled.
+// The stop of this process: whether a stop's hold is being written, the count of second Ctrl-Cs, and the live permits.
+// A permit lets this process start a child of its own live wait on a root its stop held, while the root's hold names
+// the send that had last cleared it. Server rule 24: each belongs to a run that accepted the stop or to a wait observed
+// when it came, and ends with it. A second Ctrl-C revokes every permit, a stop's that is still being written included.
 interface StopState {
   writing: boolean
-  aborted: boolean
-  readonly roots: Map<string, number | null>
-  readonly accepted: Set<Execution>
+  aborts: number
+  readonly permits: Set<{ readonly root: string; readonly seq: number | null }>
 }
 
 // Fix round 1, items 3 and 5: the store refuses a start on a held tree. Under rule 23, the stopping process may still
@@ -90,30 +108,38 @@ interface StopState {
 // not this process's.
 const exemptOf =
   (stop: StopState) =>
-  (threadId: string, root: RootFacts): Effect.Effect<boolean, SqlError, Stores> =>
-    !stop.aborted && stop.roots.has(root.id) && stop.roots.get(root.id) === root.settingsSeq
-      ? awaitedStart(threadId)
-      : Effect.succeed(false)
+  (threadId: string, root: RootFacts): Effect.Effect<boolean, SqlError, Stores> => {
+    for (const permit of stop.permits)
+      if (permit.root === root.id && permit.seq === root.settingsSeq) return awaitedStart(threadId)
+    return Effect.succeed(false)
+  }
 
 // Fix round 1, item 4: the first Ctrl-C asks every run to stop, and holds the roots of the runs that accepted and of
-// the children this process's live blocking waits observe. The hold commits before the stop is acknowledged.
-const stopping = (deps: TreeDeps, stop: StopState, runs: () => ReadonlyArray<Execution>) =>
+// the children this process's live blocking waits observe. The hold commits before the stop is acknowledged. Quality
+// review, finding 6: each accepting run's flow and each observed wait then holds its own permit for its root.
+const stopping = (deps: TreeDeps, stop: StopState) =>
   Effect.gen(function* () {
     stop.writing = true
-    const stopped: Array<string> = []
-    for (const run of runs()) {
-      const threadId = run.requestStop() ? deps.threadOf(run) : undefined
-      if (threadId === undefined) continue
-      stopped.push(threadId)
-      stop.accepted.add(run)
-    }
-    const targets = [...stopped, ...localWaits()]
+    const aborts = stop.aborts
+    const accepted = [...deps.flows.values()].filter((flow) => flow.run?.requestStop() === true)
+    const targets = [...accepted.map((flow) => flow.threadId), ...localWaits()]
     if (targets.length === 0) return false
     const held = yield* holdStopped(deps.runStore, targets).pipe(
-      Effect.mapError((error) => new HoldFailed({ stopped: stopped.length > 0, reason: error.message })),
+      Effect.mapError((error) => new HoldFailed({ stopped: accepted.length > 0, reason: error.message })),
     )
-    for (const root of held) stop.roots.set(root.id, root.settings_seq)
-    return stopped.length > 0
+    const permit = (threadId: string) => {
+      const row = held.find((thread) => thread.id === threadId)
+      if (row === undefined || stop.aborts !== aborts) return undefined
+      const granted = { root: row.root, seq: row.settings_seq }
+      stop.permits.add(granted)
+      return () => stop.permits.delete(granted)
+    }
+    for (const flow of accepted) {
+      flow.permit?.()
+      flow.permit = permit(flow.threadId)
+    }
+    permitWaits(permit)
+    return accepted.length > 0
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
@@ -126,8 +152,8 @@ const stopping = (deps: TreeDeps, stop: StopState, runs: () => ReadonlyArray<Exe
 // takeover of obligations, the command's quiet wait, and Ctrl-C applied to every live execution.
 export const treeMethods = (deps: TreeDeps) => {
   const { runStore, flows, poll, isClosing, claimStart, ambient } = deps
-  const runs = () => [...flows.values()].filter((run) => run !== undefined)
-  const stop: StopState = { writing: false, aborted: false, roots: new Map(), accepted: new Set() }
+  const runs = () => [...flows.values()].flatMap((flow) => flow.run ?? [])
+  const stop: StopState = { writing: false, aborts: 0, permits: new Set() }
   // The threads this process opened, whose trees a command's poll scans. A server scans the file and keeps none.
   const opened = new Set<string>()
   const wake = (threadId: string) =>
@@ -151,29 +177,23 @@ export const treeMethods = (deps: TreeDeps) => {
     open: (threadId: string) => {
       if (deps.scanScope === "opened") opened.add(threadId)
     },
-    // Rule C3: a human send admitted here clears its root's hold in its own transaction. The stop keeps its record of
-    // that root, because the claim gate compares the send sequence under the lock (quality review, finding 2).
-    resume: () => {
-      stop.aborted = false
-    },
     // Every poll, after recoverLost, claims each obligation in its scope that no live run holds, so work whose holder
-    // died after an earlier poll still starts. Fix round 1, item 5: the scan leaves out held trees, so the stopping
-    // process also retries the children of its own live waits, which each claim checks under the write lock. Fix round
-    // 2, item B: a run that accepted the stop can still make a blocking wait, so its roots stay this stop's until it
-    // has settled and no wait of this process is live.
+    // died after an earlier poll still starts. Fix round 1, item 5: the scan leaves out held trees, so while a stop's
+    // permit lives, the stopping process also retries the children of its own live waits, which each claim checks
+    // under the write lock. Fix round 2, item B: a run that accepted the stop keeps its permit until it settles, so a
+    // blocking wait it makes after the stop still starts its child.
     takeover: Effect.gen(function* () {
       if (Option.isNone(ambient)) return
       for (const threadId of scans())
         yield* each(yield* runStore.treeObligations(threadId, deps.holderId))(ambient.value)
-      for (const run of stop.accepted) if (run.settlement.isDone()) stop.accepted.delete(run)
-      if (localWaits().size === 0 && stop.accepted.size === 0) stop.roots.clear()
-      else if (stop.roots.size > 0 && !stop.aborted) yield* each(localWaits())(ambient.value)
+      if (stop.permits.size > 0) yield* each(localWaits())(ambient.value)
     }),
     awaitQuiet: quietWait(runStore, running, poll),
-    stopAll: stopping(deps, stop, runs),
+    stopAll: stopping(deps, stop),
     abortAll: (exiting: boolean) =>
       Effect.sync(() => {
-        stop.aborted = true
+        stop.aborts++
+        stop.permits.clear()
         const active = runs().filter((run) => !run.ended)
         for (const run of active) run.cancel(exiting ? "exit" : "hold")
         return active.length > 0

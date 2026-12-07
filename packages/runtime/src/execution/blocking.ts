@@ -25,24 +25,37 @@ const nextWake = Effect.callback<void>((resume) => {
 })
 
 // Ownership decision 5 and review R1: the child of each wait observed in this process, which a command's human ask reads.
-const observed = new Map<string, string>()
-export const localWaits = (): ReadonlySet<string> => new Set(observed.values())
+// Quality review, finding 6: and the permits that stops gave the wait to start its child, which end with the wait.
+const observed = new Map<string, { readonly child: string; readonly permits: Array<() => void> }>()
+export const localWaits = (): ReadonlySet<string> => new Set(Array.from(observed.values(), (wait) => wait.child))
 
 // Recheck blocker 2: a wait is local from its commit, before its child is woken, so a stop that arrived while the call
 // was in flight still starts that child.
 export const watching = <A, E, R>(wait: NewWait, child: string, effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
-    Effect.sync(() => observed.set(wait.waitId, child)),
+    Effect.sync(() => observed.set(wait.waitId, { child, permits: [] })),
     () => effect,
-    () => Effect.sync(() => observed.delete(wait.waitId)),
+    () =>
+      Effect.sync(() => {
+        for (const release of observed.get(wait.waitId)?.permits ?? []) release()
+        observed.delete(wait.waitId)
+      }),
   )
+
+// Quality review, finding 6: a stop gives each wait observed now a permit for its child, which ends when the wait does.
+export const permitWaits = (permit: (child: string) => (() => void) | undefined) => {
+  for (const wait of observed.values()) {
+    const release = permit(wait.child)
+    if (release) wait.permits.push(release)
+  }
+}
 
 // Fix round 3, item 2: whether a wait this process observes on the child still has no answer, read in the caller's
 // transaction, so a start claim under the write lock sees an answer that committed before it.
 export const awaitedStart = (child: string) =>
   Effect.gen(function* () {
     const store = yield* SubagentStore
-    for (const [waitId, observedChild] of [...observed]) {
+    for (const [waitId, { child: observedChild }] of [...observed]) {
       if (observedChild !== child) continue
       const seen = yield* store.waitSnapshot(waitId, child)
       if (seen !== undefined && seen.answer === undefined) return true
