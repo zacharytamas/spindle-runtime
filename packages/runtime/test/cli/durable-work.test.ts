@@ -187,3 +187,48 @@ describe("first Ctrl-C", () => {
     )
   }
 })
+
+// Fix round 1, item 6: a hold that another connection's write lock keeps out through every retry is reported as not
+// written, so the acknowledgement never claims a hold the database does not have.
+describe("first Ctrl-C under a held write lock", () => {
+  it.live(
+    "run reports that the stopped tree is not held when its hold cannot be written",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const run = yield* spindle(gate, [
+          "run",
+          "assistant",
+          "-m",
+          call("hold", { name: "locked" }),
+          ...queueFixtureArgs,
+          "--db",
+          db,
+        ])
+        const id = yield* threadIn(run)
+        yield* until("the tool to enter", exists(at("tool-entered-locked")))
+        const first = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          yield* sql`BEGIN IMMEDIATE`
+          yield* run.signal("SIGINT")
+          yield* until(
+            "the stop acknowledgement",
+            Effect.sync(() => run.err.some((line) => line.includes("Press Ctrl-C again"))),
+          )
+          yield* sql`ROLLBACK`
+          return run.err.find((line) => line.includes("Press Ctrl-C again"))
+        }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
+        yield* touch(at("release-locked"))
+        expect(yield* run.exit, run.err.join("\n")).toBe(0)
+        expect({
+          first,
+          held: (yield* query(db, "SELECT work_held FROM threads WHERE id=?", [id]))[0]?.work_held,
+        }).toEqual({
+          first: expect.stringContaining("Spindle could not hold the tree"),
+          held: 0,
+        })
+        expect(first).not.toContain("The tree stays held until the next send to it.")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    90000,
+  )
+})
