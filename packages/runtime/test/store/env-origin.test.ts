@@ -70,44 +70,47 @@ const olderWrites = (threadId: string) =>
       WHERE thread_id = ${threadId} ORDER BY name`
   })
 
+function keptOrigins() {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const { id } = yield* store.createThread({ agentId: "parent" })
+    const child = yield* store.createThread({ agentId: "child", parentId: id })
+    const walk = { declarers: [], problem: () => undefined }
+    const initial = yield* store.setEnv(id, "TOKEN", "fixture-token", "secret", external, walk)
+    const propagated = yield* origins(child.id)
+    yield* store.setEnv(child.id, "TOKEN", "fixture-token", "secret", external)
+    const local = yield* origins(child.id)
+    const instance = {
+      name: "FROM_INSTANCE",
+      value: "fixture-instance",
+      type: "secret",
+      origin: INSTANCE_ORIGIN,
+    } as const
+    const { reference } = yield* childOf(id, [{ ...initial, type: "secret" }, instance])
+    const grand = yield* childOf(reference, [{ name: "LEGACY", value: "fixture-legacy", type: "secret", origin: null }])
+    expect({
+      root: yield* origins(id),
+      propagated,
+      local,
+      transferred: yield* origins(reference),
+      unknown: yield* origins(grand.reference),
+    }).toEqual({
+      root: [["TOKEN", id]],
+      propagated: [["TOKEN", id]],
+      local: [["TOKEN", child.id]],
+      transferred: [
+        ["FROM_INSTANCE", INSTANCE_ORIGIN],
+        ["TOKEN", id],
+      ],
+      unknown: [["LEGACY", null]],
+    })
+  }).pipe(Effect.provide(inMemory))
+}
+
 describe("environment row origins", () => {
-  it.effect("a value keeps the origin of the thread or instance that chose it through propagation and transfer", () =>
-    Effect.gen(function* () {
-      const store = yield* ThreadStore
-      const { id } = yield* store.createThread({ agentId: "parent" })
-      const child = yield* store.createThread({ agentId: "child", parentId: id })
-      const walk = { declarers: [], problem: () => undefined }
-      const initial = yield* store.setEnv(id, "TOKEN", "fixture-token", "secret", external, walk)
-      const propagated = yield* origins(child.id)
-      yield* store.setEnv(child.id, "TOKEN", "fixture-token", "secret", external)
-      const local = yield* origins(child.id)
-      const instance = {
-        name: "FROM_INSTANCE",
-        value: "fixture-instance",
-        type: "secret",
-        origin: INSTANCE_ORIGIN,
-      } as const
-      const { reference } = yield* childOf(id, [{ ...initial, type: "secret" }, instance])
-      const grand = yield* childOf(reference, [
-        { name: "LEGACY", value: "fixture-legacy", type: "secret", origin: null },
-      ])
-      expect({
-        root: yield* origins(id),
-        propagated,
-        local,
-        transferred: yield* origins(reference),
-        unknown: yield* origins(grand.reference),
-      }).toEqual({
-        root: [["TOKEN", id]],
-        propagated: [["TOKEN", id]],
-        local: [["TOKEN", child.id]],
-        transferred: [
-          ["FROM_INSTANCE", INSTANCE_ORIGIN],
-          ["TOKEN", id],
-        ],
-        unknown: [["LEGACY", null]],
-      })
-    }).pipe(Effect.provide(inMemory)),
+  it.effect(
+    "a value keeps the origin of the thread or instance that chose it through propagation and transfer",
+    keptOrigins,
   )
 
   it.effect("a write by a process older than the origin column leaves the row's origin unknown", () =>

@@ -167,24 +167,88 @@ const outOfPlaceExpected = {
   "clean private field": { tag: "DecisionFailed", disclosesSecret: false },
 }
 
-describe("decision receipt", () => {
-  it.effect("refuses a short supplied value outside its echo position, unread headers and unreadable objects", () =>
-    Effect.gen(function* () {
-      const state = yield* resting
-      const seen = yield* Effect.promise(async () => {
-        await classify(state, marker)
-        await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
-        await state.setEnv("SHORT_KIND", "score", { type: "secret" })
-        const outcomes: Record<string, unknown> = {}
-        for (const [name, step] of Object.entries(outOfPlace(marker))) {
-          const call = state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory))
-          outcomes[name] = await observed(call, marker)
-        }
-        outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
-        return outcomes
+function outOfPlaceRefusals() {
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const seen = yield* Effect.promise(async () => {
+      await classify(state, marker)
+      await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
+      await state.setEnv("SHORT_KIND", "score", { type: "secret" })
+      const outcomes: Record<string, unknown> = {}
+      for (const [name, step] of Object.entries(outOfPlace(marker))) {
+        const call = state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory))
+        outcomes[name] = await observed(call, marker)
+      }
+      outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
+      return outcomes
+    })
+    expect(seen).toEqual({ ...outOfPlaceExpected, echoed: answer() })
+  }).pipe(Effect.provide(decisionLayer))
+}
+
+function bothSides() {
+  return Effect.gen(function* () {
+    const root = yield* resting
+    // The seeded child starts with no inherited rows. Each value is known on only one side.
+    yield* Effect.promise(() => classify(root, marker))
+    const { id } = yield* seedChild(root.threadId)
+    const relay = yield* Effect.promise(() => childHandle(root, id))
+    const child = yield* stateAtRest(id)
+    const target = "fixture-target-only-value"
+    yield* Effect.promise(async () => {
+      await child.setEnv("TARGET_ONLY", target, { type: "secret" })
+      await expect(root.env("TARGET_ONLY")).rejects.toThrow("has no value")
+      await expect(child.env("WRITER_TOKEN")).rejects.toThrow("has no value")
+      await checkReceipts(relay, marker)
+      await checkReceipts(relay, target)
+
+      const late = "fixture-classified-during-dispatch"
+      const provider = new ScriptedDecisionProvider([
+        async () => {
+          await child.setEnv("LATE", late, { type: "secret" })
+          return { ...answer(), metadata: { notes: [late] } }
+        },
+      ])
+      const result = await observed(relay.decide(optionsFor(provider.factory)), late)
+      expect({ result, requests: provider.requests.length }, "target classified during dispatch").toEqual({
+        result: refused,
+        requests: 1,
       })
-      expect(seen).toEqual({ ...outOfPlaceExpected, echoed: answer() })
-    }).pipe(Effect.provide(decisionLayer)),
+    })
+  }).pipe(Effect.provide(treeSetup().layer))
+}
+
+function sourceRows() {
+  return Effect.gen(function* () {
+    const { own, ref } = yield* family
+    const other = yield* stateAtRest(ref)
+    const relay = yield* Effect.promise(() => own.getParentThread())
+    expect.assert(relay)
+    const before = "fixture-source-before-call"
+    const during = "fixture-source-during-call"
+    const provider = new ScriptedDecisionProvider([
+      answer(),
+      async () => {
+        await other.setEnv("SOURCE_DURING", during, { type: "secret" })
+        return { ...answer(), metadata: { notes: [during] } }
+      },
+    ])
+    const outcomes = yield* Effect.promise(async () => {
+      await other.setEnv("SOURCE_BEFORE", before, { type: "secret" })
+      const sent = await observed(relay.decide({ ...requestFor(`seen ${before}`), provider: provider.factory }), before)
+      return { sent, returned: await observed(relay.decide(optionsFor(provider.factory)), during) }
+    })
+    expect({ outcomes, context: provider.requests[0]?.request.context }).toEqual({
+      outcomes: { sent: "returned", returned: refused },
+      context: requestFor("seen [redacted]").context,
+    })
+  }).pipe(Effect.provide(treeSetup().layer))
+}
+
+describe("decision receipt", () => {
+  it.effect(
+    "refuses a short supplied value outside its echo position, unread headers and unreadable objects",
+    outOfPlaceRefusals,
   )
 
   it.effect("refuses classified text in ordinary objects and whole fields equal to a short classified value", () =>
@@ -236,67 +300,9 @@ describe("decision receipt", () => {
     }).pipe(Effect.provide(decisionLayer)),
   )
 
-  it.effect("screens results and errors against both sides of a relayed handle", () =>
-    Effect.gen(function* () {
-      const root = yield* resting
-      // The seeded child starts with no inherited rows. Each value is known on only one side.
-      yield* Effect.promise(() => classify(root, marker))
-      const { id } = yield* seedChild(root.threadId)
-      const relay = yield* Effect.promise(() => childHandle(root, id))
-      const child = yield* stateAtRest(id)
-      const target = "fixture-target-only-value"
-      yield* Effect.promise(async () => {
-        await child.setEnv("TARGET_ONLY", target, { type: "secret" })
-        await expect(root.env("TARGET_ONLY")).rejects.toThrow("has no value")
-        await expect(child.env("WRITER_TOKEN")).rejects.toThrow("has no value")
-        await checkReceipts(relay, marker)
-        await checkReceipts(relay, target)
-
-        const late = "fixture-classified-during-dispatch"
-        const provider = new ScriptedDecisionProvider([
-          async () => {
-            await child.setEnv("LATE", late, { type: "secret" })
-            return { ...answer(), metadata: { notes: [late] } }
-          },
-        ])
-        const result = await observed(relay.decide(optionsFor(provider.factory)), late)
-        expect({ result, requests: provider.requests.length }, "target classified during dispatch").toEqual({
-          result: refused,
-          requests: 1,
-        })
-      })
-    }).pipe(Effect.provide(treeSetup().layer)),
-  )
+  it.effect("screens results and errors against both sides of a relayed handle", bothSides)
 
   // Fix round 1, F3: a relayed call screens with the full set of its crossing at each screen, so a value that another
   // handle classifies on the source thread is redacted going out and refused coming back.
-  it.effect("screens a relayed call with the source thread's rows that another handle classified", () =>
-    Effect.gen(function* () {
-      const { own, ref } = yield* family
-      const other = yield* stateAtRest(ref)
-      const relay = yield* Effect.promise(() => own.getParentThread())
-      expect.assert(relay)
-      const before = "fixture-source-before-call"
-      const during = "fixture-source-during-call"
-      const provider = new ScriptedDecisionProvider([
-        answer(),
-        async () => {
-          await other.setEnv("SOURCE_DURING", during, { type: "secret" })
-          return { ...answer(), metadata: { notes: [during] } }
-        },
-      ])
-      const outcomes = yield* Effect.promise(async () => {
-        await other.setEnv("SOURCE_BEFORE", before, { type: "secret" })
-        const sent = await observed(
-          relay.decide({ ...requestFor(`seen ${before}`), provider: provider.factory }),
-          before,
-        )
-        return { sent, returned: await observed(relay.decide(optionsFor(provider.factory)), during) }
-      })
-      expect({ outcomes, context: provider.requests[0]?.request.context }).toEqual({
-        outcomes: { sent: "returned", returned: refused },
-        context: requestFor("seen [redacted]").context,
-      })
-    }).pipe(Effect.provide(treeSetup().layer)),
-  )
+  it.effect("screens a relayed call with the source thread's rows that another handle classified", sourceRows)
 })
