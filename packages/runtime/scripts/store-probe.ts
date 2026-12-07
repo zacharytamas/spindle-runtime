@@ -572,6 +572,8 @@ const killMidCreate = async (db: string, round: number, cut: string) => {
   return exit.code === 0 && checked.passed
 }
 
+const scripted = (text: string) => scriptedProvider(Effect.runSync(decodeScript(text)))
+
 const closeCuts = ["in-settlement", "after-commit"] as const
 const LOST = "Spindle lost the child's run before it settled, so it does not know the outcome."
 
@@ -1602,6 +1604,8 @@ const commands: Record<string, () => Promise<void>> = {
     process.env.SPINDLE_ATTACHMENT_MIB = "100"
     const script = fs.readFileSync(path.join(filesProject, "scripts/new_attachment.json"), "utf8")
     const stores = Layer.provide(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
+    // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
+    const provider = scripted(script)
     await Effect.runPromise(
       Effect.gen(function* () {
         const thread = yield* startThread("assistant")
@@ -1621,15 +1625,13 @@ const commands: Record<string, () => Promise<void>> = {
           )
         const cut = required("cut")
         const hold = cut === "insert" ? holdBeforeResultInsert() : holdAfterChunks(Number(required("after")))
-        yield* sendMessage(thread.id, "go", { provider: scriptedProvider(yield* decodeScript(script)) }).pipe(
-          Effect.provideService(Statement.CurrentTransformer, hold),
-        )
+        yield* sendMessage(thread.id, "go").pipe(Effect.provideService(Statement.CurrentTransformer, hold))
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(filesProject),
             Layer.provideMerge(
-              supervisorLayer(),
+              supervisorLayer({ provider }),
               has("separate-file-commit") ? Layer.provideMerge(separateFileCommit, stores) : stores,
             ),
           ).pipe(Layer.provide(PlatformLive)),
@@ -1643,21 +1645,24 @@ const commands: Record<string, () => Promise<void>> = {
     const cut = required("cut")
     const script = fs.readFileSync(subagentScript("01-spawn.json"), "utf8")
     const stores = Layer.provide(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
+    // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
+    const provider = scripted(script)
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = option("thread") ?? (yield* startThread("lead")).id
         print({ runtime: platformName, pid: process.pid, thread: lead })
         // The child runs beside the lead, so the probe waits for the lead's subtree, not only for the lead.
         yield* Effect.andThen(
-          sendMessage(lead, "create", { provider: scriptedProvider(yield* decodeScript(script)) }),
+          sendMessage(lead, "create"),
           ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdCreate(cut)))
         fail(`the create finished without reaching the ${cut} cut`)
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
-            Layer.provide(PlatformLive),
-          ),
+          Layer.mergeAll(
+            Registry.layer(subagentsProject),
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
     )
@@ -1669,21 +1674,24 @@ const commands: Record<string, () => Promise<void>> = {
     const db = required("db")
     const script = fs.readFileSync(subagentScript("m3b2-10-kill-mid-close.json"), "utf8")
     const stores = Layer.provide(settingsStores(db), SqliteLive({ filename: db }))
+    // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
+    const provider = scripted(script)
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = option("thread") ?? (yield* startThread("lead")).id
         print({ runtime: platformName, pid: process.pid, thread: lead })
         // The lead parks in its hold, so the probe waits for the lead's subtree, where the finisher closes.
         yield* Effect.andThen(
-          sendMessage(lead, "close", { provider: scriptedProvider(yield* decodeScript(script)) }),
+          sendMessage(lead, "close"),
           ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdClose(db, cut)))
         fail(`the close finished without reaching the ${cut} cut`)
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
-            Layer.provide(PlatformLive),
-          ),
+          Layer.mergeAll(
+            Registry.layer(subagentsProject),
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
     )
@@ -1717,11 +1725,13 @@ const commands: Record<string, () => Promise<void>> = {
     if (!waitCuts.some((known) => known === cut)) fail(`--cut takes ${waitCuts.join(", ")}`)
     const db = required("db")
     const stores = Layer.provideMerge(settingsStores(db), SqliteLive({ filename: db }))
+    // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
+    const provider = scripted(waitScript(cut))
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = (yield* startThread("lead")).id
         print({ runtime: platformName, pid: process.pid, thread: lead })
-        const send = sendMessage(lead, "wait", { provider: scriptedProvider(yield* decodeScript(waitScript(cut))) })
+        const send = sendMessage(lead, "wait")
         if (cut === "answered") {
           yield* send.pipe(Effect.provideService(Statement.CurrentTransformer, holdWaitResult()))
           return fail("the call stored its result without reaching the answered cut")
@@ -1738,9 +1748,10 @@ const commands: Record<string, () => Promise<void>> = {
         return yield* Effect.never
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
-            Layer.provide(PlatformLive),
-          ),
+          Layer.mergeAll(
+            Registry.layer(subagentsProject),
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
     )
@@ -1868,6 +1879,8 @@ const commands: Record<string, () => Promise<void>> = {
     })
     const db = required("db")
     const stores = Layer.provide(settingsStores(db), SqliteLive({ filename: db }))
+    // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
+    const provider = scripted(script)
     await Effect.runPromise(
       Effect.gen(function* () {
         const lead = (yield* startThread("lead")).id
@@ -1876,15 +1889,14 @@ const commands: Record<string, () => Promise<void>> = {
           store.writeFile(lead, parseFilePath(copySource), bytes, "application/octet-stream", undefined, external),
         )
         print({ runtime: platformName, pid: process.pid, thread: lead, ...copyState(db, lead) })
-        yield* sendMessage(lead, "copy", { provider: scriptedProvider(yield* decodeScript(script)) }).pipe(
-          Effect.provideService(Statement.CurrentTransformer, holdCopy()),
-        )
+        yield* sendMessage(lead, "copy").pipe(Effect.provideService(Statement.CurrentTransformer, holdCopy()))
         fail("the create finished without reaching the copy cut")
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(Registry.layer(subagentsProject), Layer.provideMerge(supervisorLayer(), stores)).pipe(
-            Layer.provide(PlatformLive),
-          ),
+          Layer.mergeAll(
+            Registry.layer(subagentsProject),
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
         ),
       ),
     )
