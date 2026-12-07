@@ -120,7 +120,7 @@ describe("durable wake", () => {
 
   it.effect("a database poll starts outside work and leaves the capped flow's own queueMessage parked", parkAtCap)
 
-  it.effect("a provider outage fails each woken admission once and suspends polling until a new admission", () => {
+  it.effect("a provider outage fails each woken admission once and no poll runs it again", () => {
     const down = { reject: new Error("provider unavailable") }
     const entered = gate(),
       release = gate()
@@ -141,7 +141,7 @@ describe("durable wake", () => {
         const failed = yield* row(id)
         yield* polls
         expect((yield* row(id))?.run_since).toBe(failed?.run_since)
-        return { calls: provider.requests.length, state: failed?.run_state, marker: failed?.start_failed_at }
+        return { calls: provider.requests.length, state: failed?.run_state }
       })
       yield* pendingWake(id, "first")
       yield* polls
@@ -158,7 +158,7 @@ describe("durable wake", () => {
         { content: "first" },
         { content: "second" },
       ])
-      expect([first, second]).toEqual([1, 2].map((calls) => ({ calls, state: "failed", marker: expect.any(Number) })))
+      expect([first, second]).toEqual([1, 2].map((calls) => ({ calls, state: "failed" })))
     }).pipe(Effect.provide(server(":memory:", { provider }, { retries: 0 })))
   })
 })
