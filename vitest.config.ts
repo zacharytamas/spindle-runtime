@@ -4,6 +4,10 @@ import { defineConfig } from "vitest/config"
 
 const runtime = process.versions.bun === undefined ? "node" : "bun"
 
+// Quality review finding 1: the suite's inline key below and a caller's exported key file would be two settings, which
+// rule 33 refuses. Workers inherit this process's environment, so drop the file before they start.
+delete process.env.SPINDLE_ENCRYPTION_KEY_FILE
+
 export default defineConfig({
   ssr: {
     resolve: {
