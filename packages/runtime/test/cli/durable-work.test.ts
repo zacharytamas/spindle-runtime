@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
@@ -32,23 +32,28 @@ const openProjectAliases = () =>
     expect(yield* first.exit, first.err.join("\n")).toBe(0)
     const same = yield* run(canonical)
     expect(yield* same.exit, same.err.join("\n")).toBe(0)
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient
-      const version = yield* sql`PRAGMA data_version`
-      const other = yield* run(at("other"))
-      const code = yield* other.exit
-      expect({
-        code,
-        message: other.err.join("\n"),
-        version: yield* sql`PRAGMA data_version`,
-        root: (yield* sql`SELECT * FROM binding`)[0]?.project_root,
-      }).toEqual({
-        code: 1,
-        message: expect.stringContaining(canonical),
-        version,
-        root: canonical,
-      })
-    }).pipe(Effect.provide(SqliteLive({ filename: db })))
+    // Audit finding 10: a refused open writes nothing in either journal mode, and leaves the file in its mode.
+    for (const mode of ["wal", "delete"] as const)
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient
+        yield* sql.unsafe(`PRAGMA journal_mode = ${mode}`)
+        const version = yield* sql`PRAGMA data_version`
+        const other = yield* run(at("other"))
+        const code = yield* other.exit
+        expect({
+          code,
+          message: other.err.join("\n"),
+          version: yield* sql`PRAGMA data_version`,
+          mode: (yield* sql<{ journal_mode: string }>`PRAGMA journal_mode`)[0]?.journal_mode,
+          root: (yield* sql`SELECT * FROM binding`)[0]?.project_root,
+        }).toEqual({
+          code: 1,
+          message: expect.stringContaining(canonical),
+          version,
+          mode,
+          root: canonical,
+        })
+      }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db, disableWAL: true }))))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 describe("project binding", () => {

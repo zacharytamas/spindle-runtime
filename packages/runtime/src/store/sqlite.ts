@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer } from "effect"
+import { Context, Data, Effect, Layer, Schedule } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { type Database, database, marked } from "#runtime/store/database.ts"
@@ -85,6 +85,18 @@ const scrub = (sql: SqlClient) =>
     yield* sql`UPDATE binding SET scrubbed = 1`
   })
 
+// Audit finding 10: a command opens its file without changing the journal mode and switches to WAL only once the key
+// and project checks admit the open, so a refused open writes nothing. SQLite can report the switch busy without
+// waiting, so it is retried for about the five seconds a statement waits for the lock.
+const walMode = (sql: SqlClient) =>
+  sql`PRAGMA journal_mode = WAL`.pipe(
+    Effect.retry({
+      while: (error) => error.reason._tag === "LockTimeoutError",
+      schedule: Schedule.spaced("10 millis"),
+      times: 500,
+    }),
+  )
+
 export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore
 
 const stores = (db: Database) =>
@@ -107,6 +119,7 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* sql`PRAGMA synchronous = FULL`
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot, "before")
+      yield* walMode(sql)
       yield* moveRecord(sql)
       yield* migrate
       yield* checkBinding(sql, "after")

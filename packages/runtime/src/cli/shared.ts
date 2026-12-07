@@ -158,7 +158,8 @@ export const openDatabase = (filename: string, settings?: Configuration["setting
       const key = yield* databaseKey(filename, settings ?? (yield* takeSnapshot([])).settings)
       // Server rule 23: an in-memory database belongs to no project.
       const project = filename === ":memory:" ? undefined : projectRoot
-      return Layer.provide(sealedLayer(key, project), SqliteLive({ filename })).pipe(
+      // Audit finding 10: the stores switch the file to WAL after the open is admitted.
+      return Layer.provide(sealedLayer(key, project), SqliteLive({ filename, disableWAL: true })).pipe(
         Layer.catchTag("SqlError", (error) =>
           Layer.effectContext<Stores, CommandFailed, never>(problem(describeCause(error.cause.cause ?? error))),
         ),

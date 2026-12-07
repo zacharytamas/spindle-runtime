@@ -14,7 +14,11 @@ export interface Platform {
   readonly PlatformLive: Layer.Layer<
     ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Stdio.Stdio | Terminal.Terminal
   >
-  readonly SqliteLive: (options: { readonly filename: string }) => Layer.Layer<SqlClient, SqlError>
+  // disableWAL leaves the journal mode as the file has it, so an open that may refuse writes nothing (server rule 23).
+  readonly SqliteLive: (options: {
+    readonly filename: string
+    readonly disableWAL?: boolean
+  }) => Layer.Layer<SqlClient, SqlError>
   readonly runMain: typeof import("#runtime/platform/interrupts.ts").runMain
   readonly processAlive: (pid: number) => Effect.Effect<boolean>
   // The holder record names the process that runs an execution, so that a person can find it.
