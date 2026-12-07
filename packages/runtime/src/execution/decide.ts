@@ -19,7 +19,7 @@ import type { StateContext } from "#runtime/execution/thread-state.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import { coerce } from "#runtime/providers/config.ts"
 import type { Registry } from "#runtime/registry/service.ts"
-import { type Chain, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
+import { type Chain, INSTANCE_ORIGIN, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -79,22 +79,25 @@ const screenSet = (state: DecisionState, origin: WriteOrigin) =>
     ? Effect.map(learned(state, origin), ({ values }): ReadonlySet<string> => values)
     : RunStore.use((runs) => runs.fullSet(origin))
 
-type Scope = "thread" | "inherited"
-
 // Rule 41 and defect 15: a slot's own row wins, then the live instance value, then the factory's literal default, which
-// package code chose and so belongs to no scope (brief decision 1). Fix round 1, F1: a row an ancestor supplied, by
-// propagation or transfer, is inherited, so a destination the thread chose never pairs with it.
+// package code chose and so has no origin (brief decision 1). Fix round 2, F1: a row's origin is the thread that chose its
+// value, which propagation and transfer keep, or null when it cannot be told.
 const slotValue = (secrets: Secrets, slot: Record<string, unknown>, origin: WriteOrigin) =>
   Effect.gen(function* () {
     const name = slot.defaultEnv
     if (typeof name === "string") {
       const row = yield* secrets.threadEnv(name, origin)
-      if (row) return { value: row.value as unknown, scope: (row.inherited ? "inherited" : "thread") as Scope, name }
+      if (row) return { value: row.value as unknown, from: [row.origin], name }
       const value = yield* liveEnv(name)
-      if (value !== undefined) return { value: value as unknown, scope: "inherited" as Scope, name: `instance:${name}` }
+      if (value !== undefined) return { value: value as unknown, from: [INSTANCE_ORIGIN], name: `instance:${name}` }
     }
-    return { value: slot.default, scope: undefined, name: undefined }
+    return { value: slot.default, from: [], name: undefined }
   })
+
+// F1: every environment-backed destination and credential of one call comes from one origin, in both directions. An
+// origin that cannot be told matches none, not even another unknown one.
+const oneOrigin = (origins: ReadonlyArray<string | null>) =>
+  origins.length < 2 || (!origins.includes(null) && new Set(origins).size === 1)
 
 // Rule 28's exception: the factory arrives with its call, so its slots are read live here, outside any transaction.
 const resolveSlots = Effect.fnUntraced(function* (
@@ -104,7 +107,7 @@ const resolveSlots = Effect.fnUntraced(function* (
 ) {
   const slots: unknown = factory.configSlots
   const config: Record<string, unknown> = {}
-  const scopes = new Set<Scope>()
+  const origins: Array<string | null> = []
   const missing: Array<string> = []
   for (const [key, slot] of Predicate.isObject(slots) ? Object.entries(slots) : []) {
     if (!Predicate.isObject(slot)) continue
@@ -115,13 +118,12 @@ const resolveSlots = Effect.fnUntraced(function* (
     }
     if (slot.type === "secret" && typeof found.value === "string")
       recordSecret(secrets.values, found.name ?? key, found.value)
-    // A destination and the credentials sent to it come from one scope, in both directions.
-    if (found.scope !== undefined && (slot.type === "secret" || slot.type === "url")) scopes.add(found.scope)
+    if (slot.type === "secret" || slot.type === "url") origins.push(...found.from)
     config[key] = coerce(found.value, slot.type)
   }
   if (missing.length > 0)
     return yield* new SetupError({ message: `The decision provider has no value for ${missing.join(", ")}` })
-  if (scopes.size > 1)
+  if (!oneOrigin(origins))
     return yield* new SetupError({
       message:
         "The decision provider's destinations and credentials resolve from different scopes, so nothing was sent",

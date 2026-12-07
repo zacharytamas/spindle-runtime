@@ -36,7 +36,7 @@ export interface ChildRows {
   readonly threadName: string
   readonly parentCommunication: "implicit" | "explicit"
   readonly creationArguments: Readonly<Record<string, unknown>>
-  readonly transfers?: ReadonlyArray<Omit<ThreadEnv, "transfer" | "inherited">> | undefined
+  readonly transfers?: ReadonlyArray<Omit<ThreadEnv, "transfer">> | undefined
   readonly spawnGroupId?: string | undefined
 }
 
@@ -227,14 +227,15 @@ export const insertChild = <E = never>(
       spawn_group_id: child.spawnGroupId ?? null,
       parent_communication: child.parentCommunication,
     })}`
-    for (const { name, value, type } of child.transfers ?? [])
+    // M4-5 fix round 2, F1: a transferred row keeps the origin of the value the parent resolved.
+    for (const { name, value, type, origin } of child.transfers ?? [])
       yield* sql`INSERT INTO thread_env ${sql.insert({
         thread_id: reference,
         name,
         sealed: sealEnv(sql, reference, name, stored(value)),
         type,
         transfer: 1,
-        inherited: 1,
+        origin,
       })}`
     if (first === undefined) return { reference, seq: 0 }
     const payload = yield* json("the queue entry", yield* first(reference))

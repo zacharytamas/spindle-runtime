@@ -64,8 +64,8 @@ describe("specification:threads:274ed7a7", () => {
         }).pipe(Effect.provide(runtime(db, key, setup)))
         const rows = yield* ThreadStore.use((s) => s.listEnv(id)).pipe(Effect.provide(opened(db, key)))
         expect(rows).toEqual([
-          { name: "LABEL", type: "text", value, transfer: false, inherited: false },
-          { name: "TOKEN", type: "secret", value, transfer: false, inherited: false },
+          { name: "LABEL", type: "text", value, transfer: false, origin: id },
+          { name: "TOKEN", type: "secret", value, transfer: false, origin: id },
         ])
         const stored = yield* readRaw(db, key)
         expect(stored).toMatchObject([

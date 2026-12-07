@@ -58,7 +58,7 @@ type Written = Pick<ThreadEnv, "name" | "value" | "type"> & { readonly transfer:
 
 // One statement finds the live descendants below T that inherit, and each gets its own sealed row (design note rule 32).
 // T's own type wins, and a transferred mark on either side stays, so setEnv never strips the protection of rule 47. M4-5
-// fix round 1, F1: each descendant's row is marked inherited, since T chose its value.
+// fix round 2, F1: each descendant's row takes T's id as its origin, since T chose its value.
 const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritance) =>
   Effect.gen(function* () {
     const reached = yield* sql<{ id: string; agent_id: string | Uint8Array }>`
@@ -71,10 +71,10 @@ const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritan
       if (problem !== undefined) return yield* new EnvNotInherited({ message: problem })
     }
     for (const { id } of reached)
-      yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, transfer, inherited)
-        VALUES (${id}, ${row.name}, ${sealEnv(sql, id, row.name, row.value)}, ${row.type}, ${row.transfer}, 1)
+      yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, transfer, origin)
+        VALUES (${id}, ${row.name}, ${sealEnv(sql, id, row.name, row.value)}, ${row.type}, ${row.transfer}, ${threadId})
         ON CONFLICT (thread_id, name) DO UPDATE SET sealed = excluded.sealed, type = excluded.type,
-          transfer = max(thread_env.transfer, excluded.transfer), inherited = 1`
+          transfer = max(thread_env.transfer, excluded.transfer), origin = excluded.origin`
   })
 
 // Rule 61 and R2: within runs in the creation's transaction, so the immediate tree commits with the thread or not at
@@ -131,10 +131,10 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
         Effect.map(storedType, (stores) => (stores === "text" ? [name, value] : [name])),
       )
       const rows = yield* sql<Pick<Written, "type" | "transfer">>`
-        INSERT INTO thread_env (thread_id, name, sealed, type)
-        VALUES (${threadId}, ${name}, ${sealEnv(sql, threadId, name, value)}, ${type ?? "secret"})
+        INSERT INTO thread_env (thread_id, name, sealed, type, origin)
+        VALUES (${threadId}, ${name}, ${sealEnv(sql, threadId, name, value)}, ${type ?? "secret"}, ${threadId})
         ON CONFLICT (thread_id, name) DO UPDATE SET sealed = excluded.sealed, type = coalesce(${type ?? null}, thread_env.type),
-          inherited = 0
+          origin = excluded.origin
         RETURNING type, transfer`
       const row = { name, value, ...(yield* requireThread(threadId, rows)) }
       if (walk) yield* inherit(sql, threadId, row, walk)
@@ -144,7 +144,7 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       // Decision D7: an origin that ended while the tree was written commits nothing.
       const late = yield* fence(threadId, yield* selectRun(threadId), origin)
       if (late) return yield* late
-      return { ...row, transfer: row.transfer === 1, inherited: false, ...(classified && { classified }) }
+      return { ...row, transfer: row.transfer === 1, origin: threadId, ...(classified && { classified }) }
     },
     sql.withTransaction,
     unyielding,
