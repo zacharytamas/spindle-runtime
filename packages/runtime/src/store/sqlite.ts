@@ -75,10 +75,13 @@ class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
   }
 }
 
-const scrub = (sql: SqlClient) =>
+// Fix round 1, item 15: a file whose schema was empty before this open's migrations never held a legacy row, so its
+// first open records the scrub without one, and a peer that reads during it does not make it refuse.
+const scrub = (sql: SqlClient, created: boolean) =>
   Effect.gen(function* () {
     const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`
     if (binding?.scrubbed !== 0) return
+    if (created) return yield* sql`UPDATE binding SET scrubbed = 1`
     yield* sql`VACUUM`
     const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`
     if (checkpoint?.busy !== 0) return yield* new ScrubUnfinished()
@@ -128,11 +131,12 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot)
       yield* walMode(sql)
+      const created = (yield* sql`SELECT 1 FROM sqlite_schema LIMIT 1`).length === 0
       yield* moveRecord(sql)
       yield* migrate
       yield* checkBinding(sql, "after")
       yield* checkProject(sql, projectRoot)
-      yield* scrub(sql)
+      yield* scrub(sql, created)
       const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)
       return Context.add(stores(database(keyed(marked(sql), key))), ProjectBinding, { bind })
     }),

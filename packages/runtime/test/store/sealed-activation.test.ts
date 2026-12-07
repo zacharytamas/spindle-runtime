@@ -240,6 +240,27 @@ describe("activation scrub", () => {
     20000,
   )
 
+  // Fix round 1, item 15: a file the open creates holds no legacy bytes, so a peer's read during its first open, as when
+  // two commands start on a new file, does not refuse it.
+  it.effect("the first open of a new file succeeds while another connection holds a read transaction", () =>
+    withDatabaseFile((db) =>
+      Effect.gen(function* () {
+        const key = randomKey()
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          yield* sql`BEGIN`
+          yield* sql`SELECT count(*) FROM sqlite_schema`
+          const opening = yield* Effect.result(Effect.scoped(Layer.build(opened(db, key))))
+          yield* sql`COMMIT`
+          expect(Result.isSuccess(opening)).toBe(true)
+          expect(yield* raw(db, (s) => s<{ scrubbed: number }>`SELECT scrubbed FROM binding`)).toEqual([
+            { scrubbed: 1 },
+          ])
+        }).pipe(Effect.provide(SqliteLive({ filename: db })))
+      }),
+    ),
+  )
+
   it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
     withDatabaseFile((db) =>
       Effect.gen(function* () {
