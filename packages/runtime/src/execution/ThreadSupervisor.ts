@@ -515,7 +515,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
                 seq = admitted.queued.seq
                 if (send && admitted.root !== undefined) {
                   release = selection.install(admitted.root, seq, send.secrets)
-                  tree.resume(admitted.root)
+                  tree.resume()
                   senders.set(seq, undefined)
                 }
                 return admitted.claimed

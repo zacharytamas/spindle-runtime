@@ -153,11 +153,10 @@ export const treeMethods = (deps: TreeDeps) => {
     open: (threadId: string) => {
       if (deps.scanScope === "opened") opened.add(threadId)
     },
-    // Rule C3: a human send admitted here clears its root's hold in its own transaction, so this process's stop no
-    // longer holds that tree.
-    resume: (root: string | undefined) => {
+    // Rule C3: a human send admitted here clears its root's hold in its own transaction. The stop keeps its record of
+    // that root, because the claim gate compares the send sequence under the lock (quality review, finding 2).
+    resume: () => {
       stop.aborted = false
-      if (root !== undefined) stop.roots.delete(root)
     },
     // Every poll, after recoverLost, claims each obligation in its scope that no live run holds, so work whose holder
     // died after an earlier poll still starts. Fix round 1, item 5: the scan leaves out held trees, so the stopping
