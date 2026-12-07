@@ -5,7 +5,9 @@ import { FetchHttpClient } from "effect/http"
 import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt } from "#conformance/scenarios/harness.ts"
+import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
+import { processVariable } from "#runtime/scripts/process-env.ts"
 import { answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { createChild, relationships, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -141,6 +143,26 @@ function mixedScopes() {
   }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { instanceEnv })))
 }
 
+// Fix round 1, F2: the configuration provider the CLI installs reads the process at the call, so a decision slot gets a
+// value that changed after startup.
+function processRotation() {
+  const name = "SPINDLE_FIXTURE_DECISION_TIMEOUT"
+  const provider = new ScriptedDecisionProvider([answer(), answer()])
+  provider.factory.configSlots = { timeout: { type: "number", defaultEnv: name, required: true } }
+  const variable = processVariable(name)
+  return Effect.gen(function* () {
+    const state = yield* resting
+    for (const value of ["101", "202"]) {
+      variable.set(value)
+      yield* Effect.promise(() => state.decide(optionsFor(provider.factory)))
+    }
+    expect(provider.requests.map(({ config }) => config.timeout)).toEqual([101, 202])
+  }).pipe(
+    Effect.ensuring(Effect.sync(variable.restore)),
+    Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { configProvider: commandEnvironment })),
+  )
+}
+
 // Fix round 1, F1: a value an ancestor supplied reaches a child as inherited configuration, by a propagated setEnv or by
 // a scopedEnv transfer, so a destination the child chose never receives it.
 const scoped = {
@@ -208,6 +230,11 @@ describe("decision provider", () => {
   )
 
   it.effect("reads instance slots live even for a name captured at startup and passes the host transport", liveSlots)
+
+  it.effect(
+    "reads a process value that changed after startup through the CLI's configuration provider",
+    processRotation,
+  )
 
   it.effect("dispatches only after every destination and credential slot comes from the same scope", mixedScopes)
 
