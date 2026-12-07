@@ -21,7 +21,7 @@ import { coerce } from "#runtime/providers/config.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { type Chain, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import type { Stores } from "#runtime/store/sqlite.ts"
+import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 // Design note rules 41 to 43: decide is a call, not a turn. It holds no message store, so it cannot read or write
@@ -46,16 +46,26 @@ class DecisionAborted extends Data.TaggedError("DecisionAborted") {
   }
 }
 
+// Rule 42 and fix round 1, F9: the services a decision may use. It reads thread rows for credentials, its crossing's
+// full set and liveness, and the registry's facts, and it holds no message store, so a read of history cannot compile.
+type Services = Registry | ThreadStore | RunStore
+
 // The members of a handle's bridge that a decision uses.
 interface Caller {
-  readonly read: <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>
+  readonly read: <A, E>(effect: Effect.Effect<A, E, Services>) => Promise<A>
   readonly check: () => void
   readonly origin: WriteOrigin
 }
 
+// The parts of a handle's state that a decision reads. Its services are not among them.
+type DecisionState = Pick<
+  StateContext,
+  "thread" | "secrets" | "classification" | "authority" | "chain" | "call" | "callback" | "promptCallback"
+>
+
 // The handle's live secret set with every row of its thread learned. A relayed handle classifies with its target's
 // declarations into its source's set (rule C18), so it covers both sides of the crossing.
-const learned = (state: StateContext, origin: WriteOrigin): Effect.Effect<Secrets, unknown, Registry | Stores> =>
+const learned = (state: DecisionState, origin: WriteOrigin): Effect.Effect<Secrets, unknown, Services> =>
   state.classification
     ? Effect.map(state.classification, ({ secrets }) => secrets)
     : loadThreadSecrets(state.thread.id, state.secrets, origin)
@@ -64,7 +74,7 @@ const learned = (state: StateContext, origin: WriteOrigin): Effect.Effect<Secret
 // one transaction: the live set and the rows of its target and of every thread of its chain, so a value that another
 // handle or process classified on the source or an intermediate thread is caught too (rules C36 and C43). A local
 // handle reads its own thread's rows again.
-const screenSet = (state: StateContext, origin: WriteOrigin) =>
+const screenSet = (state: DecisionState, origin: WriteOrigin) =>
   state.authority === undefined
     ? Effect.map(learned(state, origin), ({ values }): ReadonlySet<string> => values)
     : RunStore.use((runs) => runs.fullSet(origin))
@@ -218,7 +228,7 @@ const screenReceipt = <Q extends DecisionQuestions>(
     Effect.fromResult,
   )
 
-const decision = <Q extends DecisionQuestions>(state: StateContext, origin: WriteOrigin, options: DecideOptions<Q>) =>
+const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: WriteOrigin, options: DecideOptions<Q>) =>
   Effect.gen(function* () {
     const secrets = yield* learned(state, origin)
     const config = yield* resolveSlots(options.provider, secrets, origin)
@@ -249,7 +259,7 @@ const decision = <Q extends DecisionQuestions>(state: StateContext, origin: Writ
   })
 
 export const decideOn =
-  (state: StateContext, caller: Caller) =>
+  (state: DecisionState, caller: Caller) =>
   async <const Q extends DecisionQuestions>(options: DecideOptions<Q>): Promise<DecisionResult<Q>> => {
     if (!Predicate.isObject(options)) return invalid("decide takes an options object")
     // Fix round 1, F7: the call's inputs are read once, here, so a caller that reuses one options object for its next

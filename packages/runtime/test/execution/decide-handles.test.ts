@@ -2,10 +2,11 @@ import { describe, expect, it } from "@effect/vitest"
 import { decide, defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { vi } from "vitest"
+import { expectTypeOf, vi } from "vitest"
 import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, ok } from "#conformance/scenarios/harness.ts"
+import type { decideOn } from "#runtime/execution/decide.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { answer, heldFlow, optionsFor, requestFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
@@ -89,6 +90,16 @@ describe("decision handles", () => {
 })
 
 describe("decision history", () => {
+  // Fix round 1, F9 and rule 42: the dispatcher's types hold no message store, so a read of history cannot compile. The
+  // type check enforces this, and a positive control keeps the services from collapsing to never.
+  it("gives the dispatcher no message store and no handle services by construction", () => {
+    type Dispatcher = Parameters<typeof decideOn>
+    type Services = Effect.Services<Parameters<Dispatcher[1]["read"]>[0]>
+    expectTypeOf<MessageStore>().not.toExtend<Services>()
+    expectTypeOf<RunStore>().toExtend<Services>()
+    expectTypeOf<Dispatcher[0]>().not.toHaveProperty("services")
+  })
+
   for (const kind of ["at rest", "in a flow"] as const) {
     it.effect(`leaves history, queued tools and run state alone ${kind}`, () => {
       const hold = heldFlow()
