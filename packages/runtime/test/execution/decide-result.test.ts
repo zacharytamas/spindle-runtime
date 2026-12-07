@@ -79,29 +79,36 @@ describe("decision result", () => {
     }).pipe(Effect.provide(decisionLayer)),
   )
 
-  it.effect(
-    "refuses counts that are not numbers and keys outside the question, and returns a partial map as given",
-    () =>
-      Effect.gen(function* () {
-        const state = yield* resting
-        const cases = offSchemaResults()
-        const base = answer()
-        const partial = {
-          ...base,
-          answers: { ...base.answers, route: { ...base.answers.route, probabilities: { middle: 1 } } },
-        }
-        const outcomes = yield* Effect.promise(async () => {
-          const seen: Record<string, unknown> = {}
-          for (const [name, step] of Object.entries(cases))
-            seen[name] = await attempt(() => state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)))
-          seen.partial = await state.decide(optionsFor(new ScriptedDecisionProvider([partial]).factory))
-          return seen
-        })
-        expect(outcomes).toEqual({
-          ...Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])),
-          partial,
-        })
-        expect(outcomes.partial).toBe(partial)
-      }).pipe(Effect.provide(decisionLayer)),
+  it.effect("refuses token counts that are not numbers and map keys outside the question, with a typed error", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      const cases = offSchemaResults()
+      const outcomes = yield* Effect.promise(async () => {
+        const seen: Record<string, unknown> = {}
+        for (const [name, step] of Object.entries(cases))
+          seen[name] = await attempt(() => state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)))
+        return seen
+      })
+      expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
+    }).pipe(Effect.provide(decisionLayer)),
+  )
+
+  // Decoding validates only. A map that omits a key, and a field the spec does not name on the result, its usage or
+  // an answer, come back on the provider's own object.
+  it.effect("returns a partial distribution and fields the spec does not name on the provider's own object", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      const base = answer()
+      const { route, ready } = base.answers
+      const given = [
+        { ...base, answers: { ...base.answers, route: { ...route, probabilities: { middle: 1 } } } },
+        { ...base, raw: { id: "fixture" }, usage: { ...base.usage, inputTokens: 6 } },
+        { ...base, answers: { ...base.answers, ready: { ...ready, rationale: "public" } } },
+      ]
+      const returned = yield* Effect.promise(() =>
+        Promise.all(given.map((result) => state.decide(optionsFor(new ScriptedDecisionProvider([result]).factory)))),
+      )
+      expect(returned.map((result, index) => result === given[index])).toEqual([true, true, true])
+    }).pipe(Effect.provide(decisionLayer)),
   )
 })

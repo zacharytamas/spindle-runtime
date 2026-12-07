@@ -154,9 +154,13 @@ const specOf =
     schema
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
 const optional = Schema.optionalKey
+// A result, its usage and each answer may carry fields the spec does not name, as before. Only the answers map and the
+// keyed maps below refuse a key they do not declare.
+const open = <F extends Schema.Struct.Fields>(fields: F) =>
+  Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)])
 
 const Usage = specOf<ProviderUsage>()(
-  Schema.Struct({
+  open({
     promptTokens: Schema.Finite,
     completionTokens: Schema.Finite,
     totalTokens: Schema.Finite,
@@ -165,7 +169,7 @@ const Usage = specOf<ProviderUsage>()(
     cost: optional(Schema.Finite),
     provider: optional(Schema.String),
     pricing: optional(
-      Schema.Struct({
+      open({
         inputPerMillion: optional(Schema.Finite),
         cachedInputPerMillion: optional(Schema.Finite),
         outputPerMillion: optional(Schema.Finite),
@@ -194,12 +198,10 @@ const Context = specOf<DecisionContext>()(
 const keyedBy = <S extends Schema.Top>(ids: ReadonlyArray<string>, value: S) =>
   Schema.Record(Schema.String.check(Schema.makeFilter((key: string) => ids.includes(key))), value)
 
-const booleanAnswer = specOf<DecisionBooleanAnswer>()(
-  Schema.Struct({ type: Schema.Literal("boolean"), probability: Unit }),
-)
+const booleanAnswer = specOf<DecisionBooleanAnswer>()(open({ type: Schema.Literal("boolean"), probability: Unit }))
 const choiceAnswer = (ids: ReadonlyArray<string>) =>
   specOf<DecisionChoiceAnswer>()(
-    Schema.Struct({
+    open({
       type: Schema.Literal("choice"),
       choice: Schema.Literals(ids),
       probabilities: keyedBy(ids, Unit),
@@ -209,7 +211,7 @@ const choiceAnswer = (ids: ReadonlyArray<string>) =>
 // A score weighs the zero-based level indices, so it lies between 0 and the top index.
 const scoreAnswer = (ids: ReadonlyArray<string>) =>
   specOf<DecisionScoreAnswer>()(
-    Schema.Struct({
+    open({
       type: Schema.Literal("score"),
       score: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: ids.length - 1 })),
       probabilities: keyedBy(ids, Unit),
@@ -238,7 +240,7 @@ const resultSchema = (questions: DecisionQuestions) => {
   const answers: Record<string, AnswerSchema> = {}
   for (const [id, question] of Object.entries(questions)) answers[id] = answerSchema(question)
   return specOf<DecisionResult>()(
-    Schema.Struct({
+    open({
       model: Schema.String,
       answers: Schema.Struct(answers),
       usage: Usage,
