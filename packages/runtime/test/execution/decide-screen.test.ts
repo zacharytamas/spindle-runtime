@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { answer, decisionLayer, optionsFor, requestFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
-import { classify } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { classify, family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 
 const marker = "fixture-classified-text"
@@ -142,6 +142,38 @@ describe("decision receipt", () => {
           result: refused,
           requests: 1,
         })
+      })
+    }).pipe(Effect.provide(treeSetup().layer)),
+  )
+
+  // Fix round 1, F3: a relayed call screens with the full set of its crossing at each screen, so a value that another
+  // handle classifies on the source thread is redacted going out and refused coming back.
+  it.effect("screens a relayed call with the source thread's rows that another handle classified", () =>
+    Effect.gen(function* () {
+      const { own, ref } = yield* family
+      const other = yield* stateAtRest(ref)
+      const relay = yield* Effect.promise(() => own.getParentThread())
+      expect.assert(relay)
+      const before = "fixture-source-before-call"
+      const during = "fixture-source-during-call"
+      const provider = new ScriptedDecisionProvider([
+        answer(),
+        async () => {
+          await other.setEnv("SOURCE_DURING", during, { type: "secret" })
+          return { ...answer(), metadata: { notes: [during] } }
+        },
+      ])
+      const outcomes = yield* Effect.promise(async () => {
+        await other.setEnv("SOURCE_BEFORE", before, { type: "secret" })
+        const sent = await observed(
+          relay.decide({ ...requestFor(`seen ${before}`), provider: provider.factory }),
+          before,
+        )
+        return { sent, returned: await observed(relay.decide(optionsFor(provider.factory)), during) }
+      })
+      expect({ outcomes, context: provider.requests[0]?.request.context }).toEqual({
+        outcomes: { sent: "returned", returned: refused },
+        context: requestFor("seen [redacted]").context,
       })
     }).pipe(Effect.provide(treeSetup().layer)),
   )

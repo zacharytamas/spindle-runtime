@@ -19,6 +19,7 @@ import { SetupError } from "#runtime/execution/turn.ts"
 import { coerce } from "#runtime/providers/config.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { type Chain, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -57,6 +58,15 @@ const learned = (state: StateContext, origin: WriteOrigin): Effect.Effect<Secret
   state.classification
     ? Effect.map(state.classification, ({ secrets }) => secrets)
     : loadThreadSecrets(state.thread.id, state.secrets, origin)
+
+// Fix round 1, F3: the set each screen reads, at the screen. A relayed handle's is the full set of its crossing, read in
+// one transaction: the live set and the rows of its target and of every thread of its chain, so a value that another
+// handle or process classified on the source or an intermediate thread is caught too (rules C36 and C43). A local
+// handle reads its own thread's rows again.
+const screenSet = (state: StateContext, origin: WriteOrigin) =>
+  state.authority === undefined
+    ? Effect.map(learned(state, origin), ({ values }): ReadonlySet<string> => values)
+    : RunStore.use((runs) => runs.fullSet(origin))
 
 type Scope = "thread" | "inherited"
 
@@ -169,7 +179,7 @@ const dispatch = <Q extends DecisionQuestions>(
 // every result that reaches the caller is the provider's, unchanged.
 const screenReceipt = <Q extends DecisionQuestions>(
   settled: Result.Result<DecisionResult<Q>, Thrown>,
-  values: Set<string>,
+  values: ReadonlySet<string>,
 ) => {
   if (Result.isFailure(settled)) {
     const cause = settled.failure.cause
@@ -187,7 +197,7 @@ const decision = <Q extends DecisionQuestions>(state: StateContext, origin: Writ
   Effect.gen(function* () {
     const secrets = yield* learned(state, origin)
     const config = yield* resolveSlots(options.provider, secrets, origin)
-    const request = yield* screenRequest(options, secrets.values)
+    const request = yield* screenRequest(options, yield* screenSet(state, origin))
     const resolved = { ...config, apiKey: typeof config.apiKey === "string" ? config.apiKey : "" }
     const instance = yield* build(
       options.provider,
@@ -209,9 +219,8 @@ const decision = <Q extends DecisionQuestions>(state: StateContext, origin: Writ
     )
     // Fix round 1, F6: a caller abort at any moment of the call wins over what the provider answered.
     if (signal?.aborted) return yield* new DecisionAborted()
-    // What the thread classified while the provider ran screens the receipt too.
-    yield* learned(state, origin)
-    return yield* screenReceipt(settled, secrets.values)
+    // What the crossing classified while the provider ran screens the receipt too.
+    return yield* screenReceipt(settled, yield* screenSet(state, origin))
   })
 
 export const decideOn =
