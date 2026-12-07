@@ -165,8 +165,18 @@ export class QueueEntryGone extends Data.TaggedError("QueueEntryGone")<{ readonl
 export interface Claim {
   readonly holder: string
   readonly flowId: string
-  // Read under the write lock just before the claim commits, for the thread it claims. True leaves it unclaimed.
-  readonly withdrawn?: (threadId: string) => Effect.Effect<boolean, SqlError>
+  // Read under the write lock just before the claim commits, for the thread it claims and whether its tree is held
+  // (server rule 23). True leaves it unclaimed.
+  readonly withdrawn?: (threadId: string, held: boolean) => Effect.Effect<boolean, SqlError>
+  // Server rule 23: called under the same lock as the claim commits, with the settings its tree's root stores.
+  readonly selected?: (settings: string | null) => void
+}
+
+// Server rule 23: what a human send's admission stores on its tree's root. A send that names a local provider records
+// the holder that installed it, the only one that may claim the tree.
+export interface HumanSend {
+  readonly settings: string
+  readonly scriptHolder: string | null
 }
 
 export interface Holder {

@@ -30,6 +30,8 @@ import {
   FlowEnded,
   HandleExpired,
   type Holder,
+  type HumanSend,
+  originFlow,
   type QueueEntry,
   QueueEntryGone,
   type Thread,
@@ -166,7 +168,7 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
   )
 }
 
-// Reads that a crossing makes: the read gate of a relayed handle and the root that keys a tree's settings.
+// Reads that a crossing makes: the read gate of a relayed handle.
 const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
   // Design note rule C14 and review finding 7: a read through a handle checks its origin and every link of its chain in
   // the store, so a source flow that another process recovered ends the handle. A terminated target stays readable.
@@ -268,19 +270,6 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
       sql.withTransaction,
       unyielding,
     ),
-
-    // Design note rule C2: the root of the tree that holds threadId, which keys the tree's settings.
-    rootOf: Effect.fn("RunStore.rootOf")(
-      (threadId: string) =>
-        Effect.map(
-          sql<{ id: string }>`WITH RECURSIVE up(id, parent_id) AS (
-            SELECT id, parent_id FROM threads WHERE id = ${threadId}
-            UNION SELECT t.id, t.parent_id FROM threads t JOIN up ON t.id = up.parent_id)
-          SELECT id FROM up WHERE parent_id IS NULL`,
-          (rows) => rows[0]?.id ?? threadId,
-        ),
-      unyielding,
-    ),
   }
 }
 
@@ -345,15 +334,23 @@ const admissions = (db: Database) => {
   // Execution State section 4.3: a run starts from idle or failed.
   // Review R2: "start" when the thread held a start obligation in this claim's own transaction, so the run's start
   // flag is the claim's committed fact.
+  // Server rule 23: every claim reads its tree's root under the write lock. A tree whose settings name a local provider
+  // is claimed only by the holder that installed it, and a held tree only as the claim's withdrawn allows.
   const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
     Effect.gen(function* () {
       const next = transition(toStatus(row), { type: "start" }, now)
-      if (next === undefined || (claim.withdrawn && (yield* claim.withdrawn(threadId)))) return false
+      if (next === undefined) return false
+      const [root] = yield* sql<{ work_held: number; script_holder: string | null; settings_json: string | null }>`
+        SELECT r.work_held, r.script_holder, r.settings_json FROM threads t JOIN threads r ON r.id = t.root_id
+        WHERE t.id = ${threadId}`
+      if (root?.script_holder != null && root.script_holder !== claim.holder) return false
+      if (claim.withdrawn && (yield* claim.withdrawn(threadId, root?.work_held === 1))) return false
       const [obliged] =
         yield* sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
       yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
           holder_id = ${claim.holder}, flow_id = ${claim.flowId}
           WHERE id = ${threadId}`
+      claim.selected?.(root?.settings_json ?? null)
       return obliged === undefined ? true : ("start" as const)
     })
   // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
@@ -368,6 +365,8 @@ const admissions = (db: Database) => {
       waitForDelivery = false,
       given: ReadonlyArray<PendingFile> = [],
       wake = false,
+      // Server rule 23: a human send stores its settings on its tree's root and clears the tree's hold.
+      human?: HumanSend,
     ) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
@@ -396,7 +395,13 @@ const admissions = (db: Database) => {
         }
       }
       const now = yield* nowMicros
-      const queued = yield* enqueue(threadId, admitted, wake, now)
+      // Server rule 22: an admission whose origin is no flow of the target wakes it. A flow origin that passed the fence
+      // holds the target, so only a flow's own admission leaves the entry for the next trigger.
+      const queued = yield* enqueue(threadId, admitted, wake || originFlow(origin) === null, now)
+      // The sequence is assigned under the writer lock in this transaction, so it is above every stored one (rule C3).
+      if (human)
+        yield* sql`UPDATE threads SET work_held = 0, settings_json = ${human.settings}, settings_seq = ${queued.seq},
+          script_holder = ${human.scriptHolder} WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId})`
       if (waitForDelivery && claim)
         yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
       // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
@@ -547,9 +552,21 @@ export const makeRunStore = (db: Database) => {
       ? Effect.succeed(true)
       : Effect.map(processAlive(pid), (alive) => !alive)
 
+  // Server rule 23: a tree whose local provider was installed by a holder that has ended is held.
+  const holdScripted = (holderId: string | null) =>
+    sql`UPDATE threads SET work_held = 1 WHERE script_holder = ${holderId}`
+  // Server rule 23: an obligation a scan may start. Its tree is not held, and a tree whose settings name a local
+  // provider is started only by the holder that installed it.
+  const startable = (holder: string | undefined) => sql`t.run_state <> 'running'
+    AND ${sql.literal(startObligation("t"))} AND NOT EXISTS (SELECT 1 FROM threads r WHERE r.id = t.root_id
+      AND (r.work_held = 1 OR (r.script_holder IS NOT NULL AND r.script_holder IS NOT ${holder ?? null})))`
+
   const unclaimed = sql`NOT EXISTS (SELECT 1 FROM threads WHERE ${running} AND holder_id = holders.id)`
   const removeUnclaimed = (row: HolderRow) =>
-    sql`DELETE FROM holders WHERE id = ${row.holder_id} AND pid = ${row.pid} AND ${unclaimed}`.pipe(
+    Effect.andThen(
+      holdScripted(row.holder_id),
+      sql`DELETE FROM holders WHERE id = ${row.holder_id} AND pid = ${row.pid} AND ${unclaimed}`,
+    ).pipe(
       // A constraint can keep the row. Recovery must still release the thread, and the poll can retry deletion.
       Effect.catchIf(
         (error) => error.reason._tag === "ConstraintError",
@@ -619,39 +636,54 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
-    // The threads of the tree that holds threadId which hold a start obligation and no live run.
+    // The threads that hold a start obligation and no live run, in the tree that holds threadId, or with null in the
+    // whole file (server rule 22). The file's read starts from the partial indexes of pending woken entries and of
+    // unstarted children, so it costs what is pending. Neither returns a held tree, nor another holder's scripted one.
     treeObligations: Effect.fn("RunStore.treeObligations")(
-      (threadId: string) =>
+      (threadId: string | null, holder?: string) =>
         Effect.map(
-          sql<{ id: string }>`WITH RECURSIVE up(id, parent_id) AS (
-              SELECT id, parent_id FROM threads WHERE id = ${threadId}
-              UNION SELECT t.id, t.parent_id FROM threads t JOIN up ON t.id = up.parent_id),
-            tree(id) AS (SELECT id FROM up WHERE parent_id IS NULL
-              UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
-            SELECT t.id FROM tree JOIN threads t ON t.id = tree.id
-            WHERE t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}`,
+          threadId === null
+            ? sql<{ id: string }>`SELECT t.id FROM threads t WHERE t.id IN (
+                SELECT thread_id FROM queue INDEXED BY queue_woken WHERE disposition = 'pending' AND wake = 1
+                UNION SELECT id FROM threads INDEXED BY threads_unstarted
+                WHERE parent_id IS NOT NULL AND initialized_at IS NULL)
+              AND ${startable(holder)}`
+            : sql<{ id: string }>`WITH RECURSIVE tree(id) AS (SELECT root_id FROM threads WHERE id = ${threadId}
+                UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+              SELECT t.id FROM tree JOIN threads t ON t.id = tree.id WHERE ${startable(holder)}`,
           (rows) => rows.map((row) => row.id),
         ),
+      unyielding,
+    ),
+
+    // Server rule 23: the first Ctrl-C holds the trees of these threads, so no process starts their obligations until
+    // a human's next send to the tree.
+    holdTrees: Effect.fn("RunStore.holdTrees")(
+      (threadIds: ReadonlyArray<string>) =>
+        sql`UPDATE threads SET work_held = 1 WHERE id IN (SELECT root_id FROM threads WHERE ${sql.in("id", threadIds)})`,
       unyielding,
     ),
 
     ...crossingReads(db),
 
     // Ownership decision 5: the addressed thread and its live descendants are busy while one runs in any process or
-    // holds a start obligation. One snapshot counts both. The walk follows every parent_id link, so a terminated thread
-    // still connects its descendants, and only the counts leave terminated threads out.
+    // holds a start obligation. One snapshot counts both and reads whether the tree is held (server rule 23), which
+    // suspends the obligations it counts. The walk follows every parent_id link, so a terminated thread still connects
+    // its descendants, and only the counts leave terminated threads out.
     subtreeBusy: Effect.fn("RunStore.subtreeBusy")(
       (threadId: string) =>
         Effect.map(
           sql<{
             running: number
             waiting: number
+            held: number | null
           }>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
               UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
             SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,
-              coalesce(sum(t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}), 0) AS waiting
+              coalesce(sum(t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}), 0) AS waiting,
+              (SELECT r.work_held FROM threads s JOIN threads r ON r.id = s.root_id WHERE s.id = ${threadId}) AS held
             FROM tree JOIN threads t ON t.id = tree.id`,
-          (rows) => ({ running: rows[0]?.running ?? 0, waiting: rows[0]?.waiting ?? 0 }),
+          (rows) => ({ running: rows[0]?.running ?? 0, waiting: rows[0]?.waiting ?? 0, held: rows[0]?.held === 1 }),
         ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
       unyielding,
     ),
@@ -933,7 +965,11 @@ export const makeRunStore = (db: Database) => {
           }),
           () =>
             Effect.gen(function* () {
-              yield* Effect.ignore(sql`DELETE FROM holders WHERE id = ${holder.id}`)
+              yield* Effect.ignore(
+                sql.withTransaction(
+                  Effect.andThen(holdScripted(holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`),
+                ),
+              )
               if (holder.pid === processId) localHolders.delete(holder.id)
             }),
         ),
