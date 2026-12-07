@@ -1,12 +1,12 @@
 import { expect, it } from "@effect/vitest"
 import { defineTool, type ThreadState } from "@standardagents/spec"
 import { Effect, Exit, Fiber, Layer, Scope } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, ok, project } from "#conformance/scenarios/harness.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
-import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
@@ -44,7 +44,11 @@ const held = (options: { readonly stepCap?: number } = {}) => {
     const waiting = gate()
     const sent = yield* Effect.forkDetach(supervisor.send(id, "go", { onHold: () => Effect.sync(waiting.release) }))
     yield* Effect.promise(() => waiting.opened)
-    yield* supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), external)
+    // Server rule 22: the waiting run's own flow queues the message, which waits for the next trigger. A message from
+    // outside the flow would wake the thread.
+    const [run] = yield* SqlClient.use((sql) => sql<{ flow_id: string }>`SELECT flow_id FROM threads WHERE id = ${id}`)
+    const own = { kind: "flow", flowId: String(run?.flow_id) } as const
+    yield* supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), own)
     return { supervisor, id, sent }
   })
   return { leave, provider, registry, start, supervisor: supervisorLayer(options) }

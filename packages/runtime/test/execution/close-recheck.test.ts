@@ -67,6 +67,9 @@ it.effect(
       yield* env.park
       expect(yield* (yield* ThreadSupervisor).stopAll).toBe(true)
       const parent = yield* createThread("assistant")
+      // Fix round 1: a stop holds only the trees it stopped, so this tree is held as a stop would hold it, and its new
+      // child waits for the direct run below.
+      yield* SqlClient.use((sql) => sql`UPDATE threads SET work_held = 1 WHERE id = ${parent.id}`)
       const child = yield* createChild(parent.id, "asker", "worker", {})
       const writer = yield* stateAtRest(child)
       yield* Effect.promise(() => writer.setEnv(declaration, "fixture-old-value", { type: "text" }))

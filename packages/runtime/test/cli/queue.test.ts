@@ -15,12 +15,14 @@ import {
   lines,
   probe,
   queueFixtureArgs as project,
+  query,
   setupWithPrefix,
   spawn,
   spindle,
   threadIn,
   touch,
   until,
+  whileFrozen,
 } from "#runtime/test/cli/processes.ts"
 
 const storeAt = (filename: string) =>
@@ -30,6 +32,12 @@ const shape = (messages: ReadonlyArray<Message>) =>
   messages.map((message) => [message.role, message.role === "tool" ? message.tool_status : message.content])
 
 const setup = setupWithPrefix("spindle-queue-")
+
+const pendingSeqs = (db: string, thread: string) =>
+  Effect.map(
+    query(db, "SELECT seq FROM queue WHERE thread_id = ? AND disposition = 'pending' ORDER BY seq", [thread]),
+    (rows) => rows.map((row) => row.seq),
+  )
 
 describe("spindle across processes", () => {
   it.live(
@@ -105,41 +113,54 @@ describe("spindle across processes", () => {
           "y to queue",
           Effect.sync(() => y.err.some((line) => line.includes("waits in its queue"))),
         )
-        yield* lost.signal("SIGKILL")
-        yield* lost.exit
-        yield* until(
-          "the observer to see the run lost",
-          Effect.map(
-            Effect.andThen(runStore.recoverLost(thread), threadStore.getThread(thread)),
-            (found) => found.status.state === "failed",
+        const queued = yield* pendingSeqs(db, thread)
+        // Fix round 1, item 13: the senders are stopped while the observer settles the loss, so the lost status and the
+        // entries it left are read before a successor can claim the thread.
+        const recovered = yield* whileFrozen(
+          x,
+          whileFrozen(
+            y,
+            Effect.gen(function* () {
+              yield* lost.signal("SIGKILL")
+              yield* lost.exit
+              yield* runStore.recoverLost(thread)
+              return {
+                status: (yield* threadStore.getThread(thread)).status,
+                holder: yield* runStore.holderOf(thread),
+                pending: yield* pendingSeqs(db, thread),
+              }
+            }),
           ),
         )
-        expect((yield* threadStore.getThread(thread)).status).toMatchObject({
-          state: "failed",
-          reason: "execution_lost",
+        expect(queued).toHaveLength(2)
+        expect(recovered).toMatchObject({
+          status: { state: "failed", reason: "execution_lost" },
+          holder: null,
+          pending: queued,
         })
+        // Server rule 22: x and y wake their thread, so a live sender's poll takes them over. The successor's model
+        // call waits at the same gate, and the other thread runs on.
         expect((yield* threadStore.getThread(otherThread)).status).toMatchObject({ state: "running", reason: null })
-        const status = yield* spindle(gate, ["status", thread, "--db", db])
-        expect(yield* status.exit).toBe(0)
-        expect(status.out).toEqual([expect.stringMatching(/^failed execution_lost since /), "queued 2"])
-        expect([yield* x.exit, yield* y.exit]).toEqual([1, 1])
-        expect(x.err.at(-1)).toBe(
-          `spindle: the run of thread ${thread} ended execution_lost. Your message is still queued and the next run of this thread will deliver it.`,
-        )
         yield* touch(at("release-model"))
         expect(yield* other.exit).toBe(0)
-        const again = yield* spindle(gate, ["send", thread, "-m", "z", ...project, "--db", db])
-        expect(yield* again.exit).toBe(0)
-        expect(again.out).toEqual(["ack: first | x | y | z"])
+        // A sender reports its run lost, or the successor's delivery when its own process took the entry over first.
+        for (const sender of [x, y]) {
+          const code = yield* sender.exit
+          expect(sender.err.at(-1)).toMatch(
+            code === 1
+              ? `spindle: the run of thread ${thread} ended execution_lost. Your message is still queued and the next run of this thread will deliver it.`
+              : /^spindle: idle \(stop_on_response\)/,
+          )
+        }
         expect(
           shape((yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages),
         ).toEqual([
           ["user", "first"],
           ["user", "x"],
           ["user", "y"],
-          ["user", "z"],
-          ["assistant", "ack: first | x | y | z"],
+          ["assistant", "ack: first | x | y"],
         ])
+        expect(yield* runStore.queueLength(thread)).toBe(0)
         expect((yield* threadStore.getThread(thread)).status).toMatchObject({
           state: "idle",
           reason: "stop_on_response",
@@ -165,36 +186,60 @@ describe("spindle across processes", () => {
           "the token to queue",
           Effect.sync(() => token.err.some((line) => line.includes("waits in its queue"))),
         )
-        yield* run.signal("SIGKILL")
-        yield* run.exit
-        expect(yield* token.exit).toBe(1)
         const services = yield* Layer.build(storeAt(db))
         const messageStore = yield* Effect.provide(MessageStore, services)
         const threadStore = yield* Effect.provide(ThreadStore, services)
         const runStore = yield* Effect.provide(RunStore, services)
+        const queued = yield* pendingSeqs(db, thread)
+        // Fix round 1, item 13: the sender is stopped while the observer settles the loss, so the lost status, the
+        // repaired call and the entry the crash left are read before a successor can claim the thread.
+        const recovered = yield* whileFrozen(
+          token,
+          Effect.gen(function* () {
+            yield* run.signal("SIGKILL")
+            yield* run.exit
+            yield* runStore.recoverLost(thread)
+            const stored = (yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages
+            return {
+              status: (yield* threadStore.getThread(thread)).status,
+              pending: yield* pendingSeqs(db, thread),
+              last: stored.at(-1),
+            }
+          }),
+        )
+        expect(queued).toHaveLength(1)
+        expect(recovered).toMatchObject({
+          status: { state: "failed", reason: "execution_lost" },
+          pending: queued,
+          last: { role: "tool", name: "hold", content: CLOSING.lost },
+        })
+        // Server rule 22: the token wakes its thread, so the waiting sender's own poll delivers it after the loss,
+        // whether the sender first reported the loss or not.
+        expect([0, 1]).toContain(yield* token.exit)
         const stored = (yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages
         expect(shape(stored)).toEqual([
           ["user", `call:${calls}`],
           ["assistant", null],
           ["tool", "success"],
           ["tool", "error"],
+          ["user", "token"],
+          ["assistant", "ack: token"],
         ])
         expect(stored[3]).toMatchObject({ name: "hold", content: CLOSING.lost, prompt: "assistant" })
         expect((yield* threadStore.getThread(thread)).status).toMatchObject({
-          state: "failed",
-          reason: "execution_lost",
+          state: "idle",
+          reason: "stop_on_response",
         })
-        expect(yield* runStore.queueLength(thread)).toBe(1)
+        expect(yield* runStore.queueLength(thread)).toBe(0)
         const after = yield* spindle(gate, ["send", thread, "-m", "after", ...project, "--db", db])
         expect(yield* after.exit).toBe(0)
-        expect(after.out).toEqual(["ack: token | after"])
+        expect(after.out).toEqual(["ack: after"])
         expect(yield* lines(at("tool-log"))).toEqual(["echo one", "b"])
         expect(
-          shape((yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages).slice(4),
+          shape((yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages).slice(6),
         ).toEqual([
-          ["user", "token"],
           ["user", "after"],
-          ["assistant", "ack: token | after"],
+          ["assistant", "ack: after"],
         ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,

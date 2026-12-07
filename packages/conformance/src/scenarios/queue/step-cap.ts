@@ -98,8 +98,6 @@ export const Q25: Scenario = {
   name: "Q25 leaves work queued when the step cap ends an execution, and the next send delivers it once and in order",
   requirements: ["3b19a524"],
   run: async (driver) => {
-    const held = gate()
-    const release = gate()
     const ran: Array<string> = []
     const tracked = defineTool({
       description: "Record each run",
@@ -109,26 +107,26 @@ export const Q25: Scenario = {
         return ok(text)
       },
     })
-    const provider = new ScriptedProvider([
-      async () => {
-        held.release()
-        await release.opened
-        return { toolCalls: [{ id: "c_noop", name: "noop", arguments: {} }] }
+    // Server rule 22: only the capped flow's own admissions wait for the next trigger. Another handle's would wake.
+    const queue_work = defineTool({
+      description: "Queue work on this thread",
+      execute: async (state) => {
+        state.queueTool("tracked", { text: "queued at the cap" })
+        await state.queueMessage({ role: "user", content: "late" })
+        return ok("queued")
       },
+    })
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: "c_queue", name: "queue_work", arguments: {} }] },
       { text: "after the next send" },
     ])
     await using(
       driver,
-      { provider, tools: { noop, tracked } },
+      { provider, tools: { queue_work, tracked } },
       async (session, thread) => {
         const peer = await session.peer()
         try {
-          const run = quiet(session.send(thread, "go", { stepCap: 1 }))
-          await held.opened
-          const state = await peer.state(thread)
-          state.queueTool("tracked", { text: "queued at the cap" })
-          await state.queueMessage({ role: "user", content: "late" })
-          release.release()
+          const run = session.send(thread, "go", { stepCap: 1 })
           expect(await run).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 1 })
           const capped = await peer.inspect(thread)
           expect([capped.status.state, capped.status.reason, capped.claim, capped.queue.length]).toEqual([
@@ -184,7 +182,8 @@ export const Q43: Scenario = {
         await expect.poll(async () => (await peer.inspect(thread)).queue.length).toBe(1)
         release.release()
         expect(await first).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 1 })
-        expect(await second).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 2 })
+        // Server rule 22: the waiting send's entry wakes, so either process may run it. The replies below show its steps.
+        expect(await second).toMatchObject({ status: "idle", reason: "max_total_steps" })
         const stored = await peer.inspect(thread)
         const replies = stored.messages.filter((row) => row.role === "assistant")
         const firstFlow = replies[0]?.flowId

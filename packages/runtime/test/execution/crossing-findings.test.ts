@@ -16,6 +16,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
   childHandle,
   createChild,
+  heldSend,
   invoke,
   relationships,
   row,
@@ -349,7 +350,11 @@ it.effect(
         return ok("learned")
       },
     })
-    const base = treeSetup({}, { tools: { learn }, hooks: [initialize] })
+    const held = heldSend()
+    const base = treeSetup(
+      { byModel: { watcher: { responses: [held.reply] } } },
+      { tools: { learn }, hooks: [initialize] },
+    )
     const layer = makeLayer({
       ...base.setup,
       agents: (base.setup.agents ?? []).map((agent) =>
@@ -361,12 +366,18 @@ it.effect(
       const ref = yield* createChild(id, "asker")
       yield* settled(ref)
       const retained = yield* stateAtRest(ref)
-      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "replace the settings", { secrets: printing }))
-      const result = yield* Effect.promise(() => retained.invokeTool("learn", {}))
-      expect(result, result.error).toMatchObject({ status: "success" })
-      expect(seen).toEqual({ init: true, tool: true })
-      yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
-      expect(yield* delivered(ref)).toContain("[redacted] [redacted]")
+      // Fix round 1, item 1: a send installs the tree's printing set for the tree's live work in this process.
+      yield* held.during(
+        id,
+        printing,
+        Effect.gen(function* () {
+          const result = yield* Effect.promise(() => retained.invokeTool("learn", {}))
+          expect(result, result.error).toMatchObject({ status: "success" })
+          expect(seen).toEqual({ init: true, tool: true })
+          yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
+          expect(yield* delivered(ref)).toContain("[redacted] [redacted]")
+        }),
+      )
     }).pipe(Effect.provide(layer))
   },
 )
@@ -570,12 +581,19 @@ it.effect("finding 6 rule C6 a direct run at rest redacts a value its tree's pri
       return ok("echoed")
     },
   })
+  const held = heldSend()
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const retained = yield* stateAtRest(id)
-    yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install", { secrets: new Set([printed]) }))
-    const result = yield* Effect.promise(() => retained.invokeTool("echo", {}))
-    expect(result, result.error).toMatchObject({ status: "success" })
-    expect(yield* delivered(id)).toContain("echo [redacted]")
-  }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer))
+    // Fix round 1, item 1: a send installs the tree's printing set for the tree's live work in this process.
+    yield* held.during(
+      id,
+      new Set([printed]),
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() => retained.invokeTool("echo", {}))
+        expect(result, result.error).toMatchObject({ status: "success" })
+        expect(yield* delivered(id)).toContain("echo [redacted]")
+      }),
+    )
+  }).pipe(Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] } } }, { tools: { echo } }).layer))
 })

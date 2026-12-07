@@ -409,7 +409,8 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
             { holder: "dead-pre-dequeue", flowId: "lost-before-dequeue" },
             external,
           )
-          expect(admitted.claimed).toBe(true)
+          // Server rule 22: an external admission wakes its target, so the claim that takes it is a start claim.
+          expect(admitted.claimed).toBe("start")
           expect(yield* runs.recoverLost(id)).toEqual([id])
           expect(yield* runs.queueLength(id)).toBe(1)
           expect(yield* cursorsOf(id)).toEqual({

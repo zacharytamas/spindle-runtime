@@ -162,11 +162,45 @@ export class FlowEnded extends Data.TaggedError("FlowEnded")<{
 
 export class QueueEntryGone extends Data.TaggedError("QueueEntryGone")<{ readonly seq: number }> {}
 
+// Server rule 23: what a claim reads of its tree's root under the write lock.
+export interface RootFacts {
+  readonly id: string
+  readonly held: boolean
+  // The holder whose local provider the tree runs with, or null for the project's providers.
+  readonly scriptHolder: string | null
+  readonly settings: string | null
+  // The queue sequence of the human send that stored the settings and last cleared a hold.
+  readonly settingsSeq: number | null
+}
+
+// Fix round 1, item 2: why a claim left its thread unclaimed. The tree is held, another holder's local provider serves
+// it, or this process is writing a stop's hold.
+export type Refusal = "held" | "foreign" | "stopping"
+
+// What a claim did: false when the thread was not at rest or had nothing to run, the refusal that left it unclaimed, or
+// that it claimed the thread, "start" when the thread held a start obligation (review R2).
+export type Claimed = boolean | "start" | Refusal
+export const tookThread = (claimed: Claimed) => claimed === true || claimed === "start"
+
 export interface Claim {
   readonly holder: string
   readonly flowId: string
-  // Read under the write lock just before the claim commits, for the thread it claims. True leaves it unclaimed.
-  readonly withdrawn?: (threadId: string) => Effect.Effect<boolean, SqlError>
+  // Quality review, finding 5: the store refuses every ordinary start on a held tree under the write lock. The claiming
+  // process's stop adds two things: no start while it writes a stop's hold, and a thread that one of its own live
+  // blocking waits observes, which rule 23 lets it start on a tree its stop held.
+  readonly stop?: {
+    readonly writing: () => boolean
+    readonly exempt: (threadId: string, root: RootFacts) => Effect.Effect<boolean, SqlError>
+  }
+  // Called under the same lock as the claim commits, with its root.
+  readonly selected?: (root: RootFacts) => void
+}
+
+// Server rule 23: what a human send's admission stores on its tree's root. A send that names a local provider records
+// the holder that installed it, the only one that may claim the tree.
+export interface HumanSend {
+  readonly settings: string
+  readonly scriptHolder: string | null
 }
 
 export interface Holder {

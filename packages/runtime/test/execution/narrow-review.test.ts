@@ -13,7 +13,17 @@ import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { childHandle, createChild, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import {
+  childHandle,
+  claimsOf,
+  createChild,
+  heldSend,
+  rejecting,
+  seedChild,
+  selecting,
+  settled,
+  treeSetup,
+} from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -188,41 +198,47 @@ const observing = (seen: Array<string>, name: string, content: string) => ({
     }),
 })
 
-it.effect("finding 7 rule C3 sibling sends install their tree's settings in commit order", () =>
-  Effect.gen(function* () {
+// Server rule 23: a tree's settings are its root's stored ones. Each send here names its own retries, and a claim's
+// record of what it selected names the send whose settings it reports with.
+it.effect("finding 7 rule C3 sibling sends install their tree's settings in commit order", () => {
+  const picked: Array<readonly [string, unknown]> = []
+  const marker = rejecting("final marker")
+  return Effect.gen(function* () {
     const sql = yield* SqlClient
     const supervisor = yield* ThreadSupervisor
     const root = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
     const sibling = yield* seedChild(root.id)
     yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${sibling.id}`
     const address = yield* stateAtRest(root.id)
-    const seen: Array<string> = []
     // Send A pauses at its first yield point after its queue row commits, and send B commits after it.
     const services = yield* Effect.context<never>()
     const rows = sql`SELECT seq FROM queue WHERE thread_id = ${root.id}`
     const pause = pausing(() => Effect.runSyncWith(services)(rows).length > 0)
-    const sendA = supervisor.send(root.id, "A", observing(seen, "A", "final marker"))
+    const sendA = supervisor.send(root.id, "A", { retries: 1 })
     const a = yield* Effect.forkChild(sendA.pipe(Effect.provideService(Scheduler.Scheduler, pause.scheduler)))
     yield* Effect.promise(() => pause.cut.opened)
-    yield* supervisor
-      .send(sibling.id, "B", observing(seen, "B", "final marker"))
-      .pipe(Effect.ensuring(Effect.sync(pause.release)))
+    yield* supervisor.send(sibling.id, "B", { retries: 3 }).pipe(Effect.ensuring(Effect.sync(pause.release)))
     yield* Fiber.join(a)
     yield* Effect.promise(() => address.queueMessage({ role: "user", content: "final marker" }))
     yield* settled(root.id)
-    expect(seen).toEqual(["B"])
-  }).pipe(Effect.provide(treeSetup().layer)),
-)
+    // Fix round 1, item 12: the claim's run retried as the newer send's settings allow.
+    expect({ claim: claimsOf(picked, root.id).at(-1), requests: marker.requests() }).toEqual({
+      claim: [root.id, 3],
+      requests: 4,
+    })
+  }).pipe(Effect.provide(selecting(treeSetup({ byModel: { lead: marker } }).setup, picked)))
+})
 
-it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are at its claim", () =>
-  Effect.gen(function* () {
+it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are at its claim", () => {
+  const picked: Array<readonly [string, unknown]> = []
+  const marker = rejecting("wake marker")
+  return Effect.gen(function* () {
     const sql = yield* SqlClient
     const supervisor = yield* ThreadSupervisor
     const root = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
     const child = yield* seedChild(root.id)
     yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${child.id}`
-    const seen: Array<string> = []
-    yield* supervisor.send(root.id, "old", observing(seen, "old", "wake marker"))
+    yield* supervisor.send(root.id, "old", { retries: 1 })
     yield* sql`INSERT INTO queue (thread_id, kind, payload, queued_at, wake)
       VALUES (${child.id}, 'message', '{"role":"user","content":"wake marker"}', 0, 1)`
     // The wake pauses after it reads the child's label and before its claim, and a newer send installs meanwhile.
@@ -243,20 +259,22 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
     )
     yield* Effect.promise(() => pause.cut.opened)
     expect((yield* ThreadStore.use((store) => store.getThread(child.id))).status.state).not.toBe("running")
-    yield* supervisor
-      .send(root.id, "new", observing(seen, "new", "wake marker"))
-      .pipe(Effect.ensuring(Effect.sync(pause.release)))
+    yield* supervisor.send(root.id, "new", { retries: 3 }).pipe(Effect.ensuring(Effect.sync(pause.release)))
     yield* Fiber.join(wake)
     yield* settled(child.id)
-    expect(seen).toEqual(["new"])
-  }).pipe(Effect.provide(treeSetup().layer)),
-)
+    // Fix round 1, item 12: the woken run retried as the newer send's settings allow.
+    expect({ claims: claimsOf(picked, child.id), requests: marker.requests() }).toEqual({
+      claims: [[child.id, 3]],
+      requests: 4,
+    })
+  }).pipe(Effect.provide(selecting(treeSetup({ byModel: { asker: marker } }).setup, picked)))
+})
 
 it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current settings", () => {
   const firstReached = gate()
   const waiting = gate()
   const resume = gate()
-  const seen: Array<string> = []
+  const picked: Array<readonly [string, unknown]> = []
   // The first message's run stops at its boundary once the test lets it, so the second send waits and then reclaims.
   const pause = defineHook({
     id: "pause",
@@ -268,28 +286,32 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
       state.execution?.stop()
     },
   })
-  const base = treeSetup({}, { hooks: [pause], agent: { hooks: ["pause"] } })
+  const marker = rejecting("waiting message")
+  const base = treeSetup({ byModel: { lead: marker } }, { hooks: [pause], agent: { hooks: ["pause"] } })
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const sibling = yield* seedChild(id)
     const supervisor = yield* ThreadSupervisor
     const first = yield* Effect.forkChild(supervisor.send(id, "first message"))
     yield* Effect.promise(() => firstReached.opened)
-    const older = { ...observing(seen, "older send", "waiting message"), onWaiting: () => Effect.sync(waiting.release) }
+    const older = { retries: 1, onWaiting: () => Effect.sync(waiting.release) }
     const second = yield* Effect.forkChild(supervisor.send(id, "waiting message", older))
     yield* Effect.promise(() => waiting.opened)
-    yield* supervisor.send(sibling.id, "replace settings", observing(seen, "newest send", "waiting message"))
+    yield* supervisor.send(sibling.id, "replace settings", { retries: 3 })
     resume.release()
     yield* Fiber.join(first)
     yield* Fiber.join(second)
-    expect(seen).toEqual(["newest send"])
-  }).pipe(Effect.ensuring(Effect.sync(resume.release)), Effect.provide(base.layer))
+    // Fix round 1, item 12: the reclaim's run retried as the newest send's settings allow.
+    expect({ claim: claimsOf(picked, id).at(-1), requests: marker.requests() }).toEqual({ claim: [id, 3], requests: 4 })
+  }).pipe(Effect.ensuring(Effect.sync(resume.release)), Effect.provide(selecting(base.setup, picked)))
 })
 
 // A logger layer that records each formatted line under the name of the command it stands for.
 const recording = (lines: Array<[string, string]>, name: string) =>
   Logger.layer([Logger.make((entry) => lines.push([name, Logger.formatSimple.log(entry)]))])
 
+// Server rule 23: loggers stay the claiming process's. The retained handle's admission claims the run, so its warnings
+// go to that call's logger, and the later send's observer does not follow its tree.
 it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings its claim selected", () => {
   const target = "routing sample"
   const report = defineHook({
@@ -310,7 +332,7 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
     yield* settled(id)
     const warnings = lines.filter(([, line]) => line.includes("Hook report_sample")).map(([name]) => name)
-    expect({ warnings, seen }).toEqual({ warnings: ["current command"], seen: ["current command"] })
+    expect({ warnings, seen }).toEqual({ warnings: ["older command"], seen: [] })
   }).pipe(
     Effect.provide(
       Layer.merge(
@@ -482,17 +504,24 @@ it.effect(
     const caller = new Set(["earlier caller value"])
     const printing = new Set(["earlier printing value"])
     const noop = defineTool({ description: "Return at once", execute: async () => ok("returned") })
+    const held = heldSend()
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const retained = yield* stateWith(id, caller)
-      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install", { secrets: printing }))
-      const result = yield* Effect.promise(() => retained.invokeTool("noop", {}))
-      expect(result, result.error).toMatchObject({ status: "success" })
+      // Fix round 1, item 1: a send installs the tree's printing set for the tree's live work in this process.
+      yield* held.during(
+        id,
+        printing,
+        Effect.gen(function* () {
+          const result = yield* Effect.promise(() => retained.invokeTool("noop", {}))
+          expect(result, result.error).toMatchObject({ status: "success" })
+        }),
+      )
       expect({ printing: printing.has("earlier caller value"), caller: caller.has("earlier printing value") }).toEqual({
         printing: true,
         caller: true,
       })
-    }).pipe(Effect.provide(treeSetup({}, { tools: { noop } }).layer))
+    }).pipe(Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] } } }, { tools: { noop } }).layer))
   },
 )
 

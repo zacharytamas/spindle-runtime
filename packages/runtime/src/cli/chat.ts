@@ -7,10 +7,12 @@ import {
   CommandFailed,
   deliveryFlags,
   fail,
+  firstStop,
   holdNote,
   isModelMessage,
   note,
   printsEvent,
+  quietTree,
   requestText,
   toolCallLine,
   withOutput,
@@ -22,7 +24,7 @@ import type { Execution } from "#runtime/execution/Execution.ts"
 import { learnRow, type Secrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { observedMessage } from "#runtime/execution/response.ts"
-import type { ExecutionEvent, RunOutcome } from "#runtime/execution/step.ts"
+import type { ExecutionEvent, ExecutionOptions, RunOutcome } from "#runtime/execution/step.ts"
 import { type Delivery, ThreadSupervisor, type WaitingHolder } from "#runtime/execution/ThreadSupervisor.ts"
 import { formatTraceEntry } from "#runtime/execution/trace.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
@@ -178,8 +180,12 @@ type Event =
   | { kind: "done"; turn: Turn; exit: Exit.Exit<Delivery, SendError> }
   | { kind: "ask"; row: Parked }
 
+// Fix round 2, item C: chat --thread runs its tree's owed work while it sits at the prompt. A first Ctrl-C there that
+// stops a run holds its tree, and the prompt drains: it ignores lines and ends the chat once the tree is quiet. The
+// second Ctrl-C aborts, and the third ends the chat. Quality review, finding 3: a Ctrl-C while stopping or draining
+// only aborts, and never writes the stop's hold again, which a peer's send may have cleared since.
 type Phase =
-  | { kind: "prompt" }
+  | { kind: "prompt"; draining?: "stopped" | "aborted" }
   | { kind: "running" | "waiting" | "stopping" | "closing"; turn: Turn; admitted: boolean }
 
 interface Conversation {
@@ -194,6 +200,8 @@ interface Conversation {
   readonly dumpRequests: boolean
   // The text creation's printer wrote for each message id.
   readonly printed: Printed
+  // Server rule 23: makes the conversation's printer and hold note this process's, for every run it claims.
+  readonly serveTurns: (own: Pick<ExecutionOptions, "observe" | "onHold">) => void
 }
 
 type Printing = Pick<Conversation, "known" | "clean" | "fullResults" | "role">
@@ -216,6 +224,27 @@ interface Controls {
   readonly human: Effect.Success<ReturnType<typeof humanAnswers>>
   readonly interrupts: Queue.Dequeue<void>
 }
+
+// A Ctrl-C with no stop under way, or a closed output. The first Ctrl-C asks a typed turn's run, or at the prompt what
+// this process runs, to stop, and holds what it stopped, and a prompt that stopped something drains. A closed output
+// during a turn's stop writes no hold again. It returns the next phase, or undefined when the chat ends now.
+const firstInterrupt = Effect.fnUntraced(function* (
+  supervisor: ThreadSupervisor["Service"],
+  threadId: string,
+  phase: Phase,
+  ending: Ending,
+  events: Queue.Queue<Event>,
+) {
+  const stopping = phase.kind === "running" || (phase.kind === "prompt" && !phase.draining && ending === "input")
+  const stop = stopping ? yield* firstStop(supervisor) : undefined
+  if (phase.kind !== "stopping" && !stop?.stopped) return undefined
+  if (phase.kind !== "prompt" && ending === "closed") return { ...phase, kind: "closing" } satisfies Phase
+  yield* note(`stopping after the current operation. ${stop?.held} Press Ctrl-C again to abort.`)
+  if (phase.kind !== "prompt") return { ...phase, kind: "stopping" } satisfies Phase
+  const quiet = Effect.ignore(quietTree(supervisor, threadId))
+  yield* Effect.forkScoped(Effect.andThen(quiet, Queue.offer(events, { kind: "line", line: null })))
+  return { kind: "prompt", draining: "stopped" } satisfies Phase
+})
 
 const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, controls: Controls) =>
   Effect.gen(function* () {
@@ -262,6 +291,11 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       yield* flush
       yield* report(outcome)
     })
+    const onHold = (operation: string) =>
+      chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit"))
+    chat.serveTurns({ observe, onHold })
+    // Fix round 1, item 8: the poll scans the tree once its observer is ready, so owed work starts before any input.
+    supervisor.control(chat.id)
     // Ownership decision 5 and review R1: this loop starts a child's human ask only during a turn, and prompt ends it.
     const asks = yield* chatAsks(terminal, chat.identify, offer, { observe }, human)
     yield* flush
@@ -272,6 +306,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       switch (event.kind) {
         case "line": {
           if (event.line === null) return yield* finish(terminal, "input")
+          if (phase.kind === "prompt" && phase.draining) break
           if (!terminal.isTerminal) yield* write(`${event.line}\n`)
           if (event.line.trim() === "") {
             yield* open
@@ -284,9 +319,6 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           const turn = yield* Effect.forkScoped(
             supervisor
               .send(chat.id, event.line, {
-                observe,
-                onHold: (operation) =>
-                  chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit")),
                 onAdmitted: (seq) => {
                   Queue.offerUnsafe(events, { kind: "admitted", seq })
                 },
@@ -370,10 +402,8 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         case "interrupt": {
           if (phase.kind === "closing") break
           const ending = event.kind === "closed" ? "closed" : "input"
-          if (phase.kind === "prompt" || phase.kind === "waiting" || !(yield* supervisor.stopAll))
-            return yield* finish(terminal, ending)
-          if (event.kind === "closed") phase.kind = "closing"
-          else if (phase.kind === "stopping") {
+          const draining = phase.kind === "prompt" ? phase.draining : undefined
+          if (event.kind === "interrupt" && (phase.kind === "stopping" || draining === "stopped")) {
             yield* note("aborting the run")
             const settlement = yield* supervisor.abort(chat.id)
             yield* supervisor.abortAll(false)
@@ -383,12 +413,16 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
                 Effect.andThen(Effect.exit(settlement.await), offer({ kind: "settled", settlement })),
               )
             }
-            yield* Fiber.interrupt(phase.turn)
-            phase = yield* prompt
-          } else {
-            phase.kind = "stopping"
-            yield* note("stopping after the current operation. Press Ctrl-C again to abort.")
+            if (phase.kind === "prompt") phase = { kind: "prompt", draining: "aborted" }
+            else {
+              yield* Fiber.interrupt(phase.turn)
+              phase = yield* prompt
+            }
+            break
           }
+          const next: Phase | undefined = yield* firstInterrupt(supervisor, chat.id, phase, ending, events)
+          if (next === undefined) return yield* finish(terminal, ending)
+          phase = next
           break
         }
       }
@@ -404,8 +438,9 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
 const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts: Queue.Dequeue<void>) =>
   Effect.gen(function* () {
     yield* Queue.take(interrupts)
-    if (!(yield* supervisor.stopAll) && localWaits().size === 0) return yield* Effect.interrupt
-    yield* note("stopping after the current operation. Press Ctrl-C again to abort.")
+    const stop = yield* firstStop(supervisor)
+    if (!stop.stopped && localWaits().size === 0) return yield* Effect.interrupt
+    yield* note(`stopping after the current operation. ${stop.held} Press Ctrl-C again to abort.`)
     yield* Queue.take(interrupts)
     yield* note("aborting the run")
     yield* supervisor.abortAll(false)
@@ -466,8 +501,13 @@ export const chatCommand = Command.make(
   (args) =>
     withOutput(({ secrets, identify, clean }) => {
       const db = Option.getOrElse(args.db, () => ":memory:")
-      // The supervisor's default observer, which prints only while the thread's creation owns the terminal.
+      // The supervisor's default observer prints the creation's output while the creation owns the terminal, and the
+      // conversation's after it. Server rule 23: every run this process claims reports to them, whichever send it serves.
       let creation: ((event: ExecutionEvent) => Effect.Effect<void>) | undefined
+      let turns: Pick<ExecutionOptions, "observe" | "onHold"> = {}
+      const serveTurns = (own: typeof turns) => {
+        turns = own
+      }
       return withProject(
         Option.getOrElse(args.dir, () => "."),
         db,
@@ -500,7 +540,12 @@ export const chatCommand = Command.make(
                 const conversation = yield* Effect.exit(
                   restore(
                     chatting(filename, identify, open, serve, (thread, controls) =>
-                      converse({ ...args, ...thread, role, identify, clean, known, printed }, events, own, controls),
+                      converse(
+                        { ...args, ...thread, role, identify, clean, known, printed, serveTurns },
+                        events,
+                        own,
+                        controls,
+                      ),
                     ),
                   ),
                 )
@@ -528,7 +573,10 @@ export const chatCommand = Command.make(
               }),
             )
           }),
-        () => (event) => creation?.(event) ?? Effect.void,
+        {
+          observe: () => (event) => (turns.observe ?? creation)?.(event) ?? Effect.void,
+          onHold: (operation) => turns.onHold?.(operation) ?? Effect.void,
+        },
       )
     }, escapeControls),
 ).pipe(

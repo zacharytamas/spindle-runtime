@@ -758,6 +758,15 @@ const queueBehind = (id: string) =>
     supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), external),
   )
 
+// Server rule 22: work the run's own flow queued waits for the next trigger. Another origin's would wake the thread.
+const queueOwn = (id: string) =>
+  Effect.gen(function* () {
+    const { flowId } = yield* RunStore.use((runs) => runs.senderState(id, 0))
+    const supervisor = yield* ThreadSupervisor
+    const own = { kind: "flow", flowId: String(flowId) } as const
+    yield* supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), own)
+  })
+
 it.effect("an abort in a failed step's wait leaves queued work queued, as any failure does", () => {
   const { inner, live, provider } = nestedFixture({ fail: true })
   return Effect.gen(function* () {
@@ -765,7 +774,7 @@ it.effect("an abort in a failed step's wait leaves queued work queued, as any fa
     const supervisor = yield* ThreadSupervisor
     yield* waitFor(inner.entered)
     yield* TestClock.adjust(0)
-    yield* queueBehind(id)
+    yield* queueOwn(id)
     yield* supervisor.abort(id)
     inner.leave.release()
     yield* Fiber.join(sent)

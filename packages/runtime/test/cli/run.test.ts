@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, ConfigProvider, Console, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Queue } from "effect"
 import { Command } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
+import * as Statement from "effect/sql/Statement"
 import { png } from "#conformance/fixtures/files/png.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, project } from "#conformance/scenarios/harness.ts"
@@ -95,17 +96,18 @@ const billingThread = Effect.gen(function* () {
   return { root, db, id }
 })
 
+// Server rule 23: a database belongs to one project, so the edit changes the project in place. The router moves to a
+// new file, because this process has already imported the old one.
 const editBillingEntry = (root: string, tools: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const edited = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-edited-handoff-" })
-    yield* fs.copy(path.join(root, "agents"), path.join(edited, "agents"))
+    yield* fs.remove(path.join(root, "agents/prompts/router.ts"))
     yield* fs.writeFileString(
-      path.join(edited, "agents/prompts/router.ts"),
+      path.join(root, "agents/prompts/router-edited.ts"),
       `export default { name: "router", model: "plain", toolDescription: "Route", prompt: "Route requests.", tools: ${JSON.stringify(tools)} }`,
     )
-    return edited
+    return root
   })
 
 describe("spindle run", () => {
@@ -921,7 +923,11 @@ describe("spindle run", () => {
       const thirdResult = yield* Fiber.join(third)
 
       expect(Exit.isSuccess(secondResult.exit)).toBe(true)
-      expect(secondResult.err.at(-1)).toMatch(/^spindle: idle \(aborted_by_user\) after 1 step, thread /)
+      // Server rules 22 and 23: the third send's entry wakes, and the stop holds it, so the stopped command reports it.
+      expect(secondResult.err.slice(-2)).toEqual([
+        expect.stringMatching(/^spindle: idle \(aborted_by_user\) after 1 step, thread /),
+        "spindle: queued work remains on 1 thread(s). The tree stays held until the next send to it.",
+      ])
       expect(Exit.isSuccess(thirdResult.exit)).toBe(true)
       expect(thirdResult.err).toContain(`spindle: idle (aborted_by_user), thread ${threadId}`)
       expect(thirdResult.err).toContain(
@@ -959,6 +965,30 @@ describe("spindle run", () => {
         ["user", "b:a:go"],
         ["assistant", "a:b:a:go"],
       ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+})
+
+describe("quality review, one open per command", () => {
+  // Finding 7: a send to an existing thread reads its secrets, its owner and its binding through the database it opened
+  // first, so the command runs the open path, which switches the file to WAL, once.
+  it.effect("finding 7 an ordinary send to an existing thread opens its database once", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-send-" }), "send.db")
+      const first = yield* run(["assistant", "-m", "hello", "--script", "@text-reply.json", "--db", db])
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      let opens = 0
+      const counting = (statement: Statement.Statement<unknown>) =>
+        Effect.sync(() => {
+          if (statement.compile()[0] === "PRAGMA journal_mode = WAL") opens++
+          return statement
+        })
+      const sent = yield* invoke("send", [threadId, "-m", "again", "--script", "@text-reply.json", "--db", db]).pipe(
+        Effect.provideService(Statement.CurrentTransformer, counting),
+      )
+      expect({ sent: Exit.isSuccess(sent.exit), opens }).toEqual({ sent: true, opens: 1 })
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })

@@ -98,7 +98,8 @@ describe("ThreadStore claims", () => {
       yield* TestClock.adjust("1 second")
       const first = yield* runStore.admit(thread.id, message("one"), claim("flow-a"), external)
       const second = yield* runStore.admit(thread.id, message("two"), claim("flow-b", "holder-2"), external)
-      expect([first.claimed, second.claimed]).toEqual([true, false])
+      // Server rule 22: an external admission wakes its target, so the claim that takes it is a start claim.
+      expect([first.claimed, second.claimed]).toEqual(["start", false])
       expect((yield* threadStore.getThread(thread.id)).status).toEqual({
         state: "running",
         since: 1_000_000,
@@ -119,7 +120,8 @@ describe("ThreadStore claims", () => {
       yield* runStore.admit(thread.id, message("first"), claim("flow-a"), external)
       yield* runStore.recoverLost(thread.id)
       yield* TestClock.adjust("2 seconds")
-      expect((yield* runStore.admit(thread.id, message("again"), claim("flow-r"), external)).claimed).toBe(true)
+      // Server rule 22: an external admission wakes its target, so the claim that takes it is a start claim.
+      expect((yield* runStore.admit(thread.id, message("again"), claim("flow-r"), external)).claimed).toBe("start")
       expect((yield* threadStore.getThread(thread.id)).status).toEqual({
         state: "running",
         since: 2_000_000,
@@ -174,7 +176,8 @@ describe("ThreadStore claims", () => {
         { continueIfQueued: false, closing: "" },
       )
       expect(yield* runStore.isQueued(thread.id, queued.seq)).toBe(true)
-      expect(yield* runStore.claim(thread.id, claim("flow-b"))).toBe(true)
+      // Server rule 22: the external entry still wakes the thread, so this claim takes a start obligation.
+      expect(yield* runStore.claim(thread.id, claim("flow-b"))).toBe("start")
       expect(yield* runStore.owned("holder-1")).toEqual(new Map([[thread.id, "flow-b"]]))
       yield* runStore.settle(
         thread.id,

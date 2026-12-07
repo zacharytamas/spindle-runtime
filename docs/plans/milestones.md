@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-2, the ledger has 1011 statements: 604 covered, 28 partial, 295 planned, 58 deferred, and 26 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. 1996 tests in 139 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-2, the ledger has 1011 statements: 604 covered, 28 partial, 295 planned, 58 deferred, and 26 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. 2048 tests in 152 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -152,8 +152,17 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 4. A handle made inside a store transaction reads `instanceEnv` live after the commit, but its `env` fails with "the transaction has already ended", because it captured the transaction's client. No shipped caller makes a handle there (#87, recheck 1).
 5. The four rule-30 witnesses run on `asOpened`, which keeps a SQL client visible, so they passed against the transaction-detection defect. Only `config-snapshot-cli.test.ts` runs on the real `openDatabase` (#87, recheck 1).
 6. A scoped value under eight code points, echoed by the child's own tool, lands whole in its stored tool result and next provider request, under the redaction floor in `DIVERGENCES.md`. That is tool-output redaction under Threads 2.3, not the Runtime 7.4 transfer, so `infrastructure:runtime:021cec7c` stays covered (#88, audit).
-7. Both SQLite drivers set WAL mode while acquiring the connection, before the key check, so a `delete`-mode backup opened with the wrong key comes back in `wal` mode. Rule 33 forbids migrations and environment statements, and this pragma is neither (#88, audit).
+7. ~~Both SQLite drivers set WAL mode~~ Closed by M4-3a, which opens with `disableWAL` and sets WAL after the checks (#93, fix round 1). Both SQLite drivers set WAL mode while acquiring the connection, before the key check, so a `delete`-mode backup opened with the wrong key comes back in `wal` mode. Rule 33 forbids migrations and environment statements, and this pragma is neither (#88, audit).
 8. A pre-M4 CLI that initializes a new file between M4's record-table check and its creation of `spindle_migrations` leaves the file failing M4's migration 0001 on every later keyed open. Serializing the record check with the migrator's bootstrap would make the race retryable (#88, audit).
+9. A bulk insert that writes a child before its parent gives the child its own id as `root_id`, because 0018's trigger finds no parent yet. Every runtime insert is parent-first (#93, audit).
+10. A send's printing set lives on its root only while the tree has live work in this process. A direct run at rest after that work ends redacts only with what a peer rebuilds: declarations, the target's sealed rows, and the process defaults. Storing the classifications sealed on the root would close it (#93, fix round 1). A peer process's claim has the same gap, which a server makes reachable, so M4-3b owes the fix (#93, quality review, finding 1).
+11. A send stores the supervisor's defaults merged with its own options, because the CLI passes its flags as defaults. `serve` (M4-3b) must not write its own flags into every tree its endpoints send to (#93, build).
+12. Startup searches a prompt's handoff list again for each entry it just found, through a synthetic thread and `handoffEntryEnv`, so a prompt with n object-form handoffs costs about n²/2 entry checks (#87, quality review, finding 5).
+13. A handoff entry that points at a nested prompt tool prepares that tool once per owner of the listing prompt, which runs its schema defaults again. The nested turn names the owner's side, so this may be intended (#87, quality review).
+14. The probes and their tests open a database in 21 places, each pairing a filename for the key with one for the connection. A probe also opens SQLite before it reads the key, so a refused probe leaves an empty file, and on Bun its error output loses the message. One store fixture in `scripts/store-fixtures.ts` would fix all three (#88, quality review, finding 3).
+15. Secret classification shares `envRows` with `listEnv`, so it sorts by name in a temporary B-tree it never uses (#88, quality review, finding 5).
+16. A refused send that passes a fresh provider object leaves it in the supervisor's provider maps for the process's life. The CLI passes one provider, so `serve` (M4-3b) is the first caller that can grow them (#93, quality review, finding 8).
+17. `RunStore.ts` is 1,039 lines and `makeRunStore` 573. `ThreadSupervisor.layer` is 335 and chat's `converse` 186. Moving the tree queries and claims out of `RunStore.ts` (about 150 lines) is the first split (#93, quality review).
 
 ## Rules for the next milestones
 

@@ -11,6 +11,7 @@ import {
   type Queued,
   type QueueEntry,
   ThreadTerminated,
+  tookThread,
 } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { decodeQueued } from "#runtime/store/schema.ts"
@@ -83,7 +84,7 @@ export const appendMessages = (threadId: string, drafts: ReadonlyArray<NewMessag
 export const startRun = (threadId: string, claim: Claim) =>
   Effect.gen(function* () {
     const store = yield* RunStore
-    if (!(yield* store.claim(threadId, claim)))
+    if (!tookThread(yield* store.claim(threadId, claim)))
       yield* store.admit(threadId, { kind: "message", message: { role: "user", content: "trigger" } }, claim, external)
     return (yield* ThreadStore.use((threads) => threads.getThread(threadId))).status
   })

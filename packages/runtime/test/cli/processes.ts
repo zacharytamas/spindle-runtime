@@ -129,7 +129,7 @@ export const printed = (what: string, text: () => string, line: string | RegExp)
 const processState = (pid: number) =>
   Effect.map(command("ps", ["-o", "stat=", "-p", String(pid)]), (lines) => lines.join("").trim())
 
-export const whileFrozen = <A, E, R>(child: Child, body: Effect.Effect<A, E, R>) => {
+export const whileFrozen = <A, E, R>(child: Pick<Child, "pid">, body: Effect.Effect<A, E, R>) => {
   const resume = command("kill", ["-CONT", String(child.pid)])
   return Effect.gen(function* () {
     yield* command("kill", ["-STOP", String(child.pid)]).pipe(Effect.uninterruptible)

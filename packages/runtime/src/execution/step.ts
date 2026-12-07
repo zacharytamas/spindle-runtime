@@ -87,6 +87,11 @@ export interface ThreadScope {
 export interface ExecutionOptions {
   readonly onHold?: (operation: string) => Effect.Effect<void>
   readonly toolTimeout?: ToolContext["toolTimeout"]
+  // Server rule 23: tool limits in milliseconds, a form a send stores on its tree's root. When set, they replace
+  // toolTimeout. all applies to a tool that named does not list.
+  readonly toolLimits?: { readonly all?: number; readonly named?: Readonly<Record<string, number>> }
+  // The hook time limit in milliseconds, stored the same way. Without it a run uses the HookTimeout of its context.
+  readonly hookLimit?: number
   readonly retries?: number
   readonly turnCap?: number
   readonly stepCap?: number

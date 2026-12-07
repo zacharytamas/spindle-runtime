@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Result } from "effect"
+import { Context, Effect, FileSystem, Layer, Result } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqliteLive } from "#platform"
 import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
 import { keyed } from "#runtime/store/sealed.ts"
+import { sealedLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import { oldEnvironment, openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
@@ -240,6 +241,27 @@ describe("activation scrub", () => {
     20000,
   )
 
+  // Fix round 1, item 15: a file the open creates holds no legacy bytes, so a peer's read during its first open, as when
+  // two commands start on a new file, does not refuse it.
+  it.effect("the first open of a new file succeeds while another connection holds a read transaction", () =>
+    withDatabaseFile((db) =>
+      Effect.gen(function* () {
+        const key = randomKey()
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          yield* sql`BEGIN`
+          yield* sql`SELECT count(*) FROM sqlite_schema`
+          const opening = yield* Effect.result(Effect.scoped(Layer.build(opened(db, key))))
+          yield* sql`COMMIT`
+          expect(Result.isSuccess(opening)).toBe(true)
+          expect(yield* raw(db, (s) => s<{ scrubbed: number }>`SELECT scrubbed FROM binding`)).toEqual([
+            { scrubbed: 1 },
+          ])
+        }).pipe(Effect.provide(SqliteLive({ filename: db })))
+      }),
+    ),
+  )
+
   it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
     withDatabaseFile((db) =>
       Effect.gen(function* () {
@@ -266,6 +288,79 @@ describe("activation scrub", () => {
         expect(yield* leaked(db), "after every connection closed").toEqual([])
         yield* readsBack(db, key)
       }),
+    ),
+  )
+})
+
+describe("activation scrub beside a pre-M4 opener", () => {
+  // Fix round 2, item A: the open starts on an empty file, and a pre-M4 opener migrates it to version 16 just before the
+  // open's first transaction. Only the migrator's run, under its write lock, can tell that the file is an upgrade, so
+  // the open scrubs it although it holds no environment row. The trace counts the scrub's statements.
+  it.effect(
+    "a file a pre-M4 opener migrates after this open began is scrubbed with one VACUUM and one checkpoint",
+    () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          const trace: Array<string> = []
+          let interleaved = false
+          const preM4 = openPreM4.pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
+          const traced = Layer.effect(
+            SqlClient,
+            SqlClient.use((sql) =>
+              Effect.succeed(
+                new Proxy(sql, {
+                  apply: (target, self, args) => {
+                    if (Array.isArray(args[0])) trace.push(args[0].join("?").trim())
+                    return Reflect.apply(target, self, args)
+                  },
+                  get: (target, name, receiver) => {
+                    if (name !== "withTransaction" || interleaved) return Reflect.get(target, name, receiver)
+                    interleaved = true
+                    return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                      Effect.andThen(preM4, target.withTransaction(effect))
+                  },
+                }),
+              ),
+            ),
+          ).pipe(Layer.provide(SqliteLive({ filename: db, disableWAL: true })))
+          yield* Effect.scoped(Layer.build(sealedLayer(bytesOf(randomKey())).pipe(Layer.provide(traced))))
+          expect({
+            interleaved,
+            scrubbed: yield* raw(db, (sql) => sql`SELECT scrubbed FROM binding`),
+            envRows: yield* raw(db, (sql) => sql`SELECT count(*) AS n FROM thread_env`),
+            vacuums: trace.filter((statement) => statement === "VACUUM").length,
+            checkpoints: trace.filter((statement) => statement === "PRAGMA wal_checkpoint(TRUNCATE)").length,
+          }).toEqual({
+            interleaved: true,
+            scrubbed: [{ scrubbed: 1 }],
+            envRows: [{ n: 0 }],
+            vacuums: 1,
+            checkpoints: 1,
+          })
+        }),
+      ),
+  )
+})
+
+describe("quality review, the switch to WAL", () => {
+  // Finding 4: the switch shortens the connection's busy timeout to the time left on its deadline. A caller that
+  // supplies the connection keeps its own timeout when another connection's write lock makes the switch fail.
+  // Live time, because the deadline is monotonic.
+  it.live("finding 4 a failed switch to WAL leaves the supplied connection's busy timeout as it was", () =>
+    withDatabaseFile((db) =>
+      Effect.gen(function* () {
+        const connection = () => Layer.build(Layer.fresh(SqliteLive({ filename: db, disableWAL: true })))
+        const supplied = yield* connection()
+        const sql = Context.get(supplied, SqlClient)
+        const peer = Context.get(yield* connection(), SqlClient)
+        yield* sql`PRAGMA busy_timeout = 225`
+        yield* peer`BEGIN IMMEDIATE`
+        const open = Layer.build(sealedLayer(bytesOf(randomKey()))).pipe(Effect.provideContext(supplied))
+        const failed = Result.isFailure(yield* Effect.result(Effect.scoped(open)))
+        yield* peer`ROLLBACK`
+        const [after] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
+        expect({ failed, timeout: after?.timeout }).toEqual({ failed: true, timeout: 225 })
+      }).pipe(Effect.scoped),
     ),
   )
 })

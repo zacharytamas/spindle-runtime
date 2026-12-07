@@ -17,7 +17,8 @@ export const statusCommand = Command.make(
   (args) =>
     Effect.gen(function* () {
       const path = yield* Path.Path
-      const filename = path.resolve(args.db)
+      // Audit finding 14: :memory: names SQLite's in-memory database, not a file in the working directory.
+      const filename = args.db === ":memory:" ? args.db : path.resolve(args.db)
       const database = openDatabase(filename)
       yield* Effect.gen(function* () {
         const runStore = yield* RunStore

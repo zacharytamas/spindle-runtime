@@ -5,13 +5,24 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { PlatformLive, processId } from "#platform"
+import { newSecrets } from "#runtime/execution/env.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
 import { query, setupWithPrefix, spawn, spindle, storeProbe, threadIn, until } from "#runtime/test/cli/processes.ts"
-import { createChild, invoke, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import {
+  claimsOf,
+  createChild,
+  invoke,
+  rejecting,
+  row,
+  seedChild,
+  selecting,
+  settled,
+  treeSetup,
+} from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { claim, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 import { sealedFor } from "#runtime/test/store/env-rows.ts"
@@ -139,8 +150,12 @@ for (const wake of [true, false]) {
               yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "again" }),
             ).toMatchObject({ status: "success" })
           else {
-            const state = yield* stateAtRest(ref)
-            yield* Effect.promise(() => state.queueMessage({ role: "user", content: "again" }))
+            // Server rule 22: an admission from outside the thread's flow wakes it, even at a turn boundary. Only the
+            // run's own flow leaves its message for the next trigger.
+            const { flowId } = yield* RunStore.use((runs) => runs.senderState(ref, 0))
+            const own = { kind: "flow", flowId: String(flowId) } as const
+            const control = (yield* ThreadSupervisor).control(ref)
+            yield* control.queueMessage({ role: "user", content: "again" }, newSecrets(), own)
           }
           expect(yield* sql`SELECT wake FROM queue WHERE thread_id=${ref}`).toEqual([{ wake: wake ? 1 : 0 }])
         } finally {
@@ -266,25 +281,39 @@ it.effect("decision 6 every control poll claims an opened tree's obligation once
     expect(yield* Fiber.join(waiting)).toBe(0)
   }).pipe(Effect.provide(treeSetup().layer)),
 )
-it.effect("decision 6 a human send after a Ctrl-C lets the next control poll claim the opened tree's obligation", () =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadStore
-    const { id } = yield* threads.createThread({ agentId: "assistant" })
-    const child = yield* seedChild(id)
-    const sql = yield* SqlClient
-    yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child.id}`
-    yield* pendingWake(child.id)
-    const supervisor = yield* ThreadSupervisor
-    yield* supervisor.stopAll
-    supervisor.control(id)
-    yield* TestClock.adjust("250 millis")
-    expect(yield* row(child.id)).toMatchObject({ run_state: "idle" })
-    expect(yield* supervisor.awaitQuiet(id)).toBe(1)
-    yield* supervisor.send(id, "again")
-    yield* TestClock.adjust("250 millis")
-    yield* supervisor.settled(child.id)
-    expect(yield* contents(child.id)).toContain("pending")
-  }).pipe(Effect.provide(treeSetup().layer)),
+// Fix round 1: a stop holds only what it stopped, so the Ctrl-C here stops the root's running send.
+it.effect(
+  "decision 6 a human send after a Ctrl-C lets the next control poll claim the opened tree's obligation",
+  () => {
+    const entered = gate()
+    const leave = gate()
+    const held = async () => {
+      entered.release()
+      await leave.opened
+      return { text: "stopped" }
+    }
+    return Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      const { id } = yield* threads.createThread({ agentId: "assistant" })
+      const child = yield* seedChild(id)
+      const sql = yield* SqlClient
+      yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child.id}`
+      const supervisor = yield* ThreadSupervisor
+      const running = yield* Effect.forkChild(supervisor.send(id, "running"))
+      yield* Effect.promise(() => entered.opened)
+      expect(yield* supervisor.stopAll).toBe(true)
+      leave.release()
+      yield* Fiber.join(running)
+      yield* pendingWake(child.id)
+      yield* TestClock.adjust("250 millis")
+      expect(yield* row(child.id)).toMatchObject({ run_state: "idle" })
+      expect(yield* supervisor.awaitQuiet(id)).toBe(1)
+      yield* supervisor.send(id, "again")
+      yield* TestClock.adjust("250 millis")
+      yield* supervisor.settled(child.id)
+      expect(yield* contents(child.id)).toContain("pending")
+    }).pipe(Effect.provide(treeSetup({ byModel: { lead: { responses: [held, { text: "lead reply" }] } } }).layer))
+  },
 )
 it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entry that no claim starts", () => {
   const entered = gate(),
@@ -407,15 +436,22 @@ it.effect(
       )
       yield* Effect.promise(() => locked.opened)
       const wake = yield* Effect.forkChild(supervisor.control(child.id).wake, { startImmediately: true })
+      // Server rule 23: the stop writes the tree's hold, so it too waits for the connection behind the claim.
+      const stop = yield* Effect.forkChild(supervisor.stopAll, { startImmediately: true })
       try {
         expect(wake.pollUnsafe(), "the claim waits for the connection").toBeUndefined()
-        expect(yield* supervisor.stopAll).toBe(true)
+        expect(stop.pollUnsafe(), "the stop's hold waits for the connection").toBeUndefined()
       } finally {
         unlock.release()
+      }
+      try {
+        expect(yield* Fiber.join(stop)).toBe(true)
+      } finally {
         finish.release()
       }
       yield* Fiber.join(lock)
       yield* Fiber.join(wake)
+      expect((yield* row(id))?.work_held).toBe(1)
       yield* Fiber.join(lead)
       yield* settled(child.id)
       expect(yield* contents(child.id)).not.toContain("wake")
@@ -436,11 +472,11 @@ it.effect("decision 5 a terminated thread inside the subtree still connects its 
     yield* sql`UPDATE threads SET terminated_at=1 WHERE id=${middle.id}`
     yield* pendingWake(leaf.id)
     const runs = yield* RunStore
-    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 0, waiting: 1 })
+    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 0, waiting: 1, held: false })
     expect(yield* runs.treeObligations(id)).toEqual([leaf.id])
     yield* sql`DELETE FROM queue`
     yield* sql`UPDATE threads SET run_state='running' WHERE id IN (${middle.id},${leaf.id})`
-    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 1, waiting: 0 })
+    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 1, waiting: 0, held: false })
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 it.effect(
@@ -523,8 +559,11 @@ it.live(
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   35000,
 )
-it.effect("decision 6 a human send refreshes the settings a takeover in its opened tree starts runs with", () =>
-  Effect.gen(function* () {
+// Server rule 23: the settings are the root's stored ones, so each send names its own retries.
+it.effect("decision 6 a human send refreshes the settings a takeover in its opened tree starts runs with", () => {
+  const seen: Array<readonly [string, unknown]> = []
+  const marker = rejecting("pending")
+  return Effect.gen(function* () {
     const threads = yield* ThreadStore
     const { id } = yield* threads.createThread({ agentId: "assistant" })
     const child = yield* seedChild(id)
@@ -534,18 +573,16 @@ it.effect("decision 6 a human send refreshes the settings a takeover in its open
     supervisor.control(id)
     yield* supervisor.stopAll
     yield* pendingWake(child.id)
-    const seen: Array<string | null> = []
-    yield* supervisor.send(id, "again", {
-      observe: (event) =>
-        Effect.sync(() => {
-          if (event.type === "message") seen.push(event.message.content)
-        }),
-    })
+    yield* supervisor.send(id, "again", { retries: 3 })
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(child.id)
-    expect(seen.filter((content) => content?.endsWith("] pending"))).toHaveLength(1)
-  }).pipe(Effect.provide(treeSetup().layer)),
-)
+    // Fix round 1, item 12: the takeover's run retried as the send's settings allow.
+    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toEqual({
+      claims: [[child.id, 3]],
+      requests: 4,
+    })
+  }).pipe(Effect.provide(selecting(treeSetup({ byModel: { asker: marker } }).setup, seen)))
+})
 
 it.effect(
   "decision 7 a human send's run that fails initialization again suspends the start until a new admission",
