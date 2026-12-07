@@ -5,16 +5,18 @@ import {
   type SubagentRelationship,
   type ThreadState,
 } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expect } from "vitest"
 import { z } from "zod"
 import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
+import type { Claim } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
-import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 export const relationships: SubagentRelationship[] = [
   { agent: "researcher", initUserMessageProperty: "topic", initAgentNameProperty: "label" },
@@ -73,6 +75,36 @@ export function treeSetup(
   }
   return { setup, providers, layer: makeLayer(setup) }
 }
+
+// Server rule 23: a test's tree whose RunStore records, for each claim, the retries its tree's root stored when the claim
+// committed. Each send of a test sets its own retries, so the record names the send whose settings the claim reports
+// with.
+export const selecting = (setup: ExtendedSetup, seen: Array<readonly [string, unknown]>) => {
+  const spy = (thread: string, claim: Claim): Claim => ({
+    ...claim,
+    selected: (settings) => {
+      seen.push([thread, settings === null ? undefined : JSON.parse(settings).retries])
+      claim.selected?.(settings)
+    },
+  })
+  const stores = Layer.effect(
+    RunStore,
+    RunStore.use((store) =>
+      Effect.succeed({
+        ...store,
+        claimStart: (thread: string, claim: Claim) => store.claimStart(thread, spy(thread, claim)),
+        claim: (thread: string, claim: Claim, after?: Parameters<typeof store.claim>[2]) =>
+          store.claim(thread, spy(thread, claim), after),
+        admit: <E = never>(...[thread, admission, claim, ...rest]: Parameters<typeof store.admit<E>>) =>
+          store.admit<E>(thread, admission, claim && spy(thread, claim), ...rest),
+      }),
+    ),
+  ).pipe(Layer.provideMerge(inMemory))
+  return makeLayer(setup, { stores })
+}
+
+export const claimsOf = (seen: ReadonlyArray<readonly [string, unknown]>, thread: string) =>
+  seen.filter(([claimed]) => claimed === thread)
 
 export const toolCall = (name: string, args: Record<string, unknown> = {}) => ({ name, arguments: args })
 export const createCall = (agent = "researcher", name = "r1", args: Record<string, unknown> = { topic: "tides" }) =>

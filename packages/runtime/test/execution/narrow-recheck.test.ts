@@ -218,7 +218,8 @@ it.effect(
       yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "replace settings")).pipe(as("current command"))
       yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
       yield* settled(id)
-      expect(warnings).toEqual(["current command"])
+      // Server rule 23: the console stays the claiming process's. The retained handle's admission claims the run.
+      expect(warnings).toEqual(["older command"])
     }).pipe(
       as("supervisor default"),
       Effect.provide(
