@@ -180,8 +180,12 @@ type Event =
   | { kind: "done"; turn: Turn; exit: Exit.Exit<Delivery, SendError> }
   | { kind: "ask"; row: Parked }
 
+// Fix round 2, item C: chat --thread runs its tree's owed work while it sits at the prompt. A first Ctrl-C there that
+// stops a run holds its tree, and the prompt drains: it ignores lines and ends the chat once the tree is quiet. The
+// second Ctrl-C aborts, and the third ends the chat. Quality review, finding 3: a Ctrl-C while stopping or draining
+// only aborts, and never writes the stop's hold again, which a peer's send may have cleared since.
 type Phase =
-  | { kind: "prompt" }
+  | { kind: "prompt"; draining?: "stopped" | "aborted" }
   | { kind: "running" | "waiting" | "stopping" | "closing"; turn: Turn; admitted: boolean }
 
 interface Conversation {
@@ -221,29 +225,26 @@ interface Controls {
   readonly interrupts: Queue.Dequeue<void>
 }
 
-// Fix round 2, item C: chat --thread runs its tree's owed work while it sits at the prompt. The first Ctrl-C there stops
-// what this process runs and holds its tree, and the chat ends once the tree is quiet, or at once with nothing to stop.
-// The second aborts, and the third ends the chat. ended returns true when the chat ends now.
-const promptInterrupts = (supervisor: ThreadSupervisor["Service"], threadId: string, quiet: Effect.Effect<unknown>) => {
-  let count = 0
-  return {
-    leaving: () => count > 0,
-    ended: Effect.gen(function* () {
-      count++
-      if (count > 2) return true
-      if (count === 2) {
-        yield* note("aborting the run")
-        yield* supervisor.abortAll(false)
-        return false
-      }
-      const stop = yield* firstStop(supervisor)
-      if (!stop.stopped) return true
-      yield* note(`stopping after the current operation. ${stop.held} Press Ctrl-C again to abort.`)
-      yield* Effect.forkScoped(Effect.andThen(Effect.ignore(quietTree(supervisor, threadId)), quiet))
-      return false
-    }),
-  }
-}
+// A Ctrl-C with no stop under way, or a closed output. The first Ctrl-C asks a typed turn's run, or at the prompt what
+// this process runs, to stop, and holds what it stopped, and a prompt that stopped something drains. A closed output
+// during a turn's stop writes no hold again. It returns the next phase, or undefined when the chat ends now.
+const firstInterrupt = Effect.fnUntraced(function* (
+  supervisor: ThreadSupervisor["Service"],
+  threadId: string,
+  phase: Phase,
+  ending: Ending,
+  events: Queue.Queue<Event>,
+) {
+  const stopping = phase.kind === "running" || (phase.kind === "prompt" && !phase.draining && ending === "input")
+  const stop = stopping ? yield* firstStop(supervisor) : undefined
+  if (phase.kind !== "stopping" && !stop?.stopped) return undefined
+  if (phase.kind !== "prompt" && ending === "closed") return { ...phase, kind: "closing" } satisfies Phase
+  yield* note(`stopping after the current operation. ${stop?.held} Press Ctrl-C again to abort.`)
+  if (phase.kind !== "prompt") return { ...phase, kind: "stopping" } satisfies Phase
+  const quiet = Effect.ignore(quietTree(supervisor, threadId))
+  yield* Effect.forkScoped(Effect.andThen(quiet, Queue.offer(events, { kind: "line", line: null })))
+  return { kind: "prompt", draining: "stopped" } satisfies Phase
+})
 
 const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, controls: Controls) =>
   Effect.gen(function* () {
@@ -252,7 +253,6 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     const threadStore = yield* ThreadStore
     const supervisor = yield* ThreadSupervisor
     const offer = (event: Event) => Queue.offer(events, event)
-    const atPrompt = promptInterrupts(supervisor, chat.id, offer({ kind: "line", line: null }))
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Queue.take(interrupts), offer({ kind: "interrupt" }))))
     yield* Effect.forkScoped(Effect.andThen(terminal.outputClosed, offer({ kind: "closed" })))
     const write = (text: string) => terminal.write(chat.clean(text))
@@ -306,7 +306,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       switch (event.kind) {
         case "line": {
           if (event.line === null) return yield* finish(terminal, "input")
-          if (atPrompt.leaving()) break
+          if (phase.kind === "prompt" && phase.draining) break
           if (!terminal.isTerminal) yield* write(`${event.line}\n`)
           if (event.line.trim() === "") {
             yield* open
@@ -402,11 +402,8 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         case "interrupt": {
           if (phase.kind === "closing") break
           const ending = event.kind === "closed" ? "closed" : "input"
-          if (phase.kind === "prompt" && event.kind === "interrupt" && !(yield* atPrompt.ended)) break
-          const stop = phase.kind === "prompt" || phase.kind === "waiting" ? undefined : yield* firstStop(supervisor)
-          if (!stop?.stopped) return yield* finish(terminal, ending)
-          if (event.kind === "closed") phase.kind = "closing"
-          else if (phase.kind === "stopping") {
+          const draining = phase.kind === "prompt" ? phase.draining : undefined
+          if (event.kind === "interrupt" && (phase.kind === "stopping" || draining === "stopped")) {
             yield* note("aborting the run")
             const settlement = yield* supervisor.abort(chat.id)
             yield* supervisor.abortAll(false)
@@ -416,12 +413,16 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
                 Effect.andThen(Effect.exit(settlement.await), offer({ kind: "settled", settlement })),
               )
             }
-            yield* Fiber.interrupt(phase.turn)
-            phase = yield* prompt
-          } else {
-            phase.kind = "stopping"
-            yield* note(`stopping after the current operation. ${stop.held} Press Ctrl-C again to abort.`)
+            if (phase.kind === "prompt") phase = { kind: "prompt", draining: "aborted" }
+            else {
+              yield* Fiber.interrupt(phase.turn)
+              phase = yield* prompt
+            }
+            break
           }
+          const next: Phase | undefined = yield* firstInterrupt(supervisor, chat.id, phase, ending, events)
+          if (next === undefined) return yield* finish(terminal, ending)
+          phase = next
           break
         }
       }

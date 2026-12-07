@@ -398,3 +398,49 @@ describe("Ctrl-C at the prompt of chat --thread", () => {
     60000,
   )
 })
+
+// Quality review, finding 3: chat's first Ctrl-C during a typed turn holds the tree, and a peer's human send clears that
+// hold. The second Ctrl-C only aborts, so it does not write the hold again, and the peer's entry runs once the aborted
+// run settles.
+describe("chat's second Ctrl-C during a typed turn", () => {
+  it.live(
+    "finding 3 the second Ctrl-C leaves a hold that a peer's send cleared, and the peer's entry runs",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const flags = [...queueFixtureArgs, "--db", db]
+        const session = yield* chat(gate, ["assistant", ...flags])
+        yield* prompt(session, 1)
+        yield* session.type(`${call("hold", { name: "block" })}\n`)
+        const id = yield* threadOf(session)
+        yield* until("the tool to enter", exists(at("tool-entered-block")))
+        yield* session.signal("SIGINT")
+        yield* until(
+          "the stop's hold",
+          Effect.map(heldIn(db, id), (held) => held === 1),
+        )
+        const peer = yield* spindle(gate, ["send", id, "-m", "from the peer", ...flags])
+        yield* until(
+          "the peer's send to clear the hold",
+          Effect.map(heldIn(db, id), (held) => held === 0),
+        )
+        yield* session.signal("SIGINT")
+        yield* until(
+          "the abort",
+          Effect.sync(() => session.err().includes("aborting the run")),
+        )
+        yield* touch(at("release-block"))
+        expect(yield* peer.exit, peer.err.join("\n")).toBe(0)
+        yield* prompt(session, 2)
+        yield* session.end
+        expect(yield* session.exit, session.err()).toBe(0)
+        const after = yield* rootAfter(db, id)
+        expect({ held: after.held, pending: after.pending, peer: after.replies.at(-1) }).toEqual({
+          held: 0,
+          pending: [],
+          peer: "ack: from the peer",
+        })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60000,
+  )
+})
