@@ -12,7 +12,7 @@ import { FetchHttpClient } from "effect/http"
 import { untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { liveEnv } from "#runtime/execution/config-snapshot.ts"
-import { holdsClassified, suppliedBy } from "#runtime/execution/decide-receipt.ts"
+import { holdsClassified, malformed, suppliedBy } from "#runtime/execution/decide-receipt.ts"
 import { loadThreadSecrets, recordSecret, type Secrets } from "#runtime/execution/env.ts"
 import { classifiedText, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { StateContext } from "#runtime/execution/thread-state.ts"
@@ -194,7 +194,14 @@ const receipt = <Q extends DecisionQuestions>(
   const result: unknown = settled.success
   if (!Predicate.isObject(result))
     return Result.fail(new DecisionFailed({ message: "The decision provider returned no result object" }))
-  return holdsClassified(result, classified) ? Result.fail(new DecisionSecret()) : Result.succeed(settled.success)
+  if (holdsClassified(result, classified)) return Result.fail(new DecisionSecret())
+  // Fix round 1, F8: a result that does not answer the request is refused, never altered, so a valid one comes back
+  // unchanged, probabilities that do not sum to 1 included.
+  return malformed(result, request.questions)
+    ? Result.fail(
+        new DecisionFailed({ message: "The decision provider returned a result that does not answer the request" }),
+      )
+    : Result.succeed(settled.success)
 }
 
 // A result whose walk throws, such as from its toJSON, cannot be screened, so it is refused.
