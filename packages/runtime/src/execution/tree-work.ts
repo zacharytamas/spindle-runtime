@@ -75,12 +75,13 @@ const holdStopped = (runStore: RunStore["Service"], threads: ReadonlyArray<strin
     }),
   )
 
-// The stop of this process: whether a stop's hold is being written, whether a second Ctrl-C aborted, and each root its
-// stop held, with the sequence of the send that had last cleared it.
+// The stop of this process: whether a stop's hold is being written, whether a second Ctrl-C aborted, each root its
+// stop held, with the sequence of the send that had last cleared it, and the runs that accepted it and have not settled.
 interface StopState {
   writing: boolean
   aborted: boolean
   readonly roots: Map<string, number | null>
+  readonly accepted: Set<Execution>
 }
 
 // Fix round 1, items 3 and 5: a claim reads the tree's committed hold. While this process writes a stop's hold, it starts
@@ -106,7 +107,9 @@ const stopping = (deps: TreeDeps, stop: StopState, runs: () => ReadonlyArray<Exe
     const stopped: Array<string> = []
     for (const run of runs()) {
       const threadId = run.requestStop() ? deps.threadOf(run) : undefined
-      if (threadId !== undefined) stopped.push(threadId)
+      if (threadId === undefined) continue
+      stopped.push(threadId)
+      stop.accepted.add(run)
     }
     const targets = [...stopped, ...localWaits()]
     if (targets.length === 0) return false
@@ -128,7 +131,7 @@ const stopping = (deps: TreeDeps, stop: StopState, runs: () => ReadonlyArray<Exe
 export const treeMethods = (deps: TreeDeps) => {
   const { runStore, flows, poll, isClosing, claimStart, ambient } = deps
   const runs = () => [...flows.values()].filter((run) => run !== undefined)
-  const stop: StopState = { writing: false, aborted: false, roots: new Map() }
+  const stop: StopState = { writing: false, aborted: false, roots: new Map(), accepted: new Set() }
   // The threads this process opened, whose trees a command's poll scans. A server scans the file and keeps none.
   const opened = new Set<string>()
   const wake = (threadId: string) =>
@@ -158,12 +161,15 @@ export const treeMethods = (deps: TreeDeps) => {
     },
     // Every poll, after recoverLost, claims each obligation in its scope that no live run holds, so work whose holder
     // died after an earlier poll still starts. Fix round 1, item 5: the scan leaves out held trees, so the stopping
-    // process also retries the children of its own live waits, which each claim checks under the write lock.
+    // process also retries the children of its own live waits, which each claim checks under the write lock. Fix round
+    // 2, item B: a run that accepted the stop can still make a blocking wait, so its roots stay this stop's until it
+    // has settled and no wait of this process is live.
     takeover: Effect.gen(function* () {
       if (Option.isNone(ambient)) return
       for (const threadId of scans())
         yield* each(yield* runStore.treeObligations(threadId, deps.holderId))(ambient.value)
-      if (localWaits().size === 0) stop.roots.clear()
+      for (const run of stop.accepted) if (run.settlement.isDone()) stop.accepted.delete(run)
+      if (localWaits().size === 0 && stop.accepted.size === 0) stop.roots.clear()
       else if (stop.roots.size > 0 && !stop.aborted) yield* each(localWaits())(ambient.value)
     }),
     awaitQuiet: quietWait(runStore, running, poll),
