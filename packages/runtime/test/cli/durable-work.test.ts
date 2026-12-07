@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, FileSystem, Layer, Option } from "effect"
+import { Clock, Effect, Fiber, FileSystem, Layer, Option } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
@@ -14,7 +14,17 @@ import {
   spindleWith,
   threadOf,
 } from "#runtime/test/cli/chat-process.ts"
-import { exists, query, queueFixtureArgs, setup, spindle, threadIn, touch, until } from "#runtime/test/cli/processes.ts"
+import {
+  entries,
+  exists,
+  query,
+  queueFixtureArgs,
+  setup,
+  spindle,
+  threadIn,
+  touch,
+  until,
+} from "#runtime/test/cli/processes.ts"
 import { suiteEnv } from "#runtime/test/store/env-rows.ts"
 import { openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
 import { bytesOf } from "#runtime/test/store/sealed-fixtures.ts"
@@ -310,4 +320,75 @@ describe("chat --thread", () => {
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
       45000,
     )
+})
+
+// Fix round 2, item C: chat --thread runs its tree's owed work while it sits at the prompt. The first Ctrl-C there stops
+// that run and holds the tree durably, and the chat exits once the run settles, so a later chat leaves the queued work
+// for a human's send.
+describe("Ctrl-C at the prompt of chat --thread", () => {
+  it.live(
+    "the first Ctrl-C before any line holds a tree whose takeover runs, and a second chat leaves its work pending",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const flags = [...queueFixtureArgs, "--db", db]
+        const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...flags])
+        expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+        const id = yield* threadIn(seed)
+        const owe = (content: string) =>
+          query(db, "INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (?,'message',?,0,1)", [
+            id,
+            JSON.stringify({ role: "user", content }),
+          ])
+        const held = Effect.map(
+          query(db, "SELECT work_held FROM threads WHERE id=?", [id]),
+          (rows) => rows[0]?.work_held,
+        )
+        yield* owe("background input")
+        yield* touch(at("hold-model"))
+        const first = yield* chat(gate, ["assistant", "--thread", id, ...flags])
+        yield* until(
+          "the takeover's model call",
+          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
+        )
+        yield* owe("queued second")
+        const exited = yield* Effect.forkScoped(first.exit)
+        yield* first.signal("SIGINT")
+        yield* until(
+          "the stop's hold or the chat's exit",
+          Effect.map(held, (value) => value === 1 || exited.pollUnsafe() !== undefined),
+        )
+        const atStop = { held: yield* held, exited: exited.pollUnsafe() !== undefined }
+        yield* touch(at("release-model"))
+        const code = yield* Fiber.join(exited)
+        yield* (yield* FileSystem.FileSystem).remove(at("hold-model"))
+        const second = yield* chat(gate, ["assistant", "--thread", id, ...flags])
+        yield* prompt(second, 1)
+        yield* Effect.sleep("1500 millis")
+        const after = {
+          held: yield* held,
+          pending: (yield* query(
+            db,
+            "SELECT json_extract(payload,'$.content') AS content FROM queue WHERE thread_id=? AND disposition='pending'",
+            [id],
+          )).map((row) => row.content),
+          replies: (yield* query(
+            db,
+            "SELECT content FROM messages WHERE thread_id=? AND role='assistant' ORDER BY seq",
+            [id],
+          )).map((row) => row.content),
+        }
+        yield* second.end
+        expect(yield* second.exit, second.err()).toBe(0)
+        expect({ atStop, code, first: first.err(), ...after }).toEqual({
+          atStop: { held: 1, exited: false },
+          code: 0,
+          first: expect.stringContaining("The tree stays held until the next send to it."),
+          held: 1,
+          pending: ["queued second"],
+          replies: ["ack: seed", "ack: background input"],
+        })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60000,
+  )
 })

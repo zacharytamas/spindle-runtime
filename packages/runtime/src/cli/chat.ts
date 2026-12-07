@@ -12,6 +12,7 @@ import {
   isModelMessage,
   note,
   printsEvent,
+  quietTree,
   requestText,
   toolCallLine,
   withOutput,
@@ -220,6 +221,30 @@ interface Controls {
   readonly interrupts: Queue.Dequeue<void>
 }
 
+// Fix round 2, item C: chat --thread runs its tree's owed work while it sits at the prompt. The first Ctrl-C there stops
+// what this process runs and holds its tree, and the chat ends once the tree is quiet, or at once with nothing to stop.
+// The second aborts, and the third ends the chat. ended returns true when the chat ends now.
+const promptInterrupts = (supervisor: ThreadSupervisor["Service"], threadId: string, quiet: Effect.Effect<unknown>) => {
+  let count = 0
+  return {
+    leaving: () => count > 0,
+    ended: Effect.gen(function* () {
+      count++
+      if (count > 2) return true
+      if (count === 2) {
+        yield* note("aborting the run")
+        yield* supervisor.abortAll(false)
+        return false
+      }
+      const stop = yield* firstStop(supervisor)
+      if (!stop.stopped) return true
+      yield* note(`stopping after the current operation. ${stop.held} Press Ctrl-C again to abort.`)
+      yield* Effect.forkScoped(Effect.andThen(Effect.ignore(quietTree(supervisor, threadId)), quiet))
+      return false
+    }),
+  }
+}
+
 const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, controls: Controls) =>
   Effect.gen(function* () {
     const { terminal, human, interrupts } = controls
@@ -227,6 +252,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     const threadStore = yield* ThreadStore
     const supervisor = yield* ThreadSupervisor
     const offer = (event: Event) => Queue.offer(events, event)
+    const atPrompt = promptInterrupts(supervisor, chat.id, offer({ kind: "line", line: null }))
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Queue.take(interrupts), offer({ kind: "interrupt" }))))
     yield* Effect.forkScoped(Effect.andThen(terminal.outputClosed, offer({ kind: "closed" })))
     const write = (text: string) => terminal.write(chat.clean(text))
@@ -280,6 +306,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       switch (event.kind) {
         case "line": {
           if (event.line === null) return yield* finish(terminal, "input")
+          if (atPrompt.leaving()) break
           if (!terminal.isTerminal) yield* write(`${event.line}\n`)
           if (event.line.trim() === "") {
             yield* open
@@ -375,6 +402,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         case "interrupt": {
           if (phase.kind === "closing") break
           const ending = event.kind === "closed" ? "closed" : "input"
+          if (phase.kind === "prompt" && event.kind === "interrupt" && !(yield* atPrompt.ended)) break
           const stop = phase.kind === "prompt" || phase.kind === "waiting" ? undefined : yield* firstStop(supervisor)
           if (!stop?.stopped) return yield* finish(terminal, ending)
           if (event.kind === "closed") phase.kind = "closing"
