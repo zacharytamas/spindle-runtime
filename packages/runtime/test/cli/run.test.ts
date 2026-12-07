@@ -95,17 +95,18 @@ const billingThread = Effect.gen(function* () {
   return { root, db, id }
 })
 
+// Server rule 23: a database belongs to one project, so the edit changes the project in place. The router moves to a
+// new file, because this process has already imported the old one.
 const editBillingEntry = (root: string, tools: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const edited = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-edited-handoff-" })
-    yield* fs.copy(path.join(root, "agents"), path.join(edited, "agents"))
+    yield* fs.remove(path.join(root, "agents/prompts/router.ts"))
     yield* fs.writeFileString(
-      path.join(edited, "agents/prompts/router.ts"),
+      path.join(root, "agents/prompts/router-edited.ts"),
       `export default { name: "router", model: "plain", toolDescription: "Route", prompt: "Route requests.", tools: ${JSON.stringify(tools)} }`,
     )
-    return edited
+    return root
   })
 
 describe("spindle run", () => {
@@ -921,7 +922,11 @@ describe("spindle run", () => {
       const thirdResult = yield* Fiber.join(third)
 
       expect(Exit.isSuccess(secondResult.exit)).toBe(true)
-      expect(secondResult.err.at(-1)).toMatch(/^spindle: idle \(aborted_by_user\) after 1 step, thread /)
+      // Server rules 22 and 23: the third send's entry wakes, and the stop holds it, so the stopped command reports it.
+      expect(secondResult.err.slice(-2)).toEqual([
+        expect.stringMatching(/^spindle: idle \(aborted_by_user\) after 1 step, thread /),
+        "spindle: queued work remains on 1 thread(s). The tree stays held until the next send to it.",
+      ])
       expect(Exit.isSuccess(thirdResult.exit)).toBe(true)
       expect(thirdResult.err).toContain(`spindle: idle (aborted_by_user), thread ${threadId}`)
       expect(thirdResult.err).toContain(
