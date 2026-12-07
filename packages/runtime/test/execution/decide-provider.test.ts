@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import type { ProviderConfigSlots, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
+import { SqlClient } from "effect/sql/SqlClient"
 import { vi } from "vitest"
 import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -12,7 +13,7 @@ import { processVariable } from "#runtime/scripts/process-env.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { createChild, relationships, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { createChild, relationships, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 const slots = {
@@ -267,6 +268,72 @@ function ancestorCopies() {
   }).pipe(Effect.provide(treeSetup({}, { side: { subagents: [...relationships, scoped] } }).layer))
 }
 
+// Fix round 2, F1: each slot's scope is the origin of its value, the thread that chose it or the instance, so descending a
+// level changes neither who chose a destination nor who supplied its credential.
+const URL_NAME = "FIXTURE_DECISION_URL"
+const KEY_NAME = "FIXTURE_DECISION_KEY"
+const originEnv = { [KEY_NAME]: "fixture-instance-credential", [URL_NAME]: "https://instance.invalid" }
+const text = { type: "text" } as const
+
+const ancestorPairs = (decide: (state: ThreadState) => Promise<string>) =>
+  Effect.gen(function* () {
+    const { root, own, ref } = yield* family
+    const grandchild = yield* stateAtRest((yield* seedChild(ref)).id)
+    return yield* Effect.promise(async () => {
+      await root.setEnv(URL_NAME, "https://parent.invalid", text)
+      const parentAtParent = await decide(root)
+      const parentAtChild = await decide(own)
+      await own.setEnv(KEY_NAME, "fixture-child-credential", { type: "secret" })
+      const twoAncestors = await decide(grandchild)
+      await own.setEnv(URL_NAME, "https://child.invalid", text)
+      return { parentAtParent, parentAtChild, twoAncestors, oneAncestor: await decide(grandchild) }
+    })
+  })
+
+const transferPairs = (decide: (state: ThreadState) => Promise<string>) =>
+  Effect.gen(function* () {
+    const { root } = yield* family
+    const ref = yield* createChild(root.threadId, "keyed", "k1")
+    yield* settled(ref)
+    const child = yield* stateAtRest(ref)
+    const fromInstance = yield* Effect.promise(() => decide(child))
+    yield* Effect.promise(() => root.setEnv(URL_NAME, "https://parent.invalid", text))
+    const parentDestination = yield* Effect.promise(() => decide(child))
+    yield* Effect.promise(() => child.setEnv(URL_NAME, "https://child.invalid", text))
+    yield* Effect.promise(() => child.setEnv(KEY_NAME, "fixture-child-credential", { type: "secret" }))
+    const sql = yield* SqlClient
+    yield* sql`UPDATE thread_env SET origin = NULL WHERE thread_id = ${ref} AND name = ${KEY_NAME}`
+    return { fromInstance, parentDestination, unknown: yield* Effect.promise(() => decide(child)) }
+  })
+
+function originPairs() {
+  const provider = new ScriptedDecisionProvider(Array.from({ length: 8 }, answer))
+  provider.factory.configSlots = slots
+  const decide = (state: ThreadState) => attempt(() => state.decide(optionsFor(provider.factory)))
+  const { setup } = treeSetup({}, { side: { subagents: [...relationships, scoped] } })
+  return Effect.gen(function* () {
+    const ancestors = yield* ancestorPairs(decide)
+    const transfers = yield* transferPairs(decide)
+    expect({
+      ancestors,
+      transfers,
+      routes: provider.requests.map(({ config }) => [config.baseUrl, config.apiKey]),
+    }).toEqual({
+      ancestors: {
+        parentAtParent: "SetupError",
+        parentAtChild: "SetupError",
+        twoAncestors: "SetupError",
+        oneAncestor: "done",
+      },
+      transfers: { fromInstance: "done", parentDestination: "SetupError", unknown: "SetupError" },
+      routes: [
+        ["https://child.invalid", "fixture-child-credential"],
+        ["https://instance.invalid", "fixture-instance-credential"],
+      ],
+    })
+  }).pipe(Effect.provide(makeLayer(setup, { instanceEnv: originEnv })))
+}
+
 describe("decision provider", () => {
   it.effect(
     "dispatches through one factory with the current credential and destination of each thread",
@@ -285,6 +352,11 @@ describe("decision provider", () => {
   it.effect(
     "counts a credential that an ancestor propagated or transferred as inherited, so a child destination never gets it",
     ancestorCopies,
+  )
+
+  it.effect(
+    "pairs a destination only with credentials whose value the same thread or the instance chose, at every depth",
+    originPairs,
   )
 
   it.effect("keeps the factory a call was given when the caller repoints a reused options object", reusedOptions)
