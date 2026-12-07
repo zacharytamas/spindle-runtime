@@ -5,6 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { SqliteLive } from "#platform"
 import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
 import { keyed } from "#runtime/store/sealed.ts"
+import { sealedLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import { oldEnvironment, openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
@@ -259,6 +260,54 @@ describe("activation scrub", () => {
         }).pipe(Effect.provide(SqliteLive({ filename: db })))
       }),
     ),
+  )
+
+  // Fix round 2, item A: the open starts on an empty file, and a pre-M4 opener migrates it to version 16 just before the
+  // open's first transaction. Only the migrator's run, under its write lock, can tell that the file is an upgrade, so
+  // the open scrubs it although it holds no environment row. The trace counts the scrub's statements.
+  it.effect(
+    "a file a pre-M4 opener migrates after this open began is scrubbed with one VACUUM and one checkpoint",
+    () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          const trace: Array<string> = []
+          let interleaved = false
+          const preM4 = openPreM4.pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
+          const traced = Layer.effect(
+            SqlClient,
+            SqlClient.use((sql) =>
+              Effect.succeed(
+                new Proxy(sql, {
+                  apply: (target, self, args) => {
+                    if (Array.isArray(args[0])) trace.push(args[0].join("?").trim())
+                    return Reflect.apply(target, self, args)
+                  },
+                  get: (target, name, receiver) => {
+                    if (name !== "withTransaction" || interleaved) return Reflect.get(target, name, receiver)
+                    interleaved = true
+                    return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                      Effect.andThen(preM4, target.withTransaction(effect))
+                  },
+                }),
+              ),
+            ),
+          ).pipe(Layer.provide(SqliteLive({ filename: db, disableWAL: true })))
+          yield* Effect.scoped(Layer.build(sealedLayer(bytesOf(randomKey())).pipe(Layer.provide(traced))))
+          expect({
+            interleaved,
+            scrubbed: yield* raw(db, (sql) => sql`SELECT scrubbed FROM binding`),
+            envRows: yield* raw(db, (sql) => sql`SELECT count(*) AS n FROM thread_env`),
+            vacuums: trace.filter((statement) => statement === "VACUUM").length,
+            checkpoints: trace.filter((statement) => statement === "PRAGMA wal_checkpoint(TRUNCATE)").length,
+          }).toEqual({
+            interleaved: true,
+            scrubbed: [{ scrubbed: 1 }],
+            envRows: [{ n: 0 }],
+            vacuums: 1,
+            checkpoints: 1,
+          })
+        }),
+      ),
   )
 
   it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>

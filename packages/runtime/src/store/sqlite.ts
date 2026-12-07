@@ -20,36 +20,46 @@ import subagents from "#runtime/store/migrations/0013_subagents.ts"
 import subagentWaits from "#runtime/store/migrations/0014_subagent_waits.ts"
 import envTransfer from "#runtime/store/migrations/0015_env_transfer.ts"
 import waitWaiters from "#runtime/store/migrations/0016_wait_waiters.ts"
-import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
+import { sealEnvironment } from "#runtime/store/migrations/0017_sealed_env.ts"
 import durableWork from "#runtime/store/migrations/0018_durable_work.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
-const migrate = Migrator.make({})({
-  loader: Migrator.fromRecord({
-    "0001_threads": threads,
-    "0002_revision": revisions,
-    "0003_claims": claims,
-    "0004_message_admission": admission,
-    "0005_result_prompt": resultPrompt,
-    "0006_waiting_senders": waitingSenders,
-    "0007_session_turns": sessionTurns,
-    "0008_handler_delivery": handlerDelivery,
-    "0009_queue_agent": queueAgent,
-    "0010_thread_env": threadEnv,
-    "0011_handoff_entry": handoffEntry,
-    "0012_files": files,
-    "0013_subagents": subagents,
-    "0014_subagent_waits": subagentWaits,
-    "0015_env_transfer": envTransfer,
-    "0016_wait_waiters": waitWaiters,
-    "0017_sealed_env": sealedEnv,
-    "0018_durable_work": durableWork,
-  }),
-  // Design note rule 34: a pre-M4 CLI reads effect_sql_migrations, finds it empty, and fails creating threads again.
-  table: "spindle_migrations",
+// Fix round 2, item A: a run applies 0001 only when its transaction, which holds the write lock, found no schema, so that
+// run's 0017 records the new file's scrub as done in the same commit.
+const migrate = Effect.suspend(() => {
+  let created = false
+  return Migrator.make({})({
+    loader: Migrator.fromRecord({
+      "0001_threads": Effect.andThen(
+        threads,
+        Effect.sync(() => {
+          created = true
+        }),
+      ),
+      "0002_revision": revisions,
+      "0003_claims": claims,
+      "0004_message_admission": admission,
+      "0005_result_prompt": resultPrompt,
+      "0006_waiting_senders": waitingSenders,
+      "0007_session_turns": sessionTurns,
+      "0008_handler_delivery": handlerDelivery,
+      "0009_queue_agent": queueAgent,
+      "0010_thread_env": threadEnv,
+      "0011_handoff_entry": handoffEntry,
+      "0012_files": files,
+      "0013_subagents": subagents,
+      "0014_subagent_waits": subagentWaits,
+      "0015_env_transfer": envTransfer,
+      "0016_wait_waiters": waitWaiters,
+      "0017_sealed_env": Effect.suspend(() => sealEnvironment(created)),
+      "0018_durable_work": durableWork,
+    }),
+    // Design note rule 34: a pre-M4 CLI reads effect_sql_migrations, finds it empty, and fails creating threads again.
+    table: "spindle_migrations",
+  })
 })
 
 // Rule 34: before migrating, one transaction moves the record of a database a pre-M4 CLI migrated. A record left empty
@@ -75,13 +85,12 @@ class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
   }
 }
 
-// Fix round 1, item 15: a file whose schema was empty before this open's migrations never held a legacy row, so its
-// first open records the scrub without one, and a peer that reads during it does not make it refuse.
-const scrub = (sql: SqlClient, created: boolean) =>
+// Fix round 2, item A: 0017 commits a file its own migrator run created as scrubbed, so a peer that reads during that
+// file's first open does not make it refuse. Every upgraded file scrubs, even with no environment row.
+const scrub = (sql: SqlClient) =>
   Effect.gen(function* () {
     const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`
     if (binding?.scrubbed !== 0) return
-    if (created) return yield* sql`UPDATE binding SET scrubbed = 1`
     yield* sql`VACUUM`
     const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`
     if (checkpoint?.busy !== 0) return yield* new ScrubUnfinished()
@@ -131,12 +140,11 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot)
       yield* walMode(sql)
-      const created = (yield* sql`SELECT 1 FROM sqlite_schema LIMIT 1`).length === 0
       yield* moveRecord(sql)
       yield* migrate
       yield* checkBinding(sql, "after")
       yield* checkProject(sql, projectRoot)
-      yield* scrub(sql, created)
+      yield* scrub(sql)
       const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)
       return Context.add(stores(database(keyed(marked(sql), key))), ProjectBinding, { bind })
     }),
