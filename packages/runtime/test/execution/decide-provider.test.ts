@@ -181,7 +181,10 @@ function reusedOptions() {
     const spy = vi.spyOn(store, "getEnv").mockImplementation((threadId, name, origin) =>
       name === "FIXTURE_DECISION_WAIT"
         ? Effect.andThen(
-            Effect.promise(() => (reading.release(), resume.opened)),
+            Effect.promise(() => {
+              reading.release()
+              return resume.opened
+            }),
             read(threadId, name, origin),
           )
         : read(threadId, name, origin),
