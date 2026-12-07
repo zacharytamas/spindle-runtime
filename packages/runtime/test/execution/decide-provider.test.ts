@@ -298,16 +298,31 @@ const transferPairs = (decide: (state: ThreadState) => Promise<string>) =>
     const child = yield* stateAtRest(ref)
     const fromInstance = yield* Effect.promise(() => decide(child))
     yield* Effect.promise(() => root.setEnv(URL_NAME, "https://parent.invalid", text))
-    const parentDestination = yield* Effect.promise(() => decide(child))
-    yield* Effect.promise(() => child.setEnv(URL_NAME, "https://child.invalid", text))
-    yield* Effect.promise(() => child.setEnv(KEY_NAME, "fixture-child-credential", { type: "secret" }))
-    const sql = yield* SqlClient
-    yield* sql`UPDATE thread_env SET origin = NULL WHERE thread_id = ${ref} AND name = ${KEY_NAME}`
-    return { fromInstance, parentDestination, unknown: yield* Effect.promise(() => decide(child)) }
+    return { fromInstance, parentDestination: yield* Effect.promise(() => decide(child)) }
   })
 
+// A credential whose origin cannot be told, as a legacy row's or one an older process wrote, pairs with no destination.
+function unknownOrigin() {
+  const provider = new ScriptedDecisionProvider([answer(), answer()])
+  provider.factory.configSlots = slots
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const decide = () => attempt(() => state.decide(optionsFor(provider.factory)))
+    yield* Effect.promise(() => state.setEnv(URL_NAME, "https://thread.invalid", text))
+    yield* Effect.promise(() => state.setEnv(KEY_NAME, "fixture-thread-credential", { type: "secret" }))
+    const known = yield* Effect.promise(decide)
+    const sql = yield* SqlClient
+    yield* sql`UPDATE thread_env SET origin = NULL WHERE thread_id = ${state.threadId} AND name = ${KEY_NAME}`
+    expect({ known, unknown: yield* Effect.promise(decide), sent: provider.requests.length }).toEqual({
+      known: "done",
+      unknown: "SetupError",
+      sent: 1,
+    })
+  }).pipe(Effect.provide(decisionLayer))
+}
+
 function originPairs() {
-  const provider = new ScriptedDecisionProvider(Array.from({ length: 8 }, answer))
+  const provider = new ScriptedDecisionProvider(Array.from({ length: 6 }, answer))
   provider.factory.configSlots = slots
   const decide = (state: ThreadState) => attempt(() => state.decide(optionsFor(provider.factory)))
   const { setup } = treeSetup({}, { side: { subagents: [...relationships, scoped] } })
@@ -325,7 +340,7 @@ function originPairs() {
         twoAncestors: "SetupError",
         oneAncestor: "done",
       },
-      transfers: { fromInstance: "done", parentDestination: "SetupError", unknown: "SetupError" },
+      transfers: { fromInstance: "done", parentDestination: "SetupError" },
       routes: [
         ["https://child.invalid", "fixture-child-credential"],
         ["https://instance.invalid", "fixture-instance-credential"],
@@ -358,6 +373,8 @@ describe("decision provider", () => {
     "pairs a destination only with credentials whose value the same thread or the instance chose, at every depth",
     originPairs,
   )
+
+  it.effect("refuses a credential whose origin cannot be told with any destination", unknownOrigin)
 
   it.effect("keeps the factory a call was given when the caller repoints a reused options object", reusedOptions)
 
