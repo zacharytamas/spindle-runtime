@@ -60,6 +60,15 @@ const quietWait =
       }
     })
 
+// Rule 23: the first Ctrl-C holds the tree of every thread it stops in the database, so no process starts their work.
+// A failed write leaves the stop to this process alone.
+const holdStopped = (runStore: RunStore["Service"], threads: ReadonlyArray<string>) =>
+  threads.length === 0
+    ? Effect.void
+    : runStore
+        .holdTrees(threads)
+        .pipe(Effect.catch((error) => Effect.logWarning(`Spindle could not hold the stopped tree: ${error.message}`)))
+
 // Ownership decisions 5 to 7 and server rules 22 and 23 for the trees this process works on: the durable wake, the
 // takeover of obligations, the command's quiet wait, and Ctrl-C applied to every live execution.
 export const treeMethods = (deps: TreeDeps) => {
@@ -84,15 +93,6 @@ export const treeMethods = (deps: TreeDeps) => {
     Effect.suspend(() => (isClosing() || withheld(threadId) ? Effect.void : Effect.asVoid(claimStart(threadId))))
   const running = () => runs().find((run) => !run.settlement.isDone())
   const scans = () => (deps.scanScope === "database" ? [null] : [...opened])
-  // Rule 23: the first Ctrl-C holds the tree of every thread it stops in the database, so no process starts their work.
-  const hold = Effect.suspend(() => {
-    const threads = [...new Set([...opened, ...live.keys()])]
-    return threads.length === 0
-      ? Effect.void
-      : runStore
-          .holdTrees(threads)
-          .pipe(Effect.catch((error) => Effect.logWarning(`Spindle could not hold the stopped tree: ${error.message}`)))
-  })
   return {
     wake,
     withdrawn,
@@ -117,7 +117,7 @@ export const treeMethods = (deps: TreeDeps) => {
       startsStopped = true
       let accepted = false
       for (const run of runs()) if (run.requestStop()) accepted = true
-      if (accepted || localWaits().size > 0) yield* hold
+      if (accepted || localWaits().size > 0) yield* holdStopped(runStore, [...new Set([...opened, ...live.keys()])])
       return accepted
     }),
     abortAll: (exiting: boolean) =>

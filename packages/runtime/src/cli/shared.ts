@@ -259,9 +259,16 @@ export const printsEvent = (
 
 // Design note rule 33: a registry-backed command's key comes from the startup record its registry took, so the command
 // reads neither setting again.
-const registryDatabase = (filename: string, projectRoot: string) =>
+// Server rule 23: the project is its root's canonical path, so a symlink to it opens the same database.
+const registryDatabase = (filename: string, root: string) =>
   Layer.unwrap(
-    Registry.use(({ configuration }) => Effect.succeed(openDatabase(filename, configuration.settings, projectRoot))),
+    Effect.gen(function* () {
+      const { configuration } = yield* Registry
+      const canonical = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(root)).pipe(
+        Effect.orElseSucceed(() => root),
+      )
+      return openDatabase(filename, configuration.settings, canonical)
+    }),
   )
 
 const ownerSides = (owner: Parameters<typeof prepareSides>[0], stored: Thread | undefined, known: Secrets) =>
@@ -281,6 +288,14 @@ const definitionErrors = (root: string) =>
     if (errors.length) return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)
   })
 
+// Server rule 23: what this process prints and notes for every run it claims, whichever send's tree it belongs to, and
+// --hook-timeout in seconds, which a send stores on its tree's root with the tool limits.
+interface ProcessOptions {
+  readonly observe?: (role: Message["role"]) => (event: ExecutionEvent) => Effect.Effect<void>
+  readonly onHold?: ExecutionOptions["onHold"]
+  readonly hookTimeout?: number | undefined
+}
+
 export const withProject = <A, E, R>(
   dir: string,
   db: string,
@@ -290,13 +305,7 @@ export const withProject = <A, E, R>(
   loadTimeout: number,
   secrets: Set<string>,
   body: (role: Message["role"], filename: string, known: Secrets) => Effect.Effect<A, E, R>,
-  // Server rule 23: what this process prints and notes for every run it claims, whichever send's tree it belongs to,
-  // and --hook-timeout in seconds, which a send stores on its tree's root with the tool limits.
-  own: {
-    readonly observe?: (role: Message["role"]) => (event: ExecutionEvent) => Effect.Effect<void>
-    readonly onHold?: ExecutionOptions["onHold"]
-    readonly hookTimeout?: number | undefined
-  } = {},
+  own: ProcessOptions = {},
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
@@ -304,9 +313,7 @@ export const withProject = <A, E, R>(
     const filename = db === ":memory:" ? db : path.resolve(db)
     if ("agent" in target && target.resume !== undefined && filename === ":memory:")
       return yield* fail("--thread needs --db")
-    // Server rule 23: the project is its root's canonical path, so a symlink to it opens the same database.
-    const fs = yield* FileSystem.FileSystem
-    let database = registryDatabase(filename, yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => root)))
+    let database = registryDatabase(filename, root)
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
     const prepareDatabase = Effect.gen(function* () {
