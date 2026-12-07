@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool, type ThreadState } from "@standardagents/spec"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { ok } from "#conformance/scenarios/harness.ts"
+import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -145,5 +146,52 @@ describe("fix round 1, what a claim runs with", () => {
         project: fixture.providers.asker.requests.length,
       }).toEqual({ replies: ["installed child"], installed: 2, project: 0 })
     }).pipe(Effect.provide(fixture.layer))
+  })
+})
+
+describe("fix round 2, what a claim runs with", () => {
+  // Recheck 1, item E: the run a send starts on its own claim keeps its own lease on the printing set the send installed,
+  // so interrupting only the sender leaves the tree's live work linked to that set while the run goes on.
+  it.effect("item E a send's run keeps the tree's printing set after only its sender is interrupted", () => {
+    const entered = gate()
+    const end = gate()
+    const lead = {
+      responses: [
+        async () => {
+          entered.release()
+          await end.opened
+          return { text: "ok" }
+        },
+      ],
+    }
+    const noop = defineTool({ description: "Constant", execute: async () => ok("ok") })
+    return Effect.gen(function* () {
+      const supervisor = yield* ThreadSupervisor
+      const { id: root } = yield* createThread("assistant")
+      const childId = yield* childOf(root)
+      const child = yield* ThreadStore.use((store) => store.getThread(childId))
+      const printing = new Set<string>()
+      const sending = yield* Effect.forkChild(supervisor.send(root, "install", { secrets: printing }))
+      yield* Effect.promise(() => entered.opened)
+      const links = (marker: string) =>
+        Effect.gen(function* () {
+          const { state } = yield* atRest(child, supervisor.control(child.id), {
+            learn: false,
+            secrets: new Set([marker]),
+          })
+          yield* Effect.promise(() => state.invokeTool("noop", {}))
+          return printing.has(marker)
+        })
+      const during = yield* links("marker-during-send")
+      yield* Fiber.interrupt(sending)
+      const after = {
+        during,
+        state: (yield* row(root))?.run_state,
+        linked: yield* links("marker-after-sender"),
+      }
+      end.release()
+      yield* settled(root)
+      expect(after).toEqual({ during: true, state: "running", linked: true })
+    }).pipe(Effect.provide(treeSetup({ byModel: { lead } }, { tools: { noop } }).layer))
   })
 })

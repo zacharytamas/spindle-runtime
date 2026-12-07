@@ -92,6 +92,8 @@ export const claimSelection = (defaults: ExecutionOptions, holderId: string) => 
     },
     // A send's printing set for its tree, from its admission. The send releases it when it returns.
     install: printing.install,
+    // Fix round 2, item E: a lease for a send's own run on the entry its send installed.
+    lease: (root: string) => printing.lease(root)?.release ?? noRelease,
     select: (root: RootFacts) => {
       const { local, ...stored }: Durable & { local?: unknown } =
         root.settings === null ? {} : JSON.parse(root.settings)

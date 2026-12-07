@@ -169,17 +169,20 @@ interface Attachment {
 
 // Reserve before the transaction. A poll can see the committed claim before attach publishes it. Server rule 23: a
 // claim runs with what its selection reads of its tree's root as it commits, unless it is a send's own claim (rule C3),
-// which runs with the send's settings and prints the addressed thread as itself.
+// which runs with the send's settings and prints the addressed thread as itself. Fix round 2, item E: that claim
+// commits before its send installs the tree's printing set, so its run leases the entry once the send installed it.
 const reserving =
   (flows: Map<string, Execution | undefined>, holderId: string, selection: ReturnType<typeof claimSelection>) =>
   <A, E>(threadId: string, take: (claim: Claim) => Effect.Effect<A, E>, send?: ExecutionOptions) =>
     Effect.gen(function* () {
       const label = send ? undefined : yield* outputLabel(threadId)
       let chosen: ReturnType<typeof selection.select> | undefined
+      let root: string | undefined
       const flowId = crypto.randomUUID()
       flows.set(flowId, undefined)
-      const selected = (root: RootFacts) => {
-        chosen = selection.select(root)
+      const selected = (facts: RootFacts) => {
+        root = facts.id
+        if (!send) chosen = selection.select(facts)
       }
       const claim: Claim = { holder: holderId, flowId, selected }
       const value = yield* take(claim).pipe(
@@ -191,7 +194,7 @@ const reserving =
         ),
       )
       const settings = send ?? chosen?.settings ?? {}
-      const release = chosen?.release ?? (() => {})
+      const release = send && root !== undefined ? selection.lease(root) : (chosen?.release ?? (() => {}))
       return { flowId, value, settings: label ? label(settings) : settings, release }
     })
 
