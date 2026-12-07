@@ -16,7 +16,7 @@ import { afterRead, classification, open, originOf, spanned, within } from "#run
 import type { Callback } from "#runtime/execution/callback.ts"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
-import { decideOn } from "#runtime/execution/decide.ts"
+import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import {
   type EnvScope,
@@ -979,7 +979,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
-    decide: decideOn(state, bridge),
+    decide: decideOn(state, decisionCaller(bridge)),
     ...fileMethods(state, bridge),
     ...sessionMembers(state, bridge),
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.

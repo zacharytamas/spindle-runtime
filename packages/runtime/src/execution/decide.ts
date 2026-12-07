@@ -7,7 +7,7 @@ import type {
   DecisionResult,
   ProviderFactoryConfig,
 } from "@standardagents/spec"
-import { Data, Effect, Predicate, Result } from "effect"
+import { Context, Data, Effect, Predicate, Result } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { spanned } from "#runtime/execution/call-context.ts"
@@ -21,6 +21,7 @@ import { coerce } from "#runtime/providers/config.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { type Chain, INSTANCE_ORIGIN, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -46,9 +47,13 @@ class DecisionAborted extends Data.TaggedError("DecisionAborted") {
   }
 }
 
-// Rule 42 and fix round 1, F9: the services a decision may use. It reads thread rows for credentials, its crossing's
-// full set and liveness, and the registry's facts, and it holds no message store, so a read of history cannot compile.
-type Services = Registry | ThreadStore | RunStore
+// Rule 42 and fix rounds 1 and 2, F9: of the run store a decision has one operation, its crossing's full set. It reads
+// thread rows for credentials, and the registry's facts, and it holds no message store and no run store operation that
+// reads or changes history, so neither can compile.
+class CrossingSet extends Context.Service<CrossingSet, Pick<Context.Service.Shape<typeof RunStore>, "fullSet">>()(
+  "spindle/decide/CrossingSet",
+) {}
+type Services = Registry | ThreadStore | CrossingSet
 
 // The members of a handle's bridge that a decision uses.
 interface Caller {
@@ -56,6 +61,24 @@ interface Caller {
   readonly check: () => void
   readonly origin: WriteOrigin
 }
+
+// F9: a handle's bridge, which runs any store's effect, narrowed to what a decision may use.
+export const decisionCaller = (
+  bridge: Omit<Caller, "read"> & {
+    readonly read: <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>
+  },
+): Caller => ({
+  read: (effect) =>
+    bridge.read(
+      Effect.provideServiceEffect(
+        effect,
+        CrossingSet,
+        RunStore.useSync(({ fullSet }) => ({ fullSet })),
+      ),
+    ),
+  check: bridge.check,
+  origin: bridge.origin,
+})
 
 // The parts of a handle's state that a decision reads. Its services are not among them.
 type DecisionState = Pick<
@@ -77,7 +100,7 @@ const learned = (state: DecisionState, origin: WriteOrigin): Effect.Effect<Secre
 const screenSet = (state: DecisionState, origin: WriteOrigin) =>
   state.authority === undefined
     ? Effect.map(learned(state, origin), ({ values }): ReadonlySet<string> => values)
-    : RunStore.use((runs) => runs.fullSet(origin))
+    : CrossingSet.use((rows) => rows.fullSet(origin))
 
 // Rule 41 and defect 15: a slot's own row wins, then the live instance value, then the factory's literal default, which
 // package code chose and so has no origin (brief decision 1). Fix round 2, F1: a row's origin is the thread that chose its
