@@ -54,7 +54,7 @@ export const holdNote = (threadId: string, operation: string, clean: (text: stri
 export const note = (text: string) => Console.error(`spindle: ${text}`)
 
 // Server rule 23: what the first Ctrl-C does to the tree, which every command's stop and leftover work report.
-export const HELD = "The tree stays held until the next send to it."
+const HELD = "The tree stays held until the next send to it."
 
 // Fix round 1, item 6: the first Ctrl-C says the tree is held only once its hold committed. When the hold could not be
 // written, the runs still stop, and the note says that the tree's queued work can still start.
