@@ -284,18 +284,25 @@ const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: Wri
     return yield* screenReceipt(settled, yield* screenSet(state, origin), request.questions)
   })
 
+// Fix round 2, F7: everything a call needs from its options, taken before any await. The context and the questions are
+// copied as plain data, so a caller that reuses or edits its options object cannot change a call already made.
+const taken = <Q extends DecisionQuestions>(options: DecideOptions<Q>): DecideOptions<Q> | string => {
+  if (!Predicate.isObject(options)) return "decide takes an options object"
+  const { provider, model, context, questions, signal } = options
+  if (typeof provider !== "function") return "decide takes a provider factory"
+  if (signal !== undefined && !(signal instanceof AbortSignal)) return "decide takes an AbortSignal as its signal"
+  const copied = mapStrings({ context, questions }, (text) => text)
+  return { provider, model, ...copied, ...(signal && { signal }) }
+}
+
+// Fix round 2: the one entry of every handle kind. F7: a relayed handle calls it before its gate, so its options are
+// taken at the call.
 export const decideOn =
   (state: DecisionState, caller: Caller) =>
   async <const Q extends DecisionQuestions>(options: DecideOptions<Q>): Promise<DecisionResult<Q>> => {
-    if (!Predicate.isObject(options)) return invalid("decide takes an options object")
-    // Fix round 1, F7: the call's inputs are read once, here, so a caller that reuses one options object for its next
-    // call cannot change the factory or the request of this one while it waits.
-    const { provider, model, context, questions, signal } = options
-    if (typeof provider !== "function") return invalid("decide takes a provider factory")
-    if (signal !== undefined && !(signal instanceof AbortSignal))
-      return invalid("decide takes an AbortSignal as its signal")
-    const taken: DecideOptions<Q> = { provider, model, context, questions, ...(signal && { signal }) }
-    const result = await caller.read(decision(state, caller.origin, taken))
+    const call = taken(options)
+    if (typeof call === "string") return invalid(call)
+    const result = await caller.read(decision(state, caller.origin, call))
     // A receipt that arrives after the handle expired is discarded, even from a provider that ignored its signal.
     caller.check()
     return result

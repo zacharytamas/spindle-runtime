@@ -27,6 +27,8 @@ const takingMethods = [
   "injectMessage",
   "updateMessage",
   "invokeTool",
+  // M4-5 fix round 2, F7: decide takes its options at the call and passes the gate in its own run.
+  "decide",
 ] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
@@ -76,7 +78,6 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   findFiles: "async",
   getFileThumbnail: "async",
   status: "async",
-  decide: "async",
 }
 
 const ungated: ReadonlySet<string> = new Set(["stopSession"])

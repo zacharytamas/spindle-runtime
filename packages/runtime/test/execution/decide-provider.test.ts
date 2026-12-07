@@ -11,7 +11,7 @@ import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { processVariable } from "#runtime/scripts/process-env.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
+import { answer, decisionLayer, optionsFor, requestFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { createChild, relationships, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
@@ -208,6 +208,35 @@ function reusedOptions() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
+// Fix round 2, F7: every handle takes what a call needs from its options at the call. A relayed handle's call made
+// before its gate does not see the factory, the model or the questions its caller sets on the reused options next, and
+// neither does a local one see an edit inside the questions.
+function editedOptions() {
+  const first = new ScriptedDecisionProvider([answer(), answer()])
+  const second = new ScriptedDecisionProvider([answer(), answer()])
+  return Effect.gen(function* () {
+    const { root, live } = yield* family
+    const sent = []
+    for (const handle of [live, root]) {
+      const options = optionsFor(first.factory)
+      const call = handle.decide(options)
+      options.provider = second.factory
+      options.model = "edited-model"
+      options.questions.route.options = { edited: null }
+      sent.push(yield* Effect.promise(() => attempt(() => call)))
+    }
+    expect({
+      sent,
+      requests: first.requests.map(({ request }) => [request.model, request.questions.route]),
+      second: second.requests.length,
+    }).toEqual({
+      sent: ["done", "done"],
+      requests: Array.from({ length: 2 }, () => ["fixture-model", requestFor().questions.route]),
+      second: 0,
+    })
+  }).pipe(Effect.provide(treeSetup().layer))
+}
+
 // Fix round 1, F1: a value an ancestor supplied reaches a child as inherited configuration, by a propagated setEnv or by
 // a scopedEnv transfer, so a destination the child chose never receives it.
 const scoped = {
@@ -377,6 +406,11 @@ describe("decision provider", () => {
   it.effect("refuses a credential whose origin cannot be told with any destination", unknownOrigin)
 
   it.effect("keeps the factory a call was given when the caller repoints a reused options object", reusedOptions)
+
+  it.effect(
+    "takes a call's factory, model and questions at the call on a relayed handle and a local one",
+    editedOptions,
+  )
 
   it.effect("requires both the decision kind and a callable decide on the instance", () =>
     Effect.gen(function* () {
