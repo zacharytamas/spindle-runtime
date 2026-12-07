@@ -82,7 +82,7 @@ type SideConfig = AgentDefinition["sideA"]
 // classify what it holds as a run would. Design note rule 28: the declarations are its agent's facts, which an
 // exemption filters, so the create's transaction derives nothing.
 const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: SecretExemption) {
-  const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
+  const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true, inherited: true }]))
   const secrets: Secrets = {
     ...newSecrets(new Set(parent.known), exempt),
     threadEnv: (name) => Effect.succeed(rows.get(name)),

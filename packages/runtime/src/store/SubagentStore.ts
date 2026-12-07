@@ -36,7 +36,7 @@ export interface ChildRows {
   readonly threadName: string
   readonly parentCommunication: "implicit" | "explicit"
   readonly creationArguments: Readonly<Record<string, unknown>>
-  readonly transfers?: ReadonlyArray<Omit<ThreadEnv, "transfer">> | undefined
+  readonly transfers?: ReadonlyArray<Omit<ThreadEnv, "transfer" | "inherited">> | undefined
   readonly spawnGroupId?: string | undefined
 }
 
@@ -234,6 +234,7 @@ export const insertChild = <E = never>(
         sealed: sealEnv(sql, reference, name, stored(value)),
         type,
         transfer: 1,
+        inherited: 1,
       })}`
     if (first === undefined) return { reference, seq: 0 }
     const payload = yield* json("the queue entry", yield* first(reference))

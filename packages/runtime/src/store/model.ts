@@ -23,6 +23,9 @@ export interface ThreadEnv {
   readonly type: EnvValueType
   // Rule 47: a parent transferred the value, so it is a secret of this thread whatever its display type.
   readonly transfer: boolean
+  // M4-5 fix round 1, F1: an ancestor supplied the current value, by propagation or transfer, and no local write since
+  // replaced it.
+  readonly inherited: boolean
 }
 
 export interface NewThread {

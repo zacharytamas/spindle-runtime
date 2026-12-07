@@ -161,7 +161,7 @@ export class SubagentEnvRequired extends Data.TaggedError("SubagentEnvRequired")
   }
 }
 
-export type Transfer = Omit<ThreadEnv, "transfer">
+export type Transfer = Omit<ThreadEnv, "transfer" | "inherited">
 
 // R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
 // instance environment, and the names that resolve to nothing.
