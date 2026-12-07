@@ -12,7 +12,7 @@ import { FetchHttpClient } from "effect/http"
 import { untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { liveEnv } from "#runtime/execution/config-snapshot.ts"
-import { holdsClassified, malformed, suppliedBy } from "#runtime/execution/decide-receipt.ts"
+import { answersRequest, echoesOf, screen } from "#runtime/execution/decide-receipt.ts"
 import { loadThreadSecrets, recordSecret, type Secrets } from "#runtime/execution/env.ts"
 import { classifiedText, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { StateContext } from "#runtime/execution/thread-state.ts"
@@ -146,11 +146,16 @@ const screenRequest = <Q extends DecisionQuestions>(options: DecideOptions<Q>, v
 const isDecisionProvider = (value: unknown): value is DecisionProviderInterface =>
   Predicate.isObject(value) && value.kind === "decision" && typeof value.decide === "function"
 
+// Fix round 2, F4: a factory's error text reaches the caller, so a classified value in it refuses the call whole.
 const build = (factory: DecisionProviderFactory, config: ProviderFactoryConfig, values: ReadonlySet<string>) =>
   Effect.try({
     try: (): unknown => factory(config),
-    catch: (cause) =>
-      new SetupError({ message: `The decision provider factory threw: ${redactor(values)(describeCause(cause))}` }),
+    catch: (cause) => {
+      const text = describeCause(cause)
+      return classifiedText(values)(text)
+        ? new DecisionSecret()
+        : new SetupError({ message: `The decision provider factory threw: ${text}` })
+    },
   }).pipe(
     Effect.filterOrFail(
       isDecisionProvider,
@@ -189,42 +194,41 @@ const dispatch = <Q extends DecisionQuestions>(
 }
 
 // Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole, so
-// every result that reaches the caller is the provider's, unchanged. Fix round 1, F4: the walk reads what a caller can
-// read or print of any object in the result, and refuses a whole string or key equal to a classified value whatever its
-// length, unless the caller's request supplied it. Only an error's text reaches the caller, so only its text is checked.
+// every result that reaches the caller is the provider's, unchanged. Fix round 2, F4: only the echo its position allows
+// is exempt from the exact match, and a result the walk cannot read through is refused. F8: a valid result decodes
+// against the request's schema, and the provider's own object is returned.
 const receipt = <Q extends DecisionQuestions>(
   settled: Result.Result<DecisionResult<Q>, Thrown>,
   values: ReadonlySet<string>,
-  request: DecisionRequest<Q>,
+  questions: Q,
 ): Result.Result<DecisionResult<Q>, DecisionSecret | DecisionFailed> => {
-  const classified = classifiedText(values, suppliedBy(request))
+  const classified = classifiedText(values)
   if (Result.isFailure(settled)) {
     const text = describeCause(settled.failure.cause)
     return Result.fail(classified(text) ? new DecisionSecret() : new DecisionFailed({ message: text }))
   }
   // The provider is in-process code, so its result can have any shape at run time.
   const result: unknown = settled.success
-  if (!Predicate.isObject(result))
-    return Result.fail(new DecisionFailed({ message: "The decision provider returned no result object" }))
-  if (holdsClassified(result, classified)) return Result.fail(new DecisionSecret())
-  // Fix round 1, F8: a result that does not answer the request is refused, never altered, so a valid one comes back
-  // unchanged, probabilities that do not sum to 1 included.
-  return malformed(result, request.questions)
-    ? Result.fail(
+  const screened = screen(result, classified, echoesOf(questions))
+  if (screened === "classified") return Result.fail(new DecisionSecret())
+  if (screened === "opaque")
+    return Result.fail(new DecisionFailed({ message: "The decision provider returned a value Spindle cannot screen" }))
+  return answersRequest(result, questions)
+    ? Result.succeed(settled.success)
+    : Result.fail(
         new DecisionFailed({ message: "The decision provider returned a result that does not answer the request" }),
       )
-    : Result.succeed(settled.success)
 }
 
-// A result whose walk throws, such as from its toJSON, cannot be screened, so it is refused.
+// A result whose walk throws, such as from a getter, cannot be screened, so it is refused.
 const screenReceipt = <Q extends DecisionQuestions>(
   settled: Result.Result<DecisionResult<Q>, Thrown>,
   values: ReadonlySet<string>,
-  request: DecisionRequest<Q>,
+  questions: Q,
 ) =>
   Effect.flatMap(
     Effect.try({
-      try: () => receipt(settled, values, request),
+      try: () => receipt(settled, values, questions),
       catch: () => new DecisionFailed({ message: "The decision provider returned a result Spindle could not screen" }),
     }),
     Effect.fromResult,
@@ -234,13 +238,10 @@ const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: Wri
   Effect.gen(function* () {
     const secrets = yield* learned(state, origin)
     const config = yield* resolveSlots(options.provider, secrets, origin)
-    const request = yield* screenRequest(options, yield* screenSet(state, origin))
+    const values = yield* screenSet(state, origin)
+    const request = yield* screenRequest(options, values)
     const resolved = { ...config, apiKey: typeof config.apiKey === "string" ? config.apiKey : "" }
-    const instance = yield* build(
-      options.provider,
-      { ...resolved, fetch: yield* FetchHttpClient.Fetch },
-      secrets.values,
-    )
+    const instance = yield* build(options.provider, { ...resolved, fetch: yield* FetchHttpClient.Fetch }, values)
     const { signal } = options
     if (signal?.aborted) return yield* new DecisionAborted()
     const deadline = state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
@@ -257,7 +258,7 @@ const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: Wri
     // Fix round 1, F6: a caller abort at any moment of the call wins over what the provider answered.
     if (signal?.aborted) return yield* new DecisionAborted()
     // What the crossing classified while the provider ran screens the receipt too.
-    return yield* screenReceipt(settled, yield* screenSet(state, origin), request)
+    return yield* screenReceipt(settled, yield* screenSet(state, origin), request.questions)
   })
 
 export const decideOn =

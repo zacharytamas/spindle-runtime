@@ -59,12 +59,12 @@ export const mapStrings = <A>(
   return walk(value, new Set()) as A
 }
 
-// M4-5 fix round 1, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set itself
-// whatever its length. A text the caller supplied is exempt from the exact match.
-export const classifiedText = (secrets: ReadonlySet<string>, supplied: ReadonlySet<string>) => {
+// M4-5 fix rounds 1 and 2, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set
+// itself whatever its length. Only the echo its position allows is exempt from the exact match.
+export const classifiedText = (secrets: ReadonlySet<string>) => {
   const patterns = secretPatterns(secrets)
-  return (text: string) =>
-    (secrets.has(text) && text.trim() !== "" && !supplied.has(text)) ||
+  return (text: string, echoed?: ReadonlySet<string>) =>
+    (secrets.has(text) && text.trim() !== "" && echoed?.has(text) !== true) ||
     someIndex(patterns, (pattern) => text.includes(pattern))
 }
 
