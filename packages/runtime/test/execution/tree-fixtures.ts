@@ -110,15 +110,15 @@ export const row = (id: string) =>
   SqlClient.use((sql) => Effect.map(sql`SELECT * FROM threads WHERE id=${id}`, (rows) => rows[0]))
 
 // Set up a committed registry row for tests that control the very first take or poll themselves.
-export const seedChild = (parentId: string) =>
+export const seedChild = (parentId: string, agent = "asker") =>
   Effect.gen(function* () {
     const threads = yield* ThreadStore
     const sql = yield* SqlClient
     return yield* threads.transaction(
       Effect.gen(function* () {
-        const child = yield* threads.createThread({ agentId: "asker", parentId })
+        const child = yield* threads.createThread({ agentId: agent, parentId })
         yield* sql`UPDATE threads SET creation_arguments='{}' WHERE id=${child.id}`
-        yield* sql`INSERT INTO subagents(reference,side,relationship,agent,description,blocking,thread_name,parent_communication) VALUES(${child.id},'a','asker','asker','Ask a question',0,'asker','implicit')`
+        yield* sql`INSERT INTO subagents(reference,side,relationship,agent,description,blocking,thread_name,parent_communication) VALUES(${child.id},'a',${agent},${agent},'Ask a question',0,${agent},'implicit')`
         return child
       }),
     )

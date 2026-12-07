@@ -1,0 +1,149 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, FileSystem } from "effect"
+import * as Migrator from "effect/sql/Migrator"
+import { SqlClient } from "effect/sql/SqlClient"
+import { PlatformLive, SqliteLive } from "#platform"
+import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
+import { keyed } from "#runtime/store/sealed.ts"
+import {
+  call,
+  chat,
+  conformanceModules,
+  fixture,
+  prompt,
+  spindleWith,
+  threadOf,
+} from "#runtime/test/cli/chat-process.ts"
+import { exists, query, queueFixtureArgs, setup, spindle, threadIn, touch, until } from "#runtime/test/cli/processes.ts"
+import { suiteEnv } from "#runtime/test/store/env-rows.ts"
+import { openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
+import { bytesOf } from "#runtime/test/store/sealed-fixtures.ts"
+
+const openProjectAliases = () =>
+  Effect.gen(function* () {
+    const { gate, db, at } = yield* setup
+    const fs = yield* FileSystem.FileSystem
+    const canonical = yield* fs.realPath(fixture("queue"))
+    yield* fs.symlink(canonical, at("alias"))
+    yield* fs.copy(canonical, at("other"))
+    yield* fs.symlink(conformanceModules, at("node_modules"))
+    const run = (dir: string) => spindle(gate, ["run", "assistant", "-m", "hello", "--dir", dir, "--db", db])
+    const first = yield* run(at("alias"))
+    expect(yield* first.exit, first.err.join("\n")).toBe(0)
+    const same = yield* run(canonical)
+    expect(yield* same.exit, same.err.join("\n")).toBe(0)
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const version = yield* sql`PRAGMA data_version`
+      const other = yield* run(at("other"))
+      const code = yield* other.exit
+      expect({
+        code,
+        message: other.err.join("\n"),
+        version: yield* sql`PRAGMA data_version`,
+        root: (yield* sql`SELECT * FROM binding`)[0]?.project_root,
+      }).toEqual({
+        code: 1,
+        message: expect.stringContaining(canonical),
+        version,
+        root: canonical,
+      })
+    }).pipe(Effect.provide(SqliteLive({ filename: db })))
+  }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+
+describe("project binding", () => {
+  it.live(
+    "a symlink opens the bound project and a different project is refused before any write",
+    openProjectAliases,
+    30000,
+  )
+  it.live(
+    "the first project open binds an M4-2 file and backfills the roots of its existing tree",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db } = yield* setup
+        const canonical = yield* (yield* FileSystem.FileSystem).realPath(fixture("queue"))
+        yield* Effect.gen(function* () {
+          yield* openPreM4
+          const sql = keyed(yield* SqlClient, bytesOf(suiteEnv.SPINDLE_ENCRYPTION_KEY))
+          yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
+          yield* Migrator.make({})({
+            loader: Migrator.fromRecord({ "0017_sealed_env": sealedEnv }),
+            table: "spindle_migrations",
+          })
+          yield* sql`INSERT INTO threads(id,parent_id,agent_id,arguments,created_at,initialized_at)
+          VALUES ('r',NULL,'assistant','{}',0,1),('c','r','assistant','{}',0,1),('g','c','assistant','{}',0,1)`
+        }).pipe(Effect.provide(SqliteLive({ filename: db })))
+        const first = yield* spindle(gate, ["run", "assistant", "-m", "initial open", ...queueFixtureArgs, "--db", db])
+        expect(yield* first.exit, first.err.join("\n")).toBe(0)
+        const created = yield* threadIn(first)
+        const rows = yield* query(db, "SELECT * FROM threads")
+        expect({
+          root: (yield* query(db, "SELECT * FROM binding"))[0]?.project_root,
+          tree: Object.fromEntries(rows.map((row) => [row.id, row.root_id])),
+        }).toEqual({
+          root: canonical,
+          tree: { r: "r", c: "r", g: "r", [created]: created },
+        })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    15000,
+  )
+})
+
+describe("first Ctrl-C", () => {
+  for (const command of ["run", "send", "chat"] as const) {
+    it.live(
+      `${command} reports the durable hold at the stop and when it leaves queued work`,
+      () =>
+        Effect.gen(function* () {
+          const { gate, db, at } = yield* setup
+          const flags = [...queueFixtureArgs, "--db", db]
+          const message = call("hold", { name: "block" })
+          let target = "assistant"
+          if (command === "send") {
+            const seed = yield* spindle(gate, ["run", target, "-m", "seed", ...flags])
+            expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+            target = yield* threadIn(seed)
+          }
+          const session = yield* command === "chat"
+            ? chat(gate, [target, ...flags])
+            : spindleWith(gate, [command, target, "-m", message, ...flags])
+          if (command === "chat") {
+            yield* prompt(session, 1)
+            yield* session.type(`${message}\n`)
+          }
+          const id = command === "send" ? target : yield* threadOf(session)
+          yield* until("the tool to enter", exists(at("tool-entered-block")))
+          yield* query(
+            db,
+            `INSERT INTO queue(thread_id,kind,payload,queued_at,wake)
+          VALUES (?,'message','{"role":"user","content":"pending"}',0,1)`,
+            [id],
+          )
+          yield* session.signal("SIGINT")
+          yield* until(
+            "the stop acknowledgement",
+            Effect.sync(() => session.err().includes("Press Ctrl-C again")),
+          )
+          const first = session
+            .err()
+            .split("\n")
+            .find((line) => line.includes("Press Ctrl-C again"))
+          yield* touch(at("release-block"))
+          if (command === "chat") {
+            yield* prompt(session, 2)
+            yield* session.end
+          }
+          expect(yield* session.exit, session.err()).toBe(0)
+          const left = session
+            .err()
+            .split("\n")
+            .find((line) => line.includes("queued work remains"))
+          const hold = "The tree stays held until the next send to it."
+          expect({ first, left }).toEqual({ first: expect.stringContaining(hold), left: expect.stringContaining(hold) })
+          expect(session.err()).not.toContain("The next command that opens this tree starts it.")
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      30000,
+    )
+  }
+})
