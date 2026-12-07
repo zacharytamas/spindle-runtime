@@ -11,18 +11,15 @@ import {
   handlerProject,
 } from "#conformance/scenarios/handlers/fixtures.ts"
 import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
-import { SqliteLive } from "#platform"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { layer as storeLayer } from "#runtime/store/sqlite.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 type HandlerExecutionOptions = ExecutionOptions & { readonly turnCap?: number }
-
-const inMemory = () => Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
 
 const countingStore = (reads: { count: number }) =>
   Layer.effect(
@@ -38,7 +35,7 @@ const countingStore = (reads: { count: number }) =>
           }),
       })
     }),
-  ).pipe(Layer.provideMerge(inMemory()))
+  ).pipe(Layer.provideMerge(inMemory))
 
 const runHandler = (
   setup: HandlerSetup,
@@ -54,7 +51,7 @@ const runHandler = (
     Effect.provide(
       Layer.merge(
         registryOf(handlerProject(setup)),
-        Layer.provideMerge(supervisorLayer(defaults as ExecutionOptions), inMemory()),
+        Layer.provideMerge(supervisorLayer(defaults as ExecutionOptions), inMemory),
       ),
     ),
   )
@@ -110,9 +107,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           })
         }
       }).pipe(
-        Effect.provide(
-          Layer.merge(registryOf(handlerProject(setup)), Layer.provideMerge(supervisorLayer(), inMemory())),
-        ),
+        Effect.provide(Layer.merge(registryOf(handlerProject(setup)), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
 
       // Supervisor default turnCap stops uncapped handler x handler ping-pong with max_total_turns.
@@ -142,7 +137,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider: new ScriptedProvider([]) })),
-              Layer.provideMerge(supervisorLayer(), inMemory()),
+              Layer.provideMerge(supervisorLayer(), inMemory),
             ),
           ),
         )
@@ -178,7 +173,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider, tools: { check_stop } })),
-              Layer.provideMerge(supervisorLayer(), inMemory()),
+              Layer.provideMerge(supervisorLayer(), inMemory),
             ),
           ),
         )
@@ -286,7 +281,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         ["final-1", { revised: true }],
         ["final-2", { fromPeer: true }],
       ])
-    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect(
@@ -325,7 +320,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           steps: 0,
         })
         expect(received).toEqual([{ content: "edited", metadata: { fromHook: true } }])
-      }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+      }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     },
   )
 
@@ -365,7 +360,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         const stored = yield* (yield* MessageStore).getMessage(thread.id, freed)
         expect(stored).toMatchObject({ role: "assistant", content: "replacement" })
         expect(received).toEqual([])
-      }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+      }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     })
 
     it.effect("on a buffered peer message", () => {
@@ -408,7 +403,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(received).toEqual(["first"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => firstDone.release())),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
     })
   })
@@ -458,7 +453,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       ])
     }).pipe(
       Effect.ensuring(Effect.sync(() => releaseFirst?.())),
-      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))),
+      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
     )
   })
 
@@ -487,7 +482,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       yield* sendMessage(thread.id, "go")
       const { messages } = yield* (yield* MessageStore).getMessages(thread.id)
       expect(messages.map((m) => m.content)).toEqual(["out=[redacted]", "go"])
-    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect(
@@ -543,7 +538,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(received).toEqual([{ content: "after-ext-edit", metadata: { ext: 1 } }])
       }).pipe(
         Effect.ensuring(Effect.sync(() => releaseHook?.())),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
     },
   )
@@ -578,7 +573,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const caller = messages.find((m) => m.tool_calls !== null)
       expect(caller?.tool_calls).not.toContain(secret)
       expect(caller?.tool_calls).toContain("[redacted]")
-    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect("unawaited invokeTool inside a handler finishes before turn output is handed to the peer", () => {
@@ -607,7 +602,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
       expect(received).toEqual(["from-unawaited-tool"])
-    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect("unawaited invokeTool inside a turn-ending prompt tool finishes before handler deliveries publish", () => {
@@ -650,7 +645,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
       expect(received).toContain("from-unawaited-prompt-tool")
-    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect("unawaited invokeTool inside a turn-ending prompt tool can forceTurn before the boundary is chosen", () => {
@@ -698,7 +693,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       yield* sendMessage(thread.id, "go")
       expect(provider.requests).toHaveLength(2)
       expect(received).toEqual([null, "second-prompt-turn"])
-    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+    }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect(
@@ -765,7 +760,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(peerReceived).toEqual([])
       }).pipe(
         Effect.ensuring(Effect.sync(release.release)),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
     },
   )

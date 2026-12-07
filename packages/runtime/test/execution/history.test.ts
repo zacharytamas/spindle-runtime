@@ -14,7 +14,6 @@ import {
   using,
 } from "#conformance/scenarios/harness.ts"
 import { dualProject, forceTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
-import { SqliteLive } from "#platform"
 import type { HistoryView } from "#runtime/execution/assemble.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { copyMessage, makeHistory } from "#runtime/execution/history.ts"
@@ -27,13 +26,11 @@ import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const contents = (messages: ReadonlyArray<Message>) => messages.map((message) => message.content)
-
-const inMemory = () => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
 
 // A store that counts the reads of a thread's whole history that it serves.
 const countingStore = (reads: { count: number }) =>
@@ -50,7 +47,7 @@ const countingStore = (reads: { count: number }) =>
           }),
       })
     }),
-  ).pipe(Layer.provideMerge(inMemory()))
+  ).pipe(Layer.provideMerge(inMemory))
 
 const runOnce = (setup: Setup, reads: { count: number }, outside?: (state: ThreadState) => void) =>
   Effect.gen(function* () {
@@ -264,7 +261,7 @@ describe("the history an execution keeps", () => {
         [caller.seq, null],
         [result.seq, caller.seq],
       ])
-    }).pipe(Effect.provide(inMemory())),
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("never holds an insert of the execution's that a caller's transaction rolled back", () =>
@@ -285,7 +282,7 @@ describe("the history an execution keeps", () => {
       expect(yield* Effect.flip(store.transaction(Effect.andThen(own, Effect.fail("crash"))))).toBe("crash")
       yield* appendMessages(thread.id, [{ role: "user", content: "from another writer" }])
       expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "from another writer"])
-    }).pipe(Effect.provide(inMemory())),
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("never keeps a history it read inside a caller's transaction that rolled back", () =>
@@ -308,7 +305,7 @@ describe("the history an execution keeps", () => {
         yield* append("committed")
         expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "committed"])
       }
-    }).pipe(Effect.provide(inMemory())),
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("reads the snapshot as the last thing before the first filter_messages hook runs", () =>
@@ -340,9 +337,7 @@ describe("the history an execution keeps", () => {
         elsewhere = yield* stateAtRest(thread.id)
         yield* sendMessage(thread.id, "go", { observe })
         return (yield* (yield* MessageStore).history(thread.id)).rows.map((row) => row.message)
-      }).pipe(
-        Effect.provide(Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory()))),
-      )
+      }).pipe(Effect.provide(Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory))))
       expect(seen).toEqual([[["go"], ["go"]]])
       expect(contents(stored)).toEqual(["go", "gap", "done"])
     }),
@@ -383,7 +378,7 @@ it.effect("runs the committed claim when its sender is interrupted before execut
           ),
       })
     }),
-  ).pipe(Layer.provideMerge(inMemory()))
+  ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const sender = yield* Effect.forkChild(sendMessage(thread.id, "one"))
@@ -607,7 +602,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
           ])
           const { outcome } = yield* sendMessage(thread.id, "fresh start")
           expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 4 })
-        }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory()))))
+        }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
         // Side A step 1: old history (< turnStartSeq) excluded.
         expect(historyOf(providerA.requests[0]).map(sideOf)).toEqual([["user", "fresh start"]])
         // Side A step 2: mid-turn injection did not advance turnStartSeq past "fresh start".
