@@ -75,7 +75,13 @@ const unreadableSlot = () => {
 const snapshotAndLiveReads = () => {
   const input = setup()
   Object.assign(input.provider.factory, { metadata: [{ SNAP_KEY: ["SNAP_VALUE", "SNAP_ABSENT"] }] })
-  const values: Record<string, string> = { SNAP_KEY: "key before", SNAP_VALUE: "value before", LIVE: "live before" }
+  Object.defineProperty(input.provider.factory, "hidden", { value: { label: "FIXED_SETTING" } })
+  const values: Record<string, string> = {
+    SNAP_KEY: "key before",
+    SNAP_VALUE: "value before",
+    FIXED_SETTING: "startup",
+    LIVE: "live before",
+  }
   const reads: string[] = []
   const config = ConfigProvider.make((path) => {
     const name = path.join(".")
@@ -93,6 +99,7 @@ const snapshotAndLiveReads = () => {
         SNAP_KEY: "key after",
         SNAP_VALUE: "value after",
         SNAP_ABSENT: "added",
+        FIXED_SETTING: "changed",
         LIVE: "live after",
       })
       const user = yield* state
@@ -102,12 +109,13 @@ const snapshotAndLiveReads = () => {
         expect(await user.env("SNAP_KEY")).toBe("key before")
         expect(await instance("SNAP_VALUE")).toBe("value before")
         expect(await instance("SNAP_ABSENT")).toBeUndefined()
+        expect(await instance("FIXED_SETTING")).toBe("startup")
         await expect(user.env("SNAP_ABSENT")).rejects.toThrow("has no value")
         expect(await user.env("LIVE")).toBe("live after")
         values.LIVE = "live again"
         expect(await instance("LIVE")).toBe("live again")
       })
-      for (const name of ["SNAP_KEY", "SNAP_VALUE", "SNAP_ABSENT"]) {
+      for (const name of ["SNAP_KEY", "SNAP_VALUE", "SNAP_ABSENT", "FIXED_SETTING"]) {
         expect(startup.filter((read) => read === name)).toEqual([name])
         expect(reads.slice(startup.length)).not.toContain(name)
       }

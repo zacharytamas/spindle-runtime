@@ -67,11 +67,13 @@ const namesIn = (definitions: ReadonlyArray<Definition>) => {
       if (NAME.test(value)) names.add(value)
       return
     }
-    const walked =
-      Predicate.isFunction(value) || (Predicate.isObjectOrArray(value) && tolerant(() => isPlain(value), false))
+    const isFunction = Predicate.isFunction(value)
+    const walked = isFunction || (Predicate.isObjectOrArray(value) && tolerant(() => isPlain(value), false))
     if (!walked || seen.has(value)) return
     seen.add(value)
-    for (const key of tolerant(() => Object.keys(value), [])) {
+    // Metadata set on a function with defineProperty is not enumerable, and it holds names all the same.
+    const keys = isFunction ? () => Object.getOwnPropertyNames(value) : () => Object.keys(value)
+    for (const key of tolerant(keys, [])) {
       visit(key)
       visit(tolerant(() => Reflect.get(value, key), undefined))
     }
