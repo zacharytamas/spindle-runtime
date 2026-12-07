@@ -59,13 +59,14 @@ const learned = (state: StateContext, origin: WriteOrigin): Effect.Effect<Secret
 type Scope = "thread" | "inherited"
 
 // Rule 41 and defect 15: a slot's own row wins, then the live instance value, then the factory's literal default, which
-// package code chose and so belongs to no scope (brief decision 1).
+// package code chose and so belongs to no scope (brief decision 1). Fix round 1, F1: a row an ancestor supplied, by
+// propagation or transfer, is inherited, so a destination the thread chose never pairs with it.
 const slotValue = (secrets: Secrets, slot: Record<string, unknown>, origin: WriteOrigin) =>
   Effect.gen(function* () {
     const name = slot.defaultEnv
     if (typeof name === "string") {
       const row = yield* secrets.threadEnv(name, origin)
-      if (row) return { value: row.value as unknown, scope: "thread" as Scope, name }
+      if (row) return { value: row.value as unknown, scope: (row.inherited ? "inherited" : "thread") as Scope, name }
       const value = yield* liveEnv(name)
       if (value !== undefined) return { value: value as unknown, scope: "inherited" as Scope, name: `instance:${name}` }
     }

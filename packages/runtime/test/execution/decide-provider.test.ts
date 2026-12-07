@@ -1,11 +1,14 @@
 import { describe, expect, it } from "@effect/vitest"
-import type { ProviderConfigSlots } from "@standardagents/spec"
+import type { ProviderConfigSlots, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt } from "#conformance/scenarios/harness.ts"
+import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
+import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
+import { createChild, relationships, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 const slots = {
@@ -138,6 +141,66 @@ function mixedScopes() {
   }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { instanceEnv })))
 }
 
+// Fix round 1, F1: a value an ancestor supplied reaches a child as inherited configuration, by a propagated setEnv or by
+// a scopedEnv transfer, so a destination the child chose never receives it.
+const scoped = {
+  agent: "researcher",
+  as: "keyed",
+  scopedEnv: ["FIXTURE_DECISION_KEY"],
+  initUserMessageProperty: "topic",
+}
+const ancestorProvider = () => {
+  const provider = new ScriptedDecisionProvider(Array.from({ length: 4 }, answer))
+  provider.factory.configSlots = slots
+  const decide = (state: ThreadState) => attempt(() => state.decide(optionsFor(provider.factory)))
+  return { provider, decide }
+}
+
+const propagatedCopies = (root: ThreadState, own: ThreadState, decide: (state: ThreadState) => Promise<string>) =>
+  Effect.promise(async () => {
+    await root.setEnv("FIXTURE_DECISION_URL", "https://parent.invalid", { type: "text" })
+    await root.setEnv("FIXTURE_DECISION_KEY", "fixture-parent-credential", { type: "secret" })
+    const allInherited = await decide(own)
+    await own.setEnv("FIXTURE_DECISION_URL", "https://child.invalid", { type: "text" })
+    const childDestination = await decide(own)
+    await own.setEnv("FIXTURE_DECISION_KEY", "fixture-child-credential", { type: "secret" })
+    const reassigned = await decide(own)
+    await root.setEnv("FIXTURE_DECISION_URL", "https://parent-again.invalid", { type: "text" })
+    return { allInherited, childDestination, reassigned, inheritedDestination: await decide(own) }
+  })
+
+function ancestorCopies() {
+  const { provider, decide } = ancestorProvider()
+  return Effect.gen(function* () {
+    const { root, own } = yield* family
+    const propagated = yield* propagatedCopies(root, own, decide)
+    const ref = yield* createChild(root.threadId, "keyed", "k1")
+    yield* settled(ref)
+    const child = yield* stateAtRest(ref)
+    const transferred = yield* Effect.promise(async () => {
+      await child.setEnv("FIXTURE_DECISION_URL", "https://child.invalid", { type: "text" })
+      return decide(child)
+    })
+    expect({
+      propagated,
+      transferred,
+      routes: provider.requests.map(({ config }) => [config.baseUrl, config.apiKey]),
+    }).toEqual({
+      propagated: {
+        allInherited: "done",
+        childDestination: "SetupError",
+        reassigned: "done",
+        inheritedDestination: "SetupError",
+      },
+      transferred: "SetupError",
+      routes: [
+        ["https://parent.invalid", "fixture-parent-credential"],
+        ["https://child.invalid", "fixture-child-credential"],
+      ],
+    })
+  }).pipe(Effect.provide(treeSetup({}, { side: { subagents: [...relationships, scoped] } }).layer))
+}
+
 describe("decision provider", () => {
   it.effect(
     "dispatches through one factory with the current credential and destination of each thread",
@@ -147,6 +210,11 @@ describe("decision provider", () => {
   it.effect("reads instance slots live even for a name captured at startup and passes the host transport", liveSlots)
 
   it.effect("dispatches only after every destination and credential slot comes from the same scope", mixedScopes)
+
+  it.effect(
+    "counts a credential that an ancestor propagated or transferred as inherited, so a child destination never gets it",
+    ancestorCopies,
+  )
 
   it.effect("requires both the decision kind and a callable decide on the instance", () =>
     Effect.gen(function* () {
