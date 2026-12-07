@@ -3968,7 +3968,9 @@
 			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > reads instance slots live even for a name captured at startup and passes the host transport",
 			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > dispatches only after every destination and credential slot comes from the same scope",
 			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > reads a process value that changed after startup through the CLI's configuration provider",
-			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > counts a credential that an ancestor propagated or transferred as inherited, so a child destination never gets it"
+			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > counts a credential that an ancestor propagated or transferred as inherited, so a child destination never gets it",
+			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > pairs a destination only with credentials whose value the same thread or the instance chose, at every depth",
+			"packages/runtime/test/execution/decide-provider.test.ts > decision provider > refuses a credential whose origin cannot be told with any destination"
 		],
 		"reason": ""
 	},
