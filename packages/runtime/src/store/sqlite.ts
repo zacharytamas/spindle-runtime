@@ -24,7 +24,7 @@ import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
 import durableWork from "#runtime/store/migrations/0018_durable_work.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
-import { checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
+import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const migrate = Migrator.make({})({
@@ -107,9 +107,17 @@ const stores = (db: Database) =>
     Context.add(SubagentStore, makeSubagentStore(db)),
   )
 
+// Audit finding 9: records the project root of a file that has none. A command runs it once its project has loaded, so
+// a project that fails to load binds nothing. A database opened without a root binds nothing.
+export class ProjectBinding extends Context.Service<
+  ProjectBinding,
+  { readonly bind: Effect.Effect<void, Effect.Error<ReturnType<typeof bindProject>>> }
+>()("spindle/ProjectBinding") {}
+
 // Design note rules 33 and 34: the stores of a database sealed with key. A bound file refuses another key before any
 // statement writes, and binding is compared again after migrating, so of two first opens that race on the migrator's
-// transaction, the one that waited refuses. Server rule 23: a command that loads a project checks its root the same way.
+// transaction, the one that waited refuses. Server rule 23: a command that loads a project checks its root before and
+// after migrating, and binds it through ProjectBinding.
 export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -118,14 +126,15 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* sql`PRAGMA foreign_keys = ON`
       yield* sql`PRAGMA synchronous = FULL`
       yield* checkBinding(sql, "before")
-      yield* checkProject(sql, projectRoot, "before")
+      yield* checkProject(sql, projectRoot)
       yield* walMode(sql)
       yield* moveRecord(sql)
       yield* migrate
       yield* checkBinding(sql, "after")
-      yield* checkProject(sql, projectRoot, "after")
+      yield* checkProject(sql, projectRoot)
       yield* scrub(sql)
-      return stores(database(keyed(marked(sql), key)))
+      const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)
+      return Context.add(stores(database(keyed(marked(sql), key))), ProjectBinding, { bind })
     }),
   )
 

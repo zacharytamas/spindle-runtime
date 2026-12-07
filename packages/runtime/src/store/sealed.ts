@@ -155,21 +155,26 @@ export const checkBinding = (sql: SqlClient, when: "before" | "after") =>
     if (rows.length !== 1 || rows[0]?.key_id !== boundId(sql)) return yield* new EncryptionKeyMismatch()
   })
 
-// Server rule 23: a database belongs to the project whose canonical root first opened it. Before migrating, a recorded
-// root refuses another before any statement writes. After migrating, the first project records its root, and of two
-// first opens that race, the one that waited refuses. A command that loads no project passes no root.
-export const checkProject = (sql: SqlClient, root: string | undefined, when: "before" | "after") =>
+// Server rule 23: a database belongs to the project whose canonical root first opened it. A recorded root refuses
+// another, read before migrating and again after, so nothing is written for a refused open. A command that loads no
+// project passes no root.
+export const checkProject = (sql: SqlClient, root: string | undefined) =>
   Effect.gen(function* () {
     if (root === undefined) return
-    if (when === "before") {
-      if ((yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0) return
-      // A binding from before 0018 has no project_root column, so the row is read whole.
-      const recorded = (yield* sql<Record<string, unknown>>`SELECT * FROM binding`)[0]?.project_root
-      if (typeof recorded === "string" && recorded !== root) return yield* new ProjectMismatch({ recorded })
-      return
-    }
-    yield* sql`UPDATE binding SET project_root = ${root} WHERE project_root IS NULL`
-    const [row] = yield* sql<{ project_root: string }>`SELECT project_root FROM binding`
-    if (row !== undefined && row.project_root !== root)
-      return yield* new ProjectMismatch({ recorded: row.project_root })
+    if ((yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0) return
+    // A binding from before 0018 has no project_root column, so the row is read whole.
+    const recorded = (yield* sql<Record<string, unknown>>`SELECT * FROM binding`)[0]?.project_root
+    if (typeof recorded === "string" && recorded !== root) return yield* new ProjectMismatch({ recorded })
   })
+
+// Audit finding 9: the first project records its root only once the command has loaded it. Of two first opens that
+// race, the one whose transaction waited reads the other's root and refuses.
+export const bindProject = (sql: SqlClient, root: string) =>
+  sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`UPDATE binding SET project_root = ${root} WHERE project_root IS NULL`
+      const [row] = yield* sql<{ project_root: string }>`SELECT project_root FROM binding`
+      if (row !== undefined && row.project_root !== root)
+        return yield* new ProjectMismatch({ recorded: row.project_root })
+    }),
+  )

@@ -25,7 +25,7 @@ import { Registry } from "#runtime/registry/Registry.ts"
 import { validate } from "#runtime/registry/validate.ts"
 import { type Thread, ThreadTerminated } from "#runtime/store/model.ts"
 import { databaseKey } from "#runtime/store/sealed.ts"
-import { type Stores, sealedLayer } from "#runtime/store/sqlite.ts"
+import { ProjectBinding, type Stores, sealedLayer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -161,7 +161,9 @@ export const openDatabase = (filename: string, settings?: Configuration["setting
       // Audit finding 10: the stores switch the file to WAL after the open is admitted.
       return Layer.provide(sealedLayer(key, project), SqliteLive({ filename, disableWAL: true })).pipe(
         Layer.catchTag("SqlError", (error) =>
-          Layer.effectContext<Stores, CommandFailed, never>(problem(describeCause(error.cause.cause ?? error))),
+          Layer.effectContext<Stores | ProjectBinding, CommandFailed, never>(
+            problem(describeCause(error.cause.cause ?? error)),
+          ),
         ),
       )
     }),
@@ -265,8 +267,9 @@ const registryDatabase = (filename: string, root: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { configuration } = yield* Registry
+      // Audit finding 9: a root that cannot be resolved opens nothing, so no other path is ever recorded.
       const canonical = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(root)).pipe(
-        Effect.orElseSucceed(() => root),
+        Effect.catch((error) => fail(`cannot resolve the project directory ${root}: ${describeCause(error)}`)),
       )
       return openDatabase(filename, configuration.settings, canonical)
     }),
@@ -317,11 +320,13 @@ export const withProject = <A, E, R>(
     let database = registryDatabase(filename, root)
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
+    const built = Effect.map(Layer.build(database), (stores) => {
+      database = Layer.succeedContext(stores)
+      return stores
+    })
     const prepareDatabase = Effect.gen(function* () {
       if (threadId === undefined) return
-      const stores = yield* Layer.build(database)
-      database = Layer.succeedContext(stores)
-      known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(stores))
+      known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(yield* built))
     })
     const ownerOf = (id: string) =>
       ThreadStore.use((store) => store.getThread(id)).pipe(
@@ -341,6 +346,8 @@ export const withProject = <A, E, R>(
       if (ownerDefinition) yield* ownerSides(ownerDefinition, stored, known)
       const assigned = !("agent" in target) || (!requested && owner === agent)
       yield* definitionErrors(root)
+      // Audit finding 9: the project has loaded, so an unbound file records it before the command writes anything.
+      yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provide(yield* built))
       const toolLimits = yield* toolTimeoutFor(toolTimeouts)
       const side = otherSide(senderSide(yield* loadAgent(agent, assigned)))
       const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined

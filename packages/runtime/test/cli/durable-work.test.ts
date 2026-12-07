@@ -93,6 +93,41 @@ describe("project binding", () => {
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     15000,
   )
+  // Audit finding 9: an open whose project does not load binds nothing, whether its directory is missing or holds no
+  // agents, so the real project can still bind the file.
+  it.live(
+    "a project that fails to load leaves an unbound file unbound",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const fs = yield* FileSystem.FileSystem
+        const canonical = yield* fs.realPath(fixture("queue"))
+        const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...queueFixtureArgs, "--db", db])
+        expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+        const thread = yield* threadIn(seed)
+        yield* query(db, "UPDATE binding SET project_root = NULL")
+        yield* fs.makeDirectory(at("empty"))
+        const failed = []
+        for (const dir of [at("missing"), at("empty")]) {
+          const send = yield* spindle(gate, ["send", thread, "-m", "lost", "--dir", dir, "--db", db])
+          failed.push({ code: yield* send.exit, root: (yield* query(db, "SELECT * FROM binding"))[0]?.project_root })
+        }
+        const real = yield* spindle(gate, ["send", thread, "-m", "found", ...queueFixtureArgs, "--db", db])
+        expect({
+          failed,
+          real: yield* real.exit,
+          root: (yield* query(db, "SELECT * FROM binding"))[0]?.project_root,
+        }).toEqual({
+          failed: [
+            { code: 1, root: null },
+            { code: 1, root: null },
+          ],
+          real: 0,
+          root: canonical,
+        })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30000,
+  )
 })
 
 describe("first Ctrl-C", () => {
