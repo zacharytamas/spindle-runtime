@@ -12,9 +12,11 @@ import { fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.t
 
 // Audit fix round 1, P1: a stored agent name may be any spelling the registry accepts, such as `/assistant`.
 const label = { name: "PROJECT_LABEL", type: "secret", required: false, description: "Label" } as const
+// Quality review finding 4: only the handoff entry declares this value, so only a handoff identity classifies it.
+const entryOnly = "entry-only-handoff-label"
 const setup = {
   provider: new ScriptedProvider([]),
-  prompt: { variables: [label], tools: [{ name: "recipient" }] },
+  prompt: { variables: [label], tools: [{ name: "recipient", env: { HANDOFF_LABEL: entryOnly } }] },
   agents: [
     defineAgent({
       name: "recipient",
@@ -73,9 +75,12 @@ describe("stored alias identities", () => {
           const canonical = yield* receiptSet(yield* createThread("assistant"))
           expect(canonical).toContain("inert-project-label")
           expect(yield* receiptSet(yield* createThread("/assistant"))).toEqual(canonical)
+          expect(yield* receiptSet(yield* createThread("recipient"))).not.toContain(entryOnly)
           const handoff = yield* receiptSet(yield* handedOff("recipient", "assistant"))
-          expect(handoff).toContain("inert-project-label")
-          expect(yield* receiptSet(yield* handedOff("/recipient", "/assistant"))).toEqual(handoff)
+          expect(handoff).toEqual(expect.arrayContaining(["inert-project-label", entryOnly]))
+          const aliased = yield* receiptSet(yield* handedOff("/recipient", "/assistant"))
+          expect(aliased).toContain(entryOnly)
+          expect(aliased).toEqual(handoff)
         }),
       ),
   )
