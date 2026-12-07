@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, FileSystem, Layer, Scheduler } from "effect"
+import { Effect, Exit, Fiber, FileSystem, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { PlatformLive, processId, SqliteLive } from "#platform"
@@ -8,11 +8,8 @@ import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { CallerHasOpenCalls, external, HandleExpired, type NewMessage, type QueueEntry } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-
-const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename }))))
-const inMemory = storeAt(":memory:")
+import { inMemory, storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const message = (content: string): QueueEntry => ({ kind: "message", message: { role: "user", content } })
 
@@ -61,9 +58,6 @@ const rows = (threadId: string) =>
 
 // No process has this id. Positive ids on macOS and Linux stay far below it.
 const absentPid = 2147483647
-
-// The store and its connection, so that a test can write a holder row of another process.
-const inMemoryWithSql = Layer.fresh(layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" }))))
 
 const holderRows = (sql: SqlClient) =>
   Effect.map(sql<{ id: string }>`SELECT id FROM holders ORDER BY id`, (rows) => rows.map((row) => row.id))
@@ -475,7 +469,7 @@ describe("ThreadStore claims", () => {
       expect(yield* runs.holderOf(id)).toEqual({ id: owner.holder, pid: processId })
       yield* runs.releaseSender(queued.seq, owner.holder)
       expect(yield* runs.queueDisposition(id, queued.seq)).toBeUndefined()
-    }).pipe(Effect.provide(inMemoryWithSql)),
+    }).pipe(Effect.provide(inMemory)),
   )
 
   // M1c-4 rule 2: the holder row of a killed process goes with the last running claim that names it.
@@ -500,7 +494,7 @@ describe("ThreadStore claims", () => {
           reason: "execution_lost",
         })
         expect(yield* holderRows(sql)).toEqual([])
-      }).pipe(Effect.provide(inMemoryWithSql)),
+      }).pipe(Effect.provide(inMemory)),
     )
 
   // The neighbor of rule 2 that passes today: a live process, such as one that took a reused pid, keeps its row.
@@ -518,7 +512,7 @@ describe("ThreadStore claims", () => {
       expect((yield* runs.recoverThread(thread.id, true)).kind).toBe("recovered")
       expect(yield* runs.recoverLost()).toEqual([])
       expect(yield* holderRows(sql)).toEqual(["reused"])
-    }).pipe(Effect.provide(inMemoryWithSql)),
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("recovers a closed local holder even if its row could not be deleted", () =>
@@ -539,7 +533,7 @@ describe("ThreadStore claims", () => {
       expect(yield* runs.holderOf(thread.id)).toEqual({ id: holder, pid: processId })
       expect(yield* runs.recoverLost(thread.id)).toEqual([thread.id])
       expect((yield* threads.getThread(thread.id)).status).toMatchObject({ state: "failed", reason: "execution_lost" })
-    }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" }))))),
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.live("a store call never yields to another fiber while it holds the connection", () =>

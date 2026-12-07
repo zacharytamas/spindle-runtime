@@ -1,12 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
-import { SqliteLive } from "#platform"
+import { Effect } from "effect"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { layer } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-
-const inMemory = Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("ThreadStore without a fence", () => {
   // takeQueue deletes a batch of entries and hands the only copy to its caller. setStatus writes a run status and
