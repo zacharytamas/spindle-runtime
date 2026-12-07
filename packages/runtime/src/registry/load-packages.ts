@@ -4,17 +4,12 @@ import { readDefinition } from "#platform"
 import { type Issue, issue, KINDS, type Package, pluralKind } from "#runtime/registry/definition.ts"
 import { type Discovered, type ImportFile, loadFailure } from "#runtime/registry/load-error.ts"
 import { packageEntry } from "#runtime/registry/package-entry.ts"
-import { describeCause, someIndex } from "#runtime/untrusted.ts"
+import { describeCause, everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 type Source = PackageSignature["source"]
 
-const isStringArray = (value: unknown): value is Array<string> => {
-  if (!Array.isArray(value)) return false
-  for (let index = 0; index < value.length; index++) {
-    if (!Object.hasOwn(value, index) || typeof value[index] !== "string") return false
-  }
-  return true
-}
+const isStringArray = (value: unknown): value is Array<string> =>
+  Array.isArray(value) && everyIndex(value, (item) => typeof item === "string")
 
 // PackedMeta.packageId is the npm name or a local identifier, so it may differ from the package.json name.
 const metaProblem = (meta: unknown): string | undefined => {
