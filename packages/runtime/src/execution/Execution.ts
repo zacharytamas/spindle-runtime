@@ -487,7 +487,7 @@ export class Execution {
     threadId: string,
     scope: Scope.Scope,
     steps: Work,
-    resume: Effect.Effect<Execution | undefined, never, R>,
+    resume: Effect.Effect<unknown, never, R>,
     remove: () => void,
     onHold?: ExecutionOptions["onHold"],
     reclaim: Effect.Effect<void, never, R> = Effect.void,

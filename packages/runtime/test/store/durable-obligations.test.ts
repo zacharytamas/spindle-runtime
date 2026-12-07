@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
+import { processId } from "#platform"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { pendingWake } from "#runtime/test/execution/durable-work-fixtures.ts"
@@ -153,5 +154,25 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
       }),
     )
     expect({ ids, members }).toEqual({ ids: [], members: { threads_unstarted: 0, queue_woken: 0 } })
+  }).pipe(Effect.provide(inMemory)),
+)
+
+// Quality review, finding 5: the store refuses an ordinary start on a held tree under the write lock, so a caller that
+// passes no stop of its own gets the same answer as the scan, and the claim changes nothing.
+it.effect("finding 5 a bare claimStart on a held root with a pending wake refuses and leaves its run state", () =>
+  Effect.gen(function* () {
+    const runs = yield* RunStore
+    const sql = yield* SqlClient
+    const root = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
+    yield* runs.acquireHolder({ id: "holder-1", pid: processId })
+    yield* pendingWake(root.id, "woken")
+    yield* sql`UPDATE threads SET work_held = 1 WHERE id = ${root.id}`
+    const state = sql`SELECT run_state, holder_id, work_held FROM threads WHERE id = ${root.id}`
+    const before = yield* state
+    expect({
+      scan: yield* runs.treeObligations(root.id),
+      claimed: yield* runs.claimStart(root.id, { holder: "holder-1", flowId: "flow-1" }),
+      state: yield* state,
+    }).toEqual({ scan: [], claimed: "held", state: before })
   }).pipe(Effect.provide(inMemory)),
 )

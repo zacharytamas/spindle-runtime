@@ -437,14 +437,14 @@ const subagentsProject = path.join(import.meta.dirname, "../../conformance/fixtu
 const blockingProvider = () => scriptedProvider(Effect.runSync(decodeScript(blockingScript)))
 const fileLayer = (filename: string, remote: boolean) => {
   const stores = Layer.provideMerge(settingsStores(filename), SqliteLive({ filename }))
-  // A start claim carries a gate, so refusing those leaves the child to the second process.
+  // A start claim carries its process's stop, so refusing those leaves the child to the second process.
   const starts = Layer.effect(
     RunStore,
     RunStore.use((store) =>
       Effect.succeed({
         ...store,
         claimStart: (id: string, claim: Parameters<typeof store.claimStart>[1]) =>
-          claim.gate ? Effect.succeed(false) : store.claimStart(id, claim),
+          claim.stop ? Effect.succeed(false) : store.claimStart(id, claim),
       }),
     ),
   ).pipe(Layer.provideMerge(stores))

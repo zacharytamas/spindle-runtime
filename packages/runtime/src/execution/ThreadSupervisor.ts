@@ -30,12 +30,14 @@ import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/executi
 import { Registry } from "#runtime/registry/service.ts"
 import {
   type Claim,
+  type Claimed,
   external,
   originFlow,
   type Refusal,
   type RootFacts,
   type ThreadNotFound,
   ThreadTerminated,
+  tookThread,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
 import { type Admitted, RunStore } from "#runtime/store/RunStore.ts"
@@ -464,17 +466,19 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
           return run
         })
 
+      // The run a claim started, or the refusal that left the thread unclaimed (quality review, finding 5).
       const claimWith = <E>(
         threadId: string,
-        take: (claim: Claim) => Effect.Effect<boolean | "start", E>,
+        take: (claim: Claim) => Effect.Effect<Claimed, E>,
         options?: ExecutionOptions,
-      ): Effect.Effect<Execution | undefined, E, Registry | Stores> =>
+      ): Effect.Effect<Execution | Refusal | undefined, E, Registry | Stores> =>
         Effect.gen(function* () {
           const { flowId, value, settings, release } = yield* reserve(threadId, take, options)
-          if (value)
+          if (tookThread(value))
             return yield* attach(threadId, flowId, settings, prepareSteps, { start: value === "start", release })
           flows.delete(flowId)
           release()
+          return value || undefined
         }).pipe(Effect.uninterruptible)
 
       // Runtime sections 2 and 9: the entry is durable when admission returns. An idle thread starts an execution in
@@ -524,7 +528,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
           // A send's own claim reports with the send's settings, and prints the addressed thread as itself.
           const started = yield* claimWith(threadId, take, sent?.settings).pipe(Effect.ensuring(wakeRecovered))
           if (send?.onAdmitted) yield* admitted(send, seq, send.secrets ?? defaults.secrets)
-          return { seq, started, release }
+          return { seq, started: started instanceof Execution ? started : undefined, release }
         })
 
       const terminate = terminateTree(runStore, live)
@@ -648,20 +652,13 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
             if (result) return result
 
             // Review finding 8: a reclaim is not the send's own claim, so it reports with its tree's current settings.
-            // Fix round 1, item 2: it is gated as a start. A held tree leaves the entry for the next send, and a live
-            // foreign holder or a stop's hold in writing is waited out at the poll's pace.
-            const refusal: { why?: Refusal } = {}
+            // Fix round 1, item 2: it is a start. A held tree leaves the entry for the next send, and a live foreign
+            // holder or a stop's hold in writing is waited out at the poll's pace.
             const after = { seq: admitted.seq, flowId: snapshot.settlement?.flowId ?? null }
-            started = yield* claimWith(threadId, (claim) =>
-              runStore.claim(
-                threadId,
-                startClaim(claim, (why) => Object.assign(refusal, { why })),
-                after,
-              ),
-            )
-            if (refusal.why === "held")
-              return { status: snapshot.settlement?.status ?? snapshot.status, stillQueued: true }
-            if (refusal.why !== undefined) yield* Effect.sleep(CONTROL_POLL)
+            const claimed = yield* claimWith(threadId, (claim) => runStore.claim(threadId, startClaim(claim), after))
+            if (claimed === "held") return { status: snapshot.settlement?.status ?? snapshot.status, stillQueued: true }
+            if (typeof claimed === "string") yield* Effect.sleep(CONTROL_POLL)
+            else started = claimed
           }
         }).pipe(
           Effect.onInterrupt(() =>

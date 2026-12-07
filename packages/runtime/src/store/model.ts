@@ -177,15 +177,23 @@ export interface RootFacts {
 // it, or this process is writing a stop's hold.
 export type Refusal = "held" | "foreign" | "stopping"
 
+// What a claim did: false when the thread was not at rest or had nothing to run, the refusal that left it unclaimed, or
+// that it claimed the thread, "start" when the thread held a start obligation (review R2).
+export type Claimed = boolean | "start" | Refusal
+export const tookThread = (claimed: Claimed) => claimed === true || claimed === "start"
+
 export interface Claim {
   readonly holder: string
   readonly flowId: string
-  // Read under the write lock just before the claim commits, for the thread it claims and its tree's root. A refusal
-  // leaves it unclaimed. A claim without a gate starts no obligation, so the hold does not apply to it.
-  readonly gate?: (threadId: string, root: RootFacts) => Effect.Effect<Refusal | undefined, SqlError>
-  // Called under the same lock as the claim commits, with its root, or with the refusal that left it unclaimed.
+  // Quality review, finding 5: the store refuses every ordinary start on a held tree under the write lock. The claiming
+  // process's stop adds two things: no start while it writes a stop's hold, and a thread that one of its own live
+  // blocking waits observes, which rule 23 lets it start on a tree its stop held.
+  readonly stop?: {
+    readonly writing: () => boolean
+    readonly exempt: (threadId: string, root: RootFacts) => Effect.Effect<boolean, SqlError>
+  }
+  // Called under the same lock as the claim commits, with its root.
   readonly selected?: (root: RootFacts) => void
-  readonly refused?: (why: Refusal) => void
 }
 
 // Server rule 23: what a human send's admission stores on its tree's root. A send that names a local provider records

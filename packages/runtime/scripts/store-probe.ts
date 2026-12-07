@@ -32,7 +32,7 @@ import { startObligation } from "#runtime/store/database.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external, type NewMessage, type WriteOrigin } from "#runtime/store/model.ts"
+import { external, type NewMessage, tookThread, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -1283,7 +1283,7 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.gen(function* () {
           const threadId = required("thread")
           yield* store.recoverLost(threadId)
-          if (!(yield* store.claim(threadId, claim))) return []
+          if (!tookThread(yield* store.claim(threadId, claim))) return []
           const taken = yield* drainEntries(threadId, claim.flowId)
           yield* settleRun(threadId, claim, { state: "idle", reason: "awaiting_human" })
           return taken

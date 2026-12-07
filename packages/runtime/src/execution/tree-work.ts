@@ -4,7 +4,7 @@ import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
 import { awaitedStart, localWaits } from "#runtime/execution/blocking.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import type { Registry } from "#runtime/registry/service.ts"
-import type { Claim, Refusal, RootFacts } from "#runtime/store/model.ts"
+import type { Claim, RootFacts } from "#runtime/store/model.ts"
 import type { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 
@@ -84,20 +84,16 @@ interface StopState {
   readonly accepted: Set<Execution>
 }
 
-// Fix round 1, items 3 and 5: a claim reads the tree's committed hold. While this process writes a stop's hold, it starts
-// nothing. Under rule 23, the stopping process may still start a child that one of its own live blocking waits
-// observes and that has no answer yet, while its own hold stands and no second Ctrl-C came. A hold that a later send
-// cleared and another stop wrote again names a newer send, so it is not this process's.
-const gateOf =
+// Fix round 1, items 3 and 5: the store refuses a start on a held tree. Under rule 23, the stopping process may still
+// start a child that one of its own live blocking waits observes and that has no answer yet, while its own hold stands
+// and no second Ctrl-C came. A hold that a later send cleared and another stop wrote again names a newer send, so it is
+// not this process's.
+const exemptOf =
   (stop: StopState) =>
-  (threadId: string, root: RootFacts): Effect.Effect<Refusal | undefined, SqlError, Stores> => {
-    if (stop.writing) return Effect.succeed("stopping")
-    if (!root.held) return Effect.undefined
-    const own = !stop.aborted && stop.roots.has(root.id) && stop.roots.get(root.id) === root.settingsSeq
-    return own
-      ? Effect.map(awaitedStart(threadId), (awaited) => (awaited ? undefined : "held"))
-      : Effect.succeed("held")
-  }
+  (threadId: string, root: RootFacts): Effect.Effect<boolean, SqlError, Stores> =>
+    !stop.aborted && stop.roots.has(root.id) && stop.roots.get(root.id) === root.settingsSeq
+      ? awaitedStart(threadId)
+      : Effect.succeed(false)
 
 // Fix round 1, item 4: the first Ctrl-C asks every run to stop, and holds the roots of the runs that accepted and of
 // the children this process's live blocking waits observe. The hold commits before the stop is acknowledged.
@@ -140,15 +136,17 @@ export const treeMethods = (deps: TreeDeps) => {
   const scans = () => (deps.scanScope === "database" ? [null] : [...opened])
   const each = (ids: Iterable<string>) => (context: Context.Context<Registry | Stores>) =>
     Effect.forEach(ids, (id) => Effect.provideContext(wake(id), context), { concurrency: 1, discard: true })
-  const gate = gateOf(stop)
+  const exempt = exemptOf(stop)
   return {
     wake,
     // A claim for a start obligation: a takeover, a settlement's re-claim, a restart, a wake entry's admission, or a
-    // waiting sender's reclaim (fix round 1, item 2).
-    startClaim: (claim: Claim, refused?: (why: Refusal) => void): Claim => ({
+    // waiting sender's reclaim (fix round 1, item 2). It carries this process's stop.
+    startClaim: (claim: Claim): Claim => ({
       ...claim,
-      gate: (threadId, root) => Effect.provideContext(gate(threadId, root), deps.stores),
-      ...(refused && { refused }),
+      stop: {
+        writing: () => stop.writing,
+        exempt: (threadId, root) => Effect.provideContext(exempt(threadId, root), deps.stores),
+      },
     }),
     open: (threadId: string) => {
       if (deps.scanScope === "opened") opened.add(threadId)
