@@ -59,6 +59,15 @@ export const mapStrings = <A>(
   return walk(value, new Set()) as A
 }
 
+// M4-5 fix round 1, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set itself
+// whatever its length. A text the caller supplied is exempt from the exact match.
+export const classifiedText = (secrets: ReadonlySet<string>, supplied: ReadonlySet<string>) => {
+  const patterns = secretPatterns(secrets)
+  return (text: string) =>
+    (secrets.has(text) && text.trim() !== "" && !supplied.has(text)) ||
+    someIndex(patterns, (pattern) => text.includes(pattern))
+}
+
 // True when any of the texts, or any string or key inside the plain value, contains a value of the set.
 export const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: ReadonlyArray<string>) => {
   const patterns = secretPatterns(secrets)

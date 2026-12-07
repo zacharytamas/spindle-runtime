@@ -105,7 +105,75 @@ async function checkReceipts(state: ThreadState, value: string) {
   }
 }
 
+// Fix round 1, F4: what a caller could read or print of an ordinary object in metadata is screened, and a whole string
+// or key equal to a classified value is refused whatever its length.
+const short = "fx-7chr"
+class ProviderTrace {
+  readonly label: string
+  constructor(label: string) {
+    this.label = label
+  }
+}
+
+function opaqueReceipts(value: string): Record<string, DecisionStep> {
+  const result = answer()
+  const meta = (metadata: Record<string, unknown>) => ({ ...result, metadata })
+  return {
+    "class field": meta({ trace: new ProviderTrace(`saw ${value}`) }),
+    "nested error": meta({ error: new Error(`saw ${value}`) }),
+    "error cause": meta({ error: new Error("public", { cause: new Error(`saw ${value}`) }) }),
+    "map member": meta({ map: new Map([["label", `saw ${value}`]]) }),
+    "map key": meta({ map: new Map([[value, 1]]) }),
+    "set member": meta({ set: new Set([`saw ${value}`]) }),
+    "url text": meta({ url: new URL(`https://public.invalid/${value}`) }),
+    "short field": meta({ label: short }),
+    "short key": meta({ [short]: true }),
+    "short usage provider": { ...result, usage: { ...result.usage, provider: short } },
+  }
+}
+
 describe("decision receipt", () => {
+  it.effect("refuses classified text in ordinary objects and whole fields equal to a short classified value", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      yield* Effect.promise(async () => {
+        await classify(state, marker)
+        await state.setEnv("SHORT_TOKEN", short, { type: "secret" })
+        for (const [name, step] of Object.entries(opaqueReceipts(marker))) {
+          const provider = new ScriptedDecisionProvider([step])
+          const value = name.startsWith("short") ? short : marker
+          const result = await observed(state.decide(optionsFor(provider.factory)), value)
+          expect.soft({ result, requests: provider.requests.length }, name).toEqual({ result: refused, requests: 1 })
+        }
+      })
+    }).pipe(Effect.provide(decisionLayer)),
+  )
+
+  it.effect("returns clean objects, short text inside longer text and a short identifier the caller supplied", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      const base = answer()
+      const clean = { ...base, metadata: { trace: new ProviderTrace("public"), note: `a ${short} b` } }
+      const echoed = {
+        ...base,
+        answers: { ...base.answers, route: { ...base.answers.route, choice: short, probabilities: { [short]: 1 } } },
+      }
+      const provider = new ScriptedDecisionProvider([clean, echoed])
+      const request = requestFor()
+      const route = { ...request.questions.route, options: { ...request.questions.route.options, [short]: null } }
+      const results = yield* Effect.promise(async () => {
+        await state.setEnv("SHORT_TOKEN", short, { type: "secret" })
+        const first = await state.decide(optionsFor(provider.factory))
+        return [
+          first,
+          await state.decide({ ...request, questions: { ...request.questions, route }, provider: provider.factory }),
+        ]
+      })
+      expect(results[0]).toBe(clean)
+      expect(results[1]).toBe(echoed)
+    }).pipe(Effect.provide(decisionLayer)),
+  )
+
   it.effect("refuses classified result fields and provider errors on a local handle", () =>
     Effect.gen(function* () {
       const state = yield* resting

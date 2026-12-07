@@ -12,8 +12,9 @@ import { FetchHttpClient } from "effect/http"
 import { untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { liveEnv } from "#runtime/execution/config-snapshot.ts"
+import { holdsClassified, suppliedBy } from "#runtime/execution/decide-receipt.ts"
 import { loadThreadSecrets, recordSecret, type Secrets } from "#runtime/execution/env.ts"
-import { holdsSecret, mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { classifiedText, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { StateContext } from "#runtime/execution/thread-state.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import { coerce } from "#runtime/providers/config.ts"
@@ -176,22 +177,39 @@ const dispatch = <Q extends DecisionQuestions>(
 }
 
 // Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole, so
-// every result that reaches the caller is the provider's, unchanged.
+// every result that reaches the caller is the provider's, unchanged. Fix round 1, F4: the walk reads what a caller can
+// read or print of any object in the result, and refuses a whole string or key equal to a classified value whatever its
+// length, unless the caller's request supplied it. Only an error's text reaches the caller, so only its text is checked.
+const receipt = <Q extends DecisionQuestions>(
+  settled: Result.Result<DecisionResult<Q>, Thrown>,
+  values: ReadonlySet<string>,
+  request: DecisionRequest<Q>,
+): Result.Result<DecisionResult<Q>, DecisionSecret | DecisionFailed> => {
+  const classified = classifiedText(values, suppliedBy(request))
+  if (Result.isFailure(settled)) {
+    const text = describeCause(settled.failure.cause)
+    return Result.fail(classified(text) ? new DecisionSecret() : new DecisionFailed({ message: text }))
+  }
+  // The provider is in-process code, so its result can have any shape at run time.
+  const result: unknown = settled.success
+  if (!Predicate.isObject(result))
+    return Result.fail(new DecisionFailed({ message: "The decision provider returned no result object" }))
+  return holdsClassified(result, classified) ? Result.fail(new DecisionSecret()) : Result.succeed(settled.success)
+}
+
+// A result whose walk throws, such as from its toJSON, cannot be screened, so it is refused.
 const screenReceipt = <Q extends DecisionQuestions>(
   settled: Result.Result<DecisionResult<Q>, Thrown>,
   values: ReadonlySet<string>,
-) => {
-  if (Result.isFailure(settled)) {
-    const cause = settled.failure.cause
-    const text = describeCause(cause)
-    return Effect.fail(holdsSecret(values, cause, text) ? new DecisionSecret() : new DecisionFailed({ message: text }))
-  }
-  const result = settled.success
-  // The provider is in-process code, so its result can have any shape at run time.
-  if (!Predicate.isObject(result as unknown))
-    return Effect.fail(new DecisionFailed({ message: "The decision provider returned no result object" }))
-  return holdsSecret(values, result) ? Effect.fail(new DecisionSecret()) : Effect.succeed(result)
-}
+  request: DecisionRequest<Q>,
+) =>
+  Effect.flatMap(
+    Effect.try({
+      try: () => receipt(settled, values, request),
+      catch: () => new DecisionFailed({ message: "The decision provider returned a result Spindle could not screen" }),
+    }),
+    Effect.fromResult,
+  )
 
 const decision = <Q extends DecisionQuestions>(state: StateContext, origin: WriteOrigin, options: DecideOptions<Q>) =>
   Effect.gen(function* () {
@@ -220,7 +238,7 @@ const decision = <Q extends DecisionQuestions>(state: StateContext, origin: Writ
     // Fix round 1, F6: a caller abort at any moment of the call wins over what the provider answered.
     if (signal?.aborted) return yield* new DecisionAborted()
     // What the crossing classified while the provider ran screens the receipt too.
-    return yield* screenReceipt(settled, yield* screenSet(state, origin))
+    return yield* screenReceipt(settled, yield* screenSet(state, origin), request)
   })
 
 export const decideOn =
