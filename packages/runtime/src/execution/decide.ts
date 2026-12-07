@@ -202,10 +202,14 @@ export const decideOn =
   (state: StateContext, caller: Caller) =>
   async <const Q extends DecisionQuestions>(options: DecideOptions<Q>): Promise<DecisionResult<Q>> => {
     if (!Predicate.isObject(options)) return invalid("decide takes an options object")
-    if (typeof options.provider !== "function") return invalid("decide takes a provider factory")
-    if (options.signal !== undefined && !(options.signal instanceof AbortSignal))
+    // Fix round 1, F7: the call's inputs are read once, here, so a caller that reuses one options object for its next
+    // call cannot change the factory or the request of this one while it waits.
+    const { provider, model, context, questions, signal } = options
+    if (typeof provider !== "function") return invalid("decide takes a provider factory")
+    if (signal !== undefined && !(signal instanceof AbortSignal))
       return invalid("decide takes an AbortSignal as its signal")
-    const result = await caller.read(decision(state, caller.origin, options))
+    const taken: DecideOptions<Q> = { provider, model, context, questions, ...(signal && { signal }) }
+    const result = await caller.read(decision(state, caller.origin, taken))
     // A receipt that arrives after the handle expired is discarded, even from a provider that ignored its signal.
     caller.check()
     return result

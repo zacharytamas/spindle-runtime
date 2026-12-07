@@ -2,12 +2,14 @@ import { describe, expect, it } from "@effect/vitest"
 import type { ProviderConfigSlots, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
+import { vi } from "vitest"
 import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { attempt } from "#conformance/scenarios/harness.ts"
+import { attempt, gate } from "#conformance/scenarios/harness.ts"
 import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { processVariable } from "#runtime/scripts/process-env.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { createChild, relationships, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -163,6 +165,45 @@ function processRotation() {
   )
 }
 
+// Fix round 1, F7: a caller that repoints a reused options object while a call waits leaves that call with the factory
+// it was given, configured by that factory's own slots.
+function reusedOptions() {
+  const first = new ScriptedDecisionProvider([answer()])
+  first.factory.configSlots = { timeout: { type: "number", defaultEnv: "FIXTURE_DECISION_WAIT", default: 100 } }
+  const second = new ScriptedDecisionProvider([answer()])
+  second.factory.configSlots = { timeout: { type: "number", default: 200 } }
+  const reading = gate()
+  const resume = gate()
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const store = yield* ThreadStore
+    const read = store.getEnv.bind(store)
+    const spy = vi.spyOn(store, "getEnv").mockImplementation((threadId, name, origin) =>
+      name === "FIXTURE_DECISION_WAIT"
+        ? Effect.andThen(
+            Effect.promise(() => (reading.release(), resume.opened)),
+            read(threadId, name, origin),
+          )
+        : read(threadId, name, origin),
+    )
+    const options = optionsFor(first.factory)
+    try {
+      const call = state.decide(options)
+      yield* Effect.promise(() => reading.opened)
+      options.provider = second.factory
+      resume.release()
+      yield* Effect.promise(() => call)
+    } finally {
+      resume.release()
+      spy.mockRestore()
+    }
+    expect({ first: first.requests.map(({ config }) => config.timeout), second: second.requests.length }).toEqual({
+      first: [100],
+      second: 0,
+    })
+  }).pipe(Effect.provide(decisionLayer))
+}
+
 // Fix round 1, F1: a value an ancestor supplied reaches a child as inherited configuration, by a propagated setEnv or by
 // a scopedEnv transfer, so a destination the child chose never receives it.
 const scoped = {
@@ -242,6 +283,8 @@ describe("decision provider", () => {
     "counts a credential that an ancestor propagated or transferred as inherited, so a child destination never gets it",
     ancestorCopies,
   )
+
+  it.effect("keeps the factory a call was given when the caller repoints a reused options object", reusedOptions)
 
   it.effect("requires both the decision kind and a callable decide on the instance", () =>
     Effect.gen(function* () {
