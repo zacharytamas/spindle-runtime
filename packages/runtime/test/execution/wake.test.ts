@@ -16,6 +16,7 @@ import {
   claimsOf,
   createChild,
   invoke,
+  rejecting,
   row,
   seedChild,
   selecting,
@@ -280,25 +281,39 @@ it.effect("decision 6 every control poll claims an opened tree's obligation once
     expect(yield* Fiber.join(waiting)).toBe(0)
   }).pipe(Effect.provide(treeSetup().layer)),
 )
-it.effect("decision 6 a human send after a Ctrl-C lets the next control poll claim the opened tree's obligation", () =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadStore
-    const { id } = yield* threads.createThread({ agentId: "assistant" })
-    const child = yield* seedChild(id)
-    const sql = yield* SqlClient
-    yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child.id}`
-    yield* pendingWake(child.id)
-    const supervisor = yield* ThreadSupervisor
-    yield* supervisor.stopAll
-    supervisor.control(id)
-    yield* TestClock.adjust("250 millis")
-    expect(yield* row(child.id)).toMatchObject({ run_state: "idle" })
-    expect(yield* supervisor.awaitQuiet(id)).toBe(1)
-    yield* supervisor.send(id, "again")
-    yield* TestClock.adjust("250 millis")
-    yield* supervisor.settled(child.id)
-    expect(yield* contents(child.id)).toContain("pending")
-  }).pipe(Effect.provide(treeSetup().layer)),
+// Fix round 1: a stop holds only what it stopped, so the Ctrl-C here stops the root's running send.
+it.effect(
+  "decision 6 a human send after a Ctrl-C lets the next control poll claim the opened tree's obligation",
+  () => {
+    const entered = gate()
+    const leave = gate()
+    const held = async () => {
+      entered.release()
+      await leave.opened
+      return { text: "stopped" }
+    }
+    return Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      const { id } = yield* threads.createThread({ agentId: "assistant" })
+      const child = yield* seedChild(id)
+      const sql = yield* SqlClient
+      yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child.id}`
+      const supervisor = yield* ThreadSupervisor
+      const running = yield* Effect.forkChild(supervisor.send(id, "running"))
+      yield* Effect.promise(() => entered.opened)
+      expect(yield* supervisor.stopAll).toBe(true)
+      leave.release()
+      yield* Fiber.join(running)
+      yield* pendingWake(child.id)
+      yield* TestClock.adjust("250 millis")
+      expect(yield* row(child.id)).toMatchObject({ run_state: "idle" })
+      expect(yield* supervisor.awaitQuiet(id)).toBe(1)
+      yield* supervisor.send(id, "again")
+      yield* TestClock.adjust("250 millis")
+      yield* supervisor.settled(child.id)
+      expect(yield* contents(child.id)).toContain("pending")
+    }).pipe(Effect.provide(treeSetup({ byModel: { lead: { responses: [held, { text: "lead reply" }] } } }).layer))
+  },
 )
 it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entry that no claim starts", () => {
   const entered = gate(),
@@ -547,6 +562,7 @@ it.live(
 // Server rule 23: the settings are the root's stored ones, so each send names its own retries.
 it.effect("decision 6 a human send refreshes the settings a takeover in its opened tree starts runs with", () => {
   const seen: Array<readonly [string, unknown]> = []
+  const marker = rejecting("pending")
   return Effect.gen(function* () {
     const threads = yield* ThreadStore
     const { id } = yield* threads.createThread({ agentId: "assistant" })
@@ -560,8 +576,12 @@ it.effect("decision 6 a human send refreshes the settings a takeover in its open
     yield* supervisor.send(id, "again", { retries: 3 })
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(child.id)
-    expect(claimsOf(seen, child.id)).toEqual([[child.id, 3]])
-  }).pipe(Effect.provide(selecting(treeSetup().setup, seen)))
+    // Fix round 1, item 12: the takeover's run retried as the send's settings allow.
+    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toEqual({
+      claims: [[child.id, 3]],
+      requests: 4,
+    })
+  }).pipe(Effect.provide(selecting(treeSetup({ byModel: { asker: marker } }).setup, seen)))
 })
 
 it.effect(

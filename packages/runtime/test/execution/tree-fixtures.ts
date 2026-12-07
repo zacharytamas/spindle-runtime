@@ -2,14 +2,16 @@ import {
   defineAgent,
   defineModel,
   definePrompt,
+  ProviderError,
   type SubagentRelationship,
   type ThreadState,
 } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { type RecordedRequest, ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import type { Claim } from "#runtime/store/model.ts"
@@ -82,9 +84,9 @@ export function treeSetup(
 export const selecting = (setup: ExtendedSetup, seen: Array<readonly [string, unknown]>) => {
   const spy = (thread: string, claim: Claim): Claim => ({
     ...claim,
-    selected: (settings) => {
-      seen.push([thread, settings === null ? undefined : JSON.parse(settings).retries])
-      claim.selected?.(settings)
+    selected: (root) => {
+      seen.push([thread, root.settings === null ? undefined : JSON.parse(root.settings).retries])
+      claim.selected?.(root)
     },
   })
   const stores = Layer.effect(
@@ -155,3 +157,43 @@ export const seedChild = (parentId: string, agent = "asker") =>
       }),
     )
   })
+
+// Fix round 1, item 1: a send that installs a printing set on root's tree, to a new watcher child whose model call waits
+// until body ends, so the tree has live work in this process while body runs. The setup's watcher model answers with
+// reply.
+export const heldSend = () => {
+  const entered = gate()
+  const leave = gate()
+  return {
+    reply: async () => {
+      entered.release()
+      await leave.opened
+      return { text: "held reply" }
+    },
+    during: <A, E, R>(root: string, secrets: Set<string>, body: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        const holder = (yield* seedChild(root, "watcher")).id
+        yield* SqlClient.use((sql) => sql`UPDATE threads SET initialized_at=1 WHERE id=${holder}`)
+        const sending = yield* Effect.forkChild(
+          ThreadSupervisor.use((supervisor) => supervisor.send(holder, "hold the tree", { secrets })),
+        )
+        yield* Effect.promise(() => entered.opened)
+        const result = yield* Effect.ensuring(body, Effect.sync(leave.release))
+        yield* Fiber.join(sending)
+        return result
+      }),
+  }
+}
+
+// Fix round 1, item 12: a model that rejects every request whose last message is marker with a retryable error and no
+// delay, so the run that takes marker makes its retries plus one requests. The default is two retries, so a test that
+// stores another number sees whether the run used it. Every other request gets a plain reply.
+export const rejecting = (marker: string) => {
+  let count = 0
+  const step = (request: RecordedRequest): ScriptStep => {
+    if (request.messages.at(-1)?.content !== marker) return { text: "plain reply" }
+    count++
+    return { reject: new ProviderError("busy", "rate_limit", 429, 0) }
+  }
+  return { responses: Array.from({ length: 40 }, () => step), requests: () => count }
+}

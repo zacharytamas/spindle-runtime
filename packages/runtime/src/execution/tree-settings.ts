@@ -1,26 +1,115 @@
+import type { LLMProviderInterface } from "@standardagents/spec"
 import { Console, Duration, Effect, Logger } from "effect"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
+import type { RootFacts } from "#runtime/store/model.ts"
 
 // Server rule 23 and design note rules C2 and C3: a tree's execution settings live on its root, stored by the human send
 // that sets them, so they outlive the process that set them. Every claim reads them as it commits.
 const DURABLE = ["stepCap", "turnCap", "retries", "toolLimits", "hookLimit"] as const
 type Durable = Pick<ExecutionOptions, (typeof DURABLE)[number]>
 
-// What a send stores: its settings that a process can read back. A provider, callbacks, loggers, and secrets stay in
-// the process that holds them.
-export const storedSettings = (settings: ExecutionOptions) => {
+// What a send stores: its settings that a process can read back, and the token of a local provider it installed. A
+// provider, callbacks, loggers, and secrets stay in the process that holds them.
+const storedSettings = (settings: ExecutionOptions, local: string | undefined) => {
   const stored: Record<string, unknown> = {}
   for (const key of DURABLE) if (settings[key] !== undefined) stored[key] = settings[key]
-  return JSON.stringify(stored)
+  return JSON.stringify(local === undefined ? stored : { ...stored, local })
 }
 
-// A claim's settings: the root's stored settings over the claiming process's defaults. A tree with none runs with the
-// defaults.
-export const claimSettings = (defaults: ExecutionOptions, stored: string | null): ExecutionOptions => {
-  if (stored === null) return defaults
-  const read: Durable = JSON.parse(stored)
-  return { ...defaults, ...read }
+// Fix round 1, item 7: each local provider a send of this process installed, by identity, so a root it pins runs that
+// provider for every claim of this holder. The tokens are bounded by the providers the caller passes, not by threads.
+const localProviders = () => {
+  const tokens = new Map<LLMProviderInterface, string>()
+  const installed = new Map<string, LLMProviderInterface>()
+  return {
+    token: (provider: LLMProviderInterface) => {
+      const known = tokens.get(provider)
+      if (known !== undefined) return known
+      const token = String(tokens.size + 1)
+      tokens.set(provider, token)
+      installed.set(token, provider)
+      return token
+    },
+    get: (token: unknown) => (typeof token === "string" ? installed.get(token) : undefined),
+  }
+}
+
+interface Printing {
+  seq: number
+  secrets: Set<string> | undefined
+  live: number
+}
+
+const once = (release: () => void) => {
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    release()
+  }
+}
+
+// Fix round 1, item 1: the printing set the newest send of this process gave a tree, kept by its root only while the
+// tree has live work here: a send that has not returned, or a run or claim that a claim leased it to. Server rule 24:
+// the entry goes with the last of them, so the map holds live trees only.
+const printingSets = () => {
+  const roots = new Map<string, Printing>()
+  const lease = (root: string, entry: Printing) => {
+    entry.live++
+    return once(() => {
+      if (--entry.live === 0 && roots.get(root) === entry) roots.delete(root)
+    })
+  }
+  return {
+    install: (root: string, seq: number, secrets: Set<string> | undefined) => {
+      const entry = roots.get(root) ?? { seq: -1, secrets, live: 0 }
+      if (entry.seq < seq) Object.assign(entry, { seq, secrets })
+      roots.set(root, entry)
+      return lease(root, entry)
+    },
+    lease: (root: string) => {
+      const entry = roots.get(root)
+      return entry && { secrets: entry.secrets, release: lease(root, entry) }
+    },
+  }
+}
+
+const noRelease = () => {}
+
+// Server rule 23 and fix round 1, items 1 and 7: what each claim of this process runs with. A send's own claim runs
+// with the send's settings (rule C3). Any other claim reads its tree's root under the write lock: the stored settings
+// over this process's defaults, the installed local provider on a root this holder pinned and the project's providers
+// on a root a send left unpinned, and the printing set of the tree's live work in this process, or the defaults' set.
+export const claimSelection = (defaults: ExecutionOptions, holderId: string) => {
+  const providers = localProviders()
+  const printing = printingSets()
+  return {
+    send: (options: ExecutionOptions) => {
+      const settings = { ...defaults, ...options }
+      const local = settings.provider && providers.token(settings.provider)
+      return { settings, human: { settings: storedSettings(settings, local), scriptHolder: local ? holderId : null } }
+    },
+    // A send's printing set for its tree, from its admission. The send releases it when it returns.
+    install: printing.install,
+    select: (root: RootFacts) => {
+      const { local, ...stored }: Durable & { local?: unknown } =
+        root.settings === null ? {} : JSON.parse(root.settings)
+      // A root no human send configured has no settings, so it runs with the claimant's defaults, which lets a
+      // command's local provider serve the work of the tree it is creating. One whose newest send installed no local
+      // provider runs the project's providers.
+      const pinned = root.scriptHolder === holderId ? (providers.get(local) ?? defaults.provider) : undefined
+      const provider = root.settings === null ? defaults.provider : pinned
+      const leased = printing.lease(root.id)
+      const { provider: _, secrets: __, ...shared } = defaults
+      const settings: ExecutionOptions = { ...shared, ...stored }
+      const secrets = leased?.secrets ?? defaults.secrets
+      return {
+        settings: { ...settings, ...(provider && { provider }), ...(secrets && { secrets }) },
+        release: leased?.release ?? noRelease,
+      }
+    },
+  }
 }
 
 // The settings a run reads: stored tool limits become the lookup the tools call.

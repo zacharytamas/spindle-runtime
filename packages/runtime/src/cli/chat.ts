@@ -7,7 +7,7 @@ import {
   CommandFailed,
   deliveryFlags,
   fail,
-  HELD,
+  firstStop,
   holdNote,
   isModelMessage,
   note,
@@ -373,8 +373,8 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         case "interrupt": {
           if (phase.kind === "closing") break
           const ending = event.kind === "closed" ? "closed" : "input"
-          if (phase.kind === "prompt" || phase.kind === "waiting" || !(yield* supervisor.stopAll))
-            return yield* finish(terminal, ending)
+          const stop = phase.kind === "prompt" || phase.kind === "waiting" ? undefined : yield* firstStop(supervisor)
+          if (!stop?.stopped) return yield* finish(terminal, ending)
           if (event.kind === "closed") phase.kind = "closing"
           else if (phase.kind === "stopping") {
             yield* note("aborting the run")
@@ -390,7 +390,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             phase = yield* prompt
           } else {
             phase.kind = "stopping"
-            yield* note(`stopping after the current operation. ${HELD} Press Ctrl-C again to abort.`)
+            yield* note(`stopping after the current operation. ${stop.held} Press Ctrl-C again to abort.`)
           }
           break
         }
@@ -407,8 +407,9 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
 const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts: Queue.Dequeue<void>) =>
   Effect.gen(function* () {
     yield* Queue.take(interrupts)
-    if (!(yield* supervisor.stopAll) && localWaits().size === 0) return yield* Effect.interrupt
-    yield* note(`stopping after the current operation. ${HELD} Press Ctrl-C again to abort.`)
+    const stop = yield* firstStop(supervisor)
+    if (!stop.stopped && localWaits().size === 0) return yield* Effect.interrupt
+    yield* note(`stopping after the current operation. ${stop.held} Press Ctrl-C again to abort.`)
     yield* Queue.take(interrupts)
     yield* note("aborting the run")
     yield* supervisor.abortAll(false)

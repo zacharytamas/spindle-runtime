@@ -57,7 +57,7 @@ const manualStarts = Layer.effect(
   RunStore.use((store) =>
     Effect.succeed({
       ...store,
-      claimStart: (id: string, c: Claim) => (c.withdrawn ? Effect.succeed(false) : store.claimStart(id, c)),
+      claimStart: (id: string, c: Claim) => (c.gate ? Effect.succeed(false) : store.claimStart(id, c)),
     }),
   ),
 ).pipe(Layer.provideMerge(inMemory))

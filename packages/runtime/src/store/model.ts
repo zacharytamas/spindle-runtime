@@ -162,14 +162,30 @@ export class FlowEnded extends Data.TaggedError("FlowEnded")<{
 
 export class QueueEntryGone extends Data.TaggedError("QueueEntryGone")<{ readonly seq: number }> {}
 
+// Server rule 23: what a claim reads of its tree's root under the write lock.
+export interface RootFacts {
+  readonly id: string
+  readonly held: boolean
+  // The holder whose local provider the tree runs with, or null for the project's providers.
+  readonly scriptHolder: string | null
+  readonly settings: string | null
+  // The queue sequence of the human send that stored the settings and last cleared a hold.
+  readonly settingsSeq: number | null
+}
+
+// Fix round 1, item 2: why a claim left its thread unclaimed. The tree is held, another holder's local provider serves
+// it, or this process is writing a stop's hold.
+export type Refusal = "held" | "foreign" | "stopping"
+
 export interface Claim {
   readonly holder: string
   readonly flowId: string
-  // Read under the write lock just before the claim commits, for the thread it claims and whether its tree is held
-  // (server rule 23). True leaves it unclaimed.
-  readonly withdrawn?: (threadId: string, held: boolean) => Effect.Effect<boolean, SqlError>
-  // Server rule 23: called under the same lock as the claim commits, with the settings its tree's root stores.
-  readonly selected?: (settings: string | null) => void
+  // Read under the write lock just before the claim commits, for the thread it claims and its tree's root. A refusal
+  // leaves it unclaimed. A claim without a gate starts no obligation, so the hold does not apply to it.
+  readonly gate?: (threadId: string, root: RootFacts) => Effect.Effect<Refusal | undefined, SqlError>
+  // Called under the same lock as the claim commits, with its root, or with the refusal that left it unclaimed.
+  readonly selected?: (root: RootFacts) => void
+  readonly refused?: (why: Refusal) => void
 }
 
 // Server rule 23: what a human send's admission stores on its tree's root. A send that names a local provider records

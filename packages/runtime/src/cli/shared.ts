@@ -1,5 +1,18 @@
 import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
-import { Cause, Console, Data, Duration, Effect, FileSystem, Layer, Logger, Option, Path, Runtime } from "effect"
+import {
+  Cause,
+  Console,
+  Data,
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Logger,
+  Option,
+  Path,
+  Result,
+  Runtime,
+} from "effect"
 import { Flag } from "effect/cli"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
 import { type Configuration, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
@@ -42,6 +55,18 @@ export const note = (text: string) => Console.error(`spindle: ${text}`)
 
 // Server rule 23: what the first Ctrl-C does to the tree, which every command's stop and leftover work report.
 export const HELD = "The tree stays held until the next send to it."
+
+// Fix round 1, item 6: the first Ctrl-C says the tree is held only once its hold committed. When the hold could not be
+// written, the runs still stop, and the note says that the tree's queued work can still start.
+export const firstStop = (supervisor: ThreadSupervisor["Service"]) =>
+  Effect.map(Effect.result(supervisor.stopAll), (stop) =>
+    Result.isSuccess(stop)
+      ? { stopped: stop.success, held: HELD }
+      : {
+          stopped: stop.failure.stopped,
+          held: `Spindle could not hold the tree (${stop.failure.reason}), so its queued work can still start.`,
+        },
+  )
 
 // Ownership decision 5 and brief answer 6: a command returns once the addressed thread's subtree is quiet, and says when
 // a Ctrl-C left queued work in the held tree.
@@ -300,6 +325,21 @@ interface ProcessOptions {
   readonly hookTimeout?: number | undefined
 }
 
+// The supervisor's defaults that every run this process claims uses: its observer, its hold note, its local provider,
+// and the limits its sends store on their trees' roots (server rule 23).
+const processDefaults = (
+  own: ProcessOptions,
+  role: Message["role"],
+  toolLimits: ExecutionOptions["toolLimits"],
+  provider: ExecutionOptions["provider"],
+): ExecutionOptions => ({
+  ...(toolLimits && { toolLimits }),
+  ...(own.hookTimeout !== undefined && { hookLimit: own.hookTimeout * 1000 }),
+  ...(own.observe && { observe: own.observe(role) }),
+  ...(own.onHold && { onHold: own.onHold }),
+  ...(provider && { provider }),
+})
+
 export const withProject = <A, E, R>(
   dir: string,
   db: string,
@@ -352,14 +392,7 @@ export const withProject = <A, E, R>(
       const side = otherSide(senderSide(yield* loadAgent(agent, assigned)))
       const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined
       const role = roleOf(side)
-      const supervisor = supervisorLayer({
-        secrets,
-        ...(toolLimits && { toolLimits }),
-        ...(own.hookTimeout !== undefined && { hookLimit: own.hookTimeout * 1000 }),
-        ...(own.observe && { observe: own.observe(role) }),
-        ...(own.onHold && { onHold: own.onHold }),
-        ...(provider ? { provider } : {}),
-      })
+      const supervisor = supervisorLayer({ secrets, ...processDefaults(own, role, toolLimits, provider) })
       return yield* body(role, filename, known).pipe(Effect.provide(Layer.provideMerge(supervisor, database)))
     }).pipe(Effect.provide(commandRegistry(root, loadTimeout)))
   }).pipe(Effect.scoped)

@@ -6,7 +6,7 @@ import { humanAnswers } from "#runtime/cli/human-answer.ts"
 import {
   deliveryFlags,
   fail,
-  HELD,
+  firstStop,
   holdNote,
   note,
   plural,
@@ -194,9 +194,10 @@ const answerInterrupts = (
   Effect.gen(function* () {
     const take = Queue.take(yield* (yield* Interrupts).listen)
     yield* take
-    if (!(yield* supervisor.stopAll) && localWaits().size === 0) return yield* Effect.interrupt
+    const stop = yield* firstStop(supervisor)
+    if (!stop.stopped && localWaits().size === 0) return yield* Effect.interrupt
     onStop()
-    yield* identify(`stopping ${label()} after its current operation. ${HELD} Press Ctrl-C again to abort it.`)
+    yield* identify(`stopping ${label()} after its current operation. ${stop.held} Press Ctrl-C again to abort it.`)
     yield* take
     if (!(yield* supervisor.abortAll(true))) return yield* Effect.interrupt
   }).pipe(

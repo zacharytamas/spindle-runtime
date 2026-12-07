@@ -17,6 +17,8 @@ import {
   childHandle,
   claimsOf,
   createChild,
+  heldSend,
+  rejecting,
   seedChild,
   selecting,
   settled,
@@ -200,6 +202,7 @@ const observing = (seen: Array<string>, name: string, content: string) => ({
 // record of what it selected names the send whose settings it reports with.
 it.effect("finding 7 rule C3 sibling sends install their tree's settings in commit order", () => {
   const picked: Array<readonly [string, unknown]> = []
+  const marker = rejecting("final marker")
   return Effect.gen(function* () {
     const sql = yield* SqlClient
     const supervisor = yield* ThreadSupervisor
@@ -214,16 +217,21 @@ it.effect("finding 7 rule C3 sibling sends install their tree's settings in comm
     const sendA = supervisor.send(root.id, "A", { retries: 1 })
     const a = yield* Effect.forkChild(sendA.pipe(Effect.provideService(Scheduler.Scheduler, pause.scheduler)))
     yield* Effect.promise(() => pause.cut.opened)
-    yield* supervisor.send(sibling.id, "B", { retries: 2 }).pipe(Effect.ensuring(Effect.sync(pause.release)))
+    yield* supervisor.send(sibling.id, "B", { retries: 3 }).pipe(Effect.ensuring(Effect.sync(pause.release)))
     yield* Fiber.join(a)
     yield* Effect.promise(() => address.queueMessage({ role: "user", content: "final marker" }))
     yield* settled(root.id)
-    expect(claimsOf(picked, root.id).at(-1)).toEqual([root.id, 2])
-  }).pipe(Effect.provide(selecting(treeSetup().setup, picked)))
+    // Fix round 1, item 12: the claim's run retried as the newer send's settings allow.
+    expect({ claim: claimsOf(picked, root.id).at(-1), requests: marker.requests() }).toEqual({
+      claim: [root.id, 3],
+      requests: 4,
+    })
+  }).pipe(Effect.provide(selecting(treeSetup({ byModel: { lead: marker } }).setup, picked)))
 })
 
 it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are at its claim", () => {
   const picked: Array<readonly [string, unknown]> = []
+  const marker = rejecting("wake marker")
   return Effect.gen(function* () {
     const sql = yield* SqlClient
     const supervisor = yield* ThreadSupervisor
@@ -251,11 +259,15 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
     )
     yield* Effect.promise(() => pause.cut.opened)
     expect((yield* ThreadStore.use((store) => store.getThread(child.id))).status.state).not.toBe("running")
-    yield* supervisor.send(root.id, "new", { retries: 2 }).pipe(Effect.ensuring(Effect.sync(pause.release)))
+    yield* supervisor.send(root.id, "new", { retries: 3 }).pipe(Effect.ensuring(Effect.sync(pause.release)))
     yield* Fiber.join(wake)
     yield* settled(child.id)
-    expect(claimsOf(picked, child.id)).toEqual([[child.id, 2]])
-  }).pipe(Effect.provide(selecting(treeSetup().setup, picked)))
+    // Fix round 1, item 12: the woken run retried as the newer send's settings allow.
+    expect({ claims: claimsOf(picked, child.id), requests: marker.requests() }).toEqual({
+      claims: [[child.id, 3]],
+      requests: 4,
+    })
+  }).pipe(Effect.provide(selecting(treeSetup({ byModel: { asker: marker } }).setup, picked)))
 })
 
 it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current settings", () => {
@@ -274,7 +286,8 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
       state.execution?.stop()
     },
   })
-  const base = treeSetup({}, { hooks: [pause], agent: { hooks: ["pause"] } })
+  const marker = rejecting("waiting message")
+  const base = treeSetup({ byModel: { lead: marker } }, { hooks: [pause], agent: { hooks: ["pause"] } })
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const sibling = yield* seedChild(id)
@@ -284,11 +297,12 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
     const older = { retries: 1, onWaiting: () => Effect.sync(waiting.release) }
     const second = yield* Effect.forkChild(supervisor.send(id, "waiting message", older))
     yield* Effect.promise(() => waiting.opened)
-    yield* supervisor.send(sibling.id, "replace settings", { retries: 2 })
+    yield* supervisor.send(sibling.id, "replace settings", { retries: 3 })
     resume.release()
     yield* Fiber.join(first)
     yield* Fiber.join(second)
-    expect(claimsOf(picked, id).at(-1)).toEqual([id, 2])
+    // Fix round 1, item 12: the reclaim's run retried as the newest send's settings allow.
+    expect({ claim: claimsOf(picked, id).at(-1), requests: marker.requests() }).toEqual({ claim: [id, 3], requests: 4 })
   }).pipe(Effect.ensuring(Effect.sync(resume.release)), Effect.provide(selecting(base.setup, picked)))
 })
 
@@ -490,18 +504,24 @@ it.effect(
     const caller = new Set(["earlier caller value"])
     const printing = new Set(["earlier printing value"])
     const noop = defineTool({ description: "Return at once", execute: async () => ok("returned") })
+    const held = heldSend()
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const retained = yield* stateWith(id, caller)
-      // Server rule 23: the printing set is the claiming process's, so the supervisor holds it, not one send.
-      yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install"))
-      const result = yield* Effect.promise(() => retained.invokeTool("noop", {}))
-      expect(result, result.error).toMatchObject({ status: "success" })
+      // Fix round 1, item 1: a send installs the tree's printing set for the tree's live work in this process.
+      yield* held.during(
+        id,
+        printing,
+        Effect.gen(function* () {
+          const result = yield* Effect.promise(() => retained.invokeTool("noop", {}))
+          expect(result, result.error).toMatchObject({ status: "success" })
+        }),
+      )
       expect({ printing: printing.has("earlier caller value"), caller: caller.has("earlier printing value") }).toEqual({
         printing: true,
         caller: true,
       })
-    }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { noop } }).setup, { defaults: { secrets: printing } })))
+    }).pipe(Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] } } }, { tools: { noop } }).layer))
   },
 )
 

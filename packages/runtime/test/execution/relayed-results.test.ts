@@ -13,7 +13,7 @@ import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { childHandle, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { childHandle, heldSend, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -236,22 +236,27 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
       return ok("learned")
     },
   })
-  const { setup } = treeSetup({}, { tools: { learn }, hooks: [observer] })
+  const held = heldSend()
+  const { setup } = treeSetup(
+    { byModel: { watcher: { responses: [held.reply] } } },
+    { tools: { learn }, hooks: [observer] },
+  )
   return Effect.gen(function* () {
     const { id, root, live } = yield* family
-    // Server rule 23: the printing set is the claiming process's, so the supervisor holds it, not one send.
-    yield* ThreadSupervisor.use((s) => s.send(id, "install printer"))
-    expect(yield* Effect.promise(() => live.invokeTool("learn", {}))).toEqual(ok("learned"))
+    // Fix round 1, item 1: a send installs the tree's printing set for the tree's live work in this process.
+    const m = yield* held.during(
+      id,
+      printing,
+      Effect.gen(function* () {
+        expect(yield* Effect.promise(() => live.invokeTool("learn", {}))).toEqual(ok("learned"))
+        return yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: `derived ${learned}` }))
+      }),
+    )
     expect(logs.join("\n")).toContain("Hook report_[redacted] (after_create_message")
     expect(logs.join("\n")).not.toContain(learned)
     expect(printing.has(learned)).toBe(true)
-    const m = yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: `derived ${learned}` }))
     expect(m.content).toBe("derived [redacted]")
-  }).pipe(
-    Effect.provide(
-      makeLayer(withAgentHooks(setup, { asker: [observer.id] }), { logs, defaults: { secrets: printing } }),
-    ),
-  )
+  }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: [observer.id] }), { logs })))
 })
 
 // Fix round 1, S1: the return requires every link of the caller's chain, with or without attachments. A hook that

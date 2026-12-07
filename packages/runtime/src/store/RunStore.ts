@@ -34,6 +34,7 @@ import {
   originFlow,
   type QueueEntry,
   QueueEntryGone,
+  type RootFacts,
   type Thread,
   ThreadBusy,
   type ThreadNotFound,
@@ -327,32 +328,67 @@ export interface Admitted {
   readonly redact: (text: string) => string
 }
 
+// Server rule 23: what a claim reads of its thread's tree root under the write lock.
+const rootFacts = (sql: SqlClient, threadId: string) =>
+  Effect.map(
+    sql<{
+      id: string
+      work_held: number
+      script_holder: string | null
+      settings_json: string | null
+      settings_seq: number | null
+    }>`SELECT r.id, r.work_held, r.script_holder, r.settings_json, r.settings_seq
+      FROM threads t JOIN threads r ON r.id = t.root_id WHERE t.id = ${threadId}`,
+    ([root]): RootFacts => ({
+      id: root?.id ?? threadId,
+      held: root?.work_held === 1,
+      scriptHolder: root?.script_holder ?? null,
+      settings: root?.settings_json ?? null,
+      settingsSeq: root?.settings_seq ?? null,
+    }),
+  )
+
+// Server rule 23: the first Ctrl-C holds the trees of these threads, so no process starts their obligations until a
+// human's next send to the tree. It returns each held root with the sequence of the send that last cleared it, which
+// tells the stopping process's claims whether a later send and stop replaced its hold (fix round 1, item 5).
+const holdTrees = (sql: SqlClient) =>
+  Effect.fn("RunStore.holdTrees")(
+    (threadIds: ReadonlyArray<string>) =>
+      sql<{ id: string; settings_seq: number | null }>`UPDATE threads SET work_held = 1
+        WHERE id IN (SELECT root_id FROM threads WHERE ${sql.in("id", threadIds)}) RETURNING id, settings_seq`,
+    unyielding,
+  )
+
+// Execution State section 4.3: a run starts from idle or failed.
+// Review R2: "start" when the thread held a start obligation in this claim's own transaction, so the run's start
+// flag is the claim's committed fact.
+// Server rule 23: every claim reads its tree's root under the write lock. Its gate refuses a held tree, and a tree
+// whose settings name a local provider is claimed only by the holder that installed it (fix round 1, item 2).
+const claiming = (sql: SqlClient) => (threadId: string, row: RunRow, claim: Claim, now: number) =>
+  Effect.gen(function* () {
+    const next = transition(toStatus(row), { type: "start" }, now)
+    if (next === undefined) return false
+    const root = yield* rootFacts(sql, threadId)
+    const foreign = root.scriptHolder !== null && root.scriptHolder !== claim.holder
+    const why = (claim.gate ? yield* claim.gate(threadId, root) : undefined) ?? (foreign ? "foreign" : undefined)
+    if (why !== undefined) {
+      claim.refused?.(why)
+      return false
+    }
+    const [obliged] =
+      yield* sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
+    yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
+        holder_id = ${claim.holder}, flow_id = ${claim.flowId}
+        WHERE id = ${threadId}`
+    claim.selected?.(root)
+    return obliged === undefined ? true : ("start" as const)
+  })
+
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
 const admissions = (db: Database) => {
   const { sql, selectRun, fence, enqueue } = db
   const writeFiles = pendingFiles(db)
-  // Execution State section 4.3: a run starts from idle or failed.
-  // Review R2: "start" when the thread held a start obligation in this claim's own transaction, so the run's start
-  // flag is the claim's committed fact.
-  // Server rule 23: every claim reads its tree's root under the write lock. A tree whose settings name a local provider
-  // is claimed only by the holder that installed it, and a held tree only as the claim's withdrawn allows.
-  const claimRun = (threadId: string, row: RunRow, claim: Claim, now: number) =>
-    Effect.gen(function* () {
-      const next = transition(toStatus(row), { type: "start" }, now)
-      if (next === undefined) return false
-      const [root] = yield* sql<{ work_held: number; script_holder: string | null; settings_json: string | null }>`
-        SELECT r.work_held, r.script_holder, r.settings_json FROM threads t JOIN threads r ON r.id = t.root_id
-        WHERE t.id = ${threadId}`
-      if (root?.script_holder != null && root.script_holder !== claim.holder) return false
-      if (claim.withdrawn && (yield* claim.withdrawn(threadId, root?.work_held === 1))) return false
-      const [obliged] =
-        yield* sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
-      yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
-          holder_id = ${claim.holder}, flow_id = ${claim.flowId}
-          WHERE id = ${threadId}`
-      claim.selected?.(root?.settings_json ?? null)
-      return obliged === undefined ? true : ("start" as const)
-    })
+  const claimRun = claiming(sql)
   // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
   // yield before the commit, so the row stores what the policy decides with the live values it reads at that moment.
   const admit = Effect.fn("RunStore.admit")(
@@ -399,9 +435,11 @@ const admissions = (db: Database) => {
       // holds the target, so only a flow's own admission leaves the entry for the next trigger.
       const queued = yield* enqueue(threadId, admitted, wake || originFlow(origin) === null, now)
       // The sequence is assigned under the writer lock in this transaction, so it is above every stored one (rule C3).
-      if (human)
-        yield* sql`UPDATE threads SET work_held = 0, settings_json = ${human.settings}, settings_seq = ${queued.seq},
-          script_holder = ${human.scriptHolder} WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId})`
+      const [root] = human
+        ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
+            settings_seq = ${queued.seq}, script_holder = ${human.scriptHolder}
+            WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
+        : []
       if (waitForDelivery && claim)
         yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
       // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
@@ -409,7 +447,7 @@ const admissions = (db: Database) => {
       const claimed = claim !== undefined && (yield* claimRun(threadId, row, claim, now))
       const late = yield* fence(threadId, row, origin)
       if (late) return yield* late
-      return { queued, claimed }
+      return { queued, claimed, root: root?.id }
     },
     sql.withTransaction,
     unyielding,
@@ -657,13 +695,7 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
-    // Server rule 23: the first Ctrl-C holds the trees of these threads, so no process starts their obligations until
-    // a human's next send to the tree.
-    holdTrees: Effect.fn("RunStore.holdTrees")(
-      (threadIds: ReadonlyArray<string>) =>
-        sql`UPDATE threads SET work_held = 1 WHERE id IN (SELECT root_id FROM threads WHERE ${sql.in("id", threadIds)})`,
-      unyielding,
-    ),
+    holdTrees: holdTrees(sql),
 
     ...crossingReads(db),
 
