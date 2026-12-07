@@ -132,7 +132,61 @@ function opaqueReceipts(value: string): Record<string, DecisionStep> {
   }
 }
 
+// Fix round 2, F4: a short value the request supplied is exempt only where the answer echoes it. Elsewhere, and in a
+// provider's error, an exact match is refused, and an object whose data the screen cannot read is refused too.
+class SealedTrace {
+  readonly #note: string
+  constructor(note: string) {
+    this.#note = note
+  }
+  get note() {
+    return this.#note
+  }
+}
+
+function outOfPlace(value: string): Record<string, DecisionStep> {
+  const result = answer()
+  return {
+    "option key in metadata": { ...result, metadata: { note: "left" } },
+    "answer kind in metadata": { ...result, metadata: { kind: "score" } },
+    "option key as the provider's error": () => {
+      throw new Error("left")
+    },
+    "header value": { ...result, metadata: { headers: new Headers({ "x-trace": `saw ${value}` }) } },
+    "private field": { ...result, metadata: { trace: new SealedTrace(`saw ${value}`) } },
+    "clean private field": { ...result, metadata: { trace: new SealedTrace("public") } },
+  }
+}
+
+const outOfPlaceExpected = {
+  "option key in metadata": refused,
+  "answer kind in metadata": refused,
+  "option key as the provider's error": refused,
+  "header value": refused,
+  "private field": { tag: "DecisionFailed", disclosesSecret: false },
+  "clean private field": { tag: "DecisionFailed", disclosesSecret: false },
+}
+
 describe("decision receipt", () => {
+  it.effect("refuses a short supplied value outside its echo position, unread headers and unreadable objects", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      const seen = yield* Effect.promise(async () => {
+        await classify(state, marker)
+        await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
+        await state.setEnv("SHORT_KIND", "score", { type: "secret" })
+        const outcomes: Record<string, unknown> = {}
+        for (const [name, step] of Object.entries(outOfPlace(marker))) {
+          const call = state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory))
+          outcomes[name] = await observed(call, marker)
+        }
+        outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
+        return outcomes
+      })
+      expect(seen).toEqual({ ...outOfPlaceExpected, echoed: answer() })
+    }).pipe(Effect.provide(decisionLayer)),
+  )
+
   it.effect("refuses classified text in ordinary objects and whole fields equal to a short classified value", () =>
     Effect.gen(function* () {
       const state = yield* resting
