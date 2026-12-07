@@ -357,22 +357,18 @@ export const withProject = <A, E, R>(
     const filename = db === ":memory:" ? db : path.resolve(db)
     if ("agent" in target && target.resume !== undefined && filename === ":memory:")
       return yield* fail("--thread needs --db")
-    let database = registryDatabase(filename, root)
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
-    const built = Effect.map(Layer.build(database), (stores) => {
-      database = Layer.succeedContext(stores)
-      return stores
-    })
+    // Quality review, finding 7: the command opens its database once, at its first use, and every later step uses it.
+    const built = yield* Effect.cached(Layer.build(registryDatabase(filename, root)))
     const prepareDatabase = Effect.gen(function* () {
       if (threadId === undefined) return
       known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(yield* built))
     })
-    const ownerOf = (id: string) =>
-      ThreadStore.use((store) => store.getThread(id)).pipe(
-        Effect.provide(database),
-        Effect.catchTag("ThreadNotFound", () => fail(`no thread ${id} in ${filename}`)),
-      )
+    const ownerOf = Effect.fnUntraced(function* (id: string) {
+      const owner = ThreadStore.use((store) => store.getThread(id)).pipe(Effect.provide(yield* built))
+      return yield* Effect.catchTag(owner, "ThreadNotFound", () => fail(`no thread ${id} in ${filename}`))
+    })
     return yield* Effect.gen(function* () {
       yield* learnRegistrySecrets(known)
       const requested = "agent" in target ? yield* lookup("agent", target.agent, undefined) : undefined
@@ -393,6 +389,7 @@ export const withProject = <A, E, R>(
       const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined
       const role = roleOf(side)
       const supervisor = supervisorLayer({ secrets, ...processDefaults(own, role, toolLimits, provider) })
-      return yield* body(role, filename, known).pipe(Effect.provide(Layer.provideMerge(supervisor, database)))
+      const stores = Layer.succeedContext(yield* built)
+      return yield* body(role, filename, known).pipe(Effect.provide(Layer.provideMerge(supervisor, stores)))
     }).pipe(Effect.provide(commandRegistry(root, loadTimeout)))
   }).pipe(Effect.scoped)

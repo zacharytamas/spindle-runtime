@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, ConfigProvider, Console, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Queue } from "effect"
 import { Command } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
+import * as Statement from "effect/sql/Statement"
 import { png } from "#conformance/fixtures/files/png.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, project } from "#conformance/scenarios/harness.ts"
@@ -964,6 +965,30 @@ describe("spindle run", () => {
         ["user", "b:a:go"],
         ["assistant", "a:b:a:go"],
       ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+})
+
+describe("quality review, one open per command", () => {
+  // Finding 7: a send to an existing thread reads its secrets, its owner and its binding through the database it opened
+  // first, so the command runs the open path, which switches the file to WAL, once.
+  it.effect("finding 7 an ordinary send to an existing thread opens its database once", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-send-" }), "send.db")
+      const first = yield* run(["assistant", "-m", "hello", "--script", "@text-reply.json", "--db", db])
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      let opens = 0
+      const counting = (statement: Statement.Statement<unknown>) =>
+        Effect.sync(() => {
+          if (statement.compile()[0] === "PRAGMA journal_mode = WAL") opens++
+          return statement
+        })
+      const sent = yield* invoke("send", [threadId, "-m", "again", "--script", "@text-reply.json", "--db", db]).pipe(
+        Effect.provideService(Statement.CurrentTransformer, counting),
+      )
+      expect({ sent: Exit.isSuccess(sent.exit), opens }).toEqual({ sent: true, opens: 1 })
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })
