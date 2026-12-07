@@ -232,3 +232,48 @@ describe("first Ctrl-C under a held write lock", () => {
     90000,
   )
 })
+
+// Fix round 1, item 8: opening a thread with chat --thread opens its tree for the control poll, so work already owed to
+// the tree starts before the human types anything, and a held tree stays held.
+describe("chat --thread", () => {
+  for (const held of [false, true])
+    it.live(
+      held
+        ? "a resumed chat leaves the queued work of a held tree pending and the tree held"
+        : "a resumed chat starts the queued work of its tree before any input",
+      () =>
+        Effect.gen(function* () {
+          const { gate, db } = yield* setup
+          const flags = [...queueFixtureArgs, "--db", db]
+          const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...flags])
+          expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+          const id = yield* threadIn(seed)
+          yield* query(db, "UPDATE threads SET work_held=? WHERE id=?", [Number(held), id])
+          yield* query(
+            db,
+            `INSERT INTO queue(thread_id,kind,payload,queued_at,wake)
+            VALUES (?,'message','{"role":"user","content":"owed"}',0,1)`,
+            [id],
+          )
+          const session = yield* chat(gate, ["assistant", "--thread", id, ...flags])
+          yield* prompt(session, 1)
+          const replied = query(db, "SELECT 1 FROM messages WHERE thread_id=? AND content='ack: owed'", [id])
+          if (held) yield* Effect.sleep("1500 millis")
+          else
+            yield* until(
+              "the owed reply",
+              Effect.map(replied, (rows) => rows.length === 1),
+            )
+          const before = {
+            replied: (yield* replied).length,
+            pending: (yield* query(db, "SELECT seq FROM queue WHERE thread_id=? AND disposition='pending'", [id]))
+              .length,
+            held: (yield* query(db, "SELECT work_held FROM threads WHERE id=?", [id]))[0]?.work_held,
+          }
+          yield* session.end
+          expect(yield* session.exit, session.err()).toBe(0)
+          expect(before).toEqual(held ? { replied: 0, pending: 1, held: 1 } : { replied: 1, pending: 0, held: 0 })
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      45000,
+    )
+})

@@ -268,6 +268,8 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     const onHold = (operation: string) =>
       chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit"))
     chat.serveTurns({ observe, onHold })
+    // Fix round 1, item 8: the poll scans the tree once its observer is ready, so owed work starts before any input.
+    supervisor.control(chat.id)
     // Ownership decision 5 and review R1: this loop starts a child's human ask only during a turn, and prompt ends it.
     const asks = yield* chatAsks(terminal, chat.identify, offer, { observe }, human)
     yield* flush
