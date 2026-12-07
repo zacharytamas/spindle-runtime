@@ -100,7 +100,8 @@ const scrub = (sql: SqlClient) =>
 // Audit finding 10: a command opens its file without changing the journal mode and switches to WAL only once the key
 // and project checks admit the open, so a refused open writes nothing. SQLite can report the switch busy without
 // waiting, so it is retried. Fix round 2, item D: as the drivers bound their own switch, the retries and each try's
-// native busy wait share one monotonic deadline, the connection's busy timeout, which is restored afterwards.
+// native busy wait share one monotonic deadline, the connection's busy timeout. Quality review, finding 4: the timeout is
+// restored however the switch ends, so a caller that supplied the connection keeps its own.
 const walMode = (sql: SqlClient) =>
   Effect.gen(function* () {
     const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
@@ -113,8 +114,8 @@ const walMode = (sql: SqlClient) =>
         while: (error) => error.reason._tag === "LockTimeoutError" && Effect.map(remaining, (millis) => millis > 0),
         schedule: Schedule.spaced("10 millis"),
       }),
+      Effect.ensuring(Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`))),
     )
-    yield* sql.unsafe(`PRAGMA busy_timeout = ${timeout}`)
   })
 
 export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore

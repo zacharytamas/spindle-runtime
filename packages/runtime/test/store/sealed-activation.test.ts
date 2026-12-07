@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Result } from "effect"
+import { Context, Effect, FileSystem, Layer, Result } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqliteLive } from "#platform"
@@ -339,5 +339,28 @@ describe("activation scrub beside a pre-M4 opener", () => {
           })
         }),
       ),
+  )
+})
+
+describe("quality review, the switch to WAL", () => {
+  // Finding 4: the switch shortens the connection's busy timeout to the time left on its deadline. A caller that
+  // supplies the connection keeps its own timeout when another connection's write lock makes the switch fail.
+  // Live time, because the deadline is monotonic.
+  it.live("finding 4 a failed switch to WAL leaves the supplied connection's busy timeout as it was", () =>
+    withDatabaseFile((db) =>
+      Effect.gen(function* () {
+        const connection = () => Layer.build(Layer.fresh(SqliteLive({ filename: db, disableWAL: true })))
+        const supplied = yield* connection()
+        const sql = Context.get(supplied, SqlClient)
+        const peer = Context.get(yield* connection(), SqlClient)
+        yield* sql`PRAGMA busy_timeout = 225`
+        yield* peer`BEGIN IMMEDIATE`
+        const open = Layer.build(sealedLayer(bytesOf(randomKey()))).pipe(Effect.provideContext(supplied))
+        const failed = Result.isFailure(yield* Effect.result(Effect.scoped(open)))
+        yield* peer`ROLLBACK`
+        const [after] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
+        expect({ failed, timeout: after?.timeout }).toEqual({ failed: true, timeout: 225 })
+      }).pipe(Effect.scoped),
+    ),
   )
 })
