@@ -7,6 +7,7 @@ import {
   CommandFailed,
   deliveryFlags,
   fail,
+  HELD,
   holdNote,
   isModelMessage,
   note,
@@ -22,7 +23,7 @@ import type { Execution } from "#runtime/execution/Execution.ts"
 import { learnRow, type Secrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { observedMessage } from "#runtime/execution/response.ts"
-import type { ExecutionEvent, RunOutcome } from "#runtime/execution/step.ts"
+import type { ExecutionEvent, ExecutionOptions, RunOutcome } from "#runtime/execution/step.ts"
 import { type Delivery, ThreadSupervisor, type WaitingHolder } from "#runtime/execution/ThreadSupervisor.ts"
 import { formatTraceEntry } from "#runtime/execution/trace.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
@@ -194,6 +195,8 @@ interface Conversation {
   readonly dumpRequests: boolean
   // The text creation's printer wrote for each message id.
   readonly printed: Printed
+  // Server rule 23: makes the conversation's printer and hold note this process's, for every run it claims.
+  readonly serveTurns: (own: Pick<ExecutionOptions, "observe" | "onHold">) => void
 }
 
 type Printing = Pick<Conversation, "known" | "clean" | "fullResults" | "role">
@@ -262,6 +265,9 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       yield* flush
       yield* report(outcome)
     })
+    const onHold = (operation: string) =>
+      chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit"))
+    chat.serveTurns({ observe, onHold })
     // Ownership decision 5 and review R1: this loop starts a child's human ask only during a turn, and prompt ends it.
     const asks = yield* chatAsks(terminal, chat.identify, offer, { observe }, human)
     yield* flush
@@ -284,9 +290,6 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           const turn = yield* Effect.forkScoped(
             supervisor
               .send(chat.id, event.line, {
-                observe,
-                onHold: (operation) =>
-                  chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit")),
                 onAdmitted: (seq) => {
                   Queue.offerUnsafe(events, { kind: "admitted", seq })
                 },
@@ -387,7 +390,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             phase = yield* prompt
           } else {
             phase.kind = "stopping"
-            yield* note("stopping after the current operation. Press Ctrl-C again to abort.")
+            yield* note(`stopping after the current operation. ${HELD} Press Ctrl-C again to abort.`)
           }
           break
         }
@@ -405,7 +408,7 @@ const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts:
   Effect.gen(function* () {
     yield* Queue.take(interrupts)
     if (!(yield* supervisor.stopAll) && localWaits().size === 0) return yield* Effect.interrupt
-    yield* note("stopping after the current operation. Press Ctrl-C again to abort.")
+    yield* note(`stopping after the current operation. ${HELD} Press Ctrl-C again to abort.`)
     yield* Queue.take(interrupts)
     yield* note("aborting the run")
     yield* supervisor.abortAll(false)
@@ -466,8 +469,13 @@ export const chatCommand = Command.make(
   (args) =>
     withOutput(({ secrets, identify, clean }) => {
       const db = Option.getOrElse(args.db, () => ":memory:")
-      // The supervisor's default observer, which prints only while the thread's creation owns the terminal.
+      // The supervisor's default observer prints the creation's output while the creation owns the terminal, and the
+      // conversation's after it. Server rule 23: every run this process claims reports to them, whichever send it serves.
       let creation: ((event: ExecutionEvent) => Effect.Effect<void>) | undefined
+      let turns: Pick<ExecutionOptions, "observe" | "onHold"> = {}
+      const serveTurns = (own: typeof turns) => {
+        turns = own
+      }
       return withProject(
         Option.getOrElse(args.dir, () => "."),
         db,
@@ -500,7 +508,12 @@ export const chatCommand = Command.make(
                 const conversation = yield* Effect.exit(
                   restore(
                     chatting(filename, identify, open, serve, (thread, controls) =>
-                      converse({ ...args, ...thread, role, identify, clean, known, printed }, events, own, controls),
+                      converse(
+                        { ...args, ...thread, role, identify, clean, known, printed, serveTurns },
+                        events,
+                        own,
+                        controls,
+                      ),
                     ),
                   ),
                 )
@@ -528,7 +541,10 @@ export const chatCommand = Command.make(
               }),
             )
           }),
-        () => (event) => creation?.(event) ?? Effect.void,
+        {
+          observe: () => (event) => (turns.observe ?? creation)?.(event) ?? Effect.void,
+          onHold: (operation) => turns.onHold?.(operation) ?? Effect.void,
+        },
       )
     }, escapeControls),
 ).pipe(

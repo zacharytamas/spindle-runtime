@@ -120,7 +120,8 @@ export const note = {
   memory: "spindle: no --db, so the thread lives in memory and ends with this chat",
   status: (state: "idle" | "failed", reason: string) => `spindle: ${state} (${reason})`,
   heldAtStart: (pid: number) => `spindle: running in process ${pid}, so a line you type waits in its queue`,
-  stopping: "spindle: stopping after the current operation. Press Ctrl-C again to abort.",
+  stopping:
+    "spindle: stopping after the current operation. The tree stays held until the next send to it. Press Ctrl-C again to abort.",
   aborting: "spindle: aborting the run",
   providerError: (message: string) => `spindle: provider error: ${message}`,
   behindProcess: (id: string, pid: number) =>

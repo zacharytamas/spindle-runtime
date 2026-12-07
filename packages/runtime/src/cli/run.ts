@@ -6,6 +6,7 @@ import { humanAnswers } from "#runtime/cli/human-answer.ts"
 import {
   deliveryFlags,
   fail,
+  HELD,
   holdNote,
   note,
   plural,
@@ -99,6 +100,7 @@ const deliverTo = (
   { secrets, clean, identify }: Output,
   filename: string,
   settle: Settle,
+  address: (threadId: string) => void,
 ) =>
   Effect.gen(function* () {
     const reportId = (id: string) => (filename === ":memory:" ? Effect.void : identify(`thread ${id}`))
@@ -107,7 +109,6 @@ const deliverTo = (
     let stopped = false
     const send = (threadId: string) =>
       supervisor.send(threadId, args.message, {
-        onHold: (operation) => identify(holdNote(threadId, operation, clean, "abort and exit")),
         onWaiting: (holder) =>
           holder.kind === "remote"
             ? identify(`thread ${threadId} is running in process ${holder.pid}, so the message waits in its queue`)
@@ -121,6 +122,7 @@ const deliverTo = (
     const delivered = Effect.gen(function* () {
       const threadId = "agent" in target ? (yield* createThread(target.agent, secrets, reportId)).id : target.thread
       named = threadId
+      address(threadId)
       if ("thread" in target) yield* reportId(threadId)
       const reported = stopped
         ? yield* Effect.exit(
@@ -141,6 +143,12 @@ export const deliver = (args: DeliveryArgs, target: Target) =>
   withOutput((output) => {
     if (Option.isSome(args.hookTimeout) && !(args.hookTimeout.value > 0))
       return fail("--hook-timeout takes a number of seconds above 0")
+    // Server rule 23: the hold note is this process's, so it covers every run it claims in the tree it addressed.
+    let addressed: string | undefined
+    const onHold = (operation: string) =>
+      addressed === undefined
+        ? Effect.void
+        : output.identify(holdNote(addressed, operation, output.clean, "abort and exit"))
     const run = withProject(
       args.dir,
       args.db,
@@ -154,9 +162,19 @@ export const deliver = (args: DeliveryArgs, target: Target) =>
           // Ownership decision 5 and review R1: the human ask runs from before the thread exists, because a creation
           // hook can wait on a child that awaits a human.
           const human = yield* humanAnswers(filename, output.identify, yield* openChatTerminal)
-          return yield* Effect.raceFirst(human.holding, deliverTo(args, target, output, filename, human.settle))
+          const address = (threadId: string) => {
+            addressed = threadId
+          }
+          return yield* Effect.raceFirst(
+            human.holding,
+            deliverTo(args, target, output, filename, human.settle, address),
+          )
         }),
-      (role) => printer(role, args, output.printMessage, output.clean),
+      {
+        observe: (role) => printer(role, args, output.printMessage, output.clean),
+        onHold,
+        hookTimeout: Option.getOrUndefined(args.hookTimeout),
+      },
     )
     return Option.isSome(args.hookTimeout)
       ? run.pipe(Effect.provideService(HookTimeout, Duration.millis(args.hookTimeout.value * 1000)))
@@ -178,7 +196,7 @@ const answerInterrupts = (
     yield* take
     if (!(yield* supervisor.stopAll) && localWaits().size === 0) return yield* Effect.interrupt
     onStop()
-    yield* identify(`stopping ${label()} after its current operation. Press Ctrl-C again to abort it.`)
+    yield* identify(`stopping ${label()} after its current operation. ${HELD} Press Ctrl-C again to abort it.`)
     yield* take
     if (!(yield* supervisor.abortAll(true))) return yield* Effect.interrupt
   }).pipe(
