@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-2, the ledger has 1011 statements: 601 covered, 31 partial, 295 planned, 58 deferred, and 26 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). 2048 tests in 152 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-5, the ledger has 1013 statements: 616 covered, 33 partial, 279 planned, 58 deferred, and 27 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. 2064 tests in 157 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -29,12 +29,12 @@ M3b closed on 2026-12-05. With M4-2, the ledger has 1011 statements: 601 covered
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
 | M3b, subagents | Closed on 2026-12-05 | 113 | none |
-| M4, a server | Version 1 ends here | 2 | 8 partial, 39 planned |
+| M4, a server | Version 1 ends here | 17 | 8 partial, 23 planned |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
 | M7, models and the rest | | 0 | 8 partial, 55 planned |
 | Later, users | Waits on the Users page | 0 | 2 partial, 58 deferred |
-| No milestone | See "Owed by no milestone" | 0 | 7 partial |
+| No milestone | See "Owed by no milestone" | 0 | 9 partial |
 
 Not-testable entries are left out of the last column.
 
@@ -57,7 +57,7 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### M4, a server, which ends version 1
 
-- **Scope.** The Effects page (6 statements), the Decisions page (15) and the Endpoints page (9). An HTTP server on `NodeHttpServer` and `BunHttpServer`, and the runtime statements that the server needs. 39 statements are planned.
+- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` and `BunHttpServer`, and the runtime statements that the server needs. 23 statements are still planned after M4-5.
 - **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`.
 - **Partial statements to finish (8):**
   - Values behind endpoints: `infrastructure:runtime:70e01371` and `specification:threads:b680018e`.
@@ -104,12 +104,13 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ## Owed by no milestone
 
-15 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 7 are below.
+17 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 9 are below.
 
 - **Waiting on `@standardagents/spec` (6).** Each one closes when the package changes, and `DIVERGENCES.md` records each one.
   - The registry cannot tell whether `defineEffect` or `defineHook` made a definition: `specification:effects:b7593fb4`, `specification:hooks:f3dc7790` and `specification:hooks:ebcb97e7`.
   - The `name` of a message that `prefilter_llm_history` returns: `specification:hooks:5cf7c4b6`.
   - Images on a message seen from the assistant side: `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9`.
+- **A decision provider's duties (2).** Spindle ships no decision provider (decision 5 of `docs/design/server.md`), so the provider's halves of `specification:threads/decisions:c9e5fbf1` and `specification:threads/decisions:7957b9cc` stay partial. `DIVERGENCES.md` records both under "A decision provider's duties".
 - **Where the spec contradicts itself (1).** Hooks section 1.3 and Runtime section 7.3.1 order parent hooks differently. Spindle follows Hooks section 1.3: `infrastructure:runtime:71c24464`.
 
 Two things are outside the ledger, and no milestone owes them either. Neither one is required:
