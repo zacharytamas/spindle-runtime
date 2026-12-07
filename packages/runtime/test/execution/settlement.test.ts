@@ -95,7 +95,10 @@ it.effect("an exiting abort followed by a holding abort leaves queued work for t
     const supervisor = yield* ThreadSupervisor
     const sent = yield* Effect.forkChild(sendMessage(id, "go"))
     yield* Effect.promise(() => entered.opened)
-    yield* supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), { kind: "external" })
+    // Server rule 22: the run's own flow queues the message, so only a trigger starts it. Another origin would wake it.
+    const { flowId } = yield* RunStore.use((runs) => runs.senderState(id, 0))
+    const own = { kind: "flow", flowId: String(flowId) } as const
+    yield* supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), own)
     yield* supervisor.abort(id, true)
     const stopped = yield* supervisor.stop(id)
     yield* supervisor.abort(id)
