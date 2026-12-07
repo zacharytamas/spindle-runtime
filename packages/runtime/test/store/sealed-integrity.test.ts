@@ -3,16 +3,7 @@ import { Effect, Result } from "effect"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import {
-  base64,
-  bytesOf,
-  opened,
-  payloadColumn,
-  randomKey,
-  raw,
-  referenceSeal,
-  seed,
-} from "#runtime/test/store/sealed-fixtures.ts"
+import { base64, bytesOf, opened, randomKey, raw, referenceSeal, seed } from "#runtime/test/store/sealed-fixtures.ts"
 
 const token = "synthetic-envelope-canary"
 const damaged = (caseName: string, key: string, otherKey: string, id: string) =>
@@ -69,12 +60,7 @@ describe("authenticated thread_env reads", () => {
           const id = yield* seed(token)
           const store = yield* ThreadStore
           const payload = yield* damaged(kind, key, otherKey, id)
-          yield* raw(db, (sql) =>
-            Effect.gen(function* () {
-              const column = yield* payloadColumn(sql)
-              yield* sql`UPDATE thread_env SET ${sql(column)}=${payload} WHERE thread_id=${id} AND name='TOKEN'`
-            }),
-          )
+          yield* raw(db, (sql) => sql`UPDATE thread_env SET sealed=${payload} WHERE thread_id=${id} AND name='TOKEN'`)
           const forbidden = [key, otherKey, token, payload]
           yield* rejectsRow(store.getEnv(id, "TOKEN"), forbidden)
           yield* rejectsRow(store.listEnv(id), forbidden)
@@ -93,12 +79,11 @@ describe("authenticated thread_env reads", () => {
           const target = changed === "thread" ? (yield* store.createThread({ agentId: "assistant" })).id : id
           const name = changed === "name" ? "OTHER" : "TOKEN"
           yield* store.setEnv(target, name, "destination", "text", external)
-          yield* raw(db, (sql) =>
-            Effect.gen(function* () {
-              const col = sql(yield* payloadColumn(sql))
-              yield* sql`UPDATE thread_env SET ${col}=(SELECT ${col} FROM thread_env WHERE thread_id=${id} AND name='TOKEN')
-                WHERE thread_id=${target} AND name=${name}`
-            }),
+          yield* raw(
+            db,
+            (sql) => sql`UPDATE thread_env
+              SET sealed=(SELECT sealed FROM thread_env WHERE thread_id=${id} AND name='TOKEN')
+              WHERE thread_id=${target} AND name=${name}`,
           )
           expect((yield* store.getEnv(id, "TOKEN"))?.value).toBe(token)
           yield* rejectsRow(store.getEnv(target, name), [token, key])

@@ -30,18 +30,9 @@ export const seed = (value: string, name = "TOKEN") =>
     }),
   )
 
-// Use the old column on the red baseline so a decoder test observes what the store actually returns.
-export const payloadColumn = (sql: SqlClient) =>
-  Effect.map(sql<{ name: string }>`PRAGMA table_info(thread_env)`, (cols) =>
-    cols.some((c) => c.name === "sealed") ? "sealed" : "value",
-  )
-
 export const rawRows = (sql: SqlClient) =>
-  Effect.gen(function* () {
-    const column = yield* payloadColumn(sql)
-    return yield* sql<{ thread_id: string; name: string; payload: string; type: string; transfer: number }>`
-      SELECT thread_id, name, ${sql(column)} AS payload, type, transfer FROM thread_env ORDER BY thread_id, name`
-  })
+  sql<{ thread_id: string; name: string; payload: string; type: string; transfer: number }>`
+    SELECT thread_id, name, sealed AS payload, type, transfer FROM thread_env ORDER BY thread_id, name`
 
 const utf8 = new TextEncoder()
 const aad = (id: string, name: string) => utf8.encode(JSON.stringify(["spindle/env/v1", id, name]))

@@ -17,7 +17,6 @@ import {
   base64,
   bytesOf,
   opened,
-  payloadColumn,
   randomKey,
   raw,
   rawRows,
@@ -218,8 +217,7 @@ describe("relayed secret checks", () => {
         yield* store.setEnv(id, "TOKEN", "placeholder", "secret", external)
         const payload = yield* Effect.promise(() => referenceSeal(key, id, "TOKEN", fixture))
         const sql = yield* SqlClient
-        const col = sql(yield* payloadColumn(sql))
-        yield* sql`UPDATE thread_env SET ${col}=${payload} WHERE thread_id=${id} AND name='TOKEN'`
+        yield* sql`UPDATE thread_env SET sealed=${payload} WHERE thread_id=${id} AND name='TOKEN'`
         expect(yield* Effect.promise(() => attempt(() => live.setValue("crossed", `prefix ${fixture}`)))).toBe(
           "SecretInValue",
         )

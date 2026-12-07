@@ -9,14 +9,9 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const memoryBinding = () =>
-  SqlClient.use((sql) =>
-    Effect.gen(function* () {
-      const tables = yield* sql`SELECT name FROM sqlite_schema WHERE name='binding'`
-      if (!tables.length) return "unbound"
-      const [row] = yield* sql<{ key_id: string }>`SELECT key_id FROM binding`
-      return row?.key_id
-    }),
-  ).pipe(Effect.provide(storeAt(":memory:")))
+  SqlClient.use((sql) => Effect.map(sql<{ key_id: string }>`SELECT key_id FROM binding`, ([row]) => row?.key_id)).pipe(
+    Effect.provide(storeAt(":memory:")),
+  )
 
 Effect.gen(function* () {
   const [action, db = "", id = "", slot = ""] = yield* (yield* Stdio.Stdio).args

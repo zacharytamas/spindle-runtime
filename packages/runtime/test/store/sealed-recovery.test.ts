@@ -5,7 +5,7 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { main } from "#runtime/test/cli/processes.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { opened, payloadColumn, randomKey, raw, referenceSeal, seed } from "#runtime/test/store/sealed-fixtures.ts"
+import { opened, randomKey, raw, referenceSeal, seed } from "#runtime/test/store/sealed-fixtures.ts"
 import { launch } from "#runtime/test/store/sealed-process-fixtures.ts"
 
 const secret = "synthetic-recovery-canary"
@@ -18,8 +18,7 @@ const pendingRepair = (db: string, key: string) =>
     const envelope = yield* Effect.promise(() => referenceSeal(key, parent, "TOKEN", secret))
     yield* raw(db, (sql) =>
       Effect.gen(function* () {
-        const col = sql(yield* payloadColumn(sql))
-        yield* sql`UPDATE thread_env SET ${col}=${envelope} WHERE thread_id=${parent} AND name='TOKEN'`
+        yield* sql`UPDATE thread_env SET sealed=${envelope} WHERE thread_id=${parent} AND name='TOKEN'`
         yield* sql`UPDATE threads SET run_state='running', flow_id='lost' WHERE id=${parent}`
         const calls = JSON.stringify([
           { id: "call", type: "function", function: { name: "subagent_create", arguments: "{}" } },
@@ -55,12 +54,11 @@ describe("key checks before migration and recovery", () => {
           wrong = randomKey()
         const id = yield* pendingRepair(db, key)
         // Force an observable migration if an opener checks the key too late. The real 0017 cannot run twice.
-        yield* raw(db, (sql) =>
-          Effect.gen(function* () {
-            if ((yield* sql`SELECT name FROM sqlite_schema WHERE name='spindle_migrations'`).length)
-              yield* sql`DELETE FROM spindle_migrations WHERE migration_id=17`
-          }),
+        const removed = yield* raw(
+          db,
+          (sql) => sql`DELETE FROM spindle_migrations WHERE migration_id=17 RETURNING name`,
         )
+        expect(removed).toEqual([{ name: "sealed_env" }])
         const before = yield* snapshot(db)
         const result = yield* Effect.result(
           RunStore.use((s) => s.recoverThread(id, true)).pipe(Effect.provide(opened(db, wrong))),
