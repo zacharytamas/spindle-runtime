@@ -40,6 +40,9 @@ const read = (name: string): Effect.Effect<Answer> =>
 // Rule 26: the provider every reader but the process gets.
 const live = (name: string) => (RUNTIME_SETTINGS.has(name) ? Effect.succeed(Result.succeed(undefined)) : read(name))
 
+// Rule 28's exception: a decision factory arrives with its call, so its slots read the live provider (rule 41).
+export const liveEnv = (name: string) => Effect.flatMap(live(name), Effect.fromResult)
+
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 // A definition's getter is module code, and one that throws holds no name. The validator reports it.

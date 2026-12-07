@@ -17,7 +17,7 @@ import { describeCause } from "#runtime/untrusted.ts"
 const isSource = (value: unknown): value is Record<string, unknown> =>
   Predicate.isObject(value) && ((value.type === "env" && typeof value.name === "string") || value.type === "const")
 
-const coerce = (value: unknown, type: unknown) => {
+export const coerce = (value: unknown, type: unknown) => {
   if (typeof value !== "string") return value
   if (type === "number" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value)
   if (type === "boolean" && (value === "true" || value === "false")) return value === "true"

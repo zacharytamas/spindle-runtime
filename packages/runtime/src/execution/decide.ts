@@ -1,0 +1,210 @@
+import type {
+  DecideOptions,
+  DecisionProviderFactory,
+  DecisionProviderInterface,
+  DecisionQuestions,
+  DecisionRequest,
+  DecisionResult,
+  ProviderFactoryConfig,
+} from "@standardagents/spec"
+import { Data, Effect, Predicate, Result } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { spanned } from "#runtime/execution/call-context.ts"
+import { liveEnv } from "#runtime/execution/config-snapshot.ts"
+import { loadThreadSecrets, recordSecret, type Secrets } from "#runtime/execution/env.ts"
+import { holdsSecret, mapStrings, redactor } from "#runtime/execution/redact.ts"
+import type { StateContext } from "#runtime/execution/thread-state.ts"
+import { SetupError } from "#runtime/execution/turn.ts"
+import { coerce } from "#runtime/providers/config.ts"
+import type { Registry } from "#runtime/registry/service.ts"
+import { invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
+import type { Stores } from "#runtime/store/sqlite.ts"
+import { describeCause } from "#runtime/untrusted.ts"
+
+// Design note rules 41 to 43: decide is a call, not a turn. It holds no message store, so it cannot read or write
+// history, run a tool, or start a turn. It reads thread rows for credentials and liveness only.
+
+class DecisionSecret extends SecretInValue {
+  override get message() {
+    return "A decision request or result holds a secret of this thread, so Spindle refused it"
+  }
+}
+
+// A provider's failure, which reaches the caller as text only, after the receipt screen.
+class DecisionFailed extends Data.TaggedError("DecisionFailed")<{ readonly message: string }> {}
+
+class Thrown extends Data.TaggedError("Thrown")<{ readonly cause: unknown }> {}
+
+// The caller's signal ended the call. The cause is the signal's reason, which the caller supplied.
+class DecisionAborted extends Data.TaggedError("DecisionAborted")<{ readonly cause: unknown }> {
+  override get message() {
+    return "The caller's signal aborted this decision"
+  }
+}
+
+// The members of a handle's bridge that a decision uses.
+interface Caller {
+  readonly read: <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>
+  readonly check: () => void
+  readonly origin: WriteOrigin
+}
+
+// The handle's live secret set with every row of its thread learned. A relayed handle classifies with its target's
+// declarations into its source's set (rule C18), so it covers both sides of the crossing.
+const learned = (state: StateContext, origin: WriteOrigin): Effect.Effect<Secrets, unknown, Registry | Stores> =>
+  state.classification
+    ? Effect.map(state.classification, ({ secrets }) => secrets)
+    : loadThreadSecrets(state.thread.id, state.secrets, origin)
+
+type Scope = "thread" | "inherited"
+
+// Rule 41 and defect 15: a slot's own row wins, then the live instance value, then the factory's literal default, which
+// package code chose and so belongs to no scope (brief decision 1).
+const slotValue = (secrets: Secrets, slot: Record<string, unknown>, origin: WriteOrigin) =>
+  Effect.gen(function* () {
+    const name = slot.defaultEnv
+    if (typeof name === "string") {
+      const row = yield* secrets.threadEnv(name, origin)
+      if (row) return { value: row.value as unknown, scope: "thread" as Scope, name }
+      const value = yield* liveEnv(name)
+      if (value !== undefined) return { value: value as unknown, scope: "inherited" as Scope, name: `instance:${name}` }
+    }
+    return { value: slot.default, scope: undefined, name: undefined }
+  })
+
+// Rule 28's exception: the factory arrives with its call, so its slots are read live here, outside any transaction.
+const resolveSlots = Effect.fnUntraced(function* (
+  factory: DecisionProviderFactory,
+  secrets: Secrets,
+  origin: WriteOrigin,
+) {
+  const slots: unknown = factory.configSlots
+  const config: Record<string, unknown> = {}
+  const scopes = new Set<Scope>()
+  const missing: Array<string> = []
+  for (const [key, slot] of Predicate.isObject(slots) ? Object.entries(slots) : []) {
+    if (!Predicate.isObject(slot)) continue
+    const found = yield* slotValue(secrets, slot, origin)
+    if (found.value === undefined) {
+      if (slot.required === true) missing.push(typeof slot.defaultEnv === "string" ? slot.defaultEnv : key)
+      continue
+    }
+    if (slot.type === "secret" && typeof found.value === "string")
+      recordSecret(secrets.values, found.name ?? key, found.value)
+    // A destination and the credentials sent to it come from one scope, in both directions.
+    if (found.scope !== undefined && (slot.type === "secret" || slot.type === "url")) scopes.add(found.scope)
+    config[key] = coerce(found.value, slot.type)
+  }
+  if (missing.length > 0)
+    return yield* new SetupError({ message: `The decision provider has no value for ${missing.join(", ")}` })
+  if (scopes.size > 1)
+    return yield* new SetupError({
+      message:
+        "The decision provider's destinations and credentials resolve from different scopes, so nothing was sent",
+    })
+  return config
+})
+
+// Rule 41 and defect 16: string values are redacted in place, and a key that holds a secret refuses the request, since a
+// rewritten identifier would change the answer's identity. A refused key also rules out a collision after redaction.
+const screenRequest = <Q extends DecisionQuestions>(options: DecideOptions<Q>, values: ReadonlySet<string>) => {
+  const redact = redactor(values)
+  let classified = false
+  const screened = mapStrings({ context: options.context, questions: options.questions }, redact, (key) => {
+    if (redact(key) !== key) classified = true
+    return key
+  })
+  return classified ? Effect.fail(new DecisionSecret()) : Effect.succeed({ model: options.model, ...screened })
+}
+
+const isDecisionProvider = (value: unknown): value is DecisionProviderInterface =>
+  Predicate.isObject(value) && value.kind === "decision" && typeof value.decide === "function"
+
+const build = (factory: DecisionProviderFactory, config: ProviderFactoryConfig, values: ReadonlySet<string>) =>
+  Effect.try({
+    try: (): unknown => factory(config),
+    catch: (cause) =>
+      new SetupError({ message: `The decision provider factory threw: ${redactor(values)(describeCause(cause))}` }),
+  }).pipe(
+    Effect.filterOrFail(
+      isDecisionProvider,
+      () => new SetupError({ message: "The decision provider must declare kind 'decision' and have a decide method" }),
+    ),
+  )
+
+// The caller's signal ends the call, which interrupts the dispatch and so aborts the provider's signal.
+const callerAbort = (signal: AbortSignal) =>
+  Effect.callback<never, DecisionAborted>((resume) => {
+    const abort = () => resume(Effect.fail(new DecisionAborted({ cause: signal.reason })))
+    signal.addEventListener("abort", abort, { once: true })
+    return Effect.sync(() => signal.removeEventListener("abort", abort))
+  })
+
+// Rule 41: the provider's signal aborts at the caller's signal, the handle's deadline, and the owning flow's abort, which
+// interrupts the bridge's run. None of them waits for a provider that ignores its signal.
+const dispatch = <Q extends DecisionQuestions>(
+  instance: DecisionProviderInterface,
+  request: DecisionRequest<Q>,
+  signal: AbortSignal | undefined,
+  deadline: bigint | undefined,
+) => {
+  const call = Effect.tryPromise({
+    try: async (aborted) => instance.decide({ ...request, signal: aborted }),
+    catch: (cause) => new Thrown({ cause }),
+  })
+  return spanned(deadline, signal === undefined ? call : Effect.raceFirst(call, callerAbort(signal)))
+}
+
+// Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole, so
+// every result that reaches the caller is the provider's, unchanged.
+const screenReceipt = <Q extends DecisionQuestions>(
+  settled: Result.Result<DecisionResult<Q>, Thrown>,
+  values: Set<string>,
+) => {
+  if (Result.isFailure(settled)) {
+    const cause = settled.failure.cause
+    const text = describeCause(cause)
+    return Effect.fail(holdsSecret(values, cause, text) ? new DecisionSecret() : new DecisionFailed({ message: text }))
+  }
+  const result = settled.success
+  // The provider is in-process code, so its result can have any shape at run time.
+  if (!Predicate.isObject(result as unknown))
+    return Effect.fail(new DecisionFailed({ message: "The decision provider returned no result object" }))
+  return holdsSecret(values, result) ? Effect.fail(new DecisionSecret()) : Effect.succeed(result)
+}
+
+const decision = <Q extends DecisionQuestions>(state: StateContext, origin: WriteOrigin, options: DecideOptions<Q>) =>
+  Effect.gen(function* () {
+    const secrets = yield* learned(state, origin)
+    const config = yield* resolveSlots(options.provider, secrets, origin)
+    const request = yield* screenRequest(options, secrets.values)
+    const resolved = { ...config, apiKey: typeof config.apiKey === "string" ? config.apiKey : "" }
+    const instance = yield* build(
+      options.provider,
+      { ...resolved, fetch: yield* FetchHttpClient.Fetch },
+      secrets.values,
+    )
+    const { signal } = options
+    if (signal?.aborted) return yield* new DecisionAborted({ cause: signal.reason })
+    const deadline = state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
+    const settled = yield* dispatch(instance, request, signal, deadline).pipe(
+      Effect.map((result): Result.Result<DecisionResult<Q>, Thrown> => Result.succeed(result)),
+      Effect.catchTag("Thrown", (thrown) => Effect.succeed(Result.fail(thrown))),
+    )
+    // What the thread classified while the provider ran screens the receipt too.
+    yield* learned(state, origin)
+    return yield* screenReceipt(settled, secrets.values)
+  })
+
+export const decideOn =
+  (state: StateContext, caller: Caller) =>
+  async <const Q extends DecisionQuestions>(options: DecideOptions<Q>): Promise<DecisionResult<Q>> => {
+    if (!Predicate.isObject(options)) return invalid("decide takes an options object")
+    if (typeof options.provider !== "function") return invalid("decide takes a provider factory")
+    if (options.signal !== undefined && !(options.signal instanceof AbortSignal))
+      return invalid("decide takes an AbortSignal as its signal")
+    const result = await caller.read(decision(state, caller.origin, options))
+    // A receipt that arrives after the handle expired is discarded, even from a provider that ignored its signal.
+    caller.check()
+    return result
+  }

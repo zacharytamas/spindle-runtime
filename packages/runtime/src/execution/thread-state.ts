@@ -16,6 +16,7 @@ import { afterRead, classification, open, originOf, spanned, within } from "#run
 import type { Callback } from "#runtime/execution/callback.ts"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
+import { decideOn } from "#runtime/execution/decide.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import {
   type EnvScope,
@@ -725,7 +726,6 @@ function unavailableMethods(check: () => void) {
     getUserValue: unavailableAsync("getUserValue", "the Users page, which is a Draft"),
     setUserValue: unavailableAsync("setUserValue", "the Users page, which is a Draft"),
     listUserValues: unavailableAsync("listUserValues", "the Users page, which is a Draft"),
-    decide: unavailableAsync("decide", "M4"),
     runCode: unavailable("runCode", "M5"),
     skills: {
       list: unavailableAsync("skills.list", "M7"),
@@ -979,6 +979,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
+    decide: decideOn(state, bridge),
     ...fileMethods(state, bridge),
     ...sessionMembers(state, bridge),
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.
