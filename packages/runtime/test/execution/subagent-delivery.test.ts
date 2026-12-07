@@ -15,7 +15,17 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
-import { exists, query, setupWithPrefix, spawn, spindle, threadIn, touch, until } from "#runtime/test/cli/processes.ts"
+import {
+  exists,
+  query,
+  setupWithPrefix,
+  spawn,
+  spindle,
+  storeProbe,
+  threadIn,
+  touch,
+  until,
+} from "#runtime/test/cli/processes.ts"
 import { invoke, row, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import {
   calls,
@@ -902,8 +912,7 @@ it.live(
       const seed = yield* spindle(dir, ["run", "lead", "-m", "seed", ...flags])
       expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
       const id = yield* threadIn(seed)
-      const file = new URL("../../scripts/store-probe.ts", import.meta.url).pathname
-      const holder = yield* spawn(dir, file, ["close-hold", "--db", db, "--thread", id, "--cut", "in-settlement"])
+      const holder = yield* spawn(dir, storeProbe, ["close-hold", "--db", db, "--thread", id, "--cut", "in-settlement"])
       const exit = yield* Effect.forkScoped(holder.exit)
       yield* until(
         "probe to reach its cut or exit",

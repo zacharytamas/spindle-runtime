@@ -8,6 +8,7 @@ import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
+import { storeProbe } from "#runtime/test/cli/processes.ts"
 import { claim, inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const epochDate = new Date(0)
@@ -314,9 +315,8 @@ describe("ThreadStore", () => {
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
           const spawner = yield* ChildProcessSpawner
-          const probe = new URL("../../scripts/store-probe.ts", import.meta.url).pathname
           const output = yield* spawner.lines(
-            ChildProcess.make(platformName, ["--conditions=spindle-source", probe, "kv-write", "--db", filename]),
+            ChildProcess.make(platformName, ["--conditions=spindle-source", storeProbe, "kv-write", "--db", filename]),
           )
           const written = JSON.parse(output.at(-1) ?? "null")
           expect(written).toMatchObject({ runtime: platformName, key: "preferences" })

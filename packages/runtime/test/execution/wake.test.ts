@@ -10,7 +10,7 @@ import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
-import { query, setupWithPrefix, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
+import { query, setupWithPrefix, spawn, spindle, storeProbe, threadIn, until } from "#runtime/test/cli/processes.ts"
 import { createChild, invoke, row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { claim, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
@@ -481,8 +481,7 @@ it.live(
       const parent = yield* spindle(gate, ["run", "lead", "-m", "start", ...options])
       expect(yield* parent.exit, parent.err.join("\n")).toBe(0)
       const id = yield* threadIn(parent)
-      const probe = new URL("../../scripts/store-probe.ts", import.meta.url).pathname
-      const writer = yield* spawn(gate, probe, ["create-hold", "--db", db, "--thread", id, "--cut", "after-claim"])
+      const writer = yield* spawn(gate, storeProbe, ["create-hold", "--db", db, "--thread", id, "--cut", "after-claim"])
       const done = yield* Effect.forkScoped(writer.exit)
       yield* until(
         "probe held or exited",

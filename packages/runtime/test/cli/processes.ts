@@ -9,6 +9,7 @@ import { platformName, SqliteLive } from "#platform"
 const source = (relative: string) => new URL(relative, import.meta.url).pathname
 export const main = source("../../src/cli/main.ts")
 export const probe = source("../../scripts/queue-probe.ts")
+export const storeProbe = source("../../scripts/store-probe.ts")
 const fixture = source("../../../conformance/fixtures/queue")
 const shiftClock = source("../../../conformance/fixtures/queue/shift-clock.mjs")
 
