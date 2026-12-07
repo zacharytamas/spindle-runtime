@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer } from "effect"
+import { Clock, Effect, FileSystem, Layer, Option } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
@@ -127,6 +127,40 @@ describe("project binding", () => {
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30000,
+  )
+})
+
+// Fix round 2, item D: the switch to WAL after an admitted open waits for a reader for one busy timeout in all, as the
+// drivers' own switch does, then fails. The elapsed time includes the process's start.
+describe("contention at open", () => {
+  it.live(
+    "status on an admitted rollback-journal file fails within the busy timeout while another connection reads",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db } = yield* setup
+        const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...queueFixtureArgs, "--db", db])
+        expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
+        const id = yield* threadIn(seed)
+        const outcome = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          yield* sql`PRAGMA journal_mode = DELETE`
+          yield* sql`BEGIN`
+          yield* sql`SELECT count(*) FROM threads`
+          const started = yield* Clock.currentTimeMillis
+          const status = yield* spindle(gate, ["status", id, "--db", db])
+          const code = yield* Effect.timeoutOption(status.exit, "15 seconds")
+          const elapsed = (yield* Clock.currentTimeMillis) - started
+          yield* sql`COMMIT`
+          return { code, elapsed, message: status.err.join("\n") }
+        }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db, disableWAL: true }))))
+        expect({ code: outcome.code, message: outcome.message }).toEqual({
+          code: Option.some(1),
+          message: expect.stringContaining("database is locked"),
+        })
+        expect(outcome.elapsed).toBeGreaterThanOrEqual(5000)
+        expect(outcome.elapsed).toBeLessThan(9000)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45000,
   )
 })
 
