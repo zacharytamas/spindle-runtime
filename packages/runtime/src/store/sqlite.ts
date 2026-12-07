@@ -21,9 +21,10 @@ import subagentWaits from "#runtime/store/migrations/0014_subagent_waits.ts"
 import envTransfer from "#runtime/store/migrations/0015_env_transfer.ts"
 import waitWaiters from "#runtime/store/migrations/0016_wait_waiters.ts"
 import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
+import durableWork from "#runtime/store/migrations/0018_durable_work.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
-import { checkBinding, keyed, processKey } from "#runtime/store/sealed.ts"
+import { checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const migrate = Migrator.make({})({
@@ -45,6 +46,7 @@ const migrate = Migrator.make({})({
     "0015_env_transfer": envTransfer,
     "0016_wait_waiters": waitWaiters,
     "0017_sealed_env": sealedEnv,
+    "0018_durable_work": durableWork,
   }),
   // Design note rule 34: a pre-M4 CLI reads effect_sql_migrations, finds it empty, and fails creating threads again.
   table: "spindle_migrations",
@@ -95,8 +97,8 @@ const stores = (db: Database) =>
 
 // Design note rules 33 and 34: the stores of a database sealed with key. A bound file refuses another key before any
 // statement writes, and binding is compared again after migrating, so of two first opens that race on the migrator's
-// transaction, the one that waited refuses.
-export const sealedLayer = (key: Uint8Array) =>
+// transaction, the one that waited refuses. Server rule 23: a command that loads a project checks its root the same way.
+export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const sql = keyed(yield* SqlClient, key)
@@ -104,9 +106,11 @@ export const sealedLayer = (key: Uint8Array) =>
       yield* sql`PRAGMA foreign_keys = ON`
       yield* sql`PRAGMA synchronous = FULL`
       yield* checkBinding(sql, "before")
+      yield* checkProject(sql, projectRoot, "before")
       yield* moveRecord(sql)
       yield* migrate
       yield* checkBinding(sql, "after")
+      yield* checkProject(sql, projectRoot, "after")
       yield* scrub(sql)
       return stores(database(keyed(marked(sql), key)))
     }),

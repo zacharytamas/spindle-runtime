@@ -28,6 +28,12 @@ class EncryptionKeyMismatch extends Data.TaggedError("EncryptionKeyMismatch") {
   }
 }
 
+class ProjectMismatch extends Data.TaggedError("ProjectMismatch")<{ readonly recorded: string }> {
+  override get message() {
+    return `the database belongs to the project at ${this.recorded}, so Spindle opened nothing. Run the command for that project.`
+  }
+}
+
 const DIRECT = "SPINDLE_ENCRYPTION_KEY"
 const FROM_FILE = "SPINDLE_ENCRYPTION_KEY_FILE"
 
@@ -147,4 +153,23 @@ export const checkBinding = (sql: SqlClient, when: "before" | "after") =>
       return
     const rows = yield* sql<{ key_id: string }>`SELECT key_id FROM binding`
     if (rows.length !== 1 || rows[0]?.key_id !== boundId(sql)) return yield* new EncryptionKeyMismatch()
+  })
+
+// Server rule 23: a database belongs to the project whose canonical root first opened it. Before migrating, a recorded
+// root refuses another before any statement writes. After migrating, the first project records its root, and of two
+// first opens that race, the one that waited refuses. A command that loads no project passes no root.
+export const checkProject = (sql: SqlClient, root: string | undefined, when: "before" | "after") =>
+  Effect.gen(function* () {
+    if (root === undefined) return
+    if (when === "before") {
+      if ((yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0) return
+      // A binding from before 0018 has no project_root column, so the row is read whole.
+      const recorded = (yield* sql<Record<string, unknown>>`SELECT * FROM binding`)[0]?.project_root
+      if (typeof recorded === "string" && recorded !== root) return yield* new ProjectMismatch({ recorded })
+      return
+    }
+    yield* sql`UPDATE binding SET project_root = ${root} WHERE project_root IS NULL`
+    const [row] = yield* sql<{ project_root: string }>`SELECT project_root FROM binding`
+    if (row !== undefined && row.project_root !== root)
+      return yield* new ProjectMismatch({ recorded: row.project_root })
   })
