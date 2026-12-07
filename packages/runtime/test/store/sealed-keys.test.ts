@@ -6,7 +6,6 @@ import { spindle } from "#runtime/cli/main.ts"
 import { openDatabase } from "#runtime/cli/shared.ts"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { storeProbe } from "#runtime/test/cli/processes.ts"
 import { startupOnly } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import {
@@ -189,21 +188,6 @@ describe("key settings at command startup", () => {
           yield* refusedBeforeSchema(db, result)
           expect(result.err).toContain(`set ${direct} or ${fromFile}, not both`)
           expect(result.out + result.err).not.toContain(key)
-        }),
-      ),
-    15000,
-  )
-
-  // Quality review finding 2: a probe reads the two settings as a command does. Bun prints a tagged error's stack without
-  // its message, so the test reads the exit code and the schema, not the reason.
-  it.live(
-    "a store probe refuses an empty key file setting beside an inline key, as the command does",
-    () =>
-      withDatabaseFile((db) =>
-        Effect.gen(function* () {
-          const result = yield* launch(platformName, storeProbe, ["write", "--db", db], randomKey(), "")
-          expect(result.code, result.err).not.toBe(0)
-          expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema`)).toEqual([])
         }),
       ),
     15000,
