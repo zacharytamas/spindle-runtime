@@ -1,0 +1,140 @@
+import { describe, expect, it } from "@effect/vitest"
+import { defineHook, type ThreadState } from "@standardagents/spec"
+import { Duration, Effect } from "effect"
+import { TestClock } from "effect/testing"
+import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { attempt, gate } from "#conformance/scenarios/harness.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { answer, decisionLayer, heldFlow, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
+import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+
+function ignoringSignal() {
+  const entered = gate()
+  const finish = gate()
+  const returned = gate()
+  const provider = new ScriptedDecisionProvider([
+    async () => {
+      entered.release()
+      await finish.opened
+      returned.release()
+      return answer()
+    },
+  ])
+  const begin = async (state: ThreadState, signal?: AbortSignal) => {
+    const outcome = attempt(() => state.decide({ ...optionsFor(provider.factory), ...(signal && { signal }) }))
+    await reached(entered, outcome, "decision provider entry")
+    const received = provider.requests[0]?.request.signal
+    expect.assert(received)
+    expect(received.aborted).toBe(false)
+    return { received, outcome }
+  }
+  return { begin, finish: finish.release, returned: returned.opened }
+}
+
+function callerAbort() {
+  const caller = new AbortController()
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const pending = ignoringSignal()
+    try {
+      const { received, outcome } = yield* Effect.promise(() => pending.begin(state, caller.signal))
+      caller.abort()
+      yield* TestClock.adjust("1 millis")
+      expect(received.aborted).toBe(true)
+      pending.finish()
+      yield* Effect.promise(() => pending.returned)
+      expect(yield* Effect.promise(() => outcome)).not.toBe("done")
+    } finally {
+      pending.finish()
+    }
+  }).pipe(Effect.provide(decisionLayer))
+}
+
+function callbackReturn() {
+  const entered = gate()
+  const leave = gate()
+  const pending = ignoringSignal()
+  let captured: ThreadState | undefined
+  const hook = defineHook({
+    id: "hold_decision",
+    hook: "before_create_message",
+    execute: async (s, message) => {
+      captured = s
+      entered.release()
+      await leave.opened
+      return message
+    },
+  })
+  return Effect.gen(function* () {
+    const root = yield* resting
+    const write = root.injectMessage({ role: "user", content: "open hook" })
+    try {
+      yield* Effect.promise(() => reached(entered, write, "message hook"))
+      const handle = captured
+      expect.assert(handle)
+      expect(handle.execution).toBeNull()
+      const { outcome } = yield* Effect.promise(() => pending.begin(handle))
+      leave.release()
+      yield* Effect.promise(() => write)
+      expect(yield* Effect.promise(() => attempt(() => handle.status()))).toBe("HandleExpired")
+      pending.finish()
+      yield* Effect.promise(() => pending.returned)
+      expect(yield* Effect.promise(() => outcome)).toBe("HandleExpired")
+    } finally {
+      leave.release()
+      pending.finish()
+      yield* Effect.promise(() => write)
+    }
+  }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]), agent: { hooks: [hook.id] }, hooks: [hook] })))
+}
+
+describe("decision lifetime", () => {
+  it.effect("forwards a caller abort during dispatch and discards the provider's later success", callerAbort)
+
+  it.effect("discards a receipt after an at-rest hook returns with no flow abort or clock advance", callbackReturn)
+
+  for (const end of ["tool deadline", "flow abort"] as const) {
+    it.effect(`signals the provider at the ${end} and discards its late success`, () => {
+      const hold = heldFlow()
+      const pending = ignoringSignal()
+      const caller = new AbortController()
+      return Effect.gen(function* () {
+        const root = yield* resting
+        const flow = yield* Effect.promise(() => hold.open(root))
+        try {
+          const { received, outcome } = yield* Effect.promise(() => pending.begin(flow.state, caller.signal))
+          if (end === "tool deadline") {
+            yield* TestClock.adjust("99 millis")
+            expect(received.aborted).toBe(false)
+            yield* TestClock.adjust("1 millis")
+          } else {
+            yield* ThreadSupervisor.use((supervisor) => supervisor.abort(root.threadId))
+            yield* TestClock.adjust("1 millis")
+          }
+          expect(caller.signal.aborted).toBe(false)
+          expect(received.aborted).toBe(true)
+          pending.finish()
+          yield* Effect.promise(() => pending.returned)
+          const receipt = yield* Effect.promise(() => outcome)
+          if (end === "tool deadline") expect(receipt).toBe("HandleExpired")
+          else expect(receipt).not.toBe("done")
+        } finally {
+          pending.finish()
+          flow.release()
+          yield* Effect.promise(() => flow.done)
+        }
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            { provider: new ScriptedProvider([]), tools: { hold: hold.tool } },
+            {
+              toolTimeout: () => Duration.millis(100),
+            },
+          ),
+        ),
+      )
+    })
+  }
+})
