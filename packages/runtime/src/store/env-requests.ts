@@ -175,15 +175,16 @@ class InvalidValues extends Data.TaggedError("InvalidValues") {}
 const ended = (sql: SqlClient, id: string) => Effect.as(end(sql, sql.and([sql`id = ${id}`])), "conflict" as Ended)
 class RolledBack extends Data.TaggedError("RolledBack") {}
 
-export const makeRequestStore = ({ sql, selectRun }: Database, create: CreateChild) => ({
-  readRequest: Effect.fn("SubagentStore.readRequest")(function* (parentId: string, id: string) {
+const readRequest = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.readRequest")(function* (parentId: string, id: string) {
     const row = yield* rowOf(sql, parentId, id)
     return row === undefined ? undefined : decode(sql, row)
-  }, unyielding),
+  }, unyielding)
 
-  // Rule 45: what GET answers. A standing request's names come from a dry run of its create, which a savepoint undoes.
-  // Without one, the parent no longer declares the create, and the request ends.
-  describeRequest: Effect.fn("SubagentStore.describeRequest")(
+// Rule 45: what GET answers. A standing request's names come from a dry run of its create, which a savepoint undoes.
+// Without one, the parent no longer declares the create, and the request ends.
+const describeRequest = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.describeRequest")(
     function* <A, E, R>(
       parentId: string,
       id: string,
@@ -202,12 +203,13 @@ export const makeRequestStore = ({ sql, selectRun }: Database, create: CreateChi
     },
     sql.withTransaction,
     unyielding,
-  ),
+  )
 
-  // Rule 46 and defect 18: one transaction rechecks the request, stages its values sealed, creates the child with its
-  // start obligation and any wait, and consumes the request. A refusal rolls back all of it, the staged values included.
-  // A body that holds no value map is refused once the request stands, and a create the parent no longer declares ends.
-  bootRequest: Effect.fn("SubagentStore.bootRequest")(
+// Rule 46 and defect 18: one transaction rechecks the request, stages its values sealed, creates the child with its
+// start obligation and any wait, and consumes the request. A refusal rolls back all of it, the staged values included.
+// A body that holds no value map is refused once the request stands, and a create the parent no longer declares ends.
+const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
+  Effect.fn("SubagentStore.bootRequest")(
     function* <E, R>(
       parentId: string,
       id: string,
@@ -234,10 +236,17 @@ export const makeRequestStore = ({ sql, selectRun }: Database, create: CreateChi
     },
     sql.withTransaction,
     unyielding,
-  ),
+  )
 
-  // Defect 19: the control poll ends every request past its stored deadline, so its values go without a client poll.
-  expireRequests: Effect.fn("SubagentStore.expireRequests")(function* () {
+// Defect 19: the control poll ends every request past its stored deadline, so its values go without a client poll.
+const expireRequests = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.expireRequests")(function* () {
     yield* end(sql, sql.and([sql`expires_at <= ${yield* nowMicros}`]))
-  }, unyielding),
+  }, unyielding)
+
+export const makeRequestStore = (db: Database, create: CreateChild) => ({
+  readRequest: readRequest(db),
+  describeRequest: describeRequest(db),
+  bootRequest: bootRequest(db, create),
+  expireRequests: expireRequests(db),
 })
