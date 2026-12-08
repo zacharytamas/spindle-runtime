@@ -80,19 +80,21 @@ describe("bootstrap routes", () => {
   it.live("rejects an unknown name or an incomplete or malformed value map without storing any part", () =>
     Effect.gen(function* () {
       const { app, headers, path, row, value } = yield* prepare()
-      for (const wire of [
-        JSON.stringify({ values: { BOOT_VALUE: value, EXTRA: value } }),
-        '{"values":{}}',
-        '{"values":{"BOOT_VALUE":11}}',
-        "null",
-        "{",
-      ]) {
+      // An incomplete map is told the names it misses, as GET tells them.
+      const incomplete = { error: { ...invalidValues.error, missing: ["BOOT_VALUE"] } }
+      for (const [wire, refusal] of [
+        [JSON.stringify({ values: { BOOT_VALUE: value, EXTRA: value } }), invalidValues],
+        ['{"values":{}}', incomplete],
+        ['{"values":{"BOOT_VALUE":11}}', invalidValues],
+        ["null", invalidValues],
+        ["{", invalidValues],
+      ] as const) {
         const response = yield* app.call(path, {
           method: "POST",
           headers: { ...headers, "content-type": "application/json" },
           body: wire,
         })
-        expect(yield* reply(response)).toEqual([400, invalidValues])
+        expect(yield* reply(response)).toEqual([400, refusal])
         expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
         expect(yield* children(app.id)).toEqual([])
       }

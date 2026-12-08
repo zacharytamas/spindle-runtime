@@ -7,7 +7,11 @@ import { bootRequest, describeRequest } from "#runtime/execution/bootstrap.ts"
 // this module writes echoes a name or value the caller sent.
 
 type BootstrapCode = "route_not_found" | "invalid_variables" | "env_request_conflict" | "env_request_expired"
-class BootstrapRefused extends Data.TaggedError("BootstrapRefused")<{ readonly code: BootstrapCode }> {}
+class BootstrapRefused extends Data.TaggedError("BootstrapRefused")<{
+  readonly code: BootstrapCode
+  // Fix round 2, F1: the names the answer leaves missing, which only the graph names and the caller never sent.
+  readonly missing?: ReadonlyArray<string>
+}> {}
 
 const refuse = (code: BootstrapCode) => Effect.fail(new BootstrapRefused({ code }))
 
@@ -44,7 +48,9 @@ export const variables = (method: string, parentId: string, requestId: string, b
     const booted = yield* bootRequest(parentId, requestId, valuesOf(bytes)).pipe(
       Effect.catchTags({
         InvalidValues: () => refuse("invalid_variables"),
-        SubagentEnvRequired: () => refuse("invalid_variables"),
+        // Fix round 2, F1: an answer can switch on an edge that needs more names. The request stays pending for them.
+        SubagentEnvRequired: ({ missing }) =>
+          Effect.fail(new BootstrapRefused({ code: "invalid_variables", missing: [...missing] })),
         // Another live instance holds the relationship's cap, so this create cannot happen now. Nothing was written.
         SubagentMaxInstances: () => refuse("env_request_conflict"),
       }),

@@ -46,9 +46,10 @@ class Refused extends Data.TaggedError("Refused")<{ readonly code: Code }> {}
 // A handler's rejection, whose value the runtime never reads.
 class Rejected extends Data.TaggedError("Rejected") {}
 
-const refusal = (code: Code) => {
+// Bootstrap fix round 2, F1: a POST that leaves names missing lists them, as GET would.
+const refusal = (code: Code, missing?: ReadonlyArray<string>) => {
   const [status, message] = REFUSALS[code]
-  return HttpServerResponse.jsonUnsafe({ error: { code, message } }, { status })
+  return HttpServerResponse.jsonUnsafe({ error: { code, message, ...(missing && { missing }) } }, { status })
 }
 
 // Section 2, rule 2: the runtime's exact routes, the bootstrap's GET and POST (server/bootstrap.ts).
@@ -249,7 +250,7 @@ const respond = Effect.fnUntraced(function* (
   return passThrough(response, Stream.ensuring(body.stream, Fiber.interrupt(expiry)))
 })
 
-const answered = (code: Code) => Effect.succeed(refusal(code))
+const answered = (code: Code, missing?: ReadonlyArray<string>) => Effect.succeed(refusal(code, missing))
 
 // A failure of the runtime itself, which the log reports with fixed text alone.
 const internal = Effect.andThen(Effect.logError("request status 500 internal_error"), answered("internal_error"))
@@ -278,7 +279,7 @@ export const requestApp = (options: RequestOptions = {}) => {
   }).pipe(
     Effect.catchTags({
       Refused: ({ code }) => answered(code),
-      BootstrapRefused: ({ code }) => answered(code),
+      BootstrapRefused: ({ code, missing }) => answered(code, missing),
     }),
     Effect.catch(() => internal),
     Effect.catchDefect(() => internal),
