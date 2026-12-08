@@ -1,4 +1,4 @@
-**Status.** Revised for milestone M5 on 2026-12-08, after GPT-6.2 Astra's review of `95c974d1` found 18 blocking findings (B1 to B18) and 4 notes, and after the operator's decisions of the same day (section 10).
+**Status.** Revised for milestone M5 on 2026-12-08, in two rounds. GPT-6.2 Astra's review of `95c974d1` found 18 blocking findings (B1 to B18) and 4 notes, and its recheck of `68694ebf` left 14 of them open. The operator's decisions and the lead's are in section 10.
 
 It reads Standard Agent Specification 0.2.0 (`f462a67`), `@standardagents/spec` 0.45.13, and `effect` and `@effect/platform-node` 4.1.5 as installed. It settles the M5 items of `docs/plans/milestones.md`: the Client API page, and the 29 statements on other pages that wait for it.
 
@@ -26,14 +26,15 @@ Each fact has one home.
 - **`thread_counts`** holds exact totals for the four filter shapes of a listing (rule 18).
 - **`queue.message_id`** is unique. It is set only on a client send's entry, which reserves the id that `POST messages` returned (rule 23).
 - **`threads.stop_flow`** is the flow that a stop names (rule 25).
-- **`threads.deleting_at`** marks a deletion, and **`threads.purged_at`** marks a tombstone (section 5).
+- **`threads.deleting_at`** marks a deletion, and **`threads.purged_at`** marks a tombstone (section 5). Both arrive with the owner columns, before their first reader. **`deletion_members`** records each deletion's set until its final transaction (rule 27).
 
 Kept in memory, each bounded by what is live (server rule 24):
 
 - tickets (rule 28);
 - connections (rule 30);
 - the `temp.watched` and `temp.frames` tables of the serving connection (rule 33);
-- one redactor per provider attempt that is streaming (rule 37).
+- one redactor per provider attempt that is streaming (rule 37);
+- one deletion lock per tree root (rule 26).
 
 ## 2. The server holds its database
 
@@ -42,13 +43,16 @@ Kept in memory, each bounded by what is live (server rule 24):
    - A command becomes a holder (`RunStore.acquireHolder`) in a transaction that must find no live lease held by another process.
 
    So a server and a command that runs work exclude each other, whichever starts first. Live means `processAlive(pid)`, run inside the transaction. Time never decides, as with runs (thread-ownership M1-6, decisions 2 and 4).
-2. **Who refuses.** While a live lease exists, a second `serve` refuses, and so does every command that would become a holder: `run`, `send`, `chat`, and `recover` without `--force`. Each refuses before it writes, and names the server's pid and start time. These stay available:
-   - `status`, which then reports without repairing, because the server repairs.
-   - `validate`.
-   - `key add` and `key revoke`. A key write runs no work, and rule 31 applies a revocation within one poll.
-3. **A crashed or frozen holder.** The next `serve` takes over a lease whose process is gone, in the same transaction. `spindle recover --force` releases the lease of a frozen server, or of a pid that another program reuses, and prints what it released. That command already releases frozen holders (M1-6 decision 3).
+2. **Who refuses.** While a live lease exists, a second `serve` refuses, and so does every command that would run work or write recovery state: `run`, `send`, `chat`, and `recover`, with or without `--force`. Each refuses before it writes, and names the server's pid and start time.
+
+   A command that writes without becoming a holder checks the lease inside its own write transaction. `status` is one: it repairs only when no live lease exists, and otherwise reports without repairing.
+
+   These stay available while the lease is held: `status`, `validate`, `key add`, and `key revoke`. A key write touches `api_keys` alone and runs no work. Rule 31 applies a revocation within one poll.
+3. **Only death frees a lease.** A lease is free once `processAlive` says its pid is gone. The next `serve` then takes it, in the same transaction that checks it. Nothing releases a live server's lease (decision 6). A frozen server is the operator's to kill.
+
+   With no lease held, `recover --force` works as M1-6 decision 3 says. It still releases a frozen command's runs on a database that no server holds.
 4. **What the lease buys.** Every run, admission, and reported write happens in the serving process. Its effects:
-   - Frames are an in-process publish (section 6).
+   - Frames are an in-process publish (section 7).
    - Stop and deletion are local.
    - Tickets in memory serve the whole API.
    - `serve` recovers lost runs before it listens, so a thread's stored status is its status from then on.
@@ -86,7 +90,9 @@ Kept in memory, each bounded by what is live (server rule 24):
 ## 4. Creating, reading, and changing
 
 14. **One root creation** (B9). The CLI and `POST threads` call one operation in `execution/trigger.ts`. It validates arguments, and installs owner, tags, and the request's `env` in the root's insert transaction, before immediate relationships resolve. So scoped transfers see the `env`. The `env` is sealed (server rule 31) and typed `secret`, the default for a new name (secrets.md §1.4 rule 2). The operation runs `after_thread_created` and starts immediate children as Subagents §3.2 requires. It starts no run of the root (§6 item 2).
-15. **The creatable set** is every local agent and each packed package's entry agents (§5 item 6), less any agent whose side A prompt refuses `{}` as arguments. The Client API carries no arguments, so every listed id stays creatable (§5 item 2). Whether `{}` is accepted is a definition fact computed at startup (server rule 28). `GET agents` returns the set: `title` is the title, or the name; `primary` is false only when the definition sets `primary: false`; and each side's backing comes from the definition (§5, `specification:agents:afee8031`).
+15. **The creatable set** is every local agent and each packed package's entry agents (§5 item 6), less any agent whose side A prompt refuses `{}` as arguments.
+
+    The empty input is validated once, at startup, and kept as a definition fact: the parsed arguments, or a refusal (server rule 28). The listing reads that fact, and `POST threads` passes its parsed arguments to rule 14's operation without validating again. So an agent the listing shows is one that creation accepts, and a refinement that depends on time cannot make them disagree (§5 item 2, B9). `GET agents` returns the set: `title` is the title, or the name; `primary` is false only when the definition sets `primary: false`; and each side's backing comes from the definition (§5, `specification:agents:afee8031`).
 16. **Reads.** A thread read gives the stored row, `agent` (or null when the definition is gone), and `status` from the stored row, which equals `state.status()` under rule 4 (§8). A reason code is sent unmapped, and Spindle's own clients print every code raw. Spindle adds the codes `handoff`, `max_total_turns`, and `handler_error`. That covers the client half of `specification:threads/execution-state:1a0354bc` and `specification:threads/execution-state:7029c151`.
 17. **Message reads** order by `created_at`, then `seq`, the same on every read (§11 items 3, 6, and 9). One deferred read transaction holds the count and the page. `desc` skips `offset` from the newest end and returns the page oldest first. Silent messages are left out unless `includeSilent` is `true`, and so are messages deeper than `depth` (§11 items 4 and 5, `specification:threads/messages:79171656`).
 
@@ -113,24 +119,42 @@ Kept in memory, each bounded by what is live (server rule 24):
 24. **A tool's `queueMessage` is unchanged.** Its entry reserves no id and gets no draft, and a create hook may still choose its id, because no caller was promised one (B8).
 25. **Stop** (B7). One transaction reads the run.
     - With no run in flight, it changes nothing (§15 item 3).
-    - Otherwise it sets `stop_flow` to the run's flow, guarded on `flow_id` and `running`. The settlement transaction reads `stop_flow`, and a run whose flow is named there settles idle with `aborted_by_user`, whatever it carried. The two writes serialize on the writer lock, so either order meets §15 item 2.
+    - Otherwise it sets `stop_flow` to the run's flow, guarded on `flow_id` and `running`.
     - After the commit, the route cancels the execution of that flow (`Execution.cancel`), never whichever run holds the thread by then.
 
-    Settlement clears `stop_flow`. A stop holds no tree, records no message (§15 item 5 is a MAY), and answers without waiting.
+    **The effective outcome is decided first.** Every transaction that settles a flow reads `stop_flow` before anything else. That covers `settle`, `settleLost`, terminate's cascade, and startup recovery.
+
+    When `stop_flow` names the flow, the effective outcome is idle with `aborted_by_user`, whatever the run proposed. The transaction derives everything else from that effective outcome:
+    - whether to continue with queued work (`RunStore.ts`, `settle` returns `continue` only for an effective outcome that is not a stop);
+    - repair and session disposition;
+    - sender receipts;
+    - the outcome that `settle` returns, which `Execution` reports.
+
+    A stop and a settlement serialize on the writer lock, so either order meets §15 item 2. Settlement clears `stop_flow`. A stop holds no tree, records no message (§15 item 5 is a MAY), and answers without waiting.
 
 ## 5. Deleting a thread
 
-26. **Mark and quiesce** (B1). One transaction finds the set: the addressed thread and its descendants, by `parent_id`. It sets `deleting_at`, terminates the set as `RunStore.terminate` does, and deletes its queue entries.
-    - From then on, the fence refuses every write to a marked thread, and `createThread` refuses a marked parent.
-    - A child create that commits before the mark is in the set, because writers serialize (§10 items 1 to 3).
-    - The route then cancels each local run in the set and waits for its settlement. It closes every connection to the set with 1000, and refuses new ones (rule 30) (§10 item 4).
-    - A run that has not settled by the request deadline leaves the delete at 5xx with the marks in place.
-27. **Purge and answer** (B10).
-    - Batches delete each thread's messages, files, values, environment rows, and the waits whose origin is in the set.
-    - One final transaction deletes every thread row and registry row of the set. When the addressed thread's parent lies outside the set, it tombstones that thread instead: `purged_at` is set, and arguments, settings, classifications, and tags are emptied.
-    - Thread rows go last, so a retry finds the whole original set again by `parent_id`.
-    - A wait that an outside parent owns stays with the tombstone, and so does any answer the child committed (`blocking.ts`).
-    - The route answers 200 with every id in the set only after the final commit (§10 items 5, 6, 8, and 9). After that, every route answers 404, the stream route without an upgrade included (§10 item 7).
+26. **Mark and quiesce** (B1). A deletion holds an in-memory lock keyed by its tree's root from the mark to its last transaction, so deletions that intersect run one at a time. Its first transaction does the following:
+    - It finds the set, the addressed thread and its descendants, by `parent_id`.
+    - It records the set in `deletion_members (deletion, thread)`.
+    - It sets `deleting_at` on each thread.
+    - It terminates the set as `RunStore.terminate` does.
+    - It deletes the set's queue entries.
+
+    From then on, the fence refuses every write to a marked thread, and `createThread` refuses a marked parent. A child create that commits before the mark joins the set, because writers serialize (§10 items 1 to 3).
+
+    Then the route does two things, and waits for both:
+    - It cancels each run in the set and waits for its settlement.
+    - It closes every slot of the set, whether an open socket or a pending handshake (rule 29), with 1000. It waits for each socket's close event, because Effect's close writer returns as soon as it calls `ws.close()`.
+
+    If either wait misses the request deadline, the route answers 5xx and keeps every mark. That is the retry path of §10 item 8.
+27. **Purge and answer** (B10). The purge runs in batches, one thread per transaction:
+    - Each batch deletes a thread's messages, files, values, and environment rows, and the waits whose origin is in the set.
+    - A wait that an outside parent owns stays, with the tombstone below, and so does any answer the child committed (`blocking.ts`).
+    - One final transaction deletes every row of the set that still exists, thread and registry rows alike. When the addressed thread's parent lies outside the set, that thread is tombstoned instead: `purged_at` is set, and its arguments, settings, classifications, and tags are emptied.
+    - The same transaction deletes the set's `deletion_members` rows. The route answers 200 with the recorded members.
+
+    A retry reads the recorded set. A thread whose row an intersecting deletion removed first is still reported (§10 items 5, 6, 8, and 9). After the 200, every route answers 404, including the stream route without an upgrade (§10 item 7).
 
 ## 6. The stream
 
@@ -141,15 +165,17 @@ Kept in memory, each bounded by what is live (server rule 24):
     - A ticket is never a bearer credential (§4 item 9).
 29. **The handshake** (B13).
     - Rule 6's steps run, then a request that is not a WebSocket upgrade answers 400 (§16 item 1).
-    - Spindle checks `Upgrade: websocket`, `Sec-WebSocket-Version: 13`, and the key itself, so the `ws` package never writes a refusal of its own.
-    - Each refusal is an HTTP error body (§3.2 item 3).
-    - A connection slot (`--max-streams`, 1,024) is reserved synchronously before any asynchronous check. Past the limit the upgrade answers 503.
+    - Spindle runs every check that `ws` 8.23 makes under Spindle's options: method `GET`, `Upgrade: websocket`, the `Sec-WebSocket-Key` format, `Sec-WebSocket-Version` 8 or 13, and the syntax of `Sec-WebSocket-Protocol`. `perMessageDeflate` is off, so `ws` never parses extensions.
+    - So `ws` never writes a refusal of its own, and every refusal is Spindle's JSON error body (§3.2 item 3).
+    - A test pins one malformed header for each check against the installed `ws`.
+    - A slot (`--max-streams`, 1,024) is reserved synchronously, with its thread id, before any asynchronous check. Past the limit, the upgrade answers 503. A slot counts as open from that reservation until its socket closes, so a pending handshake counts too.
     - The handshake happens when the route acquires the socket's reader (`NodeHttpServer.makeUpgradeHandler` in `@effect/platform-node`), which comes last.
-30. **Subscribe, snapshot, deliver** (B6).
-    - A connection inserts its thread into `temp.watched`, so capture starts.
-    - The hub fiber, between drains, runs one deferred read transaction. It drains `temp.frames` to the existing connections and reads the thread's stored status and `deleting_at`.
-    - That status is the first frame (§16.2 item 1), and the connection then receives every later drain. A change committed before the snapshot is in the snapshot. One committed after it arrives as a frame.
-    - A marked thread's connection closes at once with 1000.
+30. **One registration boundary** (B6).
+    - After the handshake, the connection registers for live frames in an opening state, and buffers any that arrive.
+    - Then the hub fiber, between drains, runs one transaction on the serving connection. That transaction inserts the thread into `temp.watched`, drains `temp.frames` to the connections already open, and reads the thread's status and `deleting_at`.
+    - No other write can run inside that transaction, so it is the connection's boundary. A change committed before it is in the status read, or is history the stream does not carry (§16.2 item 9). Every change committed after it is captured for the connection.
+    - The connection then sends the status as its first frame (§16.2 item 1), then its buffered live frames, then every later drain.
+    - If `deleting_at` is set, the connection closes at once with 1000.
 31. **Heartbeat, revocation, and close.**
     - The reader answers `stream_ping` with `stream_pong` on that connection and ignores every other client frame. It calls nothing that runs work (§16.3).
     - `maxPayload` is 4 KiB, and a larger frame closes the connection with 1009.
@@ -171,31 +197,39 @@ Kept in memory, each bounded by what is live (server rule 24):
     - It drains `temp.frames` in `seq` order, builds each record as a read would at that change (rule 13), and writes it through each connection's filters.
     - A captured run status becomes `thread_status` (§16.2 item 2).
     - A message insert or update becomes `message_data` (§16.2 item 3).
-    - A client send becomes a draft: `status: 'pending'` under its reserved id. A failed delivery ends that draft `failed` (§12 item 9).
+    - A client send becomes a draft under its reserved id (§12 item 9, rule 36).
 35. **Filters.** One predicate per connection decides every frame:
     - depth, for `message_data`, `message_chunk`, and `reasoning_chunk` (§16.2 item 6);
     - `includeSilent`, for `message_data` (§16.2 item 7);
     - the `reasoning` opt-in, for `reasoning_chunk` (§16.2 item 5).
 
     `thread_status` and `event` frames pass unfiltered (§16.2 item 8). Each frame is serialized once, as one JSON text frame.
-36. **Live frames** (B14). `execution/live.ts`'s `LiveFrames` service does nothing by default, and `serve`'s layer writes to connections.
-    - Each provider attempt opens its own draft (`execution/call.ts`). Its id is the attempt's provisional message id. Its role and depth come from `responseMessage` (`execution/response.ts`), so side B's draft is `user`.
-    - Deltas go out as `message_chunk` or `reasoning_chunk` to every connection that the filters admit (§16.2 items 15 and 16).
-    - A draft `message_data` goes to a connection only when the record cannot turn silent for it. That holds when the connection set `includeSilent`, or when no `before_create_message` hook applies to the prompt (a definition fact).
-    - Every exit ends the attempt. A retry or failure flushes the redactor and ends the draft `failed`. Storage flushes it before the commit, so the stored record follows every chunk.
-    - Reasoning fragments are never stored (§16.2 item 12).
+36. **Drafts** (B14). A draft is a `pending` record that Spindle sends before its message is stored. There are two kinds: a client send's, under its reserved id (rule 34), and a provider attempt's.
+    - **Who receives one.** A connection receives a draft only when the stored record cannot be hidden from it. That holds when the connection set `includeSilent`, or when no `before_create_message` hook applies where the message is stored, which is a definition fact. A create hook is the only writer that can make a stored record silent.
+    - **How each ends.** Every draft id a connection received ends on that connection. It ends with the stored record under that id, or with the draft sent again as `failed`. A draft ends `failed` on a failed delivery, a failed or retried attempt, an abort, or a create hook that stored the message under another id.
+    - **Provider attempts.** `execution/live.ts`'s `LiveFrames` service does nothing by default, and `serve`'s layer writes to connections. Each provider attempt opens its own draft in `execution/call.ts`, under the attempt's provisional id. Its role comes from `responseMessage` (`execution/response.ts`), so side B's draft is `user`. Its depth and parent come from the write context that `commitMessage` merges (`execution/messages.ts`).
+    - **Chunks.** Deltas go out as `message_chunk` or `reasoning_chunk` to every connection that the filters admit (§16.2 items 15 and 16). Storage flushes the redactor before the commit, so the stored record follows every chunk. Reasoning fragments are never stored (§16.2 item 12).
 37. **The online redactor** (B2) is server rule 15. One runs per attempt and channel, with the same literal, JSON-escaped, and sanitized forms as `execution/redact.ts`.
 
-    Every classifying write seals first (server rule 32), and the sealing codec bumps a process epoch before the write's SQL runs. The redactor compares that epoch before it releases text. When the epoch has changed, it reloads the run's set first. That read waits for any transaction in flight, because the store has one connection. So each byte is screened against every classification committed before it was released.
-38. **Events.** `state.emit` checks the type, and that the data has JSON text, with `undefined` becoming `null` (Threads §5.2). It enqueues the event synchronously, and the hub screens it at delivery with the thread's set (`specification:threads:b1cf2198`). A relayed handle's event is screened with its chain's full set (subagents.md rule C36), as a taking method in `relayed-gate.ts`.
+    **The effective classification has a version.** Two numbers make it up:
+    - **A process epoch.** It rises before the SQL runs of every write that can change what a thread's rows classify: sealing, which every environment and classification write does first (server rule 32), and `setAgent`, whose change of identity reclassifies existing rows by declared name (`ThreadStore.ts`, `SubagentStore.ts`).
+    - **A count on the run's live set.** It rises on every addition, such as `instanceEnv()` (`thread-state.ts`).
+
+    Before the redactor releases text, it compares both numbers with the ones it last screened under. When either changed, it reloads the run's set, and compares again after the reload. The reload waits for any transaction in flight, because the store has one connection. It releases text only when the version held still across the reload. So every byte is screened against every classification that took effect before the byte left.
+38. **Events** (B3). `state.emit` stays synchronous and returns `void` (Threads §1.2.2).
+    - It checks the type, and that the data has JSON text, with `undefined` becoming `null`. A bad argument throws synchronously (Threads §5.2).
+    - It enqueues the event with the authority it was given.
+    - The hub screens the event at delivery: with the thread's set for a plain handle (`specification:threads:b1cf2198`), or with its chain's full set for a relayed one (subagents.md rule C36). A chain that has ended by then drops the event.
+
+    In `relayed-gate.ts`, `emit` gets a synchronous path, as `queueTool` has under rule C41. It checks the chain it knows, takes its arguments, and enqueues the chain. It is never routed through the asynchronous taking branch.
 
     `tool_call_started` with `{ id, name, progress }`, and `tool_call_done` with `{ id, name, status }`, are sent from the tool lifecycle whenever the thread is watched, whether or not a hook is installed (`tool-lifecycle.ts`, Hooks §5.1 and §5.5).
 39. **Order.** A message's frames are its draft, then its chunks in order, then its stored or failed record (§16.2 item 4). Durable frames follow commit order. Live frames are written synchronously before their message commits.
 
 ## 8. Readings and statements carried in
 
-- **Pending records** exist only on the stream, as drafts (rules 34 and 36). Spindle stores a message once it is complete. That extends DIVERGENCES "Queued input is not a message until the drain stores it", and closes `specification:threads/messages:2d964c36`.
-- **A draft's end.** Client API §16.2 items 10 and 11 make `message_data` replace a draft. Spindle's choice is that every draft it sends ends with a record for its id (rules 34 and 36).
+- **Pending records** exist only on the stream, as drafts (rule 36). Spindle stores a message once it is complete. That extends DIVERGENCES "Queued input is not a message until the drain stores it", and closes `specification:threads/messages:2d964c36`.
+- **A draft's end.** Client API §16.2 items 10 and 11 make `message_data` replace a draft. Spindle's choice is that every draft it sends ends with a record for its id (rule 36).
 - **Message order.** The API orders by `created_at` (§11). History and `getMessages` keep `seq` (message-invariants rule 5).
 - **Required parent hooks** (Agents §6, `specification:agents:33001fe2`). Composing activates them, and existing tests witness that. The disclosure clause binds a composition UI, which Spindle does not ship. The M5-4 audit sets the entry from those facts.
 - **A client's duties** (`specification:threads/client-api:3514aab2`, `specification:threads/client-api:4f3c02b1`) bind clients, and Spindle ships none. The audits decide whether they are `not-testable`.
@@ -211,6 +245,7 @@ Kept in memory, each bounded by what is live (server rule 24):
 - **Server section 14, "Endpoint authentication statuses".** A denied caller gets 403.
 - **Message-invariants rule 2.** A client send keeps its reserved id (rule 23).
 - **Thread-ownership M1-6 decision 9.** Message deletes are allowed on a terminated thread (decision 3).
+- **Thread-ownership M1-6 decision 3.** `recover`, with or without `--force`, refuses while a live server holds the lease (decision 6).
 
 ## 10. Decisions
 
@@ -219,11 +254,14 @@ Kept in memory, each bounded by what is live (server rule 24):
 1. **The server holds its database** (rules 1 to 4). This reverses M4's shared serving. The note settles the open parts:
    - key writes stay allowed;
    - the lease is taken in one `BEGIN IMMEDIATE` transaction against `holders`;
-   - expiry is the process probe alone, and `recover --force` is the way out.
+   - expiry is the process probe alone (decision 6).
 2. **New keys reach only the threads they create.** `--admin` reaches every thread, and M4's keys become admin.
 3. **A message delete commits on a terminated thread.** Updates and value writes stay refused.
 4. **The official client is not used.** That is a constraint, not a question.
 5. **`specification:providers:da82bb5b` is retagged to M7.** Providers §2.1 calls `request.providerOptions` "Runtime overrides", and the send shape (§12) has no such field. It belongs with M7's model configuration. It would change if the Client API gained a per-request options field. M5-3 makes the ledger edit.
+6. **Nothing force-releases a live server's lease** (the lead's call, a two-way door, rules 2 and 3). Only `processAlive` frees a lease. No command settles runs or writes recovery state while a live process holds one. This removes three hazards: a frozen server resuming after a forced release, a recovery write on another connection that the capture never sees, and a former server's tickets.
+
+   The cost: an operator must kill a hung server by its pid. A pid that another program has taken keeps the lease live until that program exits, too. Reopen if a hung server must be recovered without a kill.
 
 ### Decided by this note
 
