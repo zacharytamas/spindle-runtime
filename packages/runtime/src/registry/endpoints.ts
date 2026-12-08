@@ -1,6 +1,6 @@
 import { type EndpointAccess, getEndpointAccess, isThreadEndpoint } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Result } from "effect"
-import { type Issue, issue } from "#runtime/registry/definition.ts"
+import { type Issue, issue, type Package } from "#runtime/registry/definition.ts"
 import { EXTENSIONS } from "#runtime/registry/load-directory.ts"
 import { type ImportFile, LoadError } from "#runtime/registry/load-error.ts"
 import { RESERVED, type Route, routeOf } from "#runtime/server/match.ts"
@@ -14,6 +14,8 @@ export interface Endpoint extends Route {
   readonly value: (...args: ReadonlyArray<unknown>) => unknown
   readonly controller: boolean
   readonly access: EndpointAccess
+  // Server rule 36 and defect 13: the package of a packed endpoint, whose namespace its code resolves names in.
+  readonly package: Package | undefined
 }
 
 export interface DiscoveredEndpoint {
@@ -22,6 +24,7 @@ export interface DiscoveredEndpoint {
   // The file path below agents/api/ without its extension, or the packed key.
   readonly spec: string
   readonly load: Effect.Effect<unknown, LoadError>
+  readonly package?: Package
 }
 
 const isEndpoint = (value: unknown): value is Endpoint["value"] => typeof value === "function"
@@ -116,6 +119,7 @@ export const endpointTable = Effect.fn("endpointTable")(function* (
       value,
       controller: !isThreadEndpoint(value),
       access: getEndpointAccess(value),
+      package: source.package,
     })
   }
   return endpoints

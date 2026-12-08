@@ -95,7 +95,7 @@ const collectEndpoints = (
   }
   for (const [key, loader] of Object.entries(loaders)) {
     const at = `threadEndpoints.${key}`
-    endpoints.push({ file: pkg.file, path: at, spec: key, load: loading(pkg.file, name, at, loader) })
+    endpoints.push({ file: pkg.file, path: at, spec: key, load: loading(pkg.file, name, at, loader), package: pkg })
   }
 }
 
