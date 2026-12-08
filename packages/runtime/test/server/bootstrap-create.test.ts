@@ -1,0 +1,284 @@
+import { describe, expect, it } from "@effect/vitest"
+import { defineAgent, defineModel, definePrompt, defineTool, type ToolResult } from "@standardagents/spec"
+import { Effect, Fiber } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { z } from "zod"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { sendMessage } from "#runtime/execution/trigger.ts"
+import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { invoke } from "#runtime/test/execution/tree-fixtures.ts"
+import { calls } from "#runtime/test/execution/upward-fixtures.ts"
+import { appLayer, credential, json, missing, open } from "#runtime/test/server/app.ts"
+import { children, conflict, dayMicros, payload, posted } from "#runtime/test/server/bootstrap-fixtures.ts"
+import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+
+const requests = SqlClient.use((sql) =>
+  Effect.gen(function* () {
+    if (!(yield* sql`SELECT name FROM sqlite_schema WHERE name='env_requests'`).length) return []
+    return yield* sql<{
+      id: string
+      input_json: string
+      validated_json: string
+      created_at: number
+      expires_at: number
+      status: string
+    }>`
+    SELECT id,input_json,validated_json,created_at,expires_at,status FROM env_requests ORDER BY rowid`
+  }),
+)
+
+const worker = defineAgent({ name: "worker", sideA: { prompt: "notes", stopOnResponse: true }, sideB: { human: true } })
+const notes = definePrompt({
+  name: "notes",
+  prompt: "Handle the topic.",
+  model: "notes",
+  toolDescription: "Worker",
+  requiredSchema: z.object({ topic: z.string().trim() }),
+})
+const relation = {
+  agent: "worker",
+  as: "work",
+  parentCommunication: "explicit" as const,
+  initUserMessageProperty: "topic",
+  scopedEnv: ["BOOT_PIN", "REGION"],
+}
+
+// These are actual model-selected tool entries. Hold the parent's next provider turn open while the client answers.
+const scenario = (entries: string[], changes: Partial<ExtendedSetup> = {}) => {
+  const ready = gate(),
+    release = gate()
+  const results: ToolResult[] = []
+  const tool = (name: string) =>
+    defineTool({
+      description: "Create a worker",
+      uses: ["subagent_create"],
+      execute: async (s) => {
+        results.push(await s.invokeTool("subagent_create", { ...payload(`  ${name} topic  `), name }))
+        return ok("checked")
+      },
+    })
+  const provider = new ScriptedProvider([
+    ...entries.map((name) => calls(name)),
+    async () => {
+      ready.release()
+      await release.opened
+      return { text: "finished" }
+    },
+  ])
+  const layer = makeLayer({
+    provider,
+    tools: Object.fromEntries(entries.map((name) => [name, tool(name)])),
+    prompt: { tools: entries.map((name) => ({ name, env: { REGION: `region-for-${name}` } })) },
+    side: { subagents: [relation], stopOnResponse: true },
+    agents: [worker],
+    prompts: [notes],
+    models: [
+      defineModel({ name: "notes", model: "notes", provider: new ScriptedProvider([{ text: "finished" }]).factory }),
+    ],
+    ...changes,
+  })
+  const run = Effect.fn(function* (id: string) {
+    const sending = yield* Effect.forkScoped(sendMessage(id, "start"))
+    yield* Effect.addFinalizer(() => Effect.sync(release.release))
+    yield* Effect.raceFirst(
+      Effect.promise(() => ready.opened),
+      Effect.flatMap(Fiber.join(sending), (run) =>
+        Effect.die(new Error(`Parent stopped before the create: ${JSON.stringify(run.outcome)}`)),
+      ),
+    )
+  })
+  return { results, layer, run }
+}
+
+const requestId = (r: ToolResult | undefined, missing: string[]) => {
+  expect(r).toMatchObject({ status: "error", error_code: "subagent_env_required" })
+  expect(r?.error_data).toEqual({ missing, requestId: expect.any(String) })
+  const id = r?.error_data?.requestId
+  expect.assert(typeof id === "string" && id.length > 0)
+  return id
+}
+
+describe("bootstrap create", () => {
+  for (const kind of ["invalid arguments", "missing attachment"] as const) {
+    it.live(`rejects ${kind} before recording a variable request`, () =>
+      Effect.gen(function* () {
+        const app = yield* open({}, "bootstrap_parent")
+        const args = kind === "invalid arguments" ? { topic: 12 } : { topic: "valid", files: ["/missing"] }
+        const r = yield* invoke(app.id, "subagent_create", { ...payload(), arguments: args })
+        expect(yield* requests).toEqual([])
+        expect(yield* children(app.id)).toEqual([])
+        if (kind === "invalid arguments")
+          expect(r).toMatchObject({
+            status: "error",
+            error_code: "subagent_arguments_required",
+            error_data: { missing: [], invalid: ["topic"] },
+          })
+        else expect(r.error).toBe("Spindle copied none of the attachments, because /missing does not exist.")
+        expect(r.error_data ?? {}).not.toHaveProperty("requestId")
+      }).pipe(Effect.provide(appLayer())),
+    )
+  }
+})
+
+describe("bootstrap identity", () => {
+  it.live("gives each entry its own request and boots only the selected entry with its original payload", () => {
+    const s = scenario(["west", "east"])
+    return Effect.gen(function* () {
+      const app = yield* open()
+      const { headers } = yield* credential
+      yield* s.run(app.id)
+      const west = requestId(s.results[0], ["BOOT_PIN"]),
+        east = requestId(s.results[1], ["BOOT_PIN"])
+      expect(west).not.toBe(east)
+      expect(yield* SqlClient.use((sql) => sql`SELECT name FROM spindle_migrations WHERE migration_id=23`)).toEqual([
+        { name: "env_requests" },
+      ])
+      const rows = yield* requests
+      expect(
+        rows.map((r) => [r.id, JSON.parse(r.input_json), JSON.parse(r.validated_json), r.expires_at - r.created_at]),
+      ).toEqual(
+        [
+          [west, "west"],
+          [east, "east"],
+        ].map(([id, name]) => [id, { ...payload(`  ${name} topic  `), name }, { topic: `${name} topic` }, dayMicros]),
+      )
+      expect(yield* children(app.id)).toEqual([])
+      const entered = crypto.randomUUID()
+      expect(yield* json(yield* app.call(`variables/${east}`, { headers }))).toEqual({
+        required: expect.arrayContaining(["BOOT_PIN", "REGION"]),
+        missing: ["BOOT_PIN"],
+      })
+      const post = yield* app.call(`variables/${east}`, posted(headers, { BOOT_PIN: entered }))
+      const [child] = yield* children(app.id)
+      expect.assert(child)
+      expect([post.status, yield* json(post)]).toEqual([201, { reference: child.id }])
+      const store = yield* ThreadStore
+      expect(yield* store.getThread(child.id)).toMatchObject({
+        agentId: "worker",
+        creationArguments: { topic: "east topic" },
+      })
+      expect((yield* store.getEnv(child.id, "REGION"))?.value).toBe("region-for-east")
+      expect((yield* store.getEnv(child.id, "BOOT_PIN"))?.value).toBe(entered)
+      expect((yield* requests).map((r) => [r.id, r.status])).toEqual([
+        [west, "pending"],
+        [east, "consumed"],
+      ])
+      expect(yield* children(app.id)).toHaveLength(1)
+    }).pipe(Effect.provide(s.layer))
+  })
+})
+
+describe("bootstrap graph", () => {
+  it.live("GET resolves a missing immediate-grandchild name at its own edge and POST transfers it there", () => {
+    const mid = defineAgent({
+      ...worker,
+      sideA: { prompt: "notes", subagents: [{ agent: "leaf", immediate: { scopedEnv: ["DEEP", "LOCAL"] } }] },
+    })
+    const leaf = defineAgent({ name: "leaf", sideA: { prompt: "notes" }, sideB: { human: true } })
+    const s = scenario(["launch"], {
+      agent: { env: { DEEP: "root-only", LOCAL: "wrong-scope" } },
+      side: { stopOnResponse: true, subagents: [{ ...relation, scopedEnv: ["REGION"] }] },
+      agents: [mid, leaf],
+      prompts: [definePrompt({ ...notes, env: { LOCAL: "middle-scope" } })],
+    })
+    return Effect.gen(function* () {
+      const app = yield* open()
+      const { headers } = yield* credential
+      yield* s.run(app.id)
+      const id = requestId(s.results[0], ["DEEP"])
+      expect(yield* children(app.id)).toEqual([])
+      const get = yield* app.call(`variables/${id}`, { headers })
+      const names = z
+        .object({ required: z.array(z.string()), missing: z.array(z.string()) })
+        .strict()
+        .parse(yield* json(get))
+      expect([get.status, names.required.sort(), names.missing]).toEqual([200, ["DEEP", "LOCAL", "REGION"], ["DEEP"]])
+      const value = crypto.randomUUID()
+      const boot = yield* app.call(`variables/${id}`, posted(headers, { DEEP: value }))
+      const [middle] = yield* children(app.id)
+      expect.assert(middle)
+      const [grandchild] = yield* children(middle.id)
+      expect.assert(grandchild)
+      expect([boot.status, yield* json(boot)]).toEqual([201, { reference: middle.id }])
+      const store = yield* ThreadStore
+      expect(yield* store.getEnv(middle.id, "DEEP")).toBeUndefined()
+      expect((yield* store.getEnv(grandchild.id, "DEEP"))?.value).toBe(value)
+      expect((yield* store.getEnv(grandchild.id, "LOCAL"))?.value).toBe("middle-scope")
+    }).pipe(Effect.provide(s.layer))
+  })
+})
+
+describe("bootstrap refusal fence", () => {
+  it.live("a parent terminated while its child arguments are being validated leaves no request", () => {
+    const entered = gate(),
+      release = gate()
+    const validating = definePrompt({
+      ...notes,
+      requiredSchema: z.object({ topic: z.string() }).refine(async () => {
+        entered.release()
+        await release.opened
+        return true
+      }),
+    })
+    const setup = makeLayer({
+      provider: new ScriptedProvider([]),
+      agents: [worker],
+      prompts: [validating],
+      side: { subagents: [relation] },
+    })
+    return Effect.gen(function* () {
+      const app = yield* open()
+      const call = yield* Effect.forkScoped(invoke(app.id, "subagent_create", payload()))
+      yield* Effect.addFinalizer(() => Effect.sync(release.release))
+      const first = yield* Effect.raceFirst(
+        Effect.as(
+          Effect.promise(() => entered.opened),
+          "validation",
+        ),
+        Effect.as(Fiber.await(call), "refusal"),
+      )
+      expect(first, "the missing variables must not bypass child validation").toBe("validation")
+      yield* RunStore.use((s) => s.terminate(app.id, external))
+      release.release()
+      yield* Fiber.await(call)
+      expect(yield* requests).toEqual([])
+      expect(yield* children(app.id)).toEqual([])
+    }).pipe(Effect.provide(setup))
+  })
+})
+
+describe("temporary bootstrap endpoint", () => {
+  it.live("the refusal ID opens GET under the runtime prefix until a successful POST consumes it", () => {
+    const s = scenario(["launch"])
+    return Effect.gen(function* () {
+      const app = yield* open({ prefix: "/runtime/v1" })
+      const { headers } = yield* credential
+      yield* s.run(app.id)
+      const id = requestId(s.results[0], ["BOOT_PIN"])
+      const path = `variables/${id}`
+      const get = yield* app.call(path, { headers })
+      const fields = z
+        .object({ required: z.array(z.string()), missing: z.array(z.string()) })
+        .strict()
+        .parse(yield* json(get))
+      expect([get.status, fields.required.sort(), fields.missing]).toEqual([200, ["BOOT_PIN", "REGION"], ["BOOT_PIN"]])
+      const data = posted(headers, { BOOT_PIN: crypto.randomUUID() })
+      const accepted = yield* app.call(path, data)
+      const [child] = yield* children(app.id)
+      expect.assert(child)
+      expect([accepted.status, yield* json(accepted)]).toEqual([201, { reference: child.id }])
+      const after = yield* app.call(path, { headers })
+      const replay = yield* app.call(path, data)
+      expect([after.status, yield* json(after), replay.status, yield* json(replay)]).toEqual([
+        404,
+        missing,
+        409,
+        conflict,
+      ])
+      expect(yield* children(app.id)).toEqual([child])
+    }).pipe(Effect.provide(s.layer))
+  })
+})
