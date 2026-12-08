@@ -11,6 +11,7 @@ import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { nowMicros } from "#runtime/store/database.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { polls } from "#runtime/test/execution/durable-work-fixtures.ts"
 import { holdingConnection } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import {
@@ -378,6 +379,20 @@ const olderHandle = () =>
     expect(yield* rowsOf(state.threadId)).toEqual([])
   }).pipe(Effect.provide(worker()))
 
+// Fix round 2, F7: the insert also reads what the tree's admissions sealed, so a handle older than the seal refuses a
+// value that only a sibling's environment and the tree's classifications hold.
+const sealedForTree = () =>
+  Effect.gen(function* () {
+    const root = yield* own
+    const child = yield* stateAtRest((yield* seedChild(root.threadId, "assistant")).id)
+    const sealed = crypto.randomUUID()
+    yield* Effect.promise(() => child.setEnv("KEY", sealed, { type: "secret" }))
+    yield* Effect.promise(() => child.queueMessage({ role: "user", content: "ordinary" }))
+    expect(yield* ThreadStore.use((s) => s.classified(root.threadId))).toContain(sealed)
+    const refusal = yield* Effect.promise(() => attempt(() => root.scheduleEffect("alarm", { label: sealed }, 99_999)))
+    expect({ refusal, rows: yield* rowsOf(root.threadId) }).toEqual({ refusal: "SecretInArguments", rows: [] })
+  }).pipe(Effect.provide(worker()))
+
 const marker = "zq_secret_43809"
 const rejection = (call: () => Promise<unknown>) =>
   call().then(
@@ -479,6 +494,8 @@ describe("scheduled effect admission", () => {
   it.effect("stores the snapshot the schema did not see and validates it once per run", preprocessedArgs)
 
   it.effect("refuses a value another handle classified before the insert", olderHandle)
+
+  it.effect("refuses a value the tree's classifications sealed before the insert", sealedForTree)
 
   it.effect("refuses a classified name and returns fixed text for an unknown name or a throwing schema", classifiedName)
 

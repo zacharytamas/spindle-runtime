@@ -4,6 +4,7 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { SecretInArguments } from "#runtime/execution/admission.ts"
 import { holdsSecret, redactor } from "#runtime/execution/redact.ts"
+import { classifiedOf } from "#runtime/store/classified.ts"
 import {
   type Database,
   fullSetOf,
@@ -66,16 +67,26 @@ export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string)
     yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${flowId}`
   })
 
+// Fix round 2, F7 and F8: everything classified for a thread's effects when the caller's transaction reads it, the
+// caller's live set with the thread's classified rows, a crossing's full set, and what its tree's admissions sealed.
+const knownAt = (sql: SqlClient, threadId: string, secrets: ChildSecrets, origin?: WriteOrigin) =>
+  Effect.gen(function* () {
+    const known = yield* classifiedAt(sql, threadId, secrets)
+    const full = origin && (yield* fullSetOf(sql, origin))
+    for (const value of [...(full ?? []), ...(yield* classifiedOf(sql, threadId))]) known.add(value)
+    return known
+  })
+
 // Rule 36: the row is fenced on the caller's origin. Fix round 1, F7 and F8: its name, target and arguments are checked
-// at commit against the crossing's full set, or the thread's classifications read in this transaction, so a value
-// another handle classified after this one's set was made is refused too.
+// at commit against everything known then, so a value another handle classified after this one's set was made is
+// refused too.
 const admission = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("RunStore.scheduleEffect")(
     function* (threadId: string, effect: NewEffect, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      const known = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, threadId, secrets))
+      const known = yield* knownAt(sql, threadId, secrets, origin)
       if (holdsSecret(known, effect.args, effect.name, effect.target)) return yield* new SecretInArguments()
       const id = crypto.randomUUID()
       const now = yield* nowMicros
