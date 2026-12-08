@@ -2,6 +2,7 @@ import { Effect, type FileSystem, Layer, type Path, Result } from "effect"
 import { readDefinition } from "#platform"
 import { configured } from "#runtime/execution/definition-facts.ts"
 import { type Definition, type Issue, issue, type Kind } from "#runtime/registry/definition.ts"
+import { discoverEndpoints, endpointTable } from "#runtime/registry/endpoints.ts"
 import { loadDirectory } from "#runtime/registry/load-directory.ts"
 import {
   describeImportFailure,
@@ -21,12 +22,14 @@ export class Registry extends Service {
     Layer.effect(
       Registry,
       Effect.gen(function* () {
-        const [local, npm] = yield* Effect.all([loadDirectory(root, importFile), packageDirs(root, "npm")], {
-          concurrency: 2,
-        })
+        const [local, npm, api] = yield* Effect.all(
+          [loadDirectory(root, importFile), packageDirs(root, "npm"), discoverEndpoints(root, importFile)],
+          { concurrency: 3 },
+        )
         const packed = yield* loadPackages(root, importFile, npm.directories)
         const found = [...local.definitions, ...packed.definitions]
-        const issues = [...local.issues, ...npm.issues, ...packed.issues]
+        const issues = [...local.issues, ...npm.issues, ...api.issues, ...packed.issues]
+        const endpoints = yield* endpointTable([...api.endpoints, ...packed.endpoints], issues)
         const results = yield* Effect.forEach(found, loadValue, { concurrency: 16 })
         const loadedNames = new Map<string, Definition>()
         const definitions = results.map(({ source, result }) => {
@@ -44,6 +47,7 @@ export class Registry extends Service {
           definitions,
           issues,
           packages: packed.packages,
+          endpoints,
           ...definitionIndex(definitions, packed.packages, issues, packed.declared),
         })
       }),

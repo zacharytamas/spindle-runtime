@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
-import { PlatformLive } from "#platform"
-import { queueFixtureArgs as project, setup, spindle, threadIn } from "#runtime/test/cli/processes.ts"
+import { SqlClient } from "effect/sql/SqlClient"
+import { PlatformLive, SqliteLive } from "#platform"
+import { exists, queueFixtureArgs as project, query, setup, spindle, threadIn } from "#runtime/test/cli/processes.ts"
+import { openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
 
 it.live(
   "run, send and chat reject invalid tool limits before starting with one diagnostic and exit 1",
@@ -16,15 +18,17 @@ it.live(
       expect(yield* seed.exit).toBe(0)
       const thread = yield* threadIn(seed)
       const cases = [
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["0"], issue: /above 0/ },
-        { cmd: ["send", thread, "-m", "go"], limits: ["hold=-1"], issue: /above 0/ },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["0"], issue: /from 0\.001 to/ },
+        { cmd: ["send", thread, "-m", "go"], limits: ["hold=-1"], issue: /from 0\.001 to/ },
         { cmd: ["chat", "assistant"], limits: ["bogus=1"], issue: /no tool.*bogus/ },
         { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=1", "hold=2"], issue: /hold.*twice/ },
         { cmd: ["run", "assistant", "-m", "go"], limits: ["=2"], issue: /NAME=SECONDS/ },
         { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=1=2"], issue: /NAME=SECONDS/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["NaN"], issue: /finite/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["Infinity"], issue: /finite/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=-Infinity"], issue: /finite/ },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["NaN"], issue: /from 0\.001 to/ },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["Infinity"], issue: /from 0\.001 to/ },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=-Infinity"], issue: /from 0\.001 to/ },
+        // M4-3b fix round 3: a limit that rounds below 1 ms would end every call before its code ran.
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["0.0004"], issue: /from 0\.001 to/ },
       ]
       for (const { cmd, limits, issue } of cases) {
         const child = yield* spindle(gate, [...cmd, ...flags, ...limits.flatMap((v) => ["--tool-timeout", v])])
@@ -33,6 +37,70 @@ it.live(
         expect(child.err).toEqual([expect.stringMatching(/^spindle: --tool-timeout /)])
         expect(child.err[0]).toMatch(issue)
       }
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  60_000,
+)
+
+// M4-3b fix round 4: at 6cf5af7d a fresh database was created, migrated and bound to the project before the tool limits
+// were read, so a refused command left a database behind. Every flag is now checked before the command creates or binds
+// one, and a command that names a thread in a database that does not exist creates none.
+it.live(
+  "refuses invalid tool limits and an unreadable script before it creates or binds a database",
+  () =>
+    Effect.gen(function* () {
+      const { gate, db, at } = yield* setup
+      const flags = [...project, "--db", db]
+      const cases = [
+        { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "0"], issue: /from 0\.001 to/ },
+        { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "hold=-1"], issue: /from 0\.001 to/ },
+        { cmd: ["send", crypto.randomUUID(), "-m", "go"], more: ["--tool-timeout", "0"], issue: /from 0\.001 to/ },
+        { cmd: ["chat", "assistant"], more: ["--tool-timeout", "bogus=1"], issue: /no tool.*bogus/ },
+        {
+          cmd: ["chat", "assistant", "--thread", crypto.randomUUID()],
+          more: ["--tool-timeout", "x"],
+          issue: /--tool-timeout takes a number/,
+        },
+        {
+          cmd: ["run", "assistant", "-m", "go"],
+          more: ["--script", at("missing.json")],
+          issue: /cannot read the script/,
+        },
+      ]
+      for (const { cmd, more, issue } of cases) {
+        const child = yield* spindle(gate, [...cmd, ...flags, ...more])
+        expect([cmd[0], more, yield* child.exit, yield* exists(db)]).toEqual([cmd[0], more, 1, false])
+        expect(child.err.join("\n")).toMatch(issue)
+      }
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  60_000,
+)
+
+// M4-3b final check: at a8c19925 a refused send on a legacy file migrated it to the current schema and bound it to the
+// command's key before it read its flags, which cut off a reader of the old schema. The flags are now read first.
+it.live(
+  "refuses a send's invalid tool limit or unreadable script before it migrates or binds a legacy database",
+  () =>
+    Effect.gen(function* () {
+      const { gate, db, at } = yield* setup
+      yield* Effect.gen(function* () {
+        yield* openPreM4
+        const sql = yield* SqlClient
+        yield* sql`INSERT INTO threads(id,parent_id,agent_id,arguments,created_at,initialized_at)
+          VALUES ('legacy',NULL,'assistant','{}',0,1)`
+      }).pipe(Effect.provide(SqliteLive({ filename: db })))
+      const schema = query(db, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+      const before = yield* schema
+      for (const more of [
+        ["--tool-timeout", "0"],
+        ["--script", at("missing.json")],
+      ]) {
+        const child = yield* spindle(gate, ["send", "legacy", "-m", "go", ...project, "--db", db, ...more])
+        expect([more, yield* child.exit]).toEqual([more, 1])
+      }
+      expect(yield* schema).toEqual(before)
+      expect(yield* query(db, "SELECT max(migration_id) AS version FROM effect_sql_migrations")).toEqual([
+        { version: 16 },
+      ])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   60_000,
 )

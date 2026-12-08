@@ -1,11 +1,12 @@
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { lazyHttpServer } from "#runtime/platform/Platform.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 export { openChatTerminal } from "#runtime/platform/chat-terminal.ts"
-export { keyId, open, seal } from "#runtime/platform/cipher.ts"
+export { keyId, open, openClassifications, seal, sealClassifications, sha256Hex } from "#runtime/platform/cipher.ts"
 export { isolateDefinitionLoads, readDefinition } from "#runtime/platform/definition-load.ts"
-export { Interrupts, runMain } from "#runtime/platform/interrupts.ts"
+export { Interrupts, runMain, Terminations } from "#runtime/platform/interrupts.ts"
 export { processAlive } from "#runtime/platform/process-alive.ts"
 
 export const processId = process.pid
@@ -23,3 +24,15 @@ export const isMain = (meta: ImportMeta): boolean => {
     return false
   }
 }
+
+// M4-3b fix round 4: Bun serves through its node:http too. Bun.serve, and the Effect layer over it, drop every reply on
+// a connection whose next request is pipelined while the first handler waits across an event-loop task, and Bun's
+// node:http answers both in order. One listener also gives both runtimes the same framing and body limit.
+export const HttpServerLive = lazyHttpServer(async () => {
+  const [{ createServer }, { layerServer }] = await Promise.all([
+    import("node:http"),
+    import("@effect/platform-node/NodeHttpServer"),
+  ])
+  return ({ port, host, gracefulShutdownTimeout }) =>
+    layerServer(() => createServer(), { port, host, gracefulShutdownTimeout })
+})

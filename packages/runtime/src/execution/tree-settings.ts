@@ -1,5 +1,6 @@
 import type { LLMProviderInterface } from "@standardagents/spec"
 import { Console, Duration, Effect, Logger } from "effect"
+import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import type { RootFacts } from "#runtime/store/model.ts"
@@ -19,17 +20,19 @@ const storedSettings = (settings: ExecutionOptions, local: string | undefined) =
 
 // Fix round 1, item 7: each local provider a send of this process installed, by identity, so a root it pins runs that
 // provider for every claim of this holder. The tokens are bounded by the providers the caller passes, not by threads.
+// Follow-up item 16: a provider joins the maps only once its send's admission commits, so a refused send keeps none.
 const localProviders = () => {
   const tokens = new Map<LLMProviderInterface, string>()
   const installed = new Map<string, LLMProviderInterface>()
+  let next = 0
   return {
     token: (provider: LLMProviderInterface) => {
-      const known = tokens.get(provider)
-      if (known !== undefined) return known
-      const token = String(tokens.size + 1)
-      tokens.set(provider, token)
-      installed.set(token, provider)
-      return token
+      const token = tokens.get(provider) ?? String(++next)
+      const install = () => {
+        tokens.set(provider, token)
+        installed.set(token, provider)
+      }
+      return { token, install }
     },
     get: (token: unknown) => (typeof token === "string" ? installed.get(token) : undefined),
   }
@@ -81,14 +84,20 @@ const noRelease = () => {}
 // with the send's settings (rule C3). Any other claim reads its tree's root under the write lock: the stored settings
 // over this process's defaults, the installed local provider on a root this holder pinned and the project's providers
 // on a root a send left unpinned, and the printing set of the tree's live work in this process, or the defaults' set.
-export const claimSelection = (defaults: ExecutionOptions, holderId: string) => {
+// Follow-up item 11: a server's sends store their own options only, so serve's flags stay the claimant's defaults.
+export const claimSelection = (defaults: ExecutionOptions, holderId: string, persistDefaults = true) => {
   const providers = localProviders()
   const printing = printingSets()
   return {
     send: (options: ExecutionOptions) => {
       const settings = { ...defaults, ...options }
       const local = settings.provider && providers.token(settings.provider)
-      return { settings, human: { settings: storedSettings(settings, local), scriptHolder: local ? holderId : null } }
+      const stored = storedSettings(persistDefaults ? settings : options, local?.token)
+      return {
+        settings,
+        human: { settings: stored, scriptHolder: local ? holderId : null },
+        admitted: local?.install ?? noRelease,
+      }
     },
     // A send's printing set for its tree, from its admission. The send releases it when it returns.
     install: printing.install,
@@ -112,6 +121,20 @@ export const claimSelection = (defaults: ExecutionOptions, holderId: string) => 
       }
     },
   }
+}
+
+// Review finding 6 and follow-up items 10 and 16: the one set a run redacts with. A direct run links its call's set with
+// its tree's printing set, and the set starts with every value its tree's admissions classified.
+export const runSecrets = (
+  settings: ExecutionOptions,
+  { secrets, classified = [] }: { readonly secrets?: Set<string>; readonly classified?: ReadonlyArray<string> },
+) => {
+  const set =
+    secrets && settings.secrets && secrets !== settings.secrets
+      ? new LinkedSecrets(secrets, settings.secrets)
+      : (secrets ?? settings.secrets ?? new Set())
+  for (const value of classified) set.add(value)
+  return set
 }
 
 // The settings a run reads: stored tool limits become the lookup the tools call.

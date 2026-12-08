@@ -3,6 +3,8 @@
   "supportEntry": [
     "packages/runtime/scripts/{hook,oversized-write,queue,step,store}-probe.ts",
     "packages/runtime/scripts/crossings.ts",
+    "packages/runtime/scripts/pipeline-probe.ts",
+    "packages/runtime/scripts/raw-http.ts",
     "packages/runtime/scripts/recording-endpoint.ts",
     "packages/runtime/test/store/sealed-peer.ts",
     "packages/conformance/fixtures/generate-large.mjs",
@@ -21,6 +23,10 @@
     {
       "file": "packages/runtime/src/registry/Registry.ts",
       "exports": ["Registry"]
+    },
+    {
+      "file": "packages/runtime/test/server/app.ts",
+      "exports": ["invalid", "open"]
     }
   ],
   "rules": {

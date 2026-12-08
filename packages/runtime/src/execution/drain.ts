@@ -2,6 +2,7 @@ import type { AttachmentRef } from "@standardagents/spec"
 import { Effect } from "effect"
 import { learnDefaults } from "#runtime/execution/env.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
+import { nextDelivery } from "#runtime/execution/next-delivery.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
 import type { SideScope, ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import { callStarted, completeCall, hookCall } from "#runtime/execution/tool-lifecycle.ts"
@@ -19,7 +20,6 @@ import {
 import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
-import { RunStore } from "#runtime/store/RunStore.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
 // references through, and only the runtime sets subagent_id.
@@ -145,11 +145,10 @@ export const deliverQueued = Effect.fnUntraced(function* (
 // something to act on: a queued tool, or a message from the other side's perspective.
 export const drainQueue = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope) {
   const { record, run, delivery } = thread
-  const runStore = yield* RunStore
   let drained = false
   let prompted = false
   while (!run.stopAtBoundary() && !run.turns.handoff) {
-    const entry = yield* runStore.nextQueued(delivery.threadId, { flowId: run.flowId })
+    const entry = yield* nextDelivery(delivery.threadId, run)
     if (entry === undefined || entry.kind === "agent" || queueRecipient(thread.sides, entry).side !== side.turn.side)
       break
     drained = true

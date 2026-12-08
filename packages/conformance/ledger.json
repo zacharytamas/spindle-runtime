@@ -68,9 +68,11 @@
 		"reason": "Whether an agent is an internal helper is the author's intent. The runtime reads entryAgents as given."
 	},
 	"distribution:packaging:d00eb5d2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread request paths > returns the specified status and error envelope for missing id, route, method and thread"
+		],
 		"reason": ""
 	},
 	"getting-started:examples:f31af4c7": {
@@ -1105,15 +1107,16 @@
 		"reason": "A child process writes the value and exits, and this process reads it from the file. A redeploy keeps the value when it keeps the database file."
 	},
 	"infrastructure:runtime:70e01371": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/store/threads.test.ts > ThreadStore > key-value store > setValue makes a value visible to every later getValue on the same thread",
 			"packages/runtime/test/store/threads.test.ts > ThreadStore > key-value store > a key that is not well-formed Unicode fails with KeyNotWellFormed and never aliases another key",
 			"packages/runtime/test/conformance.test.ts > step loop > S34 keeps a tool's key-value writes for later executions of the same thread and only that thread",
-			"packages/runtime/test/conformance.test.ts > hooks > H20 lets hooks and tools read each other's key-value writes in one thread"
+			"packages/runtime/test/conformance.test.ts > hooks > H20 lets hooks and tools read each other's key-value writes in one thread",
+			"packages/runtime/test/server/output.test.ts > endpoint state at rest > uses the same durable values across endpoint requests and direct tool executions at rest"
 		],
-		"reason": "Tools and hooks read every value an earlier tool, hook, or execution wrote. M4 owes the same store behind endpoints."
+		"reason": ""
 	},
 	"infrastructure:runtime:534e316a": {
 		"status": "covered",
@@ -4028,57 +4031,132 @@
 		"reason": ""
 	},
 	"specification:threads/endpoints:565fde58": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread request paths > matches every case-insensitive method suffix and defaults an unsuffixed file to GET"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:da04df66": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread request paths > returns the specified status and error envelope for missing id, route, method and thread"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:06a36156": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/intake.test.ts > request ownership > returns fixed failures for throws and non-Responses and logs only request metadata"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:261291fb": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/access.test.ts > thread access policy > refuses a denied caller before invocation and exposes the policy result on public routes"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:51c47124": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/access.test.ts > endpoint access > resolves only a verified bearer key and projects the caller on public and default-access endpoints"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:a89e68dd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/access.test.ts > endpoint access > resolves only a verified bearer key and projects the caller on public and default-access endpoints"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:8f757f62": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/access.test.ts > endpoint access > resolves only a verified bearer key and projects the caller on public and default-access endpoints",
+			"packages/runtime/test/server/access.test.ts > thread access policy > refuses a denied caller before invocation and exposes the policy result on public routes"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:a9652b83": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread request paths > returns the specified status and error envelope for missing id, route, method and thread"
+		],
 		"reason": ""
 	},
 	"specification:threads/endpoints:0e60eb84": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread request paths > returns the specified status and error envelope for missing id, route, method and thread"
+		],
+		"reason": ""
+	},
+	"specification:threads/endpoints:b7c40afd": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes root index",
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes nested index with trailing slash"
+		],
+		"reason": ""
+	},
+	"specification:threads/endpoints:9cb34727": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes static precedence",
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes dynamic precedence",
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes catch-all beside the runtime route"
+		],
+		"reason": ""
+	},
+	"specification:threads/endpoints:d59f9da5": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes dynamic precedence",
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes multi-segment capture",
+			"packages/runtime/test/server/routes.test.ts > thread routing > routes empty catch-all capture"
+		],
+		"reason": ""
+	},
+	"specification:threads/endpoints:3e99f1ae": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > endpoint definitions > rejects a duplicate route key for local and packed endpoints",
+			"packages/runtime/test/server/output.test.ts > packed controllers > loads a controller under the thread prefix with the request, bindings and available names"
+		],
+		"reason": ""
+	},
+	"specification:threads/endpoints:4d5f6247": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/server/access.test.ts > endpoint access > resolves only a verified bearer key and projects the caller on public and default-access endpoints",
+			"packages/runtime/test/server/access.test.ts > endpoint access > answers 401 before looking up a missing thread on an authenticated route"
+		],
+		"reason": ""
+	},
+	"specification:threads/endpoints:c8b04e89": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/server/output.test.ts > endpoint state at rest > uses the same durable values across endpoint requests and direct tool executions at rest",
+			"packages/runtime/test/server/output.test.ts > packed controllers > loads a controller under the thread prefix with the request, bindings and available names"
+		],
 		"reason": ""
 	},
 	"specification:threads/execution-state:8254ece3": {
@@ -6175,6 +6253,15 @@
 		],
 		"reason": ""
 	},
+	"distribution:packaging:f67bcce1": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/server/output.test.ts > packed controllers > loads a controller under the thread prefix with the request, bindings and available names",
+			"packages/runtime/test/server/output.test.ts > controller return values > converts object with its status, content type and bytes"
+		],
+		"reason": ""
+	},
 	"specification:prompts:bf084ec3": {
 		"status": "covered",
 		"milestone": "M1",
@@ -6319,14 +6406,15 @@
 		"reason": ""
 	},
 	"specification:threads:b680018e": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/store/threads.test.ts > ThreadStore > key-value store > values survive the exit of the process that wrote them",
 			"packages/runtime/test/conformance.test.ts > step loop > S34 keeps a tool's key-value writes for later executions of the same thread and only that thread",
-			"packages/runtime/test/conformance.test.ts > hooks > H20 lets hooks and tools read each other's key-value writes in one thread"
+			"packages/runtime/test/conformance.test.ts > hooks > H20 lets hooks and tools read each other's key-value writes in one thread",
+			"packages/runtime/test/server/output.test.ts > endpoint state at rest > uses the same durable values across endpoint requests and direct tool executions at rest"
 		],
-		"reason": "Tools and hooks see each value in every later execution and tool call. M4 owes endpoints."
+		"reason": ""
 	},
 	"specification:threads:3a998922": {
 		"status": "covered",
@@ -7074,12 +7162,13 @@
 		"reason": ""
 	},
 	"specification:threads:09150a13": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M4",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > step loop > S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state"
+			"packages/runtime/test/conformance.test.ts > step loop > S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state",
+			"packages/runtime/test/server/output.test.ts > endpoint state at rest > uses the same durable values across endpoint requests and direct tool executions at rest"
 		],
-		"reason": "S28 shows execution state during an execution. Endpoints, which read a thread at rest, arrive in M4, which owes null at rest."
+		"reason": ""
 	},
 	"specification:threads:c4b75828": {
 		"status": "covered",
@@ -7434,10 +7523,12 @@
 		"reason": ""
 	},
 	"specification:threads:b83b63ca": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "Thread endpoints arrive with the M4 server."
+		"tests": [
+			"packages/runtime/test/server/output.test.ts > endpoint state at rest > uses the same durable values across endpoint requests and direct tool executions at rest"
+		],
+		"reason": ""
 	},
 	"specification:threads:9a66b438": {
 		"status": "covered",
@@ -8047,13 +8138,14 @@
 		"reason": ""
 	},
 	"specification:threads:a6a82eec": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/execution/relayed-handles.test.ts > C1: parent and child lookups expose the full at-rest ThreadState surface",
-			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution"
+			"packages/runtime/test/execution/thread-state-tree.test.ts > rule 26 handles navigate direct parent and child edges only and have no execution",
+			"packages/runtime/test/server/output.test.ts > endpoint state at rest > uses the same durable values across endpoint requests and direct tool executions at rest"
 		],
-		"reason": "Tools, hooks, handlers, code at rest, and handles from getChildThread, getParentThread, and after_subagent_created share one ThreadState surface (subagents design note section 6a, rule C1). HTTP endpoints arrive with M4."
+		"reason": ""
 	},
 	"specification:threads:72fa65a7": {
 		"status": "covered",

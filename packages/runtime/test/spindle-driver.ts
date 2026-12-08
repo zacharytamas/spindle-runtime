@@ -88,7 +88,14 @@ export const registryLayer = (
 ) =>
   Layer.effect(
     Registry,
-    configured({ root, definitions, packages, issues: [], ...definitionIndex(definitions, packages, []) }),
+    configured({
+      root,
+      definitions,
+      packages,
+      endpoints: [],
+      issues: [],
+      ...definitionIndex(definitions, packages, []),
+    }),
   )
 
 export type ExtendedSetup = Setup & {

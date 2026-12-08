@@ -1,8 +1,9 @@
 import { Data, Effect, FileSystem, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { keyId, open, seal } from "#platform"
+import { keyId, open, openClassifications, seal, sealClassifications } from "#platform"
 import type { ThreadEnv } from "#runtime/store/model.ts"
 import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { everyIndex } from "#runtime/untrusted.ts"
 
 // Design note section 8, rules 31 to 35: every thread_env value is sealed in its own row. This module is the only code
 // that seals or opens one, and the only reader of the key the runtime settings supply.
@@ -110,6 +111,19 @@ const keyOf = (sql: SqlClient) => {
 // Rule 31: a fresh nonce for every seal, bound to the row's thread and name.
 export const sealEnv = (sql: SqlClient, threadId: string, name: string, value: string) =>
   seal(keyOf(sql), threadId, name, value)
+
+// Follow-up items 10 and 16: the classifications a tree's outstanding work needs, sealed on its root for their own
+// purpose (M4-3b fix round 1, F4), so neither this envelope nor a thread_env row's opens in the other's place.
+export const sealClassified = (sql: SqlClient, rootId: string, values: ReadonlyArray<string>) =>
+  sealClassifications(keyOf(sql), rootId, JSON.stringify(values))
+
+// A root's classifications that do not open are a defect: the run that needs them must not start without them.
+export const openClassified = (sql: SqlClient, rootId: string, envelope: string): ReadonlyArray<string> => {
+  const values: unknown = JSON.parse(openClassifications(keyOf(sql), rootId, envelope))
+  if (!Array.isArray(values) || !everyIndex(values, (value) => typeof value === "string"))
+    throw new Error(`the classifications of thread ${rootId} are not a list of strings`)
+  return values
+}
 
 interface SealedRow {
   readonly thread_id: string

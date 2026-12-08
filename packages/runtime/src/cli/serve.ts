@@ -1,0 +1,107 @@
+import { Context, Duration, Effect, Layer, Path, Queue } from "effect"
+import { Argument, Command, Flag } from "effect/cli"
+import { HttpServer } from "effect/http"
+import { HttpServerLive, Terminations } from "#platform"
+import {
+  commandRegistry,
+  definitionErrors,
+  deliveryFlags,
+  fail,
+  loadTimeoutFlag,
+  millisOf,
+  openKeyedDatabase,
+  registryDatabase,
+  secondsFlag,
+  withOutput,
+} from "#runtime/cli/shared.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { ENDPOINT_TIMEOUT_MS, MAX_BODY, type RequestOptions, requestApp } from "#runtime/server/request.ts"
+import { ProjectBinding } from "#runtime/store/sqlite.ts"
+
+const serveFlags = {
+  db: Flag.String("db").pipe(Flag.withDescription("The SQLite database file to serve")),
+  host: Flag.String("host").pipe(
+    Flag.withDescription("The interface to bind. Spindle serves plain HTTP, so put TLS in a reverse proxy."),
+    Flag.withDefault("127.0.0.1"),
+  ),
+  port: Flag.Int("port").pipe(
+    Flag.filter(
+      (port) => port >= 0 && port <= 65535,
+      () => "--port takes a port number from 0 to 65535",
+    ),
+    Flag.withDescription("The port to listen on. 0 picks a free one. The default is 3000."),
+    Flag.withDefault(3000),
+  ),
+  prefix: Flag.String("prefix").pipe(
+    Flag.withDescription("The path that thread routes mount under, such as /api"),
+    Flag.withDefault(""),
+  ),
+  maxBody: Flag.Int("max-body").pipe(
+    Flag.filter(
+      (bytes) => bytes >= 0,
+      () => "--max-body takes a number of bytes of 0 or more",
+    ),
+    Flag.withDescription("The largest request body in bytes. The default is 16 MiB."),
+    Flag.withDefault(MAX_BODY),
+  ),
+  // M4-3b fix rounds 2 and 3: the deadline is whole milliseconds, at least one and few enough to count exactly, as every
+  // duration flag is.
+  endpointTimeout: secondsFlag("endpoint-timeout").pipe(
+    Flag.withDescription("Seconds a request may take, its body included. The default is 30."),
+    Flag.withDefault(ENDPOINT_TIMEOUT_MS / 1000),
+  ),
+  hookTimeout: deliveryFlags.hookTimeout,
+  loadTimeout: loadTimeoutFlag,
+  dir: Argument.String("dir").pipe(
+    Argument.withDescription("The project directory that holds agents/"),
+    Argument.withDefault("."),
+  ),
+}
+
+// Server design note rule 2: the prefix is empty or a path, and thread routes mount below it.
+const prefixOf = (prefix: string) => {
+  const trimmed = prefix.replace(/\/+$/, "")
+  return trimmed === "" || /^\/[^?#]*$/.test(trimmed) ? Effect.succeed(trimmed) : fail("--prefix must start with /")
+}
+
+// Rules 1, 22 and 25: one process, one database, one supervisor that scans the whole file, and one listener. SIGTERM
+// stops accepting connections and lets in-flight requests finish within the request deadline, then applies the
+// orderly exit to every live run and drops the holder row, as the scope closes in reverse.
+const serving = (options: RequestOptions, listen: { readonly port: number; readonly host: string }) =>
+  Effect.gen(function* () {
+    const supervisor = yield* ThreadSupervisor
+    yield* Effect.addFinalizer(() => Effect.asVoid(supervisor.abortAll(true)))
+    const timeout = Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS)
+    const server = yield* Layer.build(HttpServerLive({ ...listen, gracefulShutdownTimeout: timeout }))
+    yield* HttpServer.serveEffect(requestApp(options)).pipe(Effect.provideContext(server))
+    return HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address)
+  })
+
+export const serveCommand = Command.make("serve", serveFlags, (args) =>
+  withOutput(({ secrets, identify }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      const root = path.resolve(args.dir)
+      const filename = args.db === ":memory:" ? args.db : path.resolve(args.db)
+      const prefix = yield* prefixOf(args.prefix)
+      const options = { prefix, maxBody: args.maxBody, endpointTimeoutMs: millisOf(args.endpointTimeout) }
+      return yield* Effect.gen(function* () {
+        // The server's own output redacts what the registry declares. Each run it claims redacts with its own set.
+        yield* learnRegistrySecrets(newSecrets(secrets))
+        yield* definitionErrors(root)
+        const stores = yield* Layer.build(registryDatabase(filename, root, openKeyedDatabase))
+        yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provideContext(stores))
+        const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
+        const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
+        const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores)))
+        const address = yield* serving(options, { port: args.port, host: args.host }).pipe(
+          Effect.provideContext(services),
+        )
+        yield* identify(`listening ${address}`)
+        yield* Queue.take(yield* (yield* Terminations).listen)
+      }).pipe(Effect.provide(commandRegistry(root, args.loadTimeout)), Effect.scoped)
+    }),
+  ),
+).pipe(Command.withDescription("Serve the project's thread endpoints over HTTP and run the work of every thread"))

@@ -8,6 +8,7 @@ import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/
 import { type HandlerCall, HandlerDeliveries, handlerTurn } from "#runtime/execution/handler.ts"
 import { type History, makeHistory } from "#runtime/execution/history.ts"
 import type { WriteContext } from "#runtime/execution/messages.ts"
+import { nextDelivery } from "#runtime/execution/next-delivery.ts"
 import { agentParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { handoffEntryEnv, prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "#runtime/execution/prompt-tool.ts"
@@ -363,7 +364,7 @@ const advance = Effect.fnUntraced(function* (
     if (
       boundary.reason !== "force_turn" &&
       boundary.next.kind === "prompt" &&
-      (yield* (yield* RunStore).nextQueued(thread.thread.id, run))?.kind === "agent"
+      (yield* nextDelivery(thread.thread.id, run))?.kind === "agent"
     ) {
       if (active.kind === "handler" && thread.deliveries.inbox[active.side].length > 0) {
         run.turns.active = active
@@ -506,7 +507,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
     if (run.stopAtBoundary()) return run.abortEnd
     const base = yield* setup
     const store = yield* RunStore
-    let head = yield* store.nextQueued(threadId, run)
+    let head = yield* nextDelivery(threadId, run)
     const entry = head?.kind === "agent" ? head : undefined
     const name = entry?.agentName ?? run.turns.agentName ?? base.thread.agentId
     // F1: a queued agent leaves the queue only once its scope and the side it starts are ready, provider included, so
@@ -522,7 +523,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
         Effect.tap(() => Effect.sync(() => run.recordTaken(entry.seq))),
         Effect.uninterruptible,
       )
-      head = yield* store.nextQueued(threadId, run)
+      head = yield* nextDelivery(threadId, run)
     }
     run.turns.agentName = name
     run.turns.agents.set(name, scope)

@@ -1,5 +1,6 @@
-import { Clock, Deferred, Duration, Effect } from "effect"
+import { Deferred, Effect } from "effect"
 import type { Callback } from "#runtime/execution/callback.ts"
+import { sleepUntil } from "#runtime/execution/deadline.ts"
 import { executeHandoff } from "#runtime/execution/handoff.ts"
 import type { HookScope, HookSet } from "#runtime/execution/hooks.ts"
 import type { WriteContext } from "#runtime/execution/messages.ts"
@@ -49,10 +50,13 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
       onInterrupt: (call: Callback) =>
         Effect.gen(function* () {
           if (!generation.retired.isOpen() || call.finished || call.deadlineNanos === undefined) return
-          const remaining = call.deadlineNanos - (yield* Clock.monotonicTimeNanos)
-          yield* Effect.sync(() => {
+          // M4-3b fix round 3: the cleanup hook's deadline, read on the monotonic clock, not an early platform alarm.
+          const expire = Effect.sync(() => {
             if (!thread.run.signal.aborted) call.expire()
-          }).pipe(Effect.delay(Duration.nanos(remaining)), Effect.forkIn(executionScope, { startImmediately: true }))
+          })
+          yield* Effect.andThen(sleepUntil(call.deadlineNanos), expire).pipe(
+            Effect.forkIn(executionScope, { startImmediately: true }),
+          )
         }),
     }),
     refuse: ownerOf(thread),

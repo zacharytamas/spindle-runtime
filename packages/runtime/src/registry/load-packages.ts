@@ -2,6 +2,7 @@ import type { PackageSignature } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Predicate, Result, SemVer } from "effect"
 import { readDefinition } from "#platform"
 import { type Issue, issue, KINDS, type Package, pluralKind } from "#runtime/registry/definition.ts"
+import type { DiscoveredEndpoint } from "#runtime/registry/endpoints.ts"
 import { type Discovered, type ImportFile, loadFailure } from "#runtime/registry/load-error.ts"
 import { packageEntry } from "#runtime/registry/package-entry.ts"
 import { describeCause, someIndex } from "#runtime/untrusted.ts"
@@ -60,6 +61,44 @@ const withSignature = (definition: unknown, signature: PackageSignature): unknow
   return definition
 }
 
+// A packed loader returns a Promise. One from another realm fails instanceof Promise, so any thenable counts.
+const loading = (file: string, name: string, at: string, loader: unknown) =>
+  readDefinition(
+    file,
+    async () => {
+      if (typeof loader !== "function") throw new TypeError(`${at} is not a loader function`)
+      const pending: unknown = loader()
+      const then = typeof pending === "object" && pending !== null ? Reflect.get(pending, "then") : undefined
+      if (typeof then !== "function") throw new TypeError(`${at} returns a value, not a Promise`)
+      return (await pending) as unknown
+    },
+    (cause) => {
+      const prefix = `${name} ${at} failed to load: `
+      return loadFailure(cause, file, at, prefix, prefix + describeCause(cause))
+    },
+  )
+
+// Packaging, "Packed Thread Endpoints": an optional registry whose keys are endpoint paths with a method suffix, mounted
+// in the local route namespace (server design note rule 17).
+const collectEndpoints = (
+  pkg: Package,
+  name: string,
+  loaders: unknown,
+  endpoints: Array<DiscoveredEndpoint>,
+  issues: Array<Issue>,
+) => {
+  if (loaders === undefined) return
+  if (!Predicate.isObject(loaders)) {
+    const message = `${name} exports threadEndpoints that is not an object of loaders`
+    issues.push(issue("package_invalid", pkg.file, "threadEndpoints", message))
+    return
+  }
+  for (const [key, loader] of Object.entries(loaders)) {
+    const at = `threadEndpoints.${key}`
+    endpoints.push({ file: pkg.file, path: at, spec: key, load: loading(pkg.file, name, at, loader) })
+  }
+}
+
 const collectDefinitions = (
   pkg: Package,
   name: string,
@@ -87,21 +126,7 @@ const collectDefinitions = (
     }
     for (const [key, loader] of Object.entries(loaders)) {
       const at = `${plural}.${key}`
-      const load = readDefinition(
-        file,
-        async () => {
-          if (typeof loader !== "function") throw new TypeError(`${at} is not a loader function`)
-          const pending: unknown = loader()
-          // A Promise from another realm fails instanceof Promise, so any thenable counts.
-          const then = typeof pending === "object" && pending !== null ? Reflect.get(pending, "then") : undefined
-          if (typeof then !== "function") throw new TypeError(`${at} returns a value, not a Promise`)
-          return withSignature(await pending, signature)
-        },
-        (cause) => {
-          const prefix = `${name} ${at} failed to load: `
-          return loadFailure(cause, file, at, prefix, prefix + describeCause(cause))
-        },
-      )
+      const load = Effect.map(loading(file, name, at, loader), (value) => withSignature(value, signature))
       definitions.push({
         kind,
         name: key,
@@ -150,6 +175,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const definitions: Array<Discovered> = []
+  const endpoints: Array<DiscoveredEndpoint> = []
   const packages: Array<Package> = []
   const issues: Array<Issue> = []
   const declared: Array<string> = []
@@ -248,6 +274,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
       issues.push(issue("package_meta_invalid", file, "version", "__meta.version must be a semantic version"))
     packages.push(pkg)
     collectDefinitions(pkg, name, exports, definitions, issues)
+    collectEndpoints(pkg, name, exports.threadEndpoints, endpoints, issues)
   })
 
   const inspect = (dir: string, source: Source) =>
@@ -267,5 +294,5 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
   const local = yield* packageDirs(root, "local")
   issues.push(...local.issues)
   for (const dir of local.directories) yield* inspect(dir, "local")
-  return { definitions, packages, issues, declared }
+  return { definitions, endpoints, packages, issues, declared }
 })

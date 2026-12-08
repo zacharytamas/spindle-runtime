@@ -1,0 +1,23 @@
+import { access, readFile, rename, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+
+const file = (name: string) => join(process.env.SPINDLE_GATE_DIR ?? ".", name)
+export const mark = async (name: string, text = "") => {
+  const target = file(name)
+  const temporary = `${target}.tmp-${crypto.randomUUID()}`
+  await writeFile(temporary, text)
+  await rename(temporary, target)
+}
+export const read = (name: string) => readFile(file(name), "utf8")
+export const wait = async (name: string) => {
+  const deadline = Date.now() + 30000
+  while (
+    !(await access(file(name)).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    if (Date.now() >= deadline) throw new Error("Fixture release timed out")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}

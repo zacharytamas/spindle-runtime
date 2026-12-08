@@ -8,6 +8,7 @@ import {
   fail,
   firstStop,
   holdNote,
+  millisOf,
   note,
   plural,
   printsEvent,
@@ -141,8 +142,6 @@ const deliverTo = (
 
 export const deliver = (args: DeliveryArgs, target: Target) =>
   withOutput((output) => {
-    if (Option.isSome(args.hookTimeout) && !(args.hookTimeout.value > 0))
-      return fail("--hook-timeout takes a number of seconds above 0")
     // Server rule 23: the hold note is this process's, so it covers every run it claims in the tree it addressed.
     let addressed: string | undefined
     const onHold = (operation: string) =>
@@ -177,7 +176,7 @@ export const deliver = (args: DeliveryArgs, target: Target) =>
       },
     )
     return Option.isSome(args.hookTimeout)
-      ? run.pipe(Effect.provideService(HookTimeout, Duration.millis(args.hookTimeout.value * 1000)))
+      ? run.pipe(Effect.provideService(HookTimeout, Duration.millis(millisOf(args.hookTimeout.value))))
       : run
   })
 

@@ -57,6 +57,8 @@ type IssueCode =
   | "package_keyword_missing"
   | "package_name_prefix"
   | "package_parent_hooks_mismatch"
+  | "endpoint_invalid"
+  | "endpoint_route_conflict"
 
 export interface Issue {
   readonly code: IssueCode

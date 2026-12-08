@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-5, the ledger has 1013 statements: 616 covered, 33 partial, 279 planned, 58 deferred, and 27 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. Its fix rounds 1 to 3 change no status. 2094 tests in 158 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-3b, the ledger has 1020 statements: 638 covered, 29 partial, 268 planned, 58 deferred, and 27 not testable. M4-1 and M4-3a change no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. M4-3b covers 11 planned and 4 partial entries, and adds 7 Endpoints and Packaging statements with no keyword, all covered. 2196 tests in 169 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -29,7 +29,7 @@ M3b closed on 2026-12-05. With M4-5, the ledger has 1013 statements: 616 covered
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
 | M3b, subagents | Closed on 2026-12-05 | 113 | none |
-| M4, a server | Version 1 ends here | 17 | 8 partial, 23 planned |
+| M4, a server | Version 1 ends here | 39 | 4 partial, 12 planned |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
 | M7, models and the rest | | 0 | 8 partial, 55 planned |
@@ -57,14 +57,11 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### M4, a server, which ends version 1
 
-- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` and `BunHttpServer`, and the runtime statements that the server needs. 23 statements are still planned after M4-5.
+- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` over `node:http` on Node and on Bun, and the runtime statements that the server needs. M4-5 covered the Decisions page and M4-3b the Endpoints page, and 12 statements are still planned.
 - **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`.
-- **Partial statements to finish (8):**
-  - Values behind endpoints: `infrastructure:runtime:70e01371` and `specification:threads:b680018e`.
-  - The at-rest `ThreadState` that endpoints get: `specification:threads:a6a82eec`.
+- **Partial statements to finish (4):** M4-3b covered the four that endpoints finish.
   - The handler check for effect schedules: `specification:handlers:54c3a9d8` and `specification:handlers:16efc360`.
   - Scheduled effects as a source of work: `infrastructure:runtime:cca93b6d`.
-  - Execution state that reads null at rest: `specification:threads:09150a13`.
   - Empty effect schedules: `specification:threads:a22d57c1`. Its missing-skills half waits on M7.
 - **Design and plan.** `docs/design/server.md` holds the rules, and `docs/plans/m4-server.md` splits the work into seven pull requests. The note covers authentication for the HTTP and WebSocket endpoints, what the runtime redacts, who owns a thread in a process that runs for weeks, and where the encryption key comes from.
 - **Encryption at rest (3 deferred statements).** Thread environment values, transferred `scopedEnv` values included, are stored as plain text in local SQLite. M4 encrypts them in `ThreadStore` and `SubagentStore`, with the key source above. The entries are `specification:threads:274ed7a7`, `specification:tools:462ec47b`, and `infrastructure:runtime:021cec7c`, which is a MUST. Before version 1 ships, no user database holds plain-text values, so no data migration is needed.
@@ -156,15 +153,19 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 7. ~~Both SQLite drivers set WAL mode~~ Closed by M4-3a, which opens with `disableWAL` and sets WAL after the checks (#93, fix round 1). Both SQLite drivers set WAL mode while acquiring the connection, before the key check, so a `delete`-mode backup opened with the wrong key comes back in `wal` mode. Rule 33 forbids migrations and environment statements, and this pragma is neither (#88, audit).
 8. A pre-M4 CLI that initializes a new file between M4's record-table check and its creation of `spindle_migrations` leaves the file failing M4's migration 0001 on every later keyed open. Serializing the record check with the migrator's bootstrap would make the race retryable (#88, audit).
 9. A bulk insert that writes a child before its parent gives the child its own id as `root_id`, because 0018's trigger finds no parent yet. Every runtime insert is parent-first (#93, audit).
-10. A send's printing set lives on its root only while the tree has live work in this process. A direct run at rest after that work ends redacts only with what a peer rebuilds: declarations, the target's sealed rows, and the process defaults. Storing the classifications sealed on the root would close it (#93, fix round 1). A peer process's claim has the same gap, which a server makes reachable, so M4-3b owes the fix (#93, quality review, finding 1).
-11. A send stores the supervisor's defaults merged with its own options, because the CLI passes its flags as defaults. `serve` (M4-3b) must not write its own flags into every tree its endpoints send to (#93, build).
+10. ~~A send's printing set lives on its root only while the tree has live work in this process.~~ Closed by M4-3b. Every admission adds its secret set to its tree's classifications, sealed on the root with the database key in the admission's transaction (migration `0020_classified`, `store/classified.ts`). Each claim and each direct run adds them to its run's set before the run starts, so a peer's claim, and a direct run after the tree's live work ended, redact what the sending command classified. Fix round 1 seals the set each admission's transaction redacted with, adds the tree's classifications before each queued entry reaches a run that is already running, and seals the envelope under its own purpose.
+11. ~~A send stores the supervisor's defaults merged with its own options.~~ Closed by M4-3b. `ThreadSupervisor.layer` takes `persistDefaultSettings`, which `serve` sets false, so a send there stores its own durable options and `serve`'s flags stay the claimant's defaults.
 12. Startup searches a prompt's handoff list again for each entry it just found, through a synthetic thread and `handoffEntryEnv`, so a prompt with n object-form handoffs costs about n²/2 entry checks (#87, quality review, finding 5).
 13. A handoff entry that points at a nested prompt tool prepares that tool once per owner of the listing prompt, which runs its schema defaults again. The nested turn names the owner's side, so this may be intended (#87, quality review).
 14. The probes and their tests open a database in 21 places, each pairing a filename for the key with one for the connection. A probe also opens SQLite before it reads the key, so a refused probe leaves an empty file, and on Bun its error output loses the message. One store fixture in `scripts/store-fixtures.ts` would fix all three (#88, quality review, finding 3).
 15. Secret classification shares `envRows` with `listEnv`, so it sorts by name in a temporary B-tree it never uses (#88, quality review, finding 5).
-16. A refused send that passes a fresh provider object leaves it in the supervisor's provider maps for the process's life. The CLI passes one provider, so `serve` (M4-3b) is the first caller that can grow them (#93, quality review, finding 8).
+16. ~~A refused send that passes a fresh provider object leaves it in the supervisor's provider maps.~~ Closed by M4-3b. A local provider joins the token maps only once its send's admission commits.
 17. `RunStore.ts` is 1,039 lines and `makeRunStore` 573. `ThreadSupervisor.layer` is 335 and chat's `converse` 186. Moving the tree queries and claims out of `RunStore.ts` (about 150 lines) is the first split (#93, quality review).
 18. Receipt copying and screening in `decide` recurse, so a provider result nested deeply enough to overflow the stack fails that decision with a raw `RangeError` defect instead of `DecisionFailed`. The next decision on the handle runs (#95, final check).
+19. A tree's sealed classifications only grow. A value no source classifies any more stays redacted for that tree, which over-redacts, and the root's envelope grows with every distinct value its admissions carried (M4-3b, build).
+20. A claim adds its tree's classifications to the set its run redacts with. When that set is the supervisor's default printing set, the values join it for the process's life. `serve` passes no default set, and a command's set ends with the command, but an embedder's long-lived supervisor with a default set would grow it, against server rule 24 (M4-3b, build).
+21. Removing `Effect.interruptible` from `requestApp` fails no test on either runtime, so the disconnect tests do not witness it on its own. They do fail when the token never expires or the signal never aborts (M4-3b, build).
+22. A request's scope aborts `req.signal` whenever it closes, after a response that completed normally too, not only on a disconnect, the deadline or shutdown (M4-3b, build).
 
 ## Rules for the next milestones
 
