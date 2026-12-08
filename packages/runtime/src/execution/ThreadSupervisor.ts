@@ -112,6 +112,12 @@ export class ThreadSupervisor extends Context.Service<
 
 const orFalse = <A, E, R>(claim: Effect.Effect<A, E, R>) => Effect.orElseSucceed(claim, () => false as const)
 
+// Rule 22 and M4-4 fix round 1, F1: an admission of the direct run that holds its thread in this process. A direct run, an
+// effect's included, takes no model step and starts what it queued when it settles, so its own admission wakes too, and
+// that start outlives this process.
+const directOwn = (run: Execution | undefined, origin: WriteOrigin) =>
+  run?.directWatermark !== undefined && run.flowId === originFlow(origin)
+
 const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
 // A caller of the runtime's API passes these numbers as plain values, so NaN, Infinity, or a fraction can arrive.
@@ -523,10 +529,6 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
-          // Rule 22 and M4-4 fix round 1, F1: a direct run, an effect's included, takes no model step and starts what it
-          // queued when it settles, so its own admission wakes too, and the start outlives this process.
-          const direct = live.get(threadId)
-          const wakes = wake || (direct?.directWatermark !== undefined && direct.flowId === originFlow(origin))
           const sent = send && selection.send(send)
           let seq = 0
           let release = () => {}
@@ -541,7 +543,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 origin,
                 send !== undefined,
                 [],
-                wakes,
+                wake || directOwn(live.get(threadId), origin),
                 sent?.human,
               ),
               (admitted) => {
