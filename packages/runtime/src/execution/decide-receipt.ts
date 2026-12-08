@@ -32,22 +32,28 @@ const dataOf = (item: object): ReadonlyArray<readonly [string, unknown]> | undef
   return !Array.isArray(item) || (indexed && entries.length === item.length) ? entries : undefined
 }
 
+// Follow-up M4-18: 64, the most objects and arrays a result may nest, itself included. A decision's answers sit two or
+// three levels down, and the copy, the screen and the decode overflow the stack only past a thousand levels on Node and
+// several thousand on Bun.
+export const PLAIN_DEPTH = 64
+
 // Fix round 3, F4 and F8: a copy of a result made only of plain JSON data, or undefined. Each object and array is reached
 // once, by one path. A Map, a Date, a class instance, an accessor, a symbol, undefined, a number that is not finite, a
-// property on an array, and a shared or cyclic reference are not plain JSON data. The copy is what is screened, decoded
-// and returned, so nothing the provider holds can change it afterwards.
+// property on an array, a shared or cyclic reference, and nesting past PLAIN_DEPTH are not plain JSON data. The copy is
+// what is screened, decoded and returned, so nothing the provider holds can change it afterwards, and its depth bounds
+// theirs.
 export const plainJson = (value: unknown): unknown => {
   const seen = new Set<object>()
-  const copy = (item: unknown): unknown => {
+  const copy = (item: unknown, depth: number): unknown => {
     if (item === null || typeof item === "string" || typeof item === "boolean") return item
     if (typeof item === "number") return Number.isFinite(item) ? item : undefined
-    if (typeof item !== "object" || seen.has(item)) return undefined
+    if (typeof item !== "object" || depth === PLAIN_DEPTH || seen.has(item)) return undefined
     seen.add(item)
-    const members = dataOf(item)?.map(([key, member]) => [key, copy(member)] as const)
+    const members = dataOf(item)?.map(([key, member]) => [key, copy(member, depth + 1)] as const)
     if (members === undefined || someIndex(members, ([, member]) => member === undefined)) return undefined
     return Array.isArray(item) ? members.map(([, member]) => member) : Object.fromEntries(members)
   }
-  return copy(value)
+  return copy(value, 0)
 }
 
 // F4: what one position of a result may hold that equals a short classified value, because the caller's request

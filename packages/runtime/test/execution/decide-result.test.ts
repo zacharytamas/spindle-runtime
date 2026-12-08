@@ -3,6 +3,7 @@ import type { DecisionResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { attempt } from "#conformance/scenarios/harness.ts"
 import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
+import { PLAIN_DEPTH } from "#runtime/execution/decide-receipt.ts"
 import {
   adapter,
   answer,
@@ -182,6 +183,43 @@ describe("decision result", () => {
         consumed: await state.decide(optionsFor(consumed)).catch((error: unknown) => error),
       }))
       expect(outcomes).toEqual({ added: "DecisionFailed", consumed: answer() })
+    }).pipe(Effect.provide(decisionLayer)),
+  )
+
+  // Follow-up M4-18: a result nested deeper than the copy allows is not plain JSON data, however deep, and the handle's
+  // next decision still runs. A legend at exactly the limit is screened, decoded and returned. The result, answers,
+  // answer and legend are four of its levels.
+  it.effect("refuses a result nested past the depth limit as not plain JSON data, and keeps deciding", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      const nested = (levels: number) => {
+        let value: unknown = "public"
+        for (let level = 0; level < levels; level++) value = [value]
+        return value
+      }
+      const result = answer()
+      const legend = (levels: number) => ({
+        ...result,
+        answers: { ...result.answers, grade: { ...result.answers.grade, legend: { "0": nested(levels) } } },
+      })
+      const provider = new ScriptedDecisionProvider([
+        raw({ ...result, metadata: { trace: nested(100_000) } }),
+        raw(legend(PLAIN_DEPTH - 3)),
+        raw(legend(PLAIN_DEPTH - 4)),
+        answer(),
+      ])
+      const outcomes = yield* Effect.promise(async () => {
+        const seen: Array<unknown> = []
+        for (let call = 0; call < 4; call++)
+          seen.push(
+            await state
+              .decide(optionsFor(provider.factory))
+              .catch((error: unknown) => [Reflect.get(Object(error), "_tag"), Reflect.get(Object(error), "message")]),
+          )
+        return seen
+      })
+      const notPlain = ["DecisionFailed", "The decision provider returned a value that is not plain JSON data"]
+      expect(outcomes).toEqual([notPlain, notPlain, legend(PLAIN_DEPTH - 4), answer()])
     }).pipe(Effect.provide(decisionLayer)),
   )
 })
