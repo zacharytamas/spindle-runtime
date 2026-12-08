@@ -101,7 +101,9 @@ describe("bootstrap routes", () => {
       expect((yield* app.call(path, posted(headers, { BOOT_VALUE: value }))).status).toBe(201)
     }).pipe(Effect.provide(appLayer())),
   )
+})
 
+describe("bootstrap staged values", () => {
   it.live("accepts exactly the names GET reports missing when a value is already staged", () =>
     Effect.gen(function* () {
       const app = yield* open({}, "bootstrap_parent")
