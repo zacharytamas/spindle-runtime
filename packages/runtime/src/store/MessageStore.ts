@@ -2,7 +2,7 @@ import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from 
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { holdsSecret } from "#runtime/execution/redact.ts"
-import { type Database, first, fullSetOf, json, pending, refuseHeld, unyielding } from "#runtime/store/database.ts"
+import { type Database, first, fullSetOf, json, pendingIn, refuseHeld, unyielding } from "#runtime/store/database.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
@@ -82,7 +82,7 @@ export const makeMessageStore = (db: Database) => {
           if (refusal) return yield* refusal
           if (dequeue !== undefined && flowId !== null) {
             const removed =
-              yield* sql`DELETE FROM queue WHERE ${pending(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
+              yield* sql`DELETE FROM queue WHERE ${pendingIn(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
             if (removed.length === 0) return yield* new QueueEntryGone({ seq: dequeue })
             yield* Effect.andThen(takePart(threadId, flowId), wait.bind(threadId, dequeue))
           }

@@ -158,9 +158,9 @@ export const refuseHeld = <E>(sql: SqlClient, origin: WriteOrigin, data: Effect.
 export const requireThread = <A>(threadId: string, rows: ReadonlyArray<A>) =>
   first(rows, () => new ThreadNotFound({ threadId }))
 
-export const pending = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
+export const pendingIn = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
 export const queueHead = (sql: SqlClient, threadId: string) =>
-  sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pending(sql, threadId)} ORDER BY seq LIMIT 1`
+  sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pendingIn(sql, threadId)} ORDER BY seq LIMIT 1`
 
 // The one insert of a queue row, a Database helper and never a store member (store/unfenced.test.ts). Ownership decision
 // 7: a new entry lets a thread whose start failed try again, so a delivery to a parent whose start failed does too.

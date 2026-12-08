@@ -8,7 +8,7 @@ import {
   type Database,
   fullSetOf,
   nowMicros,
-  pending,
+  pendingIn,
   type RunRow,
   resting,
   unyielding,
@@ -135,7 +135,7 @@ export const effectRows = ({ sql, selectRun, runRows, fence }: Database, claimRu
       if (effect === undefined || (yield* claimRun(threadId, row, claim, now, "effect")) !== true) return undefined
       yield* sql`UPDATE effects SET flow_id = ${claim.flowId} WHERE id = ${effect.id}`
       const [last] = yield* sql<{ watermark: number }>`SELECT coalesce(max(seq), 0) AS watermark
-        FROM queue WHERE ${pending(sql, threadId)}`
+        FROM queue WHERE ${pendingIn(sql, threadId)}`
       return { effect, watermark: last?.watermark ?? 0 }
     },
     sql.withTransaction,

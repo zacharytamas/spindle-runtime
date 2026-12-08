@@ -14,7 +14,7 @@ import {
   fullSetOf,
   identitiesAt,
   nowMicros,
-  pending,
+  pendingIn,
   queueHead,
   type RunRow,
   refuseHeld,
@@ -476,7 +476,7 @@ export const makeRunStore = (db: Database) => {
   const project = projected(sql)
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
-      sql`SELECT 1 FROM queue WHERE ${pending(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
+      sql`SELECT 1 FROM queue WHERE ${pendingIn(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
       (rows) => rows.length > 0,
     )
   const queueDisposition = Effect.fn("RunStore.queueDisposition")(function* (threadId: string, seq: number) {
@@ -670,7 +670,7 @@ export const makeRunStore = (db: Database) => {
           return yield* new ThreadBusy({ threadId })
         const [last] = yield* sql<{
           watermark: number
-        }>`SELECT coalesce(max(seq), 0) AS watermark FROM queue WHERE ${pending(sql, threadId)}`
+        }>`SELECT coalesce(max(seq), 0) AS watermark FROM queue WHERE ${pendingIn(sql, threadId)}`
         return last?.watermark ?? 0
       },
       sql.withTransaction,
@@ -757,7 +757,7 @@ export const makeRunStore = (db: Database) => {
         const refusal = authorize(threadId, yield* selectRun(threadId), { kind: "flow", flowId: origin.flowId })
         if (refusal) return yield* refusal
         const removed =
-          yield* sql`DELETE FROM queue WHERE ${pending(sql, threadId)} AND kind = 'agent' AND seq = ${seq} RETURNING seq`
+          yield* sql`DELETE FROM queue WHERE ${pendingIn(sql, threadId)} AND kind = 'agent' AND seq = ${seq} RETURNING seq`
         if (!removed.length) return yield* new QueueEntryGone({ seq })
         yield* takePart(threadId, origin.flowId)
       },
@@ -880,7 +880,7 @@ export const makeRunStore = (db: Database) => {
             const [run] = yield* runRows(threadId)
             if (!run || run.flow_id !== origin.flowId) return []
             const marked =
-              yield* sql`UPDATE queue SET disposition = 'failed_delivery' WHERE ${pending(sql, threadId)} AND seq = ${row.seq} RETURNING seq`
+              yield* sql`UPDATE queue SET disposition = 'failed_delivery' WHERE ${pendingIn(sql, threadId)} AND seq = ${row.seq} RETURNING seq`
             if (marked.length) {
               yield* sql`UPDATE waiting_senders SET failed = 1 WHERE seq = ${row.seq}`
               yield* wait.endDelivery(threadId, row.seq, failedDeliveryText(threadId))
@@ -897,7 +897,7 @@ export const makeRunStore = (db: Database) => {
         Effect.map(
           sql<{
             count: number
-          }>`SELECT count(*) AS count FROM queue WHERE ${pending(sql, threadId)}`,
+          }>`SELECT count(*) AS count FROM queue WHERE ${pendingIn(sql, threadId)}`,
           (rows) => rows[0]?.count ?? 0,
         ),
       unyielding,
