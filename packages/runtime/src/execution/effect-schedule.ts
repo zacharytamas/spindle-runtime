@@ -1,6 +1,6 @@
 import type { NamespaceContext, ThreadState, ToolArgs } from "@standardagents/spec"
 import { Context, type Effect, Predicate, Result } from "effect"
-import { notJson, SecretInArguments } from "#runtime/execution/admission.ts"
+import { SecretInArguments } from "#runtime/execution/admission.ts"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import type { StateContext } from "#runtime/execution/thread-state.ts"
 import { QueueRefused } from "#runtime/execution/tools.ts"
@@ -8,7 +8,7 @@ import { isLoaded } from "#runtime/execution/turn.ts"
 import { namespaceOf } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
-import { InvalidArguments, invalid, type WriteOrigin } from "#runtime/store/model.ts"
+import { InvalidArguments, invalid, ValueNotJson, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 
@@ -64,7 +64,9 @@ const taken = (
   if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0)
     return new InvalidArguments({ message: "scheduleEffect takes a delay of zero or more milliseconds" })
   const snapshot = toPlainObject(args === undefined ? {} : args)
-  if (Result.isFailure(snapshot)) return notJson("effect arguments", snapshot.failure, state.secrets.values)
+  // Fix round 2, F8: the path and the finding are the caller's keys and values, which this handle's set may not yet
+  // classify, so the rejection names neither.
+  if (Result.isFailure(snapshot)) return new ValueNotJson({ field: "effect arguments", path: "$", found: "a value" })
   const found = effectNamed(registry, name, callerNamespace(state))
   const target = found?.definition.qualifiedName ?? ""
   if (holdsSecret(state.secrets.values, snapshot.success, name, target)) return new SecretInArguments()

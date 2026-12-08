@@ -488,6 +488,30 @@ const classifiedLater = () =>
     expect(yield* rowsOf(childId)).toMatchObject([{ id, name: `${marker}_job`, args: JSON.stringify(args) }])
   }).pipe(Effect.provide(worker({ [`${marker}_job`]: alarm() })))
 
+// Fix round 2, F8: arguments JSON cannot hold are refused with fixed text, so neither a key nor a thrown message that
+// another handle classified reaches the caller of an older handle.
+const notJsonText = () =>
+  Effect.gen(function* () {
+    const state = yield* own
+    const older = yield* stateAtRest(state.threadId)
+    yield* Effect.promise(() => state.setEnv("KEY", marker, { type: "secret" }))
+    const throwing = Object.defineProperty({}, "label", {
+      enumerable: true,
+      get: () => {
+        throw new Error(marker)
+      },
+    })
+    const results = yield* Effect.promise(() =>
+      Promise.all([
+        rejection(() => older.scheduleEffect("alarm", { [marker]: 1n })),
+        rejection(() => older.scheduleEffect("alarm", throwing)),
+      ]),
+    )
+    expect(results).toEqual([expect.stringMatching(/^ValueNotJson: /), expect.stringMatching(/^ValueNotJson: /)])
+    for (const text of results) expect(text).not.toContain(marker)
+    expect(yield* rowsOf(state.threadId)).toEqual([])
+  }).pipe(Effect.provide(worker()))
+
 describe("scheduled effect admission", () => {
   it.effect("preserves nested args across the insert wait and after scheduleEffect resolves", snapshotArgs)
 
@@ -526,4 +550,6 @@ describe("scheduled effect admission", () => {
   it.effect("redacts the effect's name in its warning with the classifications at the warning", classifiedWarning)
 
   it.effect("redacts a listed name and arguments with the classifications at the read", classifiedLater)
+
+  it.effect("refuses arguments JSON cannot hold with fixed text", notJsonText)
 })
