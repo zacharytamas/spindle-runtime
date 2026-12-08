@@ -6,7 +6,6 @@ import { SecretInArguments } from "#runtime/execution/admission.ts"
 import { holdsSecret, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
 import {
-  afterCommit,
   type Database,
   fullSetOf,
   nowMicros,
@@ -69,7 +68,7 @@ const noSecrets: ChildSecrets = { values: new Set(), names: new Set() }
 // Rule 38 and defect 14: a settlement returns the rows its flow claimed and did not consume, so each runs again. F9: a row
 // that used its last attempt is deleted instead, with a warning. Fix round 2, F8 and F9: the warning is redacted with the
 // run's live set, when a run settles, and everything its thread and tree classify, and it is logged once the settlement
-// commits.
+// commits. Fix round 3, F4: the client's afterCommit drops it with a savepoint that rolls back.
 export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string, secrets = noSecrets) =>
   Effect.gen(function* () {
     const spent = yield* sql<{ target: string }>`DELETE FROM effects
@@ -77,7 +76,7 @@ export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string,
     if (spent.length > 0) {
       const redact = redactor(yield* knownAt(sql, threadId, secrets))
       for (const { target } of spent)
-        yield* afterCommit(Effect.logWarning(redact(`Effect ${target} was given up after ${ATTEMPTS} attempts.`)))
+        yield* sql.afterCommit(Effect.logWarning(redact(`Effect ${target} was given up after ${ATTEMPTS} attempts.`)))
     }
     yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${flowId}`
   })

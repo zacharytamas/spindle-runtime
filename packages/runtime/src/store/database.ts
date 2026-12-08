@@ -69,7 +69,6 @@ export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 // and called later reads as any other caller does (audit fix round 1, P1).
 interface Mark {
   open: boolean
-  readonly committed: Array<Effect.Effect<void>>
 }
 const StoreTransaction = Context.Reference<Mark | undefined>("spindle/StoreTransaction", {
   defaultValue: () => undefined,
@@ -77,29 +76,18 @@ const StoreTransaction = Context.Reference<Mark | undefined>("spindle/StoreTrans
 
 export const inStoreTransaction = Effect.map(StoreTransaction, (mark) => mark?.open === true)
 
-// M4-4 fix round 2, F9: what a transaction reports runs once its outermost transaction commits, so a rollback reports
-// nothing. Outside a store transaction it runs at once.
-export const afterCommit = (report: Effect.Effect<void>) =>
-  Effect.flatMap(StoreTransaction, (mark) =>
-    mark?.open ? Effect.sync(() => void mark.committed.push(report)) : report,
-  )
-
-// The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark, and fix
-// round 3, F4: one that rolls back drops the reports it added, so only what commits is reported.
+// The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark.
 export const marked = (sql: SqlClient): SqlClient => {
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(StoreTransaction, (mark) => {
-      if (mark?.open) {
-        const before = mark.committed.length
-        return Effect.onError(sql.withTransaction(effect), () => Effect.sync(() => void mark.committed.splice(before)))
-      }
-      const opened: Mark = { open: true, committed: [] }
+      if (mark?.open) return sql.withTransaction(effect)
+      const opened: Mark = { open: true }
       return Effect.ensuring(
         sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),
         Effect.sync(() => {
           opened.open = false
         }),
-      ).pipe(Effect.tap(() => Effect.all(opened.committed, { concurrency: 1, discard: true })))
+      )
     })
   return new Proxy(sql, {
     get: (target, key, receiver) => (key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver)),

@@ -367,6 +367,25 @@ const nestedRollback = () => {
   }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
 }
 
+// Fix round 3 recheck: a sibling savepoint that fails after a settlement committed its own leaves that settlement's
+// warning, which is logged once the outer transaction commits.
+const failedSibling = () => {
+  const logs: string[] = []
+  return Effect.gen(function* () {
+    const { threadId } = yield* own
+    const { flowId } = yield* lastClaim(threadId, "alarm")
+    const threads = yield* ThreadStore
+    const sibling = threads.transaction(Effect.fail("sibling failed"))
+    // The settlement's savepoint yields before it settles, so the sibling starts while that savepoint is open and waits.
+    const settlement = threads.transaction(Effect.andThen(Effect.yieldNow, settleLost(threadId, flowId)))
+    yield* threads.transaction(Effect.all([settlement, Effect.exit(sibling)], { concurrency: "unbounded" }))
+    expect({ rows: yield* rowsOf(threadId), logs }).toEqual({
+      rows: [],
+      logs: ["Effect alarm was given up after 5 attempts."],
+    })
+  }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
+}
+
 describe("scheduled effect settlement", () => {
   it.effect("a settlement and a claim search their thread's effects by flow", indexedByFlow)
 
@@ -395,4 +414,6 @@ describe("scheduled effect settlement", () => {
   it.effect("a settlement that rolls back logs no give-up warning until one commits", rolledBackGiveUp)
 
   it.effect("a nested settlement that rolls back inside a committed transaction logs nothing", nestedRollback)
+
+  it.effect("a failed sibling savepoint keeps a committed settlement's warning", failedSibling)
 })
