@@ -38,9 +38,9 @@ describe("sealed database activation", () => {
         const history = yield* raw(db, (sql) => sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`)
         const env = yield* ThreadStore.use((s) => s.listEnv("old")).pipe(Effect.provide(opened(db, key)))
         expect(env).toEqual([
-          { name: "LABEL", value: "before", type: "text", transfer: false },
-          { name: "TOKEN", value: "v1.preexisting-plaintext", type: "secret", transfer: true },
-          { name: "UTF8", value: "\uFEFFhistoric\u0000雪", type: "text", transfer: true },
+          { name: "LABEL", value: "before", type: "text", transfer: false, origin: "old" },
+          { name: "TOKEN", value: "v1.preexisting-plaintext", type: "secret", transfer: true, origin: null },
+          { name: "UTF8", value: "\uFEFFhistoric\u0000雪", type: "text", transfer: true, origin: null },
         ])
         const sql = yield* SqlClient
         const rows = yield* rawRows(sql)

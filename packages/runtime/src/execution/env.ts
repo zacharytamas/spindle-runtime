@@ -1,7 +1,7 @@
 import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
 import { type Context, Effect, Predicate } from "effect"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
-import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
+import { INSTANCE_ORIGIN, type ThreadEnv, type WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -293,18 +293,28 @@ export const lookupEnv = Effect.fnUntraced(function* (
       secret: type === "secret" || row.transfer,
       transfer: row.transfer,
       fromInstance: false,
+      origin: row.origin,
     }
   }
+  // M4-5 fix round 2, F1: a definition's value has no origin of its own. A transfer gives it the resolving thread's.
   for (const source of sources) {
     const value = own(scope[source], name)
     if (value === undefined) continue
     const secret = secretDefault(secrets, name, source)
-    return { value, type: secret ? "secret" : "text", secret, transfer: false, fromInstance: false } as const
+    const type = secret ? "secret" : "text"
+    return { value, type, secret, transfer: false, fromInstance: false, origin: undefined } as const
   }
   const instance = yield* instanceEnv(name)
   return instance === undefined
     ? undefined
-    : ({ value: instance, type: "secret", secret: true, transfer: false, fromInstance: true } as const)
+    : ({
+        value: instance,
+        type: "secret",
+        secret: true,
+        transfer: false,
+        fromInstance: true,
+        origin: INSTANCE_ORIGIN,
+      } as const)
 })
 
 // Design note rule 7: a flag is on when its value reads true, 1, or yes in any case. A lookup that fails or finds

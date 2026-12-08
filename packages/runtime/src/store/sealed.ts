@@ -117,6 +117,7 @@ interface SealedRow {
   readonly sealed: Text
   readonly type: ThreadEnv["type"]
   readonly transfer: 0 | 1
+  readonly origin: string | null
 }
 
 // Rule 32: the one row decoder. A value opens only in its own row, and a row that does not is a typed error, never text.
@@ -124,13 +125,13 @@ const openRow = (key: Uint8Array, row: SealedRow): Result.Result<ThreadEnv, Inva
   const name = text(row.name)
   try {
     const value = open(key, row.thread_id, name, text(row.sealed))
-    return Result.succeed({ name, value, type: row.type, transfer: row.transfer === 1 })
+    return Result.succeed({ name, value, type: row.type, transfer: row.transfer === 1, origin: row.origin })
   } catch {
     return Result.fail(new InvalidSealedEnv({ threadId: row.thread_id, variable: name }))
   }
 }
 
-const columns = `thread_id, ${textColumn("name")}, ${textColumn("sealed")}, type, transfer`
+const columns = `thread_id, ${textColumn("name")}, ${textColumn("sealed")}, type, transfer, origin`
 
 // Rule 32: every read of thread_env, which selects thread_id with sealed so that each row opens in place.
 export const envRows = (sql: SqlClient, threadId: string, name?: string) =>

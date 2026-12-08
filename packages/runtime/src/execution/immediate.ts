@@ -170,7 +170,7 @@ const childRows = Effect.fnUntraced(function* (
   secrets: Secrets,
   parent: Parent,
 ) {
-  const transfers = yield* resolveTransfers(name, declared, scope, secrets)
+  const transfers = yield* resolveTransfers(name, declared, scope, secrets, parent.id)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
   const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
   const promoted = Effect.fnUntraced(function* (variable: string | undefined) {

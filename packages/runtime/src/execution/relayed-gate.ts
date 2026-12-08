@@ -2,6 +2,7 @@ import type { ThreadState } from "@standardagents/spec"
 import { type Effect, Predicate } from "effect"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { freshly } from "#runtime/execution/call-context.ts"
+import { untilAborted } from "#runtime/execution/decide.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -27,6 +28,8 @@ const takingMethods = [
   "injectMessage",
   "updateMessage",
   "invokeTool",
+  // M4-5 fix round 2, F7: decide takes its options at the call and passes the gate in its own run.
+  "decide",
 ] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
@@ -76,7 +79,6 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   findFiles: "async",
   getFileThumbnail: "async",
   status: "async",
-  decide: "async",
 }
 
 const ungated: ReadonlySet<string> = new Set(["stopSession"])
@@ -106,6 +108,11 @@ const told =
     }
   }
 
+const signalOf = (options: unknown) => {
+  const signal = Predicate.isObject(options) ? Reflect.get(options, "signal") : undefined
+  return signal instanceof AbortSignal ? signal : undefined
+}
+
 // Rule C14 and review finding 6: every allowed method of a relayed handle checks its chain before it reads any argument,
 // so no getter of an argument runs for a handle whose chain has ended. A taking method checks the chain this process
 // knows, takes its arguments, and then passes the gate (rule C36). Every other method passes the gate first. Recheck
@@ -126,7 +133,14 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
     const value = taking.has(key)
       ? async (...args: ReadonlyArray<unknown>) => {
           check()
-          return key === "invokeTool" ? invoke(...args) : reply(() => invoke(...args))
+          if (key === "invokeTool") return invoke(...args)
+          // Final check, F6: the caller's signal ends a relayed decide while its error is screened too.
+          return key === "decide"
+            ? untilAborted(
+                reply(() => invoke(...args)),
+                signalOf(args[0]),
+              )
+            : reply(() => invoke(...args))
         }
       : isSync
         ? (...args: ReadonlyArray<unknown>) => {

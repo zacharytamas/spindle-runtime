@@ -23,7 +23,13 @@ export interface ThreadEnv {
   readonly type: EnvValueType
   // Rule 47: a parent transferred the value, so it is a secret of this thread whatever its display type.
   readonly transfer: boolean
+  // M4-5 fix round 2, F1: where the current value came from. A thread's id when that thread's own setEnv chose it, and
+  // propagation and transfer copy it unchanged. INSTANCE_ORIGIN when the instance's configuration supplied it. Null for
+  // a legacy row whose origin cannot be told, or a row a writer without the column wrote.
+  readonly origin: string | null
 }
+
+export const INSTANCE_ORIGIN = "instance"
 
 export interface NewThread {
   readonly agentId: string

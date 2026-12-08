@@ -289,7 +289,7 @@ const transfersAt = Effect.fnUntraced(function* (
 ) {
   const rows = new Map((yield* envRowsAt(sql, call.context.thread.id)).map((row) => [row.name, row]))
   const secrets = { ...call.context.secrets, threadEnv: (variable: string) => Effect.succeed(rows.get(variable)) }
-  return yield* resolveTransfers(name, declared, call.scope, secrets)
+  return yield* resolveTransfers(name, declared, call.scope, secrets, call.context.thread.id)
 })
 
 // Rule 16: the live instance that a blocking singleton's create would continue, which its transaction selects again.
@@ -384,7 +384,7 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   // transfers and hides them from the validator. The transaction settles the branch again.
   const fresh = (yield* liveSingleton(call, relationship.success)) === undefined
   const looked = fresh
-    ? yield* Effect.result(resolveTransfers(name, declared, call.scope, call.context.secrets))
+    ? yield* Effect.result(resolveTransfers(name, declared, call.scope, call.context.secrets, call.context.thread.id))
     : Result.succeed([])
   if (Result.isFailure(looked)) return yield* refused(call.context, looked.failure)
   const before = new Set(call.context.secrets.values)

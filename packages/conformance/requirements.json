@@ -9441,5 +9441,25 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Handlers need no tool grants for children: the side's `subagents` declarations establish existence and lifecycle, and the handler reaches children through `ThreadState` directly."
+	},
+	{
+		"id": "specification:threads/decisions:4b0914a9",
+		"page": "specification:threads/decisions",
+		"line": 29,
+		"section": "1. Thread Interface",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "The `decide(state, options)` helper exported by `@standardagents/spec` is equivalent to `state.decide(options)`."
+	},
+	{
+		"id": "specification:threads/decisions:b84ec470",
+		"page": "specification:threads/decisions",
+		"line": 157,
+		"section": "4.1 Answer Semantics",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`probability` on a boolean answer is P(true). Probabilities and `confidence` values are numbers in [0, 1]."
 	}
 ]

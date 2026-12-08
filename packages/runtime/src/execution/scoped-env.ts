@@ -164,18 +164,24 @@ export class SubagentEnvRequired extends Data.TaggedError("SubagentEnvRequired")
 export type Transfer = Omit<ThreadEnv, "transfer">
 
 // R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
-// instance environment, and the names that resolve to nothing.
+// instance environment, and the names that resolve to nothing. M4-5 fix round 2, F1: each keeps its value's origin, and
+// a definition's value takes the parent's, since the parent's scope resolved it.
 const lookupTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
+  parentId: string,
 ) {
   const transfers: Array<Transfer> = []
   const missing: Array<string> = []
   for (const name of transferredNames(declared)) {
     const found = yield* lookupEnv(scope, name, secrets)
     if (found === undefined) missing.push(name)
-    else transfers.push({ name, value: found.value, type: found.type })
+    else {
+      // An unknown origin, null, stays unknown.
+      const origin = found.origin === undefined ? parentId : found.origin
+      transfers.push({ name, value: found.value, type: found.type, origin })
+    }
   }
   return { transfers, missing }
 })
@@ -185,8 +191,9 @@ export const resolveTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
+  parentId: string,
 ) {
-  const { transfers, missing } = yield* lookupTransfers(declared, scope, secrets)
+  const { transfers, missing } = yield* lookupTransfers(declared, scope, secrets, parentId)
   if (missing.length > 0) return yield* new SubagentEnvRequired({ relationship, missing })
   return transfers
 })

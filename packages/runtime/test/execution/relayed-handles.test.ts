@@ -227,7 +227,6 @@ const deferredMethods = [
   "getUserValue",
   "setUserValue",
   "listUserValues",
-  "decide",
   "runCode",
 ] as const
 
