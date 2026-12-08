@@ -1,6 +1,6 @@
 import { expect } from "@effect/vitest"
 import { Effect } from "effect"
-import { type Child, query, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
+import { type Child, query, type SpawnOptions, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
 import { fixture } from "#runtime/test/server/app.ts"
 
 const rawClient = decodeURIComponent(new URL("../../scripts/raw-http.ts", import.meta.url).pathname)
@@ -10,14 +10,14 @@ export interface Files {
   db: string
   at: (file: string) => string
 }
-export const seed = Effect.fn(function* ({ gate, db }: Files) {
-  const cli = yield* spindle(gate, ["run", "assistant", "--dir", fixture, "--db", db, "-m", "seed"])
+export const seed = Effect.fn(function* ({ gate, db }: Files, agent = "assistant") {
+  const cli = yield* spindle(gate, ["run", agent, "--dir", fixture, "--db", db, "-m", "seed"])
   expect(yield* cli.exit, cli.err.join("\n")).toBe(0)
   return yield* threadIn(cli)
 })
 
-export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] = []) {
-  const cli = yield* spindle(gate, ["serve", "--db", db, "--port", "0", ...flags, fixture])
+export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] = [], options?: SpawnOptions) {
+  const cli = yield* spindle(gate, ["serve", "--db", db, "--port", "0", ...flags, fixture], options)
   const exited = yield* Effect.forkScoped(cli.exit)
   const address = () =>
     cli.err.map((line) => /^spindle: listening (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1]).find(Boolean)
