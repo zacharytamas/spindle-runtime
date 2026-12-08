@@ -1,10 +1,18 @@
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "jsPlugins": ["./packages/runtime/lint/spindle.mjs"],
-  "categories": {
+import { defineConfig } from "oxlint";
+import core from "ultracite/oxlint/core";
+import vitest from "ultracite/oxlint/vitest";
+
+export default defineConfig({
+  env: core.env,
+  extends: [core, vitest],
+  ignorePatterns: core.ignorePatterns,
+  jsPlugins: [
+    "./packages/runtime/lint/spindle.mjs",
+  ],
+  categories: {
     "correctness": "error"
   },
-  "rules": {
+  rules: {
     "no-unused-vars": [
       "error",
       {
@@ -25,16 +33,20 @@
       {
         "patterns": [
           {
-            "group": ["#runtime/platform/**"],
+            "group": [
+              "#runtime/platform/**"
+            ],
             "message": "Use #platform to select the adapter for the current runtime."
           }
         ]
       }
     ]
   },
-  "overrides": [
+  overrides: [
     {
-      "files": ["packages/runtime/**"],
+      "files": [
+        "packages/runtime/**"
+      ],
       "rules": {
         "spindle/no-node-spawn": "error",
         "no-restricted-imports": [
@@ -80,7 +92,9 @@
       }
     },
     {
-      "files": ["packages/runtime/src/**"],
+      "files": [
+        "packages/runtime/src/**"
+      ],
       "rules": {
         "spindle/no-hole-skipping-check": "error",
         "spindle/describe-thrown-value": "error",
@@ -88,28 +102,36 @@
       }
     },
     {
-      "files": ["packages/runtime/src/untrusted.ts"],
+      "files": [
+        "packages/runtime/src/untrusted.ts"
+      ],
       "rules": {
         "spindle/no-hole-skipping-check": "off",
         "spindle/describe-thrown-value": "off"
       }
     },
     {
-      "files": ["packages/runtime/src/platform/**"],
+      "files": [
+        "packages/runtime/src/platform/**"
+      ],
       "rules": {
         "no-restricted-imports": "off",
         "no-restricted-globals": "off"
       }
     },
     {
-      "files": ["packages/runtime/scripts/**"],
+      "files": [
+        "packages/runtime/scripts/**"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["#runtime/platform/**"],
+                "group": [
+                  "#runtime/platform/**"
+                ],
                 "message": "Use #platform to select the adapter for the current runtime."
               }
             ]
@@ -119,12 +141,14 @@
       }
     },
     {
-      "files": ["packages/conformance/fixtures/**"],
+      "files": [
+        "packages/conformance/fixtures/**"
+      ],
       "rules": {
         "spindle/no-relative-import": "off",
         "no-restricted-imports": "off",
         "unicorn/no-empty-file": "off"
       }
     }
-  ]
-}
+  ],
+});
