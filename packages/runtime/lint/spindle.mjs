@@ -140,6 +140,21 @@ const noUnsafeCast = rule((context) => ({
   },
 }))
 
+// The built-in typescript/consistent-type-definitions in its "interface" mode, minus the autofix: the agent edit hook
+// applies fixes, and an interface lacks the implicit index signature a Record<string, …> constraint needs.
+const consistentTypeDefinitions = rule((context) => ({
+  TSTypeAliasDeclaration: (node) => {
+    if (node.typeAnnotation.type !== "TSTypeLiteral") {
+      return
+    }
+    context.report({
+      node: node.id,
+      message:
+        "Write an object type as an interface. If it must stay a type because it needs an index signature, keep it with a disable comment that gives the reason.",
+    })
+  },
+}))
+
 export default {
   meta: { name: "spindle" },
   rules: {
@@ -148,5 +163,6 @@ export default {
     "describe-thrown-value": describeThrownValue,
     "no-node-spawn": noNodeSpawn,
     "no-unsafe-cast": noUnsafeCast,
+    "consistent-type-definitions": consistentTypeDefinitions,
   },
 }

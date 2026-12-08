@@ -29,7 +29,9 @@ export default defineConfig({
     "require-await": "off",
     // The four rules below are off because their autofixes, which the agent edit hook applies, break code here.
     // Off: the fix turns `type` into `interface`, and an interface lacks the index signature a Record constraint needs.
+    // spindle/consistent-type-definitions below reports the same aliases and leaves the fix to a person.
     "typescript/consistent-type-definitions": "off",
+    "spindle/consistent-type-definitions": "error",
     // Off: the fix rewrites any "utf8" string literal, including data such as an env var name, not only encoding names.
     "unicorn/text-encoding-identifier-case": "off",
     // Off: the fix turns `() => undefined` into a void callback and drops `return undefined`, which changes inferred types.
