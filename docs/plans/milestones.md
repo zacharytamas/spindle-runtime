@@ -43,7 +43,7 @@ Not-testable entries are left out of the last column.
 This section checks the work against the list the operator accepted on 2026-11-27, which `docs/plans/history.md` keeps.
 
 - **The order held.** M1c, M2a, M2b, M3a, M3b and M4 closed in the accepted order. No milestone was dropped, reordered or added after 2026-11-27.
-- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, and 1024 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 114.
+- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, and 1024 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
 - **Work moved between milestones only in these cases:**
   - Direct execution, which is `invokeTool` from a hook, and `invokeTool` and `runAgent` on a handle at rest, moved from M1c to M2a. The operator decided it on 2026-11-27, and M2a built it.
   - Provider hardening moved from M7 to M1c. The operator decided it on 2026-11-27, and M1c built it.
@@ -127,7 +127,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
    - the two races of #73 findings 7 and 17;
    - a root's birth hooks reread flags after commit;
    - declared package entries are indexed by manifest name instead of `__meta.packageId` (#73, Copilot thread).
-6. ~~A child's implicit result entry skips D1's existence check.~~ Closed before M4's cleanup found it. Since R1 of the relayed-handles work, a close's implicit entry references only the copies that `closeFiles` in `execution/crossing-files.ts` makes in the parent's tree in the same transaction. A refused copy copies nothing, and the close's text names every attachment, so every reference names a file that exists.
+6. ~~A child's implicit result entry skips D1's existence check.~~ Closed before M4's cleanup found it. Since M3b-4a (#67), a close's implicit entry references only the copies that `closeFiles` in `execution/crossing-files.ts` makes in the parent's tree in the settlement's transaction. A refused copy copies nothing, and the close's text names every attachment, so every reference names a file that exists.
 7. R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
 8. The M3b-6 brief's 16 MiB relayed `writeFile` and three-link `setValue` benchmarks were never run. The thread-length guard passed (#79).
 9. ~~A memo keyed on a provider snapshot.~~ Closed by M4-1. The memo is gone. Configuration is read once at startup into a snapshot, and each identity's declarations are facts computed then, so a provider that changes a value in place is seen at the next start (design note `server.md`, rules 27 to 29).
