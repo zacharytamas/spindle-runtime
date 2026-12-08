@@ -1,6 +1,6 @@
 import { Data, Effect, FileSystem, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { keyId, open, openClassifications, seal, sealClassifications } from "#platform"
+import { keyId, open, openClassifications, openFor, seal, sealClassifications, sealFor } from "#platform"
 import type { ThreadEnv } from "#runtime/store/model.ts"
 import { type Text, text, textColumn } from "#runtime/store/schema.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
@@ -123,6 +123,37 @@ export const openClassified = (sql: SqlClient, rootId: string, envelope: string)
   if (!Array.isArray(values) || !everyIndex(values, (value) => typeof value === "string"))
     throw new Error(`the classifications of thread ${rootId} are not a list of strings`)
   return values
+}
+
+// Server rule 46: a bootstrap POST's values, a JSON object of names to strings, bound to their request. They stand in
+// env_requests only while the POST's transaction stages them.
+const requestValues = (requestId: string) => ["spindle/env-request/v1", requestId]
+export const sealRequestValues = (sql: SqlClient, requestId: string, values: Readonly<Record<string, string>>) =>
+  sealFor(keyOf(sql), requestValues(requestId), JSON.stringify(values))
+export const openRequestValues = (sql: SqlClient, requestId: string, envelope: string): ReadonlyMap<string, string> =>
+  new Map(Object.entries(stringsOf(openFor(keyOf(sql), requestValues(requestId), envelope), requestId)))
+
+// Rule 45: the definition records the refused call's scope read, each bound to its request and part, so a definition's
+// value, which may be a credential, is never copied into the database in plain text.
+const requestScope = (requestId: string, part: string) => ["spindle/env-request-scope/v1", requestId, part]
+export const sealRequestScope = (
+  sql: SqlClient,
+  requestId: string,
+  part: string,
+  record: Readonly<Record<string, string>>,
+) => sealFor(keyOf(sql), requestScope(requestId, part), JSON.stringify(record))
+export const openRequestScope = (sql: SqlClient, requestId: string, part: string, envelope: string) =>
+  stringsOf(openFor(keyOf(sql), requestScope(requestId, part), envelope), requestId)
+
+// An envelope that opens to anything but an object of strings is a defect, so no partial map reaches a transfer.
+const stringsOf = (plaintext: string, requestId: string): Readonly<Record<string, string>> => {
+  const values: unknown = JSON.parse(plaintext)
+  if (typeof values !== "object" || values === null || Array.isArray(values))
+    throw new Error(`the sealed values of request ${requestId} are not an object`)
+  const entries = Object.entries(values)
+  if (!everyIndex(entries, ([, value]) => typeof value === "string"))
+    throw new Error(`the sealed values of request ${requestId} are not all strings`)
+  return Object.fromEntries(entries)
 }
 
 interface SealedRow {

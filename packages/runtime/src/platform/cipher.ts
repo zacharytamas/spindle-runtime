@@ -9,7 +9,7 @@ const TAG = 16
 const aad = (purpose: ReadonlyArray<string>) => Buffer.from(JSON.stringify(purpose), "utf8")
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
-const sealFor = (key: Uint8Array, purpose: ReadonlyArray<string>, plaintext: string): string => {
+export const sealFor = (key: Uint8Array, purpose: ReadonlyArray<string>, plaintext: string): string => {
   const nonce = randomBytes(NONCE)
   const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG })
   cipher.setAAD(aad(purpose))
@@ -18,7 +18,7 @@ const sealFor = (key: Uint8Array, purpose: ReadonlyArray<string>, plaintext: str
 }
 
 // Throws on anything that is not a canonical v1 envelope that authenticates for this purpose. The caller types the error.
-const openFor = (key: Uint8Array, purpose: ReadonlyArray<string>, envelope: string): string => {
+export const openFor = (key: Uint8Array, purpose: ReadonlyArray<string>, envelope: string): string => {
   const text = envelope.startsWith("v1.") ? envelope.slice(3) : undefined
   const bytes = text === undefined ? undefined : Buffer.from(text, "base64")
   if (bytes === undefined || bytes.toString("base64") !== text || bytes.length < NONCE + TAG)

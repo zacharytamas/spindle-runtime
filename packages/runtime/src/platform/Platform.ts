@@ -33,6 +33,9 @@ export interface Platform {
   // M4-3b fix round 1, F4: a tree's sealed classifications, under a purpose no thread_env row's envelope shares.
   readonly sealClassifications: (key: Uint8Array, rootId: string, plaintext: string) => string
   readonly openClassifications: (key: Uint8Array, rootId: string, envelope: string) => string
+  // M4-6: a bootstrap request's envelopes, each under its own purpose tuple, which store/sealed.ts alone names.
+  readonly sealFor: (key: Uint8Array, purpose: ReadonlyArray<string>, plaintext: string) => string
+  readonly openFor: (key: Uint8Array, purpose: ReadonlyArray<string>, envelope: string) => string
   readonly keyId: (key: Uint8Array) => string
   // Server rule 8: an API key's digest, computed without yielding to the event loop.
   readonly sha256Hex: (text: string) => string
