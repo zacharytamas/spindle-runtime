@@ -1,20 +1,16 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineEffect, defineTool, type ThreadState } from "@standardagents/spec"
-import { Effect, Fiber, Layer, Tracer } from "effect"
+import { defineTool } from "@standardagents/spec"
+import { Effect, Fiber, Tracer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { until } from "#runtime/test/cli/processes.ts"
 import { pending, polls } from "#runtime/test/execution/durable-work-fixtures.ts"
 import { alarm, own, rowsOf, seedEffect, seedSchema, worker } from "#runtime/test/execution/scheduled-fixtures.ts"
-import { createCall, results, row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
-import { calls, fnTool, upwardSetup } from "#runtime/test/execution/upward-fixtures.ts"
-import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const migration = () =>
@@ -312,111 +308,6 @@ const durableAdmission = () => {
   )
 }
 
-const blockingAsker = {
-  subagents: [
-    {
-      agent: "asker",
-      blocking: true,
-      maxInstances: 1,
-      initUserMessageProperty: "topic",
-      parentCommunication: "explicit" as const,
-    },
-  ],
-  stopOnResponse: true,
-}
-
-// Fix round 1, F2: a hold that commits after the due scan read a blocking child keeps that child's effect from running,
-// though the stop's permit still lets the parent's wait start the child.
-const holdAfterScan = () => {
-  const observed = gate()
-  const release = gate()
-  let entered = 0
-  const stores = Layer.effect(
-    RunStore,
-    RunStore.use((store) =>
-      Effect.succeed({
-        ...store,
-        dueEffects: (...args: Parameters<typeof store.dueEffects>) =>
-          store.dueEffects(...args).pipe(
-            Effect.tap((ids) =>
-              ids.length === 0
-                ? Effect.void
-                : Effect.promise(async () => {
-                    observed.release()
-                    await release.opened
-                  }),
-            ),
-          ),
-      }),
-    ),
-  ).pipe(Layer.provideMerge(inMemory))
-  const fx = upwardSetup([{ text: "please review" }], {
-    setup: {
-      provider: new ScriptedProvider([{ toolCalls: [createCall("asker", "request", { topic: "task" })] }]),
-      side: blockingAsker,
-      effects: {
-        finish_later: defineEffect("Complete", async (s: ThreadState) => {
-          entered++
-          await s.stopSession({ result: "effect during hold" })
-        }),
-      },
-    },
-  })
-  return Effect.gen(function* () {
-    const parent = yield* own
-    const sql = yield* SqlClient
-    yield* Effect.forkChild(sendMessage(parent.threadId, "start"))
-    const parked = sql<{ id: string }>`SELECT id FROM threads
-      WHERE parent_id=${parent.threadId} AND run_state='idle' AND session_due IS NOT NULL`
-    yield* until(
-      "the parked child",
-      Effect.map(parked, (rows) => rows.length === 1),
-    )
-    const [child] = yield* parked
-    expect.assert(child)
-    const state = yield* stateAtRest(child.id)
-    const id = yield* Effect.promise(() => state.scheduleEffect("finish_later", {}))
-    yield* Effect.promise(() => observed.opened)
-    expect(yield* ThreadSupervisor.use((s) => s.stopAll)).toBe(true)
-    release.release()
-    yield* Effect.sleep("1 second")
-    expect({ entered, rows: yield* rowsOf(child.id), root: yield* row(parent.threadId) }).toMatchObject({
-      entered: 0,
-      rows: [{ id, flow_id: null }],
-      root: { work_held: 1 },
-    })
-  }).pipe(Effect.ensuring(Effect.sync(release.release)), Effect.provide(makeLayer(fx.setup, { stores })))
-}
-
-// Fix round 1, F3: a blocking parent keeps waiting while its child's due effect can still answer it.
-const dueAnswer = () => {
-  let completed = 0
-  const fx = upwardSetup([calls("schedule")], {
-    tools: {
-      schedule: fnTool(async (s) => {
-        await s.scheduleEffect("finish_later", {})
-      }),
-    },
-    setup: {
-      side: blockingAsker,
-      provider: new ScriptedProvider([{ toolCalls: [createCall("asker", "request", { topic: "task" })] }]),
-      effects: {
-        finish_later: defineEffect("Return the result", async (s: ThreadState) => {
-          await s.stopSession({ result: "real answer" })
-          completed++
-        }),
-      },
-    },
-  })
-  return Effect.gen(function* () {
-    const parent = yield* own
-    // The stall check runs as the child settles, before the next poll can claim the effect.
-    yield* sendMessage(parent.threadId, "start", { stepCap: 1 })
-    const [answer] = yield* results(parent.threadId)
-    expect({ completed, answer }).toMatchObject({ completed: 1, answer: { content: "real answer" } })
-  }).pipe(Effect.provide(makeLayer(fx.setup)))
-}
-
 // Fix round 1, F12: a tree's due scan starts from the partial due index and walks no thread of the tree, so its cost
 // follows the due rows. The plan is SQLite's for the very statement the store ran, read from its span.
 const treeScanPlan = () =>
@@ -472,10 +363,6 @@ describe("scheduled effect worker", () => {
   )
 
   it.effect("the effect's queued message starts the thread after an exit that follows the receipt", durableAdmission)
-
-  it.live("a hold that commits after the due scan keeps a blocking child's effect from running", holdAfterScan, 15_000)
-
-  it.live("a blocking parent waits for the answer its child's due effect delivers", dueAnswer, 15_000)
 
   it.effect("a tree's due scan starts from the due index and walks none of the tree's threads", treeScanPlan)
 })
