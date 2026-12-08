@@ -18,6 +18,7 @@ import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
+import { effectMethods } from "#runtime/execution/effects.ts"
 import {
   type EnvScope,
   learnRow,
@@ -725,10 +726,6 @@ function unavailableMethods(check: () => void) {
     return notYetAsync(member, arrival)()
   }
   return {
-    scheduleEffect: unavailableAsync("scheduleEffect", "M4"),
-    getScheduledEffects: unavailableAsync("getScheduledEffects", "M4"),
-    removeScheduledEffect: unavailableAsync("removeScheduledEffect", "M4"),
-
     getUserValue: unavailableAsync("getUserValue", "the Users page, which is a Draft"),
     setUserValue: unavailableAsync("setUserValue", "the Users page, which is a Draft"),
     listUserValues: unavailableAsync("listUserValues", "the Users page, which is a Draft"),
@@ -995,6 +992,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
+    ...effectMethods(state, bridge),
     decide: decideOn(state, decisionCaller(bridge)),
     ...fileMethods(state, bridge),
     ...sessionMembers(state, bridge),
