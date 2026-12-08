@@ -10,42 +10,54 @@ import { Registry } from "#runtime/registry/service.ts"
 import type { ClaimedEffect } from "#runtime/store/effects.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 
-// The stored snapshot, read with the target's schema as it is now. Undefined when the schema refuses it, or throws.
-const storedArgs = (schema: ToolArgs | null, text: string) =>
-  schema === null
-    ? Effect.succeed({ data: undefined })
-    : Effect.tryPromise({ try: () => schema.safeParseAsync(JSON.parse(text)), catch: () => undefined }).pipe(
-        Effect.map((parsed) => (parsed.success ? { data: parsed.data } : undefined)),
-        Effect.orElseSucceed(() => undefined),
-      )
+// The run's own wait on user code, which the effect's timeout bounds from the callback's deadline when one is set.
+const bounded = <A, E>(context: ToolContext, row: ClaimedEffect, callback: Callback, work: Effect.Effect<A, E>) => {
+  const timeout = context.toolTimeout?.(row.target)
+  return timeout === undefined ? work : callback.within(work, timeout, () => "timed out." as const, context.scope)
+}
+
+// The stored snapshot, read with the target's schema as it is now. A refusal or a throw is invalid stored arguments.
+const storedArgs = (context: ToolContext, row: ClaimedEffect, schema: ToolArgs, validator: Callback) =>
+  Effect.tryPromise({
+    try: () =>
+      context.execution.call(validator, `effect ${row.target}`, () => schema.safeParseAsync(JSON.parse(row.args))),
+    catch: () => "has invalid stored arguments." as const,
+  }).pipe(
+    Effect.flatMap((parsed) =>
+      parsed.success ? Effect.succeed(parsed.data) : Effect.fail("has invalid stored arguments." as const),
+    ),
+  )
 
 // Rule 38: how one attempt ended, as the end of its warning. Undefined when the run stopped before the handler, which
-// leaves the row for the settlement to release.
+// leaves the row for the settlement to release. Fix round 1, F10: validation and the handler share one deadline, as a
+// tool's do, so a validator that outlasts the timeout ends the attempt and the handler never starts.
 const attempt = Effect.fnUntraced(function* (row: ClaimedEffect, context: ToolContext) {
   const target = effectNamed(yield* Registry, row.target, { type: "global" }, false)
   if (target === undefined) return "is no longer defined."
   const [description, schema, handler] = target.value
-  const args = yield* storedArgs(schema, row.args)
-  if (args === undefined) return "has invalid stored arguments."
+  const validator = new Callback()
+  const args =
+    schema === null
+      ? undefined
+      : yield* Effect.result(bounded(context, row, validator, storedArgs(context, row, schema, validator)))
+  if (args !== undefined && Result.isFailure(args)) return args.failure
   if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
   // The state's definition is the effect, so its lookups resolve in the effect's namespace.
   const tool: Loaded<FunctionTool> = {
     ...target.definition,
     value: { description, args: schema, execute: async (state, input) => handler(state, input) },
   }
-  const callback = new Callback()
+  const callback = new Callback(validator.deadlineNanos)
   const state = context.stateFor(tool, undefined, callback, undefined)
   const work = Effect.tryPromise({
     try: () =>
       context.execution.call(callback, `effect ${row.target}`, () =>
-        schema === null ? handler(state) : handler(state, args.data),
+        args === undefined ? handler(state) : handler(state, args.success),
       ),
     catch: () => "threw." as const,
   })
-  const timeout = context.toolTimeout?.(row.target)
-  const bounded =
-    timeout === undefined ? work : callback.within(work, timeout, () => "timed out." as const, context.scope)
-  return Result.match(yield* Effect.result(bounded), { onFailure: (ending) => ending, onSuccess: () => "returned" })
+  const ended = yield* Effect.result(bounded(context, row, callback, work))
+  return Result.isFailure(ended) ? ended.failure : "returned"
 })
 
 // Rules 37 and 38 and defect 14: a claimed row runs once as a direct tool on its own direct run. Every ending of the
