@@ -89,11 +89,14 @@ const identityFacts = Effect.fnUntraced(function* identityFacts() {
   const { definitions } = yield* Registry
   const facts = new Map<string, Declarations>()
   for (const agent of definitions) {
-    if (isDeclaredAgent(agent))
+    if (isDeclaredAgent(agent)) {
       facts.set(keyOf({ agentId: agent.qualifiedName, handoffEntry: null }), yield* declare(agent, undefined))
+    }
   }
   for (const prompt of definitions) {
-    if (isDeclaredPrompt(prompt)) yield* Effect.ignoreCause(entryFacts(prompt, facts))
+    if (isDeclaredPrompt(prompt)) {
+      yield* Effect.ignoreCause(entryFacts(prompt, facts))
+    }
   }
   return facts
 })

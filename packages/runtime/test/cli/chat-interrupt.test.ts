@@ -70,7 +70,9 @@ describe("spindle chat and Ctrl-C", () => {
           command === "chat"
             ? yield* chat(gate, [target, ...flags])
             : yield* spindleWith(gate, [command, target, "-m", line, ...flags])
-        if (command === "chat") yield* session.type(`${line}\n`)
+        if (command === "chat") {
+          yield* session.type(`${line}\n`)
+        }
         const id = yield* threadOf(session)
         const instruction = command === "chat" ? "abort, then once at the prompt to exit" : "abort and exit"
         const held = `spindle: tool hold has not returned. Thread ${id} stays held until it returns. Press Ctrl-C twice to ${instruction}. Use --tool-timeout to bound tool calls.`

@@ -109,7 +109,9 @@ const learnToolVariables = Effect.fnUntraced(function* learnToolVariables(into: 
     yield* Effect.ignoreCause(
       Effect.sync(() => {
         if (isFunctionTool(definition)) {
-          for (const variable of variablesOf(definition.value.variables)) names.add(variable.name)
+          for (const variable of variablesOf(definition.value.variables)) {
+            names.add(variable.name)
+          }
         }
       })
     )
@@ -138,8 +140,9 @@ const learnAgent = Effect.fnUntraced(function* learnAgent(
     return undefined
   }
   for (const side of [sides.a, sides.b]) {
-    if (side.kind === "prompt")
+    if (side.kind === "prompt") {
       yield* Effect.ignoreCause(learnEntries(side, local, [agent.qualifiedName], into, prepared))
+    }
   }
   return sides
 })
@@ -161,7 +164,9 @@ export const registryContributions = Effect.fnUntraced(function* registryContrib
       continue
     }
     for (const side of [sides.a, sides.b]) {
-      if (side.kind === "prompt") prompts.delete(side.prompt)
+      if (side.kind === "prompt") {
+        prompts.delete(side.prompt)
+      }
     }
     const owner = sides.a.kind === "human" ? sides.b : sides.a
     if (caller === undefined && owner.kind !== "human") {

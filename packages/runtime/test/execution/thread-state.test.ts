@@ -112,7 +112,9 @@ async function refusal(call: () => unknown): Promise<string> {
     return `resolved ${JSON.stringify(await returned)}`
   } catch (error) {
     const tag = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined
-    if (tag === "SqlError") return "rejected with a storage error"
+    if (tag === "SqlError") {
+      return "rejected with a storage error"
+    }
     const message = error instanceof Error ? error.message : String(error)
     if (/is not a function|Cannot read properties|Cannot destructure|is not iterable/.test(message)) {
       return `crashed: ${message}`
@@ -140,7 +142,9 @@ function members(value: object) {
     parent = Object.getPrototypeOf(parent)
   ) {
     for (const key of Reflect.ownKeys(parent)) {
-      if (key !== "constructor") keys.add(key)
+      if (key !== "constructor") {
+        keys.add(key)
+      }
     }
   }
   return [...keys].map(String).sort()

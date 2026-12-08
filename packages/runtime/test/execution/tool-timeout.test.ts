@@ -206,7 +206,9 @@ for (const late of ["return", "reject"] as const) {
         execute: async (state: ThreadState) => {
           await wait.tool.execute(state)
           finished.release()
-          if (late === "reject") throw new Error("late rejection")
+          if (late === "reject") {
+            throw new Error("late rejection")
+          }
           return ok("late success")
         },
       })
@@ -234,8 +236,9 @@ for (const late of ["return", "reject"] as const) {
           () => handle.queueMessage({ role: "user", content: "late" }),
           () => handle.setValue("late", true),
           () => handle.terminate(),
-        ])
+        ]) {
           yield* Effect.promise(() => expect(write()).rejects.toMatchObject({ _tag: "HandleExpired" }))
+        }
         wait.leave.release()
         yield* waitFor(finished)
         yield* Effect.yieldNow
@@ -269,13 +272,18 @@ for (const mode of ["stop", "abort", "terminate", "exit"] as const) {
       const { id, sent } = yield* start
       const supervisor = yield* ThreadSupervisor
       yield* waitFor(wait.entered)
-      if (mode === "stop") yield* supervisor.stop(id)
+      if (mode === "stop") {
+        yield* supervisor.stop(id)
+      }
       yield* elapsed
       expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(timeout)
       if (mode !== "stop") {
         yield* waitFor(next)
-        if (mode === "terminate") yield* supervisor.control(id).terminate({ kind: "external" })
-        else yield* supervisor.abort(id, mode === "exit")
+        if (mode === "terminate") {
+          yield* supervisor.control(id).terminate({ kind: "external" })
+        } else {
+          yield* supervisor.abort(id, mode === "exit")
+        }
       }
       expect((yield* Fiber.join(sent)).status.state).toBe("idle")
     }).pipe(
@@ -561,7 +569,9 @@ for (const fail of [false, true]) {
       const snapshot = (hold: boolean) => {
         const { inner, live } = nestedFixture({ fail })
         return Effect.gen(function* () {
-          if (!hold) inner.leave.release()
+          if (!hold) {
+            inner.leave.release()
+          }
           const { id, sent } = yield* start
           const supervisor = yield* ThreadSupervisor
           yield* waitFor(inner.entered)
@@ -575,7 +585,9 @@ for (const fail of [false, true]) {
           const rows = (yield* messages(id)).messages
           expect(status.reason).toBe(fail ? "step_error" : "stop_on_response")
           expect(outcome?.steps).toBe(fail ? 1 : 2)
-          if (fail) expect(outcome?.error).toMatchObject({ message: "rejected", code: "invalid_request" })
+          if (fail) {
+            expect(outcome?.error).toMatchObject({ message: "rejected", code: "invalid_request" })
+          }
           return {
             ...outcome,
             threadId: undefined,
@@ -721,7 +733,9 @@ for (const abort of [false, true]) {
           })
         )
         expect(yield* Effect.promise(() => held.promise)).toBe("hook paused")
-        if (abort) yield* supervisor.abort(id)
+        if (abort) {
+          yield* supervisor.abort(id)
+        }
         yield* TestClock.adjust("29999 millis")
         expect((yield* supervisor.status(id)).state).toBe("running")
         yield* TestClock.adjust("1 millis")
@@ -751,7 +765,9 @@ for (const exiting of [false, true]) {
         const settlement = yield* supervisor.abort(id, exiting)
         yield* TestClock.adjust(0)
         expect(inner.state().execution?.abortSignal.aborted).toBe(true)
-        if (!exiting) expect(settlement?.isDone()).toBe(false)
+        if (!exiting) {
+          expect(settlement?.isDone()).toBe(false)
+        }
         inner.leave.release()
         expect((yield* Fiber.join(sent)).outcome).toMatchObject({
           status: "failed",

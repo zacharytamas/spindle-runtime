@@ -340,15 +340,20 @@ const interleaved = () => {
   for (let round = 1; round <= rounds; round++) {
     for (const runtime of round % 2 === 1 ? (["node", "bun"] as const) : (["bun", "node"] as const)) {
       const probe = ["run", "--fixture", fixture, "--agent", agent, "--seed", String(seed), "--steps", String(cap)]
-      if (image) probe.push("--image")
+      if (image) {
+        probe.push("--image")
+      }
       const child = spawnSync(runtime, ["--conditions=spindle-source", import.meta.filename, ...probe], {
         encoding: "utf8",
       })
       const line = child.stdout.trim().split("\n").at(-1) ?? ""
       console.log(`round ${round} ${runtime} ${line}`)
       const parsed = line.startsWith("{") ? JSON.parse(line) : undefined
-      if (child.status !== 0 || parsed?.ok !== true) failures += 1
-      else results[runtime].push(parsed.perStepMs)
+      if (child.status !== 0 || parsed?.ok !== true) {
+        failures += 1
+      } else {
+        results[runtime].push(parsed.perStepMs)
+      }
     }
   }
   for (const runtime of ["node", "bun"] as const) {
@@ -393,7 +398,9 @@ const quietRounds = (rounds: number) =>
     const runs = yield* RunStore
     let early = 0
     for (let round = 0; round < rounds; round++) {
-      if (yield* quietRound) early += 1
+      if (yield* quietRound) {
+        early += 1
+      }
     }
     const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
     const tree = (yield* seedChildren(lead.id, 10, "assistant")).map((id) => seedChildren(id, 9, "assistant"))

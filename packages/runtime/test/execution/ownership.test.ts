@@ -102,14 +102,20 @@ for (const mode of ["control poll", "local replacement", "local termination", "s
         yield* Effect.promise(() => entered.opened)
         if (mode === "control poll" || mode === "local replacement") {
           yield* runs.recoverThread(id, true)
-          if (mode === "control poll") yield* TestClock.adjust("250 millis")
-          else expect((yield* supervisor.send(id, "go again")).outcome?.reason).toBe("stop_on_response")
+          if (mode === "control poll") {
+            yield* TestClock.adjust("250 millis")
+          } else {
+            expect((yield* supervisor.send(id, "go again")).outcome?.reason).toBe("stop_on_response")
+          }
         } else {
           const settlement = yield* supervisor.abort(id)
           yield* TestClock.adjust("1 millis")
           expect(settlement?.isDone()).toBe(false)
-          if (mode === "local termination") yield* Effect.forkChild(supervisor.control(id).terminate(external))
-          else yield* Effect.forkChild(Scope.close(scope, Exit.void))
+          if (mode === "local termination") {
+            yield* Effect.forkChild(supervisor.control(id).terminate(external))
+          } else {
+            yield* Effect.forkChild(Scope.close(scope, Exit.void))
+          }
         }
         yield* TestClock.adjust("1 millis")
         expect(sent.pollUnsafe(), "the sender settled while the tool was still blocked").toBeDefined()
@@ -457,8 +463,9 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
           yield* awaitLatchOrExit(entered, sent, "entering wait_handler")
           if (mode === "control poll" || mode === "local replacement") {
             yield* runs.recoverThread(id, true)
-            if (mode === "control poll") yield* TestClock.adjust("250 millis")
-            else {
+            if (mode === "control poll") {
+              yield* TestClock.adjust("250 millis")
+            } else {
               expect((yield* supervisor.send(id, "go again")).outcome?.reason).toBe("handler_idle")
               expect(received).toStrictEqual(["go", "go again"])
             }
@@ -466,8 +473,11 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
             const settlement = yield* supervisor.abort(id)
             yield* TestClock.adjust("1 millis")
             expect(settlement?.isDone()).toBe(false)
-            if (mode === "local termination") yield* Effect.forkChild(supervisor.control(id).terminate(external))
-            else yield* Effect.forkChild(Scope.close(scope, Exit.void))
+            if (mode === "local termination") {
+              yield* Effect.forkChild(supervisor.control(id).terminate(external))
+            } else {
+              yield* Effect.forkChild(Scope.close(scope, Exit.void))
+            }
           }
           yield* TestClock.adjust("1 millis")
           expect(sent.pollUnsafe(), "the sender settled while the handler was still blocked").toBeDefined()

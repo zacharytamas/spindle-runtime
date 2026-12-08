@@ -216,8 +216,9 @@ const prepareWrite = Effect.fnUntraced(function* prepareWrite<E>(
     : returned
   const replacements: Record<string, unknown> = {}
   for (const field of FIELDS) {
-    if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
+    if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field])) {
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
+    }
   }
   const redacted = { ...hooked, ...replacements }
   const message = policy.finish ? policy.finish(redacted) : redacted

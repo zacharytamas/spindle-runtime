@@ -184,7 +184,9 @@ const leaked = (db: string) =>
       }
       const bytes = new TextDecoder("latin1").decode(yield* fs.readFile(file))
       for (const marker of markers) {
-        if (bytes.includes(marker)) found.push(`${file.slice(db.length) || "main"} ${marker}`)
+        if (bytes.includes(marker)) {
+          found.push(`${file.slice(db.length) || "main"} ${marker}`)
+        }
       }
     }
     return found

@@ -84,7 +84,9 @@ const declarationsOf = Effect.fnUntraced(function* declarationsOf(agent: Loaded<
     }
     visited.add(next)
     for (const variable of variablesOf((next.value as { variables?: unknown }).variables)) {
-      if (variable.scoped === true) scoped.add(variable.name)
+      if (variable.scoped === true) {
+        scoped.add(variable.name)
+      }
     }
     const edges = yield* edgesOf(next)
     if (typeof edges === "string") {
@@ -105,7 +107,9 @@ const declarationIndex = Effect.fnUntraced(function* declarationIndex() {
   }
   const index = new Map<string, Declarations>()
   for (const definition of registry.definitions) {
-    if (isAgentTool(definition)) index.set(definition.qualifiedName, yield* declarationsOf(definition))
+    if (isAgentTool(definition)) {
+      index.set(definition.qualifiedName, yield* declarationsOf(definition))
+    }
   }
   indexes.set(registry, index)
   return index
@@ -165,7 +169,9 @@ export const refreshTransferred = Effect.fnUntraced(function* refreshTransferred
 ) {
   yield* loadThreadSecrets(threadId, secrets)
   for (const name of used) {
-    if (secrets.transferred.has(name)) yield* refuseTransferred(prompt, name, secrets)
+    if (secrets.transferred.has(name)) {
+      yield* refuseTransferred(prompt, name, secrets)
+    }
   }
 })
 

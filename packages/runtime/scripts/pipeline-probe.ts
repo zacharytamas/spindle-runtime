@@ -72,7 +72,9 @@ const nodeHandler = (request: IncomingMessage, response: ServerResponse) => {
   void webResponse(request.url ?? "/", controller.signal).then(async (web) => {
     response.writeHead(web.status, Object.fromEntries(web.headers))
     if (web.body !== null) {
-      for await (const chunk of web.body) response.write(chunk)
+      for await (const chunk of web.body) {
+        response.write(chunk)
+      }
     }
     response.end()
   })

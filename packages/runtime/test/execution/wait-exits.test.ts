@@ -69,7 +69,9 @@ for (const [stepCap, abort] of [
       const { leave, provider, registry, start, supervisor: layer } = held({ stepCap })
       return Effect.gen(function* () {
         const { supervisor, id, sent } = yield* start
-        if (abort) yield* supervisor.abort(id)
+        if (abort) {
+          yield* supervisor.abort(id)
+        }
         leave.release()
         const { outcome } = yield* Fiber.join(sent)
         yield* supervisor.settled(id)

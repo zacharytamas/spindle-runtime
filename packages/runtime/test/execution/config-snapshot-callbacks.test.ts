@@ -96,8 +96,9 @@ for (const entry of entries) {
               expect(new Set(kinds)).toStrictEqual(
                 new Set(["default", "refinement", "transform", "factory", "hook", "tool", "handler"])
               )
-              for (const kind of ["hook", "tool", "handler"])
+              for (const kind of ["hook", "tool", "handler"]) {
                 expect(kinds.filter((seen) => seen === kind)).toStrictEqual([kind])
+              }
               expect(observations.filter((observation) => observation.held)).toStrictEqual([])
             }),
             storeAt(filename)

@@ -30,7 +30,9 @@ for (const commits of [true, false]) {
       )
       controller.abort()
       // A commit under way holds the call open until it finishes.
-      for (let turn = 0; turn < 10; turn++) yield* Effect.yieldNow
+      for (let turn = 0; turn < 10; turn++) {
+        yield* Effect.yieldNow
+      }
       expect(fiber.pollUnsafe() === undefined).toBe(commits)
       yield* TestClock.adjust("10 millis")
       const outcome = yield* Effect.match(Fiber.join(fiber), {

@@ -94,47 +94,64 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
       ? `${kind} ${name} is internal to package ${resolution.definition.package?.signature.packageId}, so ${definition.kind} ${definition.qualifiedName} cannot see it`
       : `${kind} ${name} is not defined`
   const snakeCase = () => {
-    if (!SNAKE_CASE.test(definition.name))
+    if (!SNAKE_CASE.test(definition.name)) {
       report(
         "definition_name_not_snake_case",
         "",
         `${definition.kind} name ${definition.name} should use snake_case`,
         "warning"
       )
+    }
   }
   const hookList = (field: string, value: unknown) => {
-    if (value === undefined) return
-    if (!isStringArray(value)) return report("hook_undefined", field, `${field} must be an array of hook ids`)
+    if (value === undefined) {
+      return
+    }
+    if (!isStringArray(value)) {
+      return report("hook_undefined", field, `${field} must be an array of hook ids`)
+    }
     for (const [index, id] of value.entries()) {
       const resolution = resolve("hook", id)
-      if (resolution._tag === "Found") continue
-      if (resolve("handler", id)._tag === "Found")
+      if (resolution._tag === "Found") {
+        continue
+      }
+      if (resolve("handler", id)._tag === "Found") {
         report(
           "hook_reference_is_handler",
           `${field}[${index}]`,
           `${field} names handler ${id}. A handler backs an agent side and cannot be used as a hook.`
         )
-      else report("hook_undefined", `${field}[${index}]`, describe("hook", id, resolution))
+      } else {
+        report("hook_undefined", `${field}[${index}]`, describe("hook", id, resolution))
+      }
     }
   }
   // The diagnostic reads the authored name again only when lookup fails. It can be a getter.
   const reference = (kind: Kind, read: () => string, code: Issue["code"], path: string, suffix = "") => {
     const found = resolve(kind, read())
-    if (found._tag === "Found") return found.definition
+    if (found._tag === "Found") {
+      return found.definition
+    }
     report(code, path, describe(kind, read(), found) + suffix)
   }
   const tool = (name: string, search: "first" | "all", source = from): Resolution => {
     let match: Resolution = { _tag: "Missing" }
     for (const kind of ["tool", "prompt", "agent"] as const) {
       const result = registry.resolve(kind, name, source)
-      if (match._tag === "Missing" || (match._tag === "Hidden" && result._tag === "Found")) match = result
-      if (match._tag === "Found" && search === "first") break
+      if (match._tag === "Missing" || (match._tag === "Hidden" && result._tag === "Found")) {
+        match = result
+      }
+      if (match._tag === "Found" && search === "first") {
+        break
+      }
     }
     return match
   }
   const edgesTo = (targets: ReadonlyArray<readonly [name: unknown, path: string]>): ReadonlyArray<Edge> =>
     targets.flatMap(([name, path]) => {
-      if (!isNonEmptyString(name)) return []
+      if (!isNonEmptyString(name)) {
+        return []
+      }
       const resolution = registry.resolve(definition.kind, name, namespaceOf(definition))
       return resolution._tag === "Found" ? [{ target: resolution.definition, path }] : []
     })
@@ -173,75 +190,112 @@ const checkRelationshipOptions = (at: Site, relationship: Shape, path: string) =
     "initAttachmentsProperty",
     "initAgentNameProperty",
     "optional",
-  ])
-    if (relationship[key] !== undefined && typeof relationship[key] !== "string") invalid(key, "a string")
-  for (const key of ["blocking", "hidden"])
-    if (relationship[key] !== undefined && typeof relationship[key] !== "boolean") invalid(key, "a boolean")
+  ]) {
+    if (relationship[key] !== undefined && typeof relationship[key] !== "string") {
+      invalid(key, "a string")
+    }
+  }
+  for (const key of ["blocking", "hidden"]) {
+    if (relationship[key] !== undefined && typeof relationship[key] !== "boolean") {
+      invalid(key, "a boolean")
+    }
+  }
   if (
     relationship.parentCommunication !== undefined &&
     !isOneOf(["implicit", "explicit"], relationship.parentCommunication)
-  )
+  ) {
     invalid("parentCommunication", "implicit or explicit")
-  if (relationship.scopedEnv !== undefined && !isStringArray(relationship.scopedEnv))
+  }
+  if (relationship.scopedEnv !== undefined && !isStringArray(relationship.scopedEnv)) {
     invalid("scopedEnv", "an array of strings")
+  }
   const immediate = relationship.immediate
-  if (immediate === undefined || typeof immediate === "boolean") return
-  if (!Predicate.isObject(immediate)) return invalid("immediate", "a boolean or an object")
-  for (const key of ["nameEnv", "descriptionEnv"])
-    if (immediate[key] !== undefined && typeof immediate[key] !== "string") invalid(`immediate.${key}`, "a string")
-  if (immediate.scopedEnv !== undefined && !isStringArray(immediate.scopedEnv))
+  if (immediate === undefined || typeof immediate === "boolean") {
+    return
+  }
+  if (!Predicate.isObject(immediate)) {
+    return invalid("immediate", "a boolean or an object")
+  }
+  for (const key of ["nameEnv", "descriptionEnv"]) {
+    if (immediate[key] !== undefined && typeof immediate[key] !== "string") {
+      invalid(`immediate.${key}`, "a string")
+    }
+  }
+  if (immediate.scopedEnv !== undefined && !isStringArray(immediate.scopedEnv)) {
     invalid("immediate.scopedEnv", "an array of strings")
+  }
 }
 
 const checkHandoffSurface = (at: Site, agent: Shape, sideKey: string, prompt: Definition) => {
-  if (!Predicate.isObject(prompt.value) || !Array.isArray(prompt.value.tools)) return
+  if (!Predicate.isObject(prompt.value) || !Array.isArray(prompt.value.tools)) {
+    return
+  }
   const peerKey = sideKey === "sideA" ? "sideB" : "sideA"
   const peer = agent[peerKey]
   for (const entry of prompt.value.tools) {
     const name = typeof entry === "string" ? entry : entry?.name
-    if (typeof name !== "string") continue
-    const match = at.tool(name, "first", namespaceOf(prompt))
-    if (match._tag !== "Found" || match.definition.kind !== "agent" || !Predicate.isObject(match.definition.value))
+    if (typeof name !== "string") {
       continue
+    }
+    const match = at.tool(name, "first", namespaceOf(prompt))
+    if (match._tag !== "Found" || match.definition.kind !== "agent" || !Predicate.isObject(match.definition.value)) {
+      continue
+    }
     const target = match.definition.value[peerKey]
-    if (!(Predicate.isObject(peer) && peer.human === true && Predicate.isObject(target) && target.human === true))
+    if (!(Predicate.isObject(peer) && peer.human === true && Predicate.isObject(target) && target.human === true)) {
       at.report("agent_side_invalid", `${sideKey}.prompt`, `Handoff to ${name} requires a matching human side`)
+    }
   }
 }
 
 const checkAgent = (at: Site, agent: unknown) => {
-  for (const issue of validateAgentDefinition(agent)) at.report(issue.code, issue.path, issue.message, issue.severity)
-  if (!Predicate.isObject(agent)) return
-  if (agent.maxSessionTurns === null)
+  for (const issue of validateAgentDefinition(agent)) {
+    at.report(issue.code, issue.path, issue.message, issue.severity)
+  }
+  if (!Predicate.isObject(agent)) {
+    return
+  }
+  if (agent.maxSessionTurns === null) {
     at.report("agent_max_session_turns_invalid", "maxSessionTurns", "maxSessionTurns must be a positive number")
+  }
   at.snakeCase()
   for (const sideKey of ["sideA", "sideB"]) {
     const side = agent[sideKey]
-    if (!Predicate.isObject(side)) continue
+    if (!Predicate.isObject(side)) {
+      continue
+    }
     const backing = backingOf(side)
-    if (side.label !== undefined && typeof side.label !== "string")
+    if (side.label !== undefined && typeof side.label !== "string") {
       at.report("agent_side_invalid", `${sideKey}.label`, "label must be a string")
-    if (backing === "prompt" && side.stopOnResponse !== undefined && typeof side.stopOnResponse !== "boolean")
+    }
+    if (backing === "prompt" && side.stopOnResponse !== undefined && typeof side.stopOnResponse !== "boolean") {
       at.report("agent_side_invalid", `${sideKey}.stopOnResponse`, "stopOnResponse must be a boolean")
+    }
     if (backing === "prompt" && typeof side.stopTool === "string") {
       const [packageId] = parseQualifiedName(side.stopTool)
-      if (packageId !== null && !at.hasPackage(packageId))
+      if (packageId !== null && !at.hasPackage(packageId)) {
         at.report(
           "agent_stop_tool_missing",
           `${sideKey}.stopTool`,
           `stopTool names a tool in missing package ${packageId}`
         )
+      }
     }
     for (const key of ["sessionStop", "sessionFail", "sessionStatus"]) {
       const binding = side[key]
-      if (backing !== "prompt" || !Predicate.isObject(binding) || typeof binding.name !== "string") continue
+      if (backing !== "prompt" || !Predicate.isObject(binding) || typeof binding.name !== "string") {
+        continue
+      }
       const [pkg] = parseQualifiedName(binding.name)
-      if (pkg && !at.hasPackage(pkg))
+      if (pkg && !at.hasPackage(pkg)) {
         at.report("agent_stop_tool_missing", `${sideKey}.${key}`, `${key} names a tool in missing package ${pkg}`)
+      }
     }
     if (backing === "human") {
       for (const key of Object.keys(side)) {
-        if (HUMAN_SIDE_KEYS.includes(key) || REPORTED_BY_SPEC_PACKAGE.includes(key)) continue
+        if (HUMAN_SIDE_KEYS.includes(key) || REPORTED_BY_SPEC_PACKAGE.includes(key)) {
+          continue
+        }
         at.report(
           "agent_side_option_invalid_for_backing",
           `${sideKey}.${key}`,
@@ -253,29 +307,38 @@ const checkAgent = (at: Site, agent: unknown) => {
     if (backing === "prompt" && hasName(side, "prompt")) {
       const prompt = at.reference("prompt", () => side.prompt, "agent_prompt_undefined", `${sideKey}.prompt`)
       toolsOfSide = toolNames(prompt?.value)
-      if (prompt) checkHandoffSurface(at, agent, sideKey, prompt)
+      if (prompt) {
+        checkHandoffSurface(at, agent, sideKey, prompt)
+      }
     }
-    if (backing === "handler" && hasName(side, "handler"))
+    if (backing === "handler" && hasName(side, "handler")) {
       at.reference("handler", () => side.handler, "agent_handler_undefined", `${sideKey}.handler`)
-    if (backing === "human" || !Array.isArray(side.subagents)) continue
+    }
+    if (backing === "human" || !Array.isArray(side.subagents)) {
+      continue
+    }
     side.subagents.forEach((relationship: unknown, index) => {
-      if (!Predicate.isObject(relationship) || !hasName(relationship, "agent")) return
+      if (!Predicate.isObject(relationship) || !hasName(relationship, "agent")) {
+        return
+      }
       const path = `${sideKey}.subagents[${index}]`
       checkRelationshipOptions(at, relationship, path)
       at.reference("agent", () => relationship.agent, "subagent_agent_undefined", `${path}.agent`)
-      if (isNonEmptyString(relationship.as) && relationship.as.includes("/"))
+      if (isNonEmptyString(relationship.as) && relationship.as.includes("/")) {
         at.report(
           "subagent_relationship_invalid",
           `${path}.as`,
           `Relationship name ${relationship.as} contains a slash. A relationship name is a tool name and cannot contain one.`
         )
+      }
       const name = isNonEmptyString(relationship.as) ? relationship.as : parseQualifiedName(relationship.agent)[1]
-      if (toolsOfSide.includes(name))
+      if (toolsOfSide.includes(name)) {
         at.report(
           "subagent_relationship_tool_collision",
           `${path}.as`,
           `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`
         )
+      }
     })
   }
   checkAgentHooks(at, agent)
@@ -288,7 +351,9 @@ const immediateEdges = (at: Site, agent: Shape) =>
   at.edgesTo(
     ["sideA", "sideB"].flatMap((sideKey) => {
       const side = agent[sideKey]
-      if (!Predicate.isObject(side) || side.human === true || !Array.isArray(side.subagents)) return []
+      if (!Predicate.isObject(side) || side.human === true || !Array.isArray(side.subagents)) {
+        return []
+      }
       return Array.from(side.subagents as Array<unknown>).flatMap((relationship, index) =>
         Predicate.isObject(relationship) && relationship.immediate !== undefined && relationship.immediate !== false
           ? [[relationship.agent, `${sideKey}.subagents[${index}].agent`] as const]
@@ -302,14 +367,16 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
   // validateAgentDefinition reports two equal spellings, so this check reports only another spelling of one hook.
   const spellings = new Map<Definition, string>()
   const required: unknown = agent.parentHooks
-  if (Array.isArray(required))
+  if (Array.isArray(required)) {
     for (const [index, requirement] of Array.from(required as Array<unknown>).entries()) {
       // validateAgentDefinition uses forEach, which skips a missing element, so this check reports it.
       if (!(index in required)) {
         at.report("agent_parent_hooks_invalid", `parentHooks[${index}]`, "parentHooks entries must be objects")
         continue
       }
-      if (!Predicate.isObject(requirement) || !hasName(requirement, "hook")) continue
+      if (!Predicate.isObject(requirement) || !hasName(requirement, "hook")) {
+        continue
+      }
       const target = at.reference(
         "hook",
         () => requirement.hook,
@@ -317,16 +384,21 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
         `parentHooks[${index}].hook`,
         ". A required parent hook must be defined in the agent's own namespace."
       )
-      if (!target) continue
+      if (!target) {
+        continue
+      }
       const earlier = spellings.get(target)
-      if (earlier === undefined) spellings.set(target, requirement.hook)
-      else if (earlier !== requirement.hook)
+      if (earlier === undefined) {
+        spellings.set(target, requirement.hook)
+      } else if (earlier !== requirement.hook) {
         at.report(
           "agent_parent_hooks_invalid",
           `parentHooks[${index}].hook`,
           `parentHooks names hook ${earlier} again as ${requirement.hook}`
         )
+      }
     }
+  }
 }
 
 const checkPromptContent = (at: Site, prompt: Shape) => {
@@ -346,42 +418,51 @@ const checkPromptContent = (at: Site, prompt: Shape) => {
         )
         continue
       }
-      if (part.type !== "include" || !hasName(part, "prompt")) continue
+      if (part.type !== "include" || !hasName(part, "prompt")) {
+        continue
+      }
       at.reference("prompt", () => part.prompt, "prompt_include_undefined", `${path}.prompt`)
     }
-  } else if (typeof prompt.prompt !== "string")
+  } else if (typeof prompt.prompt !== "string") {
     at.report("prompt_content_invalid", "prompt", "prompt must be a string or an array of prompt parts")
+  }
 }
 
 const checkPromptOptions = (at: Site, prompt: Shape) => {
-  if (prompt.requiredSchema !== undefined && !(prompt.requiredSchema instanceof ZodObject))
+  if (prompt.requiredSchema !== undefined && !(prompt.requiredSchema instanceof ZodObject)) {
     at.report("prompt_content_invalid", "requiredSchema", "requiredSchema must be a Zod object schema")
-  if (prompt.includeChat !== undefined && typeof prompt.includeChat !== "boolean")
+  }
+  if (prompt.includeChat !== undefined && typeof prompt.includeChat !== "boolean") {
     at.report("prompt_content_invalid", "includeChat", "includeChat must be a boolean")
-  if (prompt.toolChoice !== undefined && !isOneOf(["auto", "none", "required"], prompt.toolChoice))
+  }
+  if (prompt.toolChoice !== undefined && !isOneOf(["auto", "none", "required"], prompt.toolChoice)) {
     at.report("prompt_tool_choice_invalid", "toolChoice", "toolChoice must be one of auto, none, or required")
+  }
   if (prompt.reasoning !== undefined) {
     const level = Predicate.isObject(prompt.reasoning) ? prompt.reasoning.level : undefined
     if (
       !Predicate.isObject(prompt.reasoning) ||
       (level !== undefined && !(typeof level === "number" && level >= 0 && level <= 100))
-    )
+    ) {
       at.report("prompt_reasoning_level_invalid", "reasoning.level", "reasoning.level must be a number from 0 to 100")
+    }
   }
   const threshold = prompt.recentImageThreshold
-  if (threshold !== undefined && !(typeof threshold === "number" && Number.isInteger(threshold) && threshold > 0))
+  if (threshold !== undefined && !(typeof threshold === "number" && Number.isInteger(threshold) && threshold > 0)) {
     at.report(
       "prompt_recent_image_threshold_invalid",
       "recentImageThreshold",
       "recentImageThreshold must be a positive integer"
     )
+  }
 }
 
 const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
   const providerTools = Predicate.isObject(model) && isStringArray(model.providerTools) ? model.providerTools : []
-  if (prompt.tools !== undefined && !Array.isArray(prompt.tools))
+  if (prompt.tools !== undefined && !Array.isArray(prompt.tools)) {
     at.report("prompt_tool_undefined", "tools", "tools must be an array")
-  if (Array.isArray(prompt.tools))
+  }
+  if (Array.isArray(prompt.tools)) {
     for (const [index, entry] of (prompt.tools as Array<unknown>).entries()) {
       const path = `tools[${index}]`
       if (Predicate.isObject(entry)) {
@@ -433,6 +514,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
       }
       at.report("prompt_tool_undefined", path, at.describe("tool", name, tool))
     }
+  }
 }
 
 const checkPrompt = (at: Site, prompt: unknown) => {
@@ -482,10 +564,14 @@ const checkCapabilities = (at: Site, capabilities: unknown) => {
     return at.report("model_property_invalid", "capabilities", "capabilities must be an object")
   }
   for (const field of ["supportsImages", "supportsToolCalls", "supportsStreaming", "supportsJsonMode"]) {
-    if (capabilities[field] !== undefined && typeof capabilities[field] !== "boolean") invalid(field, "a boolean")
+    if (capabilities[field] !== undefined && typeof capabilities[field] !== "boolean") {
+      invalid(field, "a boolean")
+    }
   }
   for (const field of ["maxContextTokens", "maxOutputTokens"]) {
-    if (capabilities[field] !== undefined && typeof capabilities[field] !== "number") invalid(field, "a number")
+    if (capabilities[field] !== undefined && typeof capabilities[field] !== "number") {
+      invalid(field, "a number")
+    }
   }
   const levels = capabilities.reasoningLevels
   if (levels === undefined) {
@@ -495,8 +581,11 @@ const checkCapabilities = (at: Site, capabilities: unknown) => {
     return invalid("reasoningLevels", "an object of reasoning levels")
   }
   for (const [level, value] of Object.entries(levels)) {
-    if (level.trim() === "" || !Number.isFinite(Number(level))) invalid(`reasoningLevels.${level}`, "keyed by a number")
-    else if (typeof value !== "string" && value !== null) invalid(`reasoningLevels.${level}`, "a string or null")
+    if (level.trim() === "" || !Number.isFinite(Number(level))) {
+      invalid(`reasoningLevels.${level}`, "keyed by a number")
+    } else if (typeof value !== "string" && value !== null) {
+      invalid(`reasoningLevels.${level}`, "a string or null")
+    }
   }
 }
 
@@ -528,12 +617,13 @@ const checkModel = (at: Site, model: unknown) => {
   if (isStringArray(model.fallbacks)) {
     model.fallbacks.forEach((name, index) => {
       const target = at.reference("model", () => name, "model_fallback_undefined", `fallbacks[${index}]`)
-      if (target === at.definition)
+      if (target === at.definition) {
         at.report(
           "model_fallback_self",
           `fallbacks[${index}]`,
           `fallbacks names model ${name} itself. A fallback must name another model.`
         )
+      }
     })
   }
   const schema =

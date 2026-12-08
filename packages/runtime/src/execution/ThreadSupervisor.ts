@@ -139,10 +139,14 @@ const withoutAttachments = (options: SendOptions) => {
     rest[key] = typeof value === "function" ? value.bind(options) : value
   }
   for (const key of Object.keys(options)) {
-    if (key !== "attachments") keep(key)
+    if (key !== "attachments") {
+      keep(key)
+    }
   }
   for (const key of sendOnly) {
-    if (!Object.hasOwn(rest, key) && key in options) keep(key)
+    if (!Object.hasOwn(rest, key) && key in options) {
+      keep(key)
+    }
   }
   return { attachments, options: rest as Omit<SendOptions, "attachments"> }
 }
@@ -249,7 +253,9 @@ const controlPoll = (deps: {
     const running = [...deps.live]
     const owned = yield* runStore.owned(deps.holderId)
     for (const [threadId, flowId] of owned) {
-      if (!flows.has(flowId)) yield* settleOrphan(runStore, threadId, flowId)
+      if (!flows.has(flowId)) {
+        yield* settleOrphan(runStore, threadId, flowId)
+      }
     }
     yield* runStore.recoverLost()
     yield* deps.takeover
@@ -257,7 +263,9 @@ const controlPoll = (deps: {
     // Server design note defect 19: a bootstrap request past its stored deadline ends here, with no client poll.
     yield* deps.expireRequests()
     for (const [threadId, run] of running) {
-      if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
+      if (!run.ended && owned.get(threadId) !== run.flowId) {
+        yield* Effect.exit(run.cancel("displace").await)
+      }
     }
     // Rule 34: each tick wakes the observers after its poll, so they read what it and other processes committed.
   }).pipe(deps.poll.withPermits(1), Effect.ensuring(Effect.sync(wakeWaits)))

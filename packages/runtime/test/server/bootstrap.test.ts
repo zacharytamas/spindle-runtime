@@ -38,7 +38,9 @@ const secretAt = (id: string) =>
   Effect.flatMap(stateAtRest(id), (s) =>
     Effect.promise(() =>
       s.env("BOOT_VALUE").catch((error: unknown) => {
-        if (error instanceof Error && error.message.includes("BOOT_VALUE has no value")) return undefined
+        if (error instanceof Error && error.message.includes("BOOT_VALUE has no value")) {
+          return undefined
+        }
         throw error
       })
     )

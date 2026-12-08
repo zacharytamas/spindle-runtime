@@ -42,11 +42,12 @@ export const definitionIndex = (
   }
   const entryAgent = (pkg: Package, name: string) => agents.get(pkg)?.get(name)
   for (const pkg of packages) {
-    for (const name of pkg.entryAgents)
+    for (const name of pkg.entryAgents) {
       if (!entryAgent(pkg, name)) {
         const message = `${pkg.signature.packageId} lists entry agent ${name}, which it does not export`
         issues.push(issue("package_entry_agent_undefined", pkg.file, "", message))
       }
+    }
   }
 
   // Identifier getters have finished and may have changed the shared package signature.

@@ -126,7 +126,9 @@ const applyChunk = (response: ModelResponse, chunk: ProviderStreamChunk): Provid
     }
     case "finish": {
       response.finish = { finishReason: chunk.finishReason, usage: chunk.usage }
-      if (chunk.reasoningDetails !== undefined) response.reasoningDetails = chunk.reasoningDetails
+      if (chunk.reasoningDetails !== undefined) {
+        response.reasoningDetails = chunk.reasoningDetails
+      }
       return
     }
     case "error": {
@@ -254,7 +256,9 @@ const startCalls = (
     }
     if (chunk.type === "finish") {
       for (const call of response.calls.values()) {
-        if (!started.includes(call)) yield* start(call, undefined)
+        if (!started.includes(call)) {
+          yield* start(call, undefined)
+        }
       }
       return
     }

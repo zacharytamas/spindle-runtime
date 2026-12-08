@@ -139,7 +139,9 @@ const exemptOf =
   (stop: StopState) =>
   (threadId: string, root: RootFacts): Effect.Effect<boolean, SqlError, Stores> => {
     for (const permit of stop.permits) {
-      if (permit.root === root.id && permit.seq === root.settingsSeq) return awaitedStart(threadId)
+      if (permit.root === root.id && permit.seq === root.settingsSeq) {
+        return awaitedStart(threadId)
+      }
     }
     return Effect.succeed(false)
   }

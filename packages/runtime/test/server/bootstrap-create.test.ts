@@ -532,7 +532,9 @@ const fileText = (db: string) =>
     const fs = yield* FileSystem.FileSystem
     let found = ""
     for (const file of [db, `${db}-wal`]) {
-      if (yield* fs.exists(file)) found += new TextDecoder().decode(yield* fs.readFile(file))
+      if (yield* fs.exists(file)) {
+        found += new TextDecoder().decode(yield* fs.readFile(file))
+      }
     }
     return found
   })

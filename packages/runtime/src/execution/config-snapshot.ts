@@ -102,7 +102,9 @@ const namesIn = (definitions: readonly Definition[]) => {
       visit(definition.value)
     }
     for (const name of tolerant(() => relationshipNames(definition), [])) {
-      if (typeof name === "string") names.add(name)
+      if (typeof name === "string") {
+        names.add(name)
+      }
     }
   }
   return names

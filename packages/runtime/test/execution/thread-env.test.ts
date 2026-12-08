@@ -168,12 +168,14 @@ describe("Typed thread values, setEnv, and secret classification", () => {
             ["KEPT", "value", { type: 123 }],
             ["KEPT", "value", { type: null }],
           ]
-          for (const args of invalidCases)
+          for (const args of invalidCases) {
             await expect(rejectTag(args), JSON.stringify(args)).resolves.toBe("InvalidArguments")
+          }
 
           // Rule 6: KeyNotWellFormed for lone UTF-16 surrogates in propertyName.
-          for (const badKey of ["\uD800", "\uDC00", "PRE_\uD801_POST", "PRE_\uDFFF"])
+          for (const badKey of ["\uD800", "\uDC00", "PRE_\uD801_POST", "PRE_\uDFFF"]) {
             await expect(rejectTag([badKey, "value"]), JSON.stringify(badKey)).resolves.toBe("KeyNotWellFormed")
+          }
         })
 
         // Nothing in thread_env was added or changed.

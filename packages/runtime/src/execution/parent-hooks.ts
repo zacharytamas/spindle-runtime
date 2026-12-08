@@ -112,10 +112,14 @@ const relationshipSources = Effect.fnUntraced(function* relationshipSources(
       // Fix rule F3: an agent that no definition and no package names requires nothing, and the definition check refuses
       // it. One that failed to load, or that a package declares but did not load, is unloadable.
       const found = registry.resolve("agent", declared.agent, namespaceOf(agent))
-      if (found._tag !== "Found" && !registry.declaredEntries.has(declared.agent)) continue
+      if (found._tag !== "Found" && !registry.declaredEntries.has(declared.agent)) {
+        continue
+      }
       const child = found._tag === "Found" && isLoaded(found.definition, "agent") ? found.definition : undefined
       const source = yield* childSource("Relationship", name, child, declared.agent, flag, scope)
-      if (source) sources.push(source)
+      if (source) {
+        sources.push(source)
+      }
     }
   }
   return sources
@@ -177,7 +181,9 @@ const composition = (
       failing++
     }
     for (const stage of [source.before, source.after]) {
-      for (const [position, hooks] of stage) counts.set(position, (counts.get(position) ?? 0) + hooks.length)
+      for (const [position, hooks] of stage) {
+        counts.set(position, (counts.get(position) ?? 0) + hooks.length)
+      }
     }
   }
   const count = (position: string) => failing + (counts.get(position) ?? 0)

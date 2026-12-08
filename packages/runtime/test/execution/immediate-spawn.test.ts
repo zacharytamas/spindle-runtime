@@ -283,7 +283,9 @@ for (const entry of ["root", "manual"] as const) {
             error_data: { missing: ["ABSENT", "MISSING"] },
           })
         } else {
-          for (const name of ["ABSENT", "MISSING"]) expect(failure).toContain(name)
+          for (const name of ["ABSENT", "MISSING"]) {
+            expect(failure).toContain(name)
+          }
         }
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
     })
@@ -779,7 +781,9 @@ for (const source of ["only", "transfer", "caller", "registry", "row"] as const)
               await creator.setEnv("KEY2", about, { type: "secret" })
             })
             yield* invoke(id, "subagent_create", { agent: "holder", name: "holder" })
-          } else yield* createThread("holder", { secrets: new Set(source === "caller" ? [label, about] : []) })
+          } else {
+            yield* createThread("holder", { secrets: new Set(source === "caller" ? [label, about] : []) })
+          }
           const member = "SELECT thread_name,description FROM subagents WHERE relationship='member'"
           expect(yield* query(filename, member)).toEqual([
             source === "only"
@@ -822,8 +826,9 @@ for (const required of [false, true]) {
         const { id } = yield* createThread("assistant")
         const [child] = (yield* stateAtRest(id)).children
         const run = yield* sendMessage(String(child?.reference), "go")
-        if (!required) expect(JSON.stringify(provider.requests[0]?.messages[0])).toContain("Format=plain.")
-        else {
+        if (!required) {
+          expect(JSON.stringify(provider.requests[0]?.messages[0])).toContain("Format=plain.")
+        } else {
           expect(provider.requests).toHaveLength(0)
           expect(run.outcome).toMatchObject({
             status: "failed",
@@ -866,7 +871,9 @@ for (const source of ["same-name equality", "same-name substring", "manual run o
         if (manual) {
           const { id } = yield* createThread("assistant")
           yield* sendMessage(id, "Start", { secrets: new Set([label, about]) })
-        } else yield* createThread("holder")
+        } else {
+          yield* createThread("holder")
+        }
         const member = "SELECT thread_name,description FROM subagents WHERE relationship='member'"
         expect(yield* query(filename, member)).toEqual([
           { thread_name: `${prefix}[redacted]`, description: `${prefix}[redacted]` },

@@ -66,7 +66,9 @@ const made = (authority: Authority, facts: Facts, gate: Pick<Call, "agentId" | "
     names.set(threadId, new Set())
   }
   for (const link of authority.chain) {
-    for (const name of link.names ?? []) names.get(link.threadId)?.add(name)
+    for (const name of link.names ?? []) {
+      names.get(link.threadId)?.add(name)
+    }
   }
   return { authority, facts, ...gate, names } satisfies Call
 }

@@ -113,9 +113,10 @@ for (const refuse of [true, false]) {
         const parent = yield* env.park
         const child = yield* childOf(parent.id)
         const sql = yield* SqlClient
-        if (refuse)
+        if (refuse) {
           yield* sql`CREATE TEMP TRIGGER failed_label BEFORE UPDATE OF status_text ON subagents
           WHEN NEW.status_text = 'in progress' BEGIN SELECT RAISE(FAIL, 'simulated status write failure'); END`
+        }
         const run = yield* Effect.forkScoped(sendMessage(child, "go"))
         yield* Effect.promise(() => entered.opened)
         yield* (yield* ThreadSupervisor).abort(child)

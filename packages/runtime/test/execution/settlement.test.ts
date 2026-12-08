@@ -168,8 +168,11 @@ for (const mode of ["abort", "terminate", "abort after provider failure"] as con
         const sent = yield* Effect.forkChild(sendMessage(id, "go"))
         yield* Effect.promise(() => entered.opened)
         expect(yield* Deferred.await(committed), "the scheduler is guarded through the return from commit").toBe(true)
-        if (mode === "terminate") yield* supervisor.control(id).terminate({ kind: "external" })
-        else yield* supervisor.abort(id)
+        if (mode === "terminate") {
+          yield* supervisor.control(id).terminate({ kind: "external" })
+        } else {
+          yield* supervisor.abort(id)
+        }
         if (mode === "abort after provider failure") {
           release.release()
           const { outcome, status } = yield* Fiber.join(sent)
@@ -675,12 +678,17 @@ for (const [title, terminate] of [
       releaseModel.release()
       const delivered = yield* Fiber.join(first)
       expect(delivered.outcome).toMatchObject({ reason: "stop_on_response", steps: 2 })
-      if (terminate) yield* owner.control(id).terminate({ kind: "external" })
-      else expect((yield* owner.send(id, "third")).outcome?.reason).toBe("step_error")
+      if (terminate) {
+        yield* owner.control(id).terminate({ kind: "external" })
+      } else {
+        expect((yield* owner.send(id, "third")).outcome?.reason).toBe("step_error")
+      }
       resumeSender.release()
       const result = yield* Fiber.join(waiting)
       expect(result.status).toStrictEqual(delivered.status)
-      if (terminate) expect(result.stillQueued).toBeUndefined()
+      if (terminate) {
+        expect(result.stillQueued).toBeUndefined()
+      }
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {

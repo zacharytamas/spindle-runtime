@@ -529,7 +529,9 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
     }
     if (Array.isArray(delta.tool_calls)) {
       for (const part of delta.tool_calls) {
-        if (!Predicate.isObject(part)) continue
+        if (!Predicate.isObject(part)) {
+          continue
+        }
         const index = typeof part.index === "number" ? part.index : calls.size
         const fn = Predicate.isObject(part.function) ? part.function : {}
         let call = calls.get(index)
@@ -537,7 +539,9 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
           call = { id: typeof part.id === "string" ? part.id : `call_${index}`, name: "", arguments: "" }
           calls.set(index, call)
         }
-        if (Predicate.isObject(part.extra_content)) call.extraContent = part.extra_content
+        if (Predicate.isObject(part.extra_content)) {
+          call.extraContent = part.extra_content
+        }
         if (call.name === "" && typeof fn.name === "string" && fn.name !== "") {
           call.name = fn.name
           yield { type: "tool-call-start", id: call.id, name: call.name }

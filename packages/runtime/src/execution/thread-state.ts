@@ -889,7 +889,9 @@ const sessionOptions = (state: StateContext, options: unknown) => {
       ["notifyParent", notifyParent],
       ["status", status],
     ] as const) {
-      if (value !== undefined && signalProblem(state, member, value) !== undefined) return undefined
+      if (value !== undefined && signalProblem(state, member, value) !== undefined) {
+        return undefined
+      }
     }
     return { result, notify: notifyParent, status } as {
       readonly result?: string | undefined
@@ -963,7 +965,9 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
       typeof id === "string"
         ? bridge.run(
             Effect.gen(function* () {
-              if (!(yield* registry.isChild(threadId, id))) return null
+              if (!(yield* registry.isChild(threadId, id))) {
+                return null
+              }
               return yield* relay(yield* threads.getThread(id))
             })
           )

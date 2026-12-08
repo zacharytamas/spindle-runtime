@@ -15,7 +15,9 @@ type Durable = Pick<ExecutionOptions, (typeof DURABLE)[number]>
 const storedSettings = (settings: ExecutionOptions, local: string | undefined) => {
   const stored: Record<string, unknown> = {}
   for (const key of DURABLE) {
-    if (settings[key] !== undefined) stored[key] = settings[key]
+    if (settings[key] !== undefined) {
+      stored[key] = settings[key]
+    }
   }
   return JSON.stringify(local === undefined ? stored : { ...stored, local })
 }

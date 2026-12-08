@@ -536,7 +536,9 @@ describe("spindle run", () => {
         new TextDecoder().decode(bytes)
       )
       for (const secret of Object.values(secrets)) {
-        for (const text of [...out, ...err, ...stored, JSON.stringify(rows)]) expect(text).not.toContain(secret)
+        for (const text of [...out, ...err, ...stored, JSON.stringify(rows)]) {
+          expect(text).not.toContain(secret)
+        }
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   )
@@ -579,7 +581,9 @@ describe("spindle run", () => {
       ])
       expect(out).toContain("[tool result] reveal success: key [redacted] token [redacted]")
       for (const line of [...out, ...err]) {
-        for (const secret of Object.values(secrets)) expect(line).not.toContain(secret)
+        for (const secret of Object.values(secrets)) {
+          expect(line).not.toContain(secret)
+        }
       }
     })
   )

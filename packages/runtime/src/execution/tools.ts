@@ -682,7 +682,9 @@ export const refusedResult = <M extends NewMessage>(
   const paths = new Set<string>(pending.map((file) => file.path))
   const dropped = new Map<string, string>()
   for (const ref of message.attachments ?? []) {
-    if ((paths.has(ref.path) || ref.path === error.path) && !dropped.has(ref.path)) dropped.set(ref.path, ref.name)
+    if ((paths.has(ref.path) || ref.path === error.path) && !dropped.has(ref.path)) {
+      dropped.set(ref.path, ref.name)
+    }
   }
   if (message.role !== "tool" || dropped.size === 0) {
     return undefined

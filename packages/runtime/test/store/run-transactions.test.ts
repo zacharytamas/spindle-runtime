@@ -137,8 +137,9 @@ for (const change of ["flow", "process"] as const) {
       let changed = false
       const betweenReads: Statement.Transformer = (statement) =>
         Effect.gen(function* () {
-          if (!Option.isSome(yield* Effect.serviceOption(sql.transactionService))) sawUnlocked = true
-          else if (!changed) {
+          if (!Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+            sawUnlocked = true
+          } else if (!changed) {
             expect(sawUnlocked).toBe(true)
             changed = true
             yield* Effect.orDie(replace)

@@ -753,7 +753,9 @@ describe("openaiCompatible event stream", () => {
       `: OPENROUTER PROCESSING\n\n${lines.map((line) => `:keep-alive\ndata: ${line}\n\n`).join("")}data: [DONE]\n\n`,
       `${lines.map((line, index) => `id: ${index}\nevent: message\ndata: ${line}\n\n`).join("")}data: [DONE]\n\n`,
     ]
-    for (const body of forms) await expect(streamOf(() => new Response(body))).resolves.toStrictEqual(whole)
+    for (const body of forms) {
+      await expect(streamOf(() => new Response(body))).resolves.toStrictEqual(whole)
+    }
   })
 
   // An empty data field after a complete event adds nothing to it. It must not start an event of its own.
@@ -787,8 +789,9 @@ describe("openaiCompatible event stream", () => {
       { type: "content-done" },
       { type: "finish", finishReason: "stop", usage: zero },
     ]
-    for (let cut = 1; cut < bytes.length; cut++)
+    for (let cut = 1; cut < bytes.length; cut++) {
       await expect(streamOf(() => chunked([bytes.slice(0, cut), bytes.slice(cut)]))).resolves.toStrictEqual(expected)
+    }
     const single = Array.from(bytes, (byte) => Uint8Array.of(byte))
     await expect(streamOf(() => chunked(single))).resolves.toStrictEqual(expected)
   })

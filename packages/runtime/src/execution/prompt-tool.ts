@@ -419,7 +419,9 @@ const storeResponse = Effect.fnUntraced(function* storeResponse(
       const skipped = !!(run.stopAtBoundary() || run.turns.handoff)
       const updates = skipped ? [] : [...sessionUpdates(turn, call)]
       for (const update of updates) {
-        if (update.key !== "sessionStatus") run.turns.sessionTerminal = true
+        if (update.key !== "sessionStatus") {
+          run.turns.sessionTerminal = true
+        }
       }
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
       const context = { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } }
@@ -427,7 +429,9 @@ const storeResponse = Effect.fnUntraced(function* storeResponse(
       completed++
       done = { invoked: 0 }
       if (!run.stopAtBoundary()) {
-        for (const update of updates) yield* record("session", update.detail)
+        for (const update of updates) {
+          yield* record("session", update.detail)
+        }
       }
     }
     return { calls, results }

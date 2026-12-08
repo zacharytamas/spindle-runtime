@@ -82,7 +82,9 @@ const learnPromptSecrets = Effect.fnUntraced(function* learnPromptSecrets(
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
   for (const { model } of prompts) {
-    if (model) yield* resolveConfig(model, secrets, (name: string) => readable(instanceEnv(name)))
+    if (model) {
+      yield* resolveConfig(model, secrets, (name: string) => readable(instanceEnv(name)))
+    }
   }
   if (!prompts.length) {
     learnDefaults(secrets, { agent: agent.value.env, toolEntry: entryEnv, prompt: undefined })

@@ -102,7 +102,9 @@ export const validateCommand = Command.make(
       if (json) {
         yield* Console.log(formatJson(result, { list }))
       } else {
-        for (const line of formatText(result, { list })) yield* Console.log(line)
+        for (const line of formatText(result, { list })) {
+          yield* Console.log(line)
+        }
       }
       const errors = result.issues.filter((issue) => issue.severity === "error").length
       if (errors > 0) {

@@ -707,7 +707,9 @@ describe("spindle chat", () => {
           note.resume("leaky", thread, db, stepLoop),
         ])
         for (const text of [session.out(), session.err()]) {
-          for (const secret of [token, key]) expect(text).not.toContain(secret)
+          for (const secret of [token, key]) {
+            expect(text).not.toContain(secret)
+          }
         }
         expect(yield* messagesOf(db, thread)).toStrictEqual([
           ["user", `my token is ${token}`],

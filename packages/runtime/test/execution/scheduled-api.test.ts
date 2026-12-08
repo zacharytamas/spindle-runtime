@@ -278,8 +278,9 @@ const inspectAndCancel = () =>
         [leased, false],
         [earlier, true],
         [earlier, false],
-      ] as const)
+      ] as const) {
         await expect(state.removeScheduledEffect(id)).resolves.toBe(answer)
+      }
     })
     expect((yield* rowsOf(state.threadId)).map((r) => r.id)).toStrictEqual([leased, soon, first])
     expect((yield* rowsOf(peer.threadId)).map((r) => r.id)).toStrictEqual([other])

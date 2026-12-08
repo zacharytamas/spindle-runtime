@@ -1055,7 +1055,9 @@ export const makeRunStore = (db: Database) => {
         )
         const ids = new Set<string | null>()
         for (const row of yield* candidates) {
-          if (yield* lost(row)) ids.add(row.flow_id)
+          if (yield* lost(row)) {
+            ids.add(row.flow_id)
+          }
         }
         if (!ids.size) {
           return []
@@ -1108,7 +1110,9 @@ export const makeRunStore = (db: Database) => {
         if (yield* lost(row)) {
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              if (yield* lost(row)) yield* removeUnclaimed(row)
+              if (yield* lost(row)) {
+                yield* removeUnclaimed(row)
+              }
             })
           )
         }

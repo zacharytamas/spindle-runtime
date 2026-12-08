@@ -50,7 +50,9 @@ export const toJson = (value: unknown): string | NotJson => {
         return String(value)
       }
       case "number": {
-        if (Number.isFinite(value)) return JSON.stringify(value)
+        if (Number.isFinite(value)) {
+          return JSON.stringify(value)
+        }
         throw new Found(path, String(value))
       }
       case "bigint": {
@@ -96,7 +98,9 @@ export const toJson = (value: unknown): string | NotJson => {
           }
           const members: string[] = []
           for (const [key, member] of entries) {
-            if (member !== undefined) members.push(`${JSON.stringify(key)}:${write(member, `${path}.${key}`)}`)
+            if (member !== undefined) {
+              members.push(`${JSON.stringify(key)}:${write(member, `${path}.${key}`)}`)
+            }
           }
           text = `{${members.join(",")}}`
         }

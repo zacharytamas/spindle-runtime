@@ -1193,7 +1193,9 @@ const commands: Record<string, () => Promise<void>> = {
         if (has("loop")) {
           for (let step = 1; ; step++) {
             yield* oneStep(step, false)
-            if (step === 1) print({ runtime: platformName, pid: process.pid, looping: true })
+            if (step === 1) {
+              print({ runtime: platformName, pid: process.pid, looping: true })
+            }
           }
         }
         yield* oneStep(1, has("hold"))
@@ -1890,7 +1892,9 @@ const commands: Record<string, () => Promise<void>> = {
     const mutations = ["precommit-file", "separate-file-commit"].filter(has).map((name) => `--${name}`)
     const results = []
     for (let round = 1; round <= rounds; round++) {
-      for (const cut of ["chunks", "insert"] as const) results.push(await killMidResult(db, round, cut, mutations))
+      for (const cut of ["chunks", "insert"] as const) {
+        results.push(await killMidResult(db, round, cut, mutations))
+      }
     }
     print({ rounds, kills: results.length, everyRoundLeftNoResultAndNoFile: results.every(Boolean) })
     if (!results.every(Boolean)) {

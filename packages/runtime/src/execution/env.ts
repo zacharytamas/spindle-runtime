@@ -111,14 +111,18 @@ export class LinkedSecrets extends Set<string> {
     }
     this.#sets = sets
     for (const value of this.#union()) {
-      for (const set of sets) set.add(value)
+      for (const set of sets) {
+        set.add(value)
+      }
     }
   }
 
   callerSecrets(): ReadonlySet<string> {
     const union = new Set<string>()
     for (const set of this.#sets) {
-      for (const value of callerSecretsOf(set)) union.add(value)
+      for (const value of callerSecretsOf(set)) {
+        union.add(value)
+      }
     }
     return union
   }
@@ -144,7 +148,9 @@ export class LinkedSecrets extends Set<string> {
   #union() {
     const union = new Set<string>()
     for (const set of this.#sets) {
-      for (const value of set) union.add(value)
+      for (const value of set) {
+        union.add(value)
+      }
     }
     return union
   }
@@ -243,7 +249,9 @@ export const learnValue = (secrets: Secrets, value: string, name?: string, insta
 
 export const learnFacts = (values: Set<string>, learned: Iterable<Learned>, exempt?: SecretExemption) => {
   for (const item of learned) {
-    if (!skips(exempt, item)) values.add(item.value)
+    if (!skips(exempt, item)) {
+      values.add(item.value)
+    }
   }
 }
 

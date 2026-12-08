@@ -299,7 +299,9 @@ const main = () => {
   }
   console.log(`\n${crossing.length} allowed crossing sites, ${sites.length - crossing.length} local sites`)
   if (all) {
-    for (const site of sites.filter((site) => !site.crossing)) console.log(`local  ${format(site)}`)
+    for (const site of sites.filter((site) => !site.crossing)) {
+      console.log(`local  ${format(site)}`)
+    }
   }
 }
 

@@ -273,7 +273,9 @@ for (const mode of ["immediate", "by-name caller"] as const) {
     }
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
-      if (mode !== "immediate") yield* sendMessage(id, "work")
+      if (mode !== "immediate") {
+        yield* sendMessage(id, "work")
+      }
       const rows = yield* SqlClient.use((sql) =>
         plainSelect(sql, ["value", "type", "transfer"], (r) => r.thread_id !== id)
       )

@@ -129,10 +129,11 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* rend
   const variables = root.value.variables ?? []
   const scope = promptScope(turn)
   for (const variable of variables) {
-    if (variable.required && (yield* lookupEnv(scope, variable.name, secrets)) === undefined)
+    if (variable.required && (yield* lookupEnv(scope, variable.name, secrets)) === undefined) {
       return yield* new SetupError({
         message: `Prompt ${root.qualifiedName} requires variable ${variable.name}, which has no value`,
       })
+    }
   }
   const render = (
     prompt: Loaded<PromptDefinition>,
@@ -547,8 +548,12 @@ const sentImages = (
     for (const slot of slots) {
       const key = slotKey(slot)
       const image = stored.get(key)
-      if (image === undefined) continue
-      if (image.bytes === undefined || image.size > room) return parts
+      if (image === undefined) {
+        continue
+      }
+      if (image.bytes === undefined || image.size > room) {
+        return parts
+      }
       room -= image.size
       const data = encoded.get(key) ?? Base64.encode(image.bytes)
       encoded.set(key, data)
@@ -604,7 +609,9 @@ const renderRows = (
   if (order === undefined) {
     history.forEach(step)
   } else {
-    for (const index of order) step(history[index] as RequestRow, index)
+    for (const index of order) {
+      step(history[index] as RequestRow, index)
+    }
   }
   return { messages, emitted }
 }
@@ -705,7 +712,9 @@ const toProviderMessages = (history: readonly RequestRow[], view: HistoryView): 
       shownBySeq.set(seq, calls)
     }
     if (needsIds) {
-      for (const call of callsAt(index)) shownCalls.set(call.id, showCalls)
+      for (const call of callsAt(index)) {
+        shownCalls.set(call.id, showCalls)
+      }
     }
     const content = !past || view.includeChat ? textOf(message, null) : null
     if (past && !showCalls && (content ?? "") === "") {
@@ -727,7 +736,9 @@ const toProviderMessages = (history: readonly RequestRow[], view: HistoryView): 
         return visitResult(row)
       }
       case "system": {
-        if (showChat) messages.push({ role: "system", content: message.content ?? "" })
+        if (showChat) {
+          messages.push({ role: "system", content: message.content ?? "" })
+        }
         return
       }
       case own: {

@@ -311,9 +311,12 @@ describe("Agent handoff tools (M2b-4)", () => {
           const second = yield* sendMessage(thread.id, "follow up")
           expect(second.outcome?.reason).toBe("stop_on_response")
           const masked = pastTools ? "archive [redacted]" : "ticket [redacted]"
-          if (!pastTools) expect(holding(provider.requests[0]?.messages, masked)).not.toStrictEqual([])
-          for (const request of provider.requests.slice(1))
+          if (!pastTools) {
+            expect(holding(provider.requests[0]?.messages, masked)).not.toStrictEqual([])
+          }
+          for (const request of provider.requests.slice(1)) {
             expect(holding(request.messages, masked)).not.toStrictEqual([])
+          }
           expect(holding(provider.requests, token)).toStrictEqual([])
           const rest = yield* stateAtRest(thread.id)
           const injected = yield* Effect.promise(() => rest.injectMessage({ role: "user", content: `ticket ${token}` }))

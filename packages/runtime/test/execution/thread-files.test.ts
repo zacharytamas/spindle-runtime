@@ -389,7 +389,9 @@ for (const context of ["at rest", "tool"] as const) {
         expect((await state.readdirFile("x/z/b")).entries.map((e) => e.path)).toStrictEqual(["/x/z/b/c"])
         await expect(state.readFile("x/z/b/c")).resolves.toStrictEqual(utf8.encode("one").buffer)
         await expect(state.readFile("x/z/d")).resolves.toStrictEqual(utf8.encode("two").buffer)
-        for (const old of ["a", "a/b/c", "x/y", "x/y/b"]) await expect(state.statFile(old)).resolves.toBeNull()
+        for (const old of ["a", "a/b/c", "x/y", "x/y/b"]) {
+          await expect(state.statFile(old)).resolves.toBeNull()
+        }
         await expect(state.readFile("ab/stays")).resolves.toStrictEqual(utf8.encode("three").buffer)
         await expect(state.renameFile("x/z/d", "f")).resolves.toMatchObject({
           path: "/x/z/f",
@@ -437,7 +439,9 @@ for (const context of ["at rest", "tool"] as const) {
           ["d/[ab].txt", ["/d/a.txt", "/d/b.txt"]],
           ["d/{ac,b}.txt", ["/d/ac.txt", "/d/b.txt"]],
         ]
-        for (const [glob, paths] of cases) await expect(state.findFiles(glob), glob).resolves.toStrictEqual({ paths })
+        for (const [glob, paths] of cases) {
+          await expect(state.findFiles(glob), glob).resolves.toStrictEqual({ paths })
+        }
       }))
 
     it("rule 15: braces without a top-level comma and unclosed braces are literal", () =>
@@ -489,8 +493,9 @@ for (const context of ["at rest", "tool"] as const) {
           punct: ["/!"],
           xdigit: ["/5", "/F", "/a"],
         }
-        for (const [name, paths] of Object.entries(cases))
+        for (const [name, paths] of Object.entries(cases)) {
           await expect(state.findFiles(`[[:${name}:]]`), name).resolves.toStrictEqual({ paths })
+        }
         await expect(state.findFiles("[z[:digit:]]")).resolves.toStrictEqual({ paths: ["/5", "/z"] })
       }))
 

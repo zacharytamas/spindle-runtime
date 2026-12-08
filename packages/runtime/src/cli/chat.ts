@@ -373,12 +373,16 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           break
         }
         case "ask": {
-          if (phase.kind !== "prompt" && phase.kind !== "closing") yield* asks.start(event.row)
+          if (phase.kind !== "prompt" && phase.kind !== "closing") {
+            yield* asks.start(event.row)
+          }
           break
         }
         case "admitted": {
           own.add(event.seq)
-          if (phase.kind !== "prompt") phase.admitted = true
+          if (phase.kind !== "prompt") {
+            phase.admitted = true
+          }
           break
         }
         case "waiting": {
@@ -407,14 +411,18 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           break
         }
         case "poll": {
-          if (phase.kind === "waiting") yield* flush
+          if (phase.kind === "waiting") {
+            yield* flush
+          }
           yield* Deferred.succeed(event.ack, undefined)
           break
         }
         case "settled": {
           if (previous?.settlement === event.settlement) {
             previous.ready = true
-            if (phase.kind !== "prompt") yield* finishPrevious
+            if (phase.kind !== "prompt") {
+              yield* finishPrevious
+            }
           }
           break
         }
@@ -442,8 +450,12 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           break
         }
         case "done": {
-          if (phase.kind === "prompt" || phase.turn !== event.turn) break
-          if (phase.kind === "closing") return yield* finish(terminal, "closed")
+          if (phase.kind === "prompt" || phase.turn !== event.turn) {
+            break
+          }
+          if (phase.kind === "closing") {
+            return yield* finish(terminal, "closed")
+          }
           if (Exit.isSuccess(event.exit)) {
             yield* finishPrevious
             yield* flush
@@ -451,7 +463,9 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             yield* report(event.exit.value.outcome ?? event.exit.value.status)
           } else {
             const error = Cause.squash(event.exit.cause)
-            if (error instanceof ThreadTerminated) return yield* error
+            if (error instanceof ThreadTerminated) {
+              return yield* error
+            }
             const problem = phase.admitted ? "the line was sent, but the run could not finish" : "the line was not sent"
             yield* note(`${problem}: ${describeCause(error)}`)
           }
@@ -621,7 +635,9 @@ export const chatCommand = Command.make(
                 if (openedId !== undefined) {
                   // The scope joins admission even if a signal arrived during its transaction.
                   for (const event of yield* Queue.clear(events)) {
-                    if (event.kind === "admitted") own.add(event.seq)
+                    if (event.kind === "admitted") {
+                      own.add(event.seq)
+                    }
                   }
                   const lastAdmission = [...own].at(-1)
                   if (filename !== ":memory:" && !(yield* fs.exists(filename))) {

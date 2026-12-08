@@ -220,7 +220,9 @@ export const insertChild = <E = never>(
   Effect.gen(function* insertChild() {
     // Audit fix round 1, finding 4: a transferred name keys a row as a setEnv name does, so it is checked before any row.
     for (const { name } of child.transfers ?? []) {
-      if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
+      if (loneSurrogate.test(name)) {
+        return yield* new KeyNotWellFormed({ key: name })
+      }
     }
     const reference = crypto.randomUUID()
     const args = yield* json("the subagent arguments", child.creationArguments)

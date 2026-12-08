@@ -258,10 +258,14 @@ if (duplicates.length) {
 if (check && output !== committed) {
   const before = new Set(committedRequirements.map((r) => r.id))
   for (const r of requirements) {
-    if (!before.has(r.id)) console.error(`added ${r.id}`)
+    if (!before.has(r.id)) {
+      console.error(`added ${r.id}`)
+    }
   }
   for (const id of before) {
-    if (!seen.has(id)) console.error(`removed ${id}`)
+    if (!seen.has(id)) {
+      console.error(`removed ${id}`)
+    }
   }
   console.error(
     "requirements.json differs from the extracted statements. Run node scripts/spec-requirements.mjs --refresh to rewrite it."
@@ -279,10 +283,11 @@ for (const r of requirements) {
   byPage.set(r.page, row)
 }
 if (!check) {
-  for (const [page, row] of byPage)
+  for (const [page, row] of byPage) {
     console.log(
       `${String(row.rfc2119).padStart(4)} ${String(row.lowercase).padStart(4)} ${String(row.curated).padStart(4)}  ${page}`
     )
+  }
 }
 const count = (kind) => [...byPage.values()].reduce((sum, row) => sum + row[kind], 0)
 console.log(

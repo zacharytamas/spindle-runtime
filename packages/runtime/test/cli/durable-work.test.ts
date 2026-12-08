@@ -308,12 +308,14 @@ describe("chat --thread", () => {
           const session = yield* chat(gate, ["assistant", "--thread", id, ...flags])
           yield* prompt(session, 1)
           const replied = query(db, "SELECT 1 FROM messages WHERE thread_id=? AND content='ack: owed'", [id])
-          if (held) yield* Effect.sleep("1500 millis")
-          else
+          if (held) {
+            yield* Effect.sleep("1500 millis")
+          } else {
             yield* until(
               "the owed reply",
               Effect.map(replied, (rows) => rows.length === 1)
             )
+          }
           const before = {
             replied: (yield* replied).length,
             pending: (yield* query(db, "SELECT seq FROM queue WHERE thread_id=? AND disposition='pending'", [id]))

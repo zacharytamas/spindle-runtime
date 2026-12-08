@@ -16,7 +16,9 @@ export const nextDelivery = (threadId: string, run: Execution) =>
     const values = yield* (yield* ThreadStore).classified(threadId)
     const scopes = [...run.turns.agents.values()].map((scope) => scope.secrets.values)
     for (const set of [run.secrets, run.turns.handoff?.secrets.values, ...scopes]) {
-      for (const value of values) set?.add(value)
+      for (const value of values) {
+        set?.add(value)
+      }
     }
     return entry
   })
