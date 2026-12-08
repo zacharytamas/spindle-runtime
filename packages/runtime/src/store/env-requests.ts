@@ -139,7 +139,7 @@ export const endRequests = (sql: SqlClient, threadId: string, flowId?: string) =
 export const endSettled = (sql: SqlClient, threadId: string, flowId: string | null, closed: boolean, lost: boolean) =>
   closed ? endRequests(sql, threadId) : lost && flowId !== null ? endRequests(sql, threadId, flowId) : Effect.void
 
-export type Ended = "unknown" | "conflict" | "expired"
+type Ended = "unknown" | "conflict" | "expired"
 
 // Rule 46: a request stands while it is pending, before its deadline, and its parent lives under the agent that made
 // it. Anything else ends it here, in the caller's transaction. An ended row past its deadline reads as expired.
@@ -166,7 +166,7 @@ export interface BootPlan<E, R> {
   readonly accepts: () => boolean
 }
 
-export class InvalidValues extends Data.TaggedError("InvalidValues") {}
+class InvalidValues extends Data.TaggedError("InvalidValues") {}
 
 const ended = (sql: SqlClient, id: string) => Effect.as(end(sql, sql.and([sql`id = ${id}`])), "conflict" as Ended)
 class RolledBack extends Data.TaggedError("RolledBack") {}

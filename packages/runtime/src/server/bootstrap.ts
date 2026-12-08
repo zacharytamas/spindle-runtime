@@ -6,8 +6,8 @@ import { bootRequest, describeRequest } from "#runtime/execution/bootstrap.ts"
 // {prefix}/threads/{parentId}/variables/{requestId} after rule 3 admitted the caller and rule 5 read the body. No body
 // this module writes echoes a name or value the caller sent.
 
-export type BootstrapCode = "route_not_found" | "invalid_variables" | "env_request_conflict" | "env_request_expired"
-export class BootstrapRefused extends Data.TaggedError("BootstrapRefused")<{ readonly code: BootstrapCode }> {}
+type BootstrapCode = "route_not_found" | "invalid_variables" | "env_request_conflict" | "env_request_expired"
+class BootstrapRefused extends Data.TaggedError("BootstrapRefused")<{ readonly code: BootstrapCode }> {}
 
 const refuse = (code: BootstrapCode) => Effect.fail(new BootstrapRefused({ code }))
 
