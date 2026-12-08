@@ -3,7 +3,7 @@ import type { DecisionResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { attempt } from "#conformance/scenarios/harness.ts"
-import { answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
+import { adapter, answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 
 // Fix round 1, F8: a provider is in-process code, so it can return any shape. Each of these misanswers the request.
 const raw =
@@ -94,8 +94,8 @@ describe("decision result", () => {
   )
 
   // Decoding validates only. A map that omits a key, and a field the spec does not name on the result, its usage or
-  // an answer, come back on the provider's own object.
-  it.effect("returns a partial distribution and fields the spec does not name on the provider's own object", () =>
+  // an answer, come back. Fix round 3: the caller gets the screened plain copy, equal to the provider's result.
+  it.effect("returns a partial distribution and fields the spec does not name, equal to the provider's result", () =>
     Effect.gen(function* () {
       const state = yield* resting
       const base = answer()
@@ -108,7 +108,30 @@ describe("decision result", () => {
       const returned = yield* Effect.promise(() =>
         Promise.all(given.map((result) => state.decide(optionsFor(new ScriptedDecisionProvider([result]).factory)))),
       )
-      expect(returned.map((result, index) => result === given[index])).toEqual([true, true, true])
+      expect(returned).toEqual(given)
+    }).pipe(Effect.provide(decisionLayer)),
+  )
+
+  // Fix round 3, F8: an adapter that adds a question of its own, or uses up its levels, while it prepares its request
+  // changes nothing the result is held to. Only the questions the caller asked are answered.
+  it.effect("holds a result to the questions the caller asked, whatever the provider does to its own request", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      const added = adapter((request) => {
+        Object.assign(request.questions, { sure: { type: "boolean", instructions: "internal" } })
+        const result = answer()
+        return { ...result, answers: { ...result.answers, sure: { type: "boolean", probability: 0.9 } } }
+      })
+      const consumed = adapter((request) => {
+        const { grade } = request.questions
+        if (grade?.type === "score") grade.levels.splice(0)
+        return answer()
+      })
+      const outcomes = yield* Effect.promise(async () => ({
+        added: await attempt(() => state.decide(optionsFor(added))),
+        consumed: await state.decide(optionsFor(consumed)).catch((error: unknown) => error),
+      }))
+      expect(outcomes).toEqual({ added: "DecisionFailed", consumed: answer() })
     }).pipe(Effect.provide(decisionLayer)),
   )
 })

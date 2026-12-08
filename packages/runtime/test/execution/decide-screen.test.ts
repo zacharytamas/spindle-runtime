@@ -3,7 +3,14 @@ import type { DecisionRequest, DecisionResult, ThreadState } from "@standardagen
 import { Effect } from "effect"
 import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
-import { answer, decisionLayer, optionsFor, requestFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
+import {
+  adapter,
+  answer,
+  decisionLayer,
+  optionsFor,
+  requestFor,
+  resting,
+} from "#runtime/test/execution/decide-fixtures.ts"
 import { classify, family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 
@@ -81,7 +88,7 @@ function unsafeReceipts(value: string): Record<string, DecisionStep> {
   const withAnswer = (answers: DecisionResult["answers"]) => ({ ...result, answers: { ...result.answers, ...answers } })
   return {
     "resolved model": { ...result, model: `model-${value}` },
-    "answer id": withAnswer({ [value]: route }),
+    "answer id": withAnswer({ [value]: structuredClone(route) }),
     "selected choice": withAnswer({ route: { ...route, choice: value } }),
     "choice distribution key": withAnswer({ route: { ...route, probabilities: { [value]: 0.5 } } }),
     "score distribution key": withAnswer({ grade: { ...grade, probabilities: { [value]: 0.5 } } }),
@@ -105,9 +112,56 @@ async function checkReceipts(state: ThreadState, value: string) {
   }
 }
 
-// Fix round 1, F4: what a caller could read or print of an ordinary object in metadata is screened, and a whole string
-// or key equal to a classified value is refused whatever its length.
+// Fix round 1, F4: a whole string or key equal to a classified value is refused whatever its length.
 const short = "fx-7chr"
+
+function shortReceipts(): Record<string, DecisionStep> {
+  const result = answer()
+  return {
+    "short field": { ...result, metadata: { label: short } },
+    "short key": { ...result, metadata: { [short]: true } },
+    "short usage provider": { ...result, usage: { ...result.usage, provider: short } },
+  }
+}
+
+// Fix round 2, F4: a short value the request supplied is exempt only where the answer echoes it. Elsewhere, and in a
+// provider's error, an exact match is refused.
+function outOfPlace(): Record<string, DecisionStep> {
+  const result = answer()
+  return {
+    "option key in metadata": { ...result, metadata: { note: "left" } },
+    "answer kind in metadata": { ...result, metadata: { kind: "score" } },
+    "option key as the provider's error": () => {
+      throw new Error("left")
+    },
+  }
+}
+
+function outOfPlaceRefusals() {
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const seen = yield* Effect.promise(async () => {
+      await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
+      await state.setEnv("SHORT_KIND", "score", { type: "secret" })
+      const outcomes: Record<string, unknown> = {}
+      for (const [name, step] of Object.entries(outOfPlace())) {
+        const call = state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory))
+        outcomes[name] = await observed(call, "left")
+      }
+      outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
+      return outcomes
+    })
+    expect(seen).toEqual({
+      "option key in metadata": refused,
+      "answer kind in metadata": refused,
+      "option key as the provider's error": refused,
+      echoed: answer(),
+    })
+  }).pipe(Effect.provide(decisionLayer))
+}
+
+// Fix round 3, F4 and F8: what a result holds that is not plain JSON data. Each held a classified value or a short
+// option key that the round-2 walk either missed or read, and none can be returned as the caller would read it.
 class ProviderTrace {
   readonly label: string
   constructor(label: string) {
@@ -115,25 +169,6 @@ class ProviderTrace {
   }
 }
 
-function opaqueReceipts(value: string): Record<string, DecisionStep> {
-  const result = answer()
-  const meta = (metadata: Record<string, unknown>) => ({ ...result, metadata })
-  return {
-    "class field": meta({ trace: new ProviderTrace(`saw ${value}`) }),
-    "nested error": meta({ error: new Error(`saw ${value}`) }),
-    "error cause": meta({ error: new Error("public", { cause: new Error(`saw ${value}`) }) }),
-    "map member": meta({ map: new Map([["label", `saw ${value}`]]) }),
-    "map key": meta({ map: new Map([[value, 1]]) }),
-    "set member": meta({ set: new Set([`saw ${value}`]) }),
-    "url text": meta({ url: new URL(`https://public.invalid/${value}`) }),
-    "short field": meta({ label: short }),
-    "short key": meta({ [short]: true }),
-    "short usage provider": { ...result, usage: { ...result.usage, provider: short } },
-  }
-}
-
-// Fix round 2, F4: a short value the request supplied is exempt only where the answer echoes it. Elsewhere, and in a
-// provider's error, an exact match is refused, and an object whose data the screen cannot read is refused too.
 class SealedTrace {
   readonly #note: string
   constructor(note: string) {
@@ -144,45 +179,92 @@ class SealedTrace {
   }
 }
 
-function outOfPlace(value: string): Record<string, DecisionStep> {
+function notJson(value: string): Record<string, unknown> {
   const result = answer()
+  const { route, grade } = result.answers
+  const meta = (metadata: unknown) => ({ ...result, metadata })
+  const annotated = Object.assign([1], { note: `saw ${value}` })
+  const cycle: Record<string, unknown> = { label: "public" }
+  cycle.self = cycle
+  const holed = [1]
+  holed[2] = 3
+  const withAnswer = (answers: object) => ({ ...result, answers: { ...result.answers, ...answers } })
   return {
-    "option key in metadata": { ...result, metadata: { note: "left" } },
-    "answer kind in metadata": { ...result, metadata: { kind: "score" } },
-    "option key as the provider's error": () => {
-      throw new Error("left")
-    },
-    "header value": { ...result, metadata: { headers: new Headers({ "x-trace": `saw ${value}` }) } },
-    "private field": { ...result, metadata: { trace: new SealedTrace(`saw ${value}`) } },
-    "clean private field": { ...result, metadata: { trace: new SealedTrace("public") } },
+    "map distribution": withAnswer({ route: { ...route, probabilities: new Map([["left", 1]]) } }),
+    "set distribution": withAnswer({ route: { ...route, probabilities: new Set(["left"]) } }),
+    "date legend": withAnswer({ grade: { ...grade, legend: new Date(0) } }),
+    "distribution shared with metadata": { ...withAnswer({}), metadata: { distribution: route.probabilities } },
+    "array property": meta({ list: annotated }),
+    "map property": meta({ map: Object.assign(new Map(), { note: `saw ${value}` }) }),
+    "date in metadata": meta({ at: new Date(0) }),
+    "class field": meta({ trace: new ProviderTrace(`saw ${value}`) }),
+    "private field": meta({ trace: new SealedTrace("public") }),
+    error: meta({ error: new Error(`saw ${value}`) }),
+    headers: meta({ headers: new Headers({ "x-trace": "public" }) }),
+    url: meta({ url: new URL("https://public.invalid/") }),
+    cycle: meta({ cycle }),
+    accessor: meta(Object.defineProperty({}, "note", { enumerable: true, get: () => `saw ${value}` })),
+    "hidden property": meta(Object.defineProperty({}, "note", { enumerable: false, value: `saw ${value}` })),
+    "symbol key": meta({ [Symbol(value)]: true }),
+    "symbol value": meta({ tag: Symbol("public") }),
+    "undefined field": meta({ note: undefined }),
+    "sparse array": meta({ list: holed }),
+    "infinite number": meta({ ratio: Number.POSITIVE_INFINITY }),
+    "not a number": meta({ ratio: Number.NaN }),
+    bigint: meta({ count: 1n }),
+    function: meta({ format: () => value }),
+    "class result": Object.assign(new ProviderTrace("public"), result),
   }
 }
 
-const outOfPlaceExpected = {
-  "option key in metadata": refused,
-  "answer kind in metadata": refused,
-  "option key as the provider's error": refused,
-  "header value": refused,
-  "private field": { tag: "DecisionFailed", disclosesSecret: false },
-  "clean private field": { tag: "DecisionFailed", disclosesSecret: false },
-}
-
-function outOfPlaceRefusals() {
+function notJsonRefusals() {
   return Effect.gen(function* () {
     const state = yield* resting
+    const cases = notJson(marker)
     const seen = yield* Effect.promise(async () => {
       await classify(state, marker)
-      await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
-      await state.setEnv("SHORT_KIND", "score", { type: "secret" })
+      await state.setEnv("SHORT_SIDE", "middle", { type: "secret" })
       const outcomes: Record<string, unknown> = {}
-      for (const [name, step] of Object.entries(outOfPlace(marker))) {
-        const call = state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory))
-        outcomes[name] = await observed(call, marker)
+      for (const [name, result] of Object.entries(cases)) {
+        const step: DecisionStep = () => result as DecisionResult
+        outcomes[name] = await state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)).then(
+          () => "returned",
+          (error: unknown) => ({ ...refusal(error, marker), message: error instanceof Error ? error.message : error }),
+        )
       }
+      return outcomes
+    })
+    const fixed = {
+      tag: "DecisionFailed",
+      disclosesSecret: false,
+      message: "The decision provider returned a value that is not plain JSON data",
+    }
+    expect(seen).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, fixed])))
+  }).pipe(Effect.provide(decisionLayer))
+}
+
+// Fix round 3, F4: an answer echoes only the fields of its own kind. A choice field on a score answer, or a legend on a
+// choice answer, is an extension, so a short value there is refused even when it is one of the question's ids.
+function otherKindFields() {
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const result = answer()
+    const { route, grade } = result.answers
+    const withAnswer = (answers: object) => ({ ...result, answers: { ...result.answers, ...answers } })
+    const cases: Record<string, DecisionStep> = {
+      "choice field on a score answer": withAnswer({ grade: { ...grade, choice: "0" } }),
+      "legend on a choice answer": withAnswer({ route: { ...route, legend: { left: "public" } } }),
+    }
+    const seen = yield* Effect.promise(async () => {
+      await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
+      await state.setEnv("SHORT_LEVEL", "0", { type: "secret" })
+      const outcomes: Record<string, unknown> = {}
+      for (const [name, step] of Object.entries(cases))
+        outcomes[name] = await observed(state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)), "left")
       outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
       return outcomes
     })
-    expect(seen).toEqual({ ...outOfPlaceExpected, echoed: answer() })
+    expect(seen).toEqual({ ...Object.fromEntries(Object.keys(cases).map((name) => [name, refused])), echoed: answer() })
   }).pipe(Effect.provide(decisionLayer))
 }
 
@@ -245,51 +327,65 @@ function sourceRows() {
   }).pipe(Effect.provide(treeSetup().layer))
 }
 
-describe("decision receipt", () => {
-  it.effect(
-    "refuses a short supplied value outside its echo position, unread headers and unreadable objects",
-    outOfPlaceRefusals,
-  )
+// Fix round 3, F4: a short classified value comes back as the selected choice only when the caller supplied that exact
+// option key. One the provider added to its own request is refused.
+function suppliedEcho() {
+  return Effect.gen(function* () {
+    const state = yield* resting
+    const base = answer()
+    const clean = { ...base, metadata: { trace: { label: "public" }, note: `a ${short} b` } }
+    const echoed = {
+      ...base,
+      answers: { ...base.answers, route: { ...base.answers.route, choice: short, probabilities: { [short]: 1 } } },
+    }
+    const added = adapter(({ questions }) => {
+      const { route } = questions
+      if (route?.type === "choice") route.options[short] = null
+      return structuredClone(echoed)
+    })
+    const provider = new ScriptedDecisionProvider([clean, echoed])
+    const request = requestFor()
+    const route = { ...request.questions.route, options: { ...request.questions.route.options, [short]: null } }
+    const results = yield* Effect.promise(async () => {
+      await state.setEnv("SHORT_TOKEN", short, { type: "secret" })
+      return {
+        clean: await state.decide(optionsFor(provider.factory)),
+        supplied: await state.decide({
+          ...request,
+          questions: { ...request.questions, route },
+          provider: provider.factory,
+        }),
+        added: await observed(state.decide(optionsFor(added)), short),
+      }
+    })
+    expect(results).toEqual({ clean, supplied: echoed, added: refused })
+  }).pipe(Effect.provide(decisionLayer))
+}
 
-  it.effect("refuses classified text in ordinary objects and whole fields equal to a short classified value", () =>
+describe("decision receipt", () => {
+  it.effect("refuses a short supplied value outside its echo position", outOfPlaceRefusals)
+
+  it.effect("refuses a result that is not plain JSON data with fixed text, whatever it holds", notJsonRefusals)
+
+  it.effect("exempts a short value only in a field of its own answer's kind", otherKindFields)
+
+  it.effect("refuses whole fields equal to a short classified value", () =>
     Effect.gen(function* () {
       const state = yield* resting
       yield* Effect.promise(async () => {
-        await classify(state, marker)
         await state.setEnv("SHORT_TOKEN", short, { type: "secret" })
-        for (const [name, step] of Object.entries(opaqueReceipts(marker))) {
+        for (const [name, step] of Object.entries(shortReceipts())) {
           const provider = new ScriptedDecisionProvider([step])
-          const value = name.startsWith("short") ? short : marker
-          const result = await observed(state.decide(optionsFor(provider.factory)), value)
+          const result = await observed(state.decide(optionsFor(provider.factory)), short)
           expect.soft({ result, requests: provider.requests.length }, name).toEqual({ result: refused, requests: 1 })
         }
       })
     }).pipe(Effect.provide(decisionLayer)),
   )
 
-  it.effect("returns clean objects, short text inside longer text and a short identifier the caller supplied", () =>
-    Effect.gen(function* () {
-      const state = yield* resting
-      const base = answer()
-      const clean = { ...base, metadata: { trace: new ProviderTrace("public"), note: `a ${short} b` } }
-      const echoed = {
-        ...base,
-        answers: { ...base.answers, route: { ...base.answers.route, choice: short, probabilities: { [short]: 1 } } },
-      }
-      const provider = new ScriptedDecisionProvider([clean, echoed])
-      const request = requestFor()
-      const route = { ...request.questions.route, options: { ...request.questions.route.options, [short]: null } }
-      const results = yield* Effect.promise(async () => {
-        await state.setEnv("SHORT_TOKEN", short, { type: "secret" })
-        const first = await state.decide(optionsFor(provider.factory))
-        return [
-          first,
-          await state.decide({ ...request, questions: { ...request.questions, route }, provider: provider.factory }),
-        ]
-      })
-      expect(results[0]).toBe(clean)
-      expect(results[1]).toBe(echoed)
-    }).pipe(Effect.provide(decisionLayer)),
+  it.effect(
+    "returns clean data, short text inside longer text and a short option key only as the caller supplied it",
+    suppliedEcho,
   )
 
   it.effect("refuses classified result fields and provider errors on a local handle", () =>

@@ -12,7 +12,7 @@ import { FetchHttpClient } from "effect/http"
 import { joinedSignal, untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { liveEnv } from "#runtime/execution/config-snapshot.ts"
-import { answersRequest, echoesOf, screen } from "#runtime/execution/decide-receipt.ts"
+import { answersRequest, expectedOf, plainJson, screen } from "#runtime/execution/decide-receipt.ts"
 import { loadThreadSecrets, recordSecret, type Secrets } from "#runtime/execution/env.ts"
 import { classifiedText, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { StateContext } from "#runtime/execution/thread-state.ts"
@@ -218,46 +218,32 @@ const dispatch = <Q extends DecisionQuestions>(
   return untilChainAbort(chain, spanned(deadline, call), () => undefined)
 }
 
-// Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole, so
-// every result that reaches the caller is the provider's, unchanged. Fix round 2, F4: only the echo its position allows
-// is exempt from the exact match, and a result the walk cannot read through is refused. F8: a valid result decodes
-// against the request's schema, and the provider's own object is returned.
+// Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole. Fix
+// round 3, F4 and F8: a result is first copied as plain JSON data, or refused with fixed text, and the copy is screened,
+// with only the echo its position allows exempt from the exact match, then decoded against the request's schema. The
+// caller gets that copy, so the values are the provider's and only object identity differs.
 const receipt = <Q extends DecisionQuestions>(
-  settled: Result.Result<DecisionResult<Q>, Thrown>,
+  settled: Result.Result<unknown, Thrown>,
   values: ReadonlySet<string>,
-  questions: Q,
+  expected: ReturnType<typeof expectedOf>,
 ): Result.Result<DecisionResult<Q>, DecisionSecret | DecisionFailed> => {
   const classified = classifiedText(values)
   if (Result.isFailure(settled)) {
     const text = describeCause(settled.failure.cause)
     return Result.fail(classified(text) ? new DecisionSecret() : new DecisionFailed({ message: text }))
   }
-  // The provider is in-process code, so its result can have any shape at run time.
-  const result: unknown = settled.success
-  const screened = screen(result, classified, echoesOf(questions))
-  if (screened === "classified") return Result.fail(new DecisionSecret())
-  if (screened === "opaque")
-    return Result.fail(new DecisionFailed({ message: "The decision provider returned a value Spindle cannot screen" }))
-  return answersRequest(result, questions)
-    ? Result.succeed(settled.success)
+  const plain = plainJson(settled.success)
+  if (plain === undefined)
+    return Result.fail(
+      new DecisionFailed({ message: "The decision provider returned a value that is not plain JSON data" }),
+    )
+  if (screen(plain, classified, expected)) return Result.fail(new DecisionSecret())
+  return answersRequest<Q>(plain, expected)
+    ? Result.succeed(plain)
     : Result.fail(
         new DecisionFailed({ message: "The decision provider returned a result that does not answer the request" }),
       )
 }
-
-// A result whose walk throws, such as from a getter, cannot be screened, so it is refused.
-const screenReceipt = <Q extends DecisionQuestions>(
-  settled: Result.Result<DecisionResult<Q>, Thrown>,
-  values: ReadonlySet<string>,
-  questions: Q,
-) =>
-  Effect.flatMap(
-    Effect.try({
-      try: () => receipt(settled, values, questions),
-      catch: () => new DecisionFailed({ message: "The decision provider returned a result Spindle could not screen" }),
-    }),
-    Effect.fromResult,
-  )
 
 const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: WriteOrigin, options: DecideOptions<Q>) =>
   Effect.gen(function* () {
@@ -265,16 +251,18 @@ const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: Wri
     const config = yield* resolveSlots(options.provider, secrets, origin)
     const values = yield* screenSet(state, origin)
     const request = yield* screenRequest(options, values)
+    // F8: what the receipt is held to is fixed before the provider can change its request.
+    const expected = expectedOf(request.questions)
     const resolved = { ...config, apiKey: typeof config.apiKey === "string" ? config.apiKey : "" }
     const instance = yield* build(options.provider, { ...resolved, fetch: yield* FetchHttpClient.Fetch }, values)
     const deadline = state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
     const chain = state.authority?.chain ?? state.chain ?? []
     const settled = yield* dispatch(instance, request, options.signal, deadline, chain).pipe(
-      Effect.map((result): Result.Result<DecisionResult<Q>, Thrown> => Result.succeed(result)),
+      Effect.map((result): Result.Result<unknown, Thrown> => Result.succeed(result)),
       Effect.catchTag("Thrown", (thrown) => Effect.succeed(Result.fail(thrown))),
     )
     // What the crossing classified while the provider ran screens the receipt too.
-    return yield* screenReceipt(settled, yield* screenSet(state, origin), request.questions)
+    return yield* Effect.fromResult(receipt<Q>(settled, yield* screenSet(state, origin), expected))
   })
 
 // Fix round 2, F7: everything a call needs from its options, taken before any await. The context and the questions are
@@ -283,6 +271,7 @@ const taken = <Q extends DecisionQuestions>(options: DecideOptions<Q>): DecideOp
   if (!Predicate.isObject(options)) return "decide takes an options object"
   const { provider, model, context, questions, signal } = options
   if (typeof provider !== "function") return "decide takes a provider factory"
+  if (!Predicate.isObject(questions)) return "decide takes a questions object"
   if (signal !== undefined && !(signal instanceof AbortSignal)) return "decide takes an AbortSignal as its signal"
   const copied = mapStrings({ context, questions }, (text) => text)
   return { provider, model, ...copied, ...(signal && { signal }) }

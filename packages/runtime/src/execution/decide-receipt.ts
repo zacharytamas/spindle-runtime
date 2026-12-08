@@ -10,24 +10,56 @@ import type {
   ProviderUsage,
 } from "@standardagents/spec"
 import { Predicate, Result, Schema } from "effect"
-import { someIndex } from "#runtime/untrusted.ts"
+import { everyIndex, someIndex } from "#runtime/untrusted.ts"
 
-// M4-5 fix round 2, findings F4 and F8: what the receipt screen checks in a provider's result before the caller sees it.
+// M4-5 fix rounds 2 and 3, findings F4 and F8: what the receipt screen checks in a provider's result before the caller
+// sees it.
 
-// F4: what one position of a result may hold that equals a short classified value. The caller's request supplied it, or
-// the spec names it, so it discloses nothing. keys are the keys an object there may have, value the string it may be,
-// and at gives the position of a member.
-interface Echo {
-  readonly keys?: ReadonlySet<string>
-  readonly value?: ReadonlySet<string>
-  readonly at?: (key: string) => Echo | undefined
+// Fix round 3, F4 and F8: an object's own data, or undefined unless it is a plain object or array. A plain object's are
+// its enumerable data properties keyed by strings, and an array's are its indices, with no hole and nothing else.
+const dataOf = (item: object): ReadonlyArray<readonly [string, unknown]> | undefined => {
+  const proto: unknown = Object.getPrototypeOf(item)
+  const array = Array.isArray(item) && proto === Array.prototype
+  if (!array && proto !== Object.prototype && proto !== null) return undefined
+  const entries: Array<readonly [string, unknown]> = []
+  for (const key of Reflect.ownKeys(item)) {
+    if (array && key === "length") continue
+    const field = Reflect.getOwnPropertyDescriptor(item, key)
+    if (typeof key !== "string" || !field?.enumerable || !("value" in field)) return undefined
+    entries.push([key, field.value])
+  }
+  const indexed = everyIndex(entries, ([key], index) => key === String(index))
+  return !Array.isArray(item) || (indexed && entries.length === item.length) ? entries : undefined
 }
 
-const ANSWER_FIELDS = {
-  choice: ["type", "choice", "probabilities", "confidence"],
-  score: ["type", "score", "probabilities", "legend", "confidence"],
-  boolean: ["type", "probability"],
-} as const
+// Fix round 3, F4 and F8: a copy of a result made only of plain JSON data, or undefined. Each object and array is reached
+// once, by one path. A Map, a Date, a class instance, an accessor, a symbol, undefined, a number that is not finite, a
+// property on an array, and a shared or cyclic reference are not plain JSON data. The copy is what is screened, decoded
+// and returned, so nothing the provider holds can change it afterwards.
+export const plainJson = (value: unknown): unknown => {
+  const seen = new Set<object>()
+  const copy = (item: unknown): unknown => {
+    if (item === null || typeof item === "string" || typeof item === "boolean") return item
+    if (typeof item === "number") return Number.isFinite(item) ? item : undefined
+    if (typeof item !== "object" || seen.has(item)) return undefined
+    seen.add(item)
+    const members = dataOf(item)?.map(([key, member]) => [key, copy(member)] as const)
+    if (members === undefined || someIndex(members, ([, member]) => member === undefined)) return undefined
+    return Array.isArray(item) ? members.map(([, member]) => member) : Object.fromEntries(members)
+  }
+  return copy(value)
+}
+
+// F4: what one position of a result may hold that equals a short classified value, because the caller's request
+// supplied it or the spec names it. value is the strings it may be, and fields maps each key it may have to the position
+// of that member. Any other key, and everything under it, echoes nothing.
+interface Echo {
+  readonly value?: ReadonlySet<string>
+  readonly fields?: ReadonlyMap<string, Echo>
+}
+const NONE: Echo = {}
+const echoing = (entries: ReadonlyArray<readonly [string, Echo]>): Echo => ({ fields: new Map(entries) })
+const named = (names: ReadonlyArray<string>) => echoing(names.map((name) => [name, NONE] as const))
 
 const indices = (count: number) => {
   const ids: Array<string> = []
@@ -43,109 +75,46 @@ const idsOf = (question: DecisionQuestion): ReadonlyArray<string> | undefined =>
       ? indices(question.levels.length)
       : undefined
 
-// An answer may echo its question's kind as its type, an option key as its choice, and the question's option keys or
-// level indices as the keys of its probabilities and its legend.
-const answerEcho = (question: DecisionQuestion): Echo | undefined => {
-  if (!Predicate.isObject(question) || !Object.hasOwn(ANSWER_FIELDS, question.type)) return undefined
-  const fields: ReadonlyArray<string> = ANSWER_FIELDS[question.type]
-  const ids = new Set(idsOf(question))
-  return {
-    keys: new Set(fields),
-    at: (key) =>
-      key === "type"
-        ? { value: new Set([question.type]) }
-        : key === "choice"
-          ? { value: ids }
-          : key === "probabilities" || key === "legend"
-            ? { keys: ids }
-            : undefined,
+// Fix round 3, F4: an answer echoes its question's kind as its type, and only the fields of that kind echo more. A
+// choice's choice is one of the option keys, and the keys of a choice's probabilities, or of a score's probabilities and
+// legend, are the option keys or level indices. A field of another kind is an extension and echoes nothing.
+const answerEcho = (question: DecisionQuestion): Echo => {
+  if (!Predicate.isObject(question)) return NONE
+  const ids = idsOf(question) ?? []
+  const type = ["type", { value: new Set([question.type]) }] as const
+  switch (question.type) {
+    case "choice":
+      return echoing([type, ["choice", { value: new Set(ids) }], ["probabilities", named(ids)], ["confidence", NONE]])
+    case "score":
+      return echoing([
+        type,
+        ["score", NONE],
+        ["probabilities", named(ids)],
+        ["legend", named(ids)],
+        ["confidence", NONE],
+      ])
+    case "boolean":
+      return echoing([type, ["probability", NONE]])
+    default:
+      return NONE
   }
 }
 
-const USAGE_FIELDS = new Set(["promptTokens", "completionTokens", "totalTokens", "reasoningTokens", "cachedTokens"])
-const usageEcho: Echo = {
-  keys: new Set([...USAGE_FIELDS, "cost", "provider", "pricing"]),
-  at: (key) =>
-    key === "pricing" ? { keys: new Set(["inputPerMillion", "cachedInputPerMillion", "outputPerMillion"]) } : undefined,
-}
+const USAGE = ["promptTokens", "completionTokens", "totalTokens", "reasoningTokens", "cachedTokens", "cost", "provider"]
+const usageEcho = echoing([
+  ...USAGE.map((name) => [name, NONE] as const),
+  ["pricing", named(["inputPerMillion", "cachedInputPerMillion", "outputPerMillion"])],
+])
 
 // F4: the one place a result may echo what the caller supplied: each answer's id, and inside the answer to that question
 // its kind, its option keys and its level indices. Nothing else is exempt, metadata and the model included.
-export const echoesOf = (questions: DecisionQuestions): Echo => {
-  const answers: Echo = {
-    keys: new Set(Object.keys(questions)),
-    at: (id) => {
-      const question: DecisionQuestion | undefined = Object.hasOwn(questions, id) ? questions[id] : undefined
-      return question === undefined ? undefined : answerEcho(question)
-    },
-  }
-  return {
-    keys: new Set(["model", "answers", "usage", "metadata"]),
-    at: (key) => (key === "answers" ? answers : key === "usage" ? usageEcho : undefined),
-  }
-}
-
-// Containers the walk reads through their data, which their own properties do not show.
-const entriesOf = (item: object) => {
-  const entries: Array<readonly [unknown, unknown]> = []
-  const add = (member: unknown, key: unknown) => {
-    entries.push([key, member])
-  }
-  if (item instanceof Map) item.forEach(add)
-  else if (item instanceof Headers) item.forEach(add)
-  else if (item instanceof URLSearchParams) item.forEach(add)
-  else if (item instanceof FormData) item.forEach(add)
-  else return undefined
-  return entries
-}
-
-// An object whose prototype chain below Object.prototype defines nothing but constructors holds only what its own
-// properties show. Any other unknown object can hold data that only its methods return, such as a private field.
-const plainData = (item: object) => {
-  for (let proto = Object.getPrototypeOf(item); proto !== null && proto !== Object.prototype; ) {
-    if (someIndex(Reflect.ownKeys(proto), (key) => key !== "constructor")) return false
-    proto = Object.getPrototypeOf(proto)
-  }
-  return true
-}
-
-const keyText = (key: string | symbol) => (typeof key === "string" ? key : (key.description ?? ""))
-
-// F4: every string and key a caller can read from a result without calling a function: the own properties of objects,
-// symbols included, the members of arrays, the entries of a Map, a Set, Headers, URLSearchParams and FormData, an
-// Error's name, message, stack and cause, and a URL's text. A function, or an object whose data its own properties do
-// not show, is opaque. The walk visits each object once and goes on past an opaque one, so a classified value anywhere
-// is found.
-export const screen = (
-  value: unknown,
-  classified: (text: string, echoed?: ReadonlySet<string>) => boolean,
-  echo?: Echo,
-): "classified" | "opaque" | "clean" => {
-  const seen = new Set<object>()
-  let opaque = false
-  const visit = (item: unknown, at?: Echo): boolean => {
-    if (typeof item === "string") return classified(item, at?.value)
-    if (typeof item === "symbol") return classified(keyText(item))
-    if (typeof item === "function") opaque = true
-    if (typeof item !== "object" || item === null || seen.has(item)) return false
-    seen.add(item)
-    if (Array.isArray(item) || item instanceof Set) return someIndex([...item], (member) => visit(member))
-    const entries = entriesOf(item)
-    if (entries) return someIndex(entries, ([key, member]) => visit(key) || visit(member))
-    if (item instanceof URL) return classified(item.href)
-    const known = item instanceof Error ? ["name", "message", "stack", "cause"] : []
-    if (!(item instanceof Error || item instanceof Date || plainData(item))) opaque = true
-    return (
-      someIndex(
-        Reflect.ownKeys(item),
-        (key) =>
-          classified(keyText(key), at?.keys) ||
-          visit(Reflect.get(item, key), typeof key === "string" ? at?.at?.(key) : undefined),
-      ) || someIndex(known, (key) => visit(Reflect.get(item, key)))
-    )
-  }
-  return visit(value, echo) ? "classified" : opaque ? "opaque" : "clean"
-}
+const echoesOf = (questions: DecisionQuestions): Echo =>
+  echoing([
+    ["model", NONE],
+    ["answers", echoing(Object.entries(questions).map(([id, question]) => [id, answerEcho(question)] as const))],
+    ["usage", usageEcho],
+    ["metadata", NONE],
+  ])
 
 // F8: the spec's result types as schemas. specOf fails to compile for a schema whose decoded type is not the spec's.
 const specOf =
@@ -249,6 +218,37 @@ const resultSchema = (questions: DecisionQuestions) => {
   )
 }
 
-// Decoding validates only: a valid result is returned as the provider's own object, never the decoded copy.
-export const answersRequest = (result: unknown, questions: DecisionQuestions) =>
-  Result.isSuccess(Schema.decodeUnknownResult(resultSchema(questions), { onExcessProperty: "error" })(result))
+// Fix round 3, F8: what a receipt is held to, built from the screened request before the provider is entered. It keeps
+// no reference to the request, so nothing the provider does to its own request changes it.
+export const expectedOf = (questions: DecisionQuestions) => ({
+  echo: echoesOf(questions),
+  schema: resultSchema(questions),
+})
+type Expected = ReturnType<typeof expectedOf>
+
+// F4: true when a string or key of a plain result is classified. Only the echo its position allows is exempt from the
+// exact match, and nothing is exempt from an eligible substring.
+export const screen = (
+  plain: unknown,
+  classified: (text: string, echoed?: Pick<ReadonlySet<string>, "has">) => boolean,
+  { echo }: Expected,
+): boolean => {
+  const visit = (item: unknown, at?: Echo): boolean =>
+    typeof item === "string"
+      ? classified(item, at?.value)
+      : Array.isArray(item)
+        ? someIndex(item, (member) => visit(member))
+        : Predicate.isObject(item) &&
+          someIndex(
+            Object.entries(item),
+            ([key, member]) => classified(key, at?.fields) || visit(member, at?.fields?.get(key)),
+          )
+  return visit(plain, echo)
+}
+
+// F8: decoding validates only. The caller gets the plain copy it checked.
+export const answersRequest = <Q extends DecisionQuestions>(
+  plain: unknown,
+  { schema }: Expected,
+): plain is DecisionResult<Q> =>
+  Result.isSuccess(Schema.decodeUnknownResult(schema, { onExcessProperty: "error" })(plain))

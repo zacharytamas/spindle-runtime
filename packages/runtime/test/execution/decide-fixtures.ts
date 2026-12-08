@@ -2,6 +2,7 @@ import {
   type DecideOptions,
   type DecisionProviderFactory,
   type DecisionQuestion,
+  type DecisionQuestions,
   type DecisionRequest,
   type DecisionResult,
   defineTool,
@@ -73,6 +74,18 @@ export const answer = (): DecisionResult<Questions> => ({
   usage: { promptTokens: 6, completionTokens: 3, totalTokens: 9, provider: "fixture", cost: 0.001 },
   metadata: { precision: { digits: 2 } },
 })
+
+// Fix round 3, F8: a provider adapter that prepares the request it was given, the runtime's own object, before it
+// answers with what prepare returns, as a real adapter may.
+export const adapter =
+  (prepare: (request: DecisionRequest) => unknown): DecisionProviderFactory =>
+  () => ({
+    name: "fixture-adapter",
+    specificationVersion: "1",
+    kind: "decision",
+    decide: async <const Q extends DecisionQuestions>(request: DecisionRequest<Q>) =>
+      prepare(request) as DecisionResult<Q>,
+  })
 
 // Keep the tool callback open while the test operates its actual flow handle.
 export function heldFlow(): {
