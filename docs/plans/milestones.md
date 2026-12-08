@@ -57,7 +57,7 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### M5, the client API
 
-- **Design and plan.** `docs/design/client-api.md` holds the rules and the questions the operator owes, and `docs/plans/m5-client-api.md` holds the thirteen pull requests.
+- **Design and plan.** `docs/design/client-api.md` holds the rules and the operator's decisions of 2026-12-08, and `docs/plans/m5-client-api.md` holds the thirteen pull requests.
 - **Scope.** The Client API page (126 statements) and 23 statements on other pages that wait for it. 149 statements are planned.
 - **Partial statements to finish (6):**
   - Unknown idle and failure codes in clients: `specification:threads/execution-state:1a0354bc` and `7029c151`.
