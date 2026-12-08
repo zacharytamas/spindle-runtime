@@ -717,6 +717,8 @@ export const makeRunStore = (db: Database) => {
     ),
 
     holdTrees: holdTrees(sql),
+    // Server rule 23 and bootstrap fix round 2, F6: the root that a claim of this thread would read, for work outside one.
+    treeRoot: Effect.fn("RunStore.treeRoot")((threadId: string) => rootFacts(sql, threadId), unyielding),
 
     ...crossingReads(db),
 
