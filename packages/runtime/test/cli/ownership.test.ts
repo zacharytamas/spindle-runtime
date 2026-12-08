@@ -50,7 +50,7 @@ const takeFromLiveProcess = (gate: string, db: string, thread: string) =>
     const recover = yield* spindle(gate, ["recover", thread, "--force", "--db", db])
     expect(yield* recover.exit).toBe(0)
     const after = yield* status(gate, db, thread)
-    expect(after.out[0]).toMatch(/^failed execution_lost since /)
+    expect(after.out[0]).toMatch(/^failed execution_lost since /u)
   })
 
 describe("spindle ownership across processes", () => {
@@ -79,7 +79,7 @@ describe("spindle ownership across processes", () => {
         const read = yield* status(gate, db, thread, -DAY_MS)
         expect([read.exit, read.out]).toStrictEqual([
           0,
-          [expect.stringMatching(/^failed execution_lost since /), "queued 0"],
+          [expect.stringMatching(/^failed execution_lost since /u), "queued 0"],
         ])
         yield* touch(at("release-model"))
         const again = yield* spindle(gate, ["send", thread, "-m", "again", ...project, "--db", db])
@@ -133,8 +133,8 @@ describe("spindle ownership across processes", () => {
         yield* query(db, "UPDATE holders SET pid = 1")
         const foreign = yield* status(gate, db, thread, DAY_MS)
         expect([alive.out.slice(0, 2), foreign.out.slice(0, 2)]).toStrictEqual([
-          [expect.stringMatching(/^running none since /), `held by process ${run.pid}`],
-          [expect.stringMatching(/^running none since /), "held by process 1"],
+          [expect.stringMatching(/^running none since /u), `held by process ${run.pid}`],
+          [expect.stringMatching(/^running none since /u), "held by process 1"],
         ])
         yield* touch(at("release-model"))
         expect([yield* run.exit, run.out]).toStrictEqual([0, ["ack: first"]])
@@ -226,7 +226,7 @@ describe("spindle ownership across processes", () => {
         )
         const code = yield* old.exit
         const outcomes = (yield* exists(at("late-l.log"))) ? yield* lines(at("late-l.log")) : []
-        const refused = (write: string) => expect.stringMatching(new RegExp(`^${write} refused [A-Z][A-Za-z]+$`))
+        const refused = (write: string) => expect.stringMatching(new RegExp(`^${write} refused [A-Z][A-Za-z]+$`, "u"))
         // The process stops when it sees that it lost the thread, which can be before the tool has tried every write.
         // So each write it did try must have been refused. Scenario O01 checks all six in one process.
         const writes = ["setValue", "queueMessage", "injectMessage", "updateMessage", "deleteMessage", "terminate"]
@@ -235,7 +235,7 @@ describe("spindle ownership across processes", () => {
           stored: yield* stored(db, thread),
           failed: code !== 0,
           lastLine: old.err.at(-1),
-          reportedAnOutcome: old.err.filter((line) => /^spindle: (idle|failed) \(/.test(line)),
+          reportedAnOutcome: old.err.filter((line) => /^spindle: (idle|failed) \(/u.test(line)),
         }).toStrictEqual({
           outcomes: writes.slice(0, outcomes.length).map(refused),
           stored: before,
@@ -389,7 +389,7 @@ describe("spindle ownership across processes", () => {
         const afterKill = yield* status(gate, db, thread)
         expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
-          [expect.stringMatching(/^failed execution_lost since /), "queued 1"],
+          [expect.stringMatching(/^failed execution_lost since /u), "queued 1"],
         ])
         const [row] = yield* query(db, "SELECT side_a_delivered_seq FROM threads WHERE id = ?", [thread])
         expect(Number(row?.side_a_delivered_seq)).toBeGreaterThan(0)
@@ -453,7 +453,7 @@ describe("spindle ownership across processes", () => {
         const afterKill = yield* status(gate, db, thread)
         expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
-          [expect.stringMatching(/^failed execution_lost since /), "queued 1"],
+          [expect.stringMatching(/^failed execution_lost since /u), "queued 1"],
         ])
 
         const after = yield* spindle(gate, ["send", thread, "-m", "next", ...project, "--db", db])
@@ -503,7 +503,7 @@ describe("spindle ownership across processes", () => {
         const afterKill = yield* status(gate, db, thread)
         expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
-          [expect.stringMatching(/^failed execution_lost since /), "queued 0"],
+          [expect.stringMatching(/^failed execution_lost since /u), "queued 0"],
         ])
 
         yield* touch(at("release-model"))
@@ -557,7 +557,7 @@ describe("spindle ownership across processes", () => {
         const afterKill = yield* status(gate, db, thread)
         expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
-          [expect.stringMatching(/^failed execution_lost since /), "queued 1"],
+          [expect.stringMatching(/^failed execution_lost since /u), "queued 1"],
         ])
         const pending = yield* query(db, "SELECT kind FROM queue WHERE thread_id = ? AND disposition = 'pending'", [
           thread,
@@ -612,13 +612,13 @@ describe("spindle and a queue entry that could not be delivered", () => {
         expect([read.exit, read.out]).toStrictEqual([
           0,
           [
-            expect.stringMatching(/^idle stop_on_response since /),
+            expect.stringMatching(/^idle stop_on_response since /u),
             "queued 0",
             `failed delivery ${message} message queued ${at}`,
             `failed delivery ${tool} tool queued ${at}`,
           ],
         ])
-        expect(read.out.join("\n")).not.toMatch(/private words|not json/)
+        expect(read.out.join("\n")).not.toMatch(/private words|not json/u)
         expect(read.out.join("\n").includes(String.fromCharCode(27))).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000

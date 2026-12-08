@@ -37,7 +37,7 @@ const rawMeta = { [`key-${token}`]: { tags: [`from ${token}`, "public"] } }
 const safeMeta = { "key-[redacted]": { tags: ["from [redacted]", "public"] } }
 const fallbackMime = "application/octet-stream"
 const bytes = Uint8Array.of(0, 255, 65)
-const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu
 
 const sourceFile = (id: string, path = privatePath, data = bytes) =>
   Effect.gen(function* () {
@@ -244,7 +244,7 @@ for (const continuation of [false, true]) {
       expect(yield* effects).toStrictEqual(before)
       expect(result.status).toBe("error")
       expect(seen).toContainEqual([visiblePath])
-      expect(result.error).toMatch(/files|attachment/i)
+      expect(result.error).toMatch(/files|attachment/iu)
       expect(result.error).not.toContain(token)
     }).pipe(Effect.provide(createSetup(continuation, true, seen)))
   })
@@ -1320,7 +1320,7 @@ for (const when of ["before the call", "during validation"] as const) {
       expect(yield* Effect.promise(() => (peer as ThreadState).envType("FIELD"))).toBe("secret")
       expect(result.status).toBe("error")
       expect(result.error).not.toContain(selectorName)
-      expect(result.error).toMatch(/files|attachment/i)
+      expect(result.error).toMatch(/files|attachment/iu)
       expect(yield* effects).toStrictEqual(before)
       yield* parent.resume
     }).pipe(Effect.provide(layer))

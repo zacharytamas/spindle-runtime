@@ -94,7 +94,7 @@ export const prompt = (session: Session, n: number) =>
     Effect.sync(() => promptsIn(session.out()) === n && segments(session.out()).at(-1) === "> ")
   )
 
-const THREAD = /^spindle: thread ([0-9a-f-]{36})$/m
+const THREAD = /^spindle: thread ([0-9a-f-]{36})$/mu
 
 export const threadOf = (session: Session) =>
   Effect.gen(function* () {
@@ -112,13 +112,13 @@ export const screen = (text: string) =>
   text
     .replaceAll("\r", "")
     // oxlint-disable-next-line no-control-regex -- the escape sequences of a terminal start with this byte
-    .replaceAll(/\u001B\[[0-9;?]*[A-Za-z]/g, "")
+    .replaceAll(/\u001B\[[0-9;?]*[A-Za-z]/gu, "")
     .replaceAll("^C", "")
     .replaceAll("^D", "")
     .replaceAll("\b", "")
 
 // A word of the resume line, quoted for the shell when it holds a character the shell reads.
-const word = (text: string) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`)
+const word = (text: string) => (/^[A-Za-z0-9_./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`)
 
 // The notes of the output contract, part 2 of the brief. Each is one line on standard error.
 export const note = {

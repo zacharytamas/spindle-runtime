@@ -102,7 +102,7 @@ for (const same of [true, false]) {
             error_code: "subagent_wait_cycle",
             error: expect.stringContaining(ref),
           })
-          expect(result?.error).toMatch(/wait/i)
+          expect(result?.error).toMatch(/wait/iu)
           expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toStrictEqual(["go"])
         } else {
           expect(yield* waits, JSON.stringify(result)).toEqual([{ child: ref, origin_flow: (yield* row(id))?.flow_id }])
@@ -229,7 +229,7 @@ it.effect("C29: abort of a caller removes the blocking wait owned by the child's
       expect(yield* row(ref)).toMatchObject({
         flow_id: null,
         run_state: "idle",
-        run_reason: expect.stringMatching(/^aborted/),
+        run_reason: expect.stringMatching(/^aborted/u),
       })
     } finally {
       release.release()

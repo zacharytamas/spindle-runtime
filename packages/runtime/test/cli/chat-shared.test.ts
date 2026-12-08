@@ -135,7 +135,7 @@ describe("spindle chat beside other processes", () => {
           "termination or a new prompt",
           Effect.sync(() => session.err().includes(note.terminated(thread)) || session.out().endsWith("> "))
         )
-        expect(session.out()).not.toMatch(/\n> $/)
+        expect(session.out()).not.toMatch(/\n> $/u)
         expect(yield* session.exit).toBe(1)
         expect(linesOf(session.err())).toStrictEqual([note.thread(thread), note.terminated(thread)])
         expect(yield* toolRows(db, thread)).toStrictEqual([["error", CLOSING.terminated]])
@@ -332,7 +332,7 @@ describe("spindle chat beside other processes", () => {
         yield* sql.unsafe("BEGIN IMMEDIATE")
         yield* session.type("locked\n")
         // The driver waits 5 seconds for the lock before it gives up, so this line takes that long to show.
-        yield* printed("that refuses the line", session.err, /^spindle: the line was not sent: ./)
+        yield* printed("that refuses the line", session.err, /^spindle: the line was not sent: ./u)
         yield* sql.unsafe("COMMIT")
         yield* prompt(session, 3)
         expect(yield* queuedIn(db, thread)).toStrictEqual([])
@@ -381,7 +381,7 @@ describe("spindle chat beside other processes", () => {
         yield* session.exit
         const notes = linesOf(session.err())
         expect(notes.slice(-2)).toStrictEqual([note.outputClosed, note.resume("assistant", thread, db, queue)])
-        expect(notes.filter((line) => /^\s+at /.test(line))).toStrictEqual([])
+        expect(notes.filter((line) => /^\s+at /u.test(line))).toStrictEqual([])
         expect((yield* runStatusIn(db, thread))[0]).toBe("idle")
         expect(yield* toolRows(db, thread)).toStrictEqual([["success", "released a, aborted false"]])
         expect(yield* exists(at("tool-aborted-a"))).toBe(false)

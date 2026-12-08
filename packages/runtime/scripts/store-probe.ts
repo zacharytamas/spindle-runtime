@@ -122,7 +122,7 @@ const roundsOption = (fallback: number) => {
     return fallback
   }
   const given = option("rounds")
-  const rounds = given !== undefined && /^[1-9]\d*$/.test(given) ? Number(given) : Number.NaN
+  const rounds = given !== undefined && /^[1-9]\d*$/u.test(given) ? Number(given) : Number.NaN
   return Number.isSafeInteger(rounds) ? rounds : fail("--rounds takes a positive integer")
 }
 const fail = (message: string): never => {
@@ -183,7 +183,7 @@ const spawnProbe = (
       }
       const problems = stderr
         .split("\n")
-        .filter((line) => line.trim() !== "" && !/ExperimentalWarning|--trace-warnings/.test(line))
+        .filter((line) => line.trim() !== "" && !/ExperimentalWarning|--trace-warnings/u.test(line))
       if (problems.length > 0) {
         console.error(`[${runtime} ${subcommand} stderr] ${problems.join("\n")}`)
       }
@@ -364,7 +364,7 @@ const filesAcross = async (db: string, writer: "node" | "bun", reader: "node" | 
 const holdAfterChunks = (after: number): Statement.Transformer => {
   let inserted = 0
   return (statement) => {
-    if (!/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(statement.compile()[0]) || ++inserted <= after) {
+    if (!/\binsert\b[\s\S]*?\bfile_chunks\b/iu.test(statement.compile()[0]) || ++inserted <= after) {
       return Effect.succeed(statement)
     }
     stayAlive()
@@ -379,10 +379,10 @@ const holdBeforeResultInsert = (): Statement.Transformer => {
   let chunks = 0
   return (statement) => {
     const text = statement.compile()[0]
-    if (/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(text)) {
+    if (/\binsert\b[\s\S]*?\bfile_chunks\b/iu.test(text)) {
       chunks++
     }
-    if (chunks === 0 || !/^\s*insert\s+into\s+messages\b/i.test(text)) {
+    if (chunks === 0 || !/^\s*insert\s+into\s+messages\b/iu.test(text)) {
       return Effect.succeed(statement)
     }
     stayAlive()
@@ -538,16 +538,16 @@ const holdCreate = (cut: string): Statement.Transformer => {
   }
   return (statement) => {
     const text = statement.compile()[0]
-    if (/^\s*insert\s+into\s+subagents\b/i.test(text)) {
+    if (/^\s*insert\s+into\s+subagents\b/iu.test(text)) {
       created = true
       if (cut === "before-commit") {
         return held()
       }
     }
-    if (cut === "after-commit" && created && /^\s*update\s+threads\s+set\s+run_state\b/i.test(text)) {
+    if (cut === "after-commit" && created && /^\s*update\s+threads\s+set\s+run_state\b/iu.test(text)) {
       return held()
     }
-    if (cut === "after-claim" && /^\s*update\s+threads\s+set\s+initialized_at\b/i.test(text)) {
+    if (cut === "after-claim" && /^\s*update\s+threads\s+set\s+initialized_at\b/iu.test(text)) {
       return held()
     }
     return Effect.succeed(statement)
@@ -659,7 +659,7 @@ const holdClose = (db: string, cut: string): Statement.Transformer => {
   }
   return (statement) => {
     const [text, params] = statement.compile()
-    if (child === undefined && /^\s*insert\s+into\s+queue\b/i.test(text)) {
+    if (child === undefined && /^\s*insert\s+into\s+queue\b/iu.test(text)) {
       const payload = params.find((param) => typeof param === "string" && param.includes('"subagent_id"'))
       child = typeof payload === "string" ? (JSON.parse(payload) as { subagent_id: string }).subagent_id : undefined
       if (child !== undefined && cut === "in-settlement") {
@@ -669,7 +669,7 @@ const holdClose = (db: string, cut: string): Statement.Transformer => {
     if (
       cut === "after-commit" &&
       child !== undefined &&
-      /run_state <> 'running'/.test(text) &&
+      /run_state <> 'running'/u.test(text) &&
       params.includes(child)
     ) {
       return held(child)
@@ -736,7 +736,7 @@ const resumeScript = JSON.stringify({
 const holdWaitResult = (): Statement.Transformer => (statement) => {
   const [text, params] = statement.compile()
   if (
-    !/^\s*insert\s+into\s+messages\b/i.test(text) ||
+    !/^\s*insert\s+into\s+messages\b/iu.test(text) ||
     !params.includes("subagent_create") ||
     !params.includes("tool")
   ) {
@@ -807,7 +807,7 @@ const copyCuts = ["copy", "immediate", "immediate-start"] as const
 const copySource = "/notes/brief.bin"
 const mibOption = () => {
   const given = option("mib") ?? "100"
-  return /^[1-9]\d*$/.test(given) ? Number(given) : fail("--mib takes a positive integer")
+  return /^[1-9]\d*$/u.test(given) ? Number(given) : fail("--mib takes a positive integer")
 }
 
 // Lane 10's cut copy: holds the create's transaction at the statement after its attachment copy, so the copied row is
@@ -820,7 +820,7 @@ const holdCopy = (): Statement.Transformer => {
       console.log("held copy")
       return Effect.never
     }
-    copied = /^\s*insert\s+into\s+files\b[\s\S]*\bselect\b/i.test(statement.compile()[0])
+    copied = /^\s*insert\s+into\s+files\b[\s\S]*\bselect\b/iu.test(statement.compile()[0])
     return Effect.succeed(statement)
   }
 }
@@ -871,12 +871,12 @@ const holdSpawn = (cut: string): Statement.Transformer => {
   let inserted = false
   return (statement) => {
     const text = statement.compile()[0]
-    if (inserted && (cut === "immediate" || /^\s*update\s+["`]?threads["`]?\s+set\s+["`]?run_state\b/i.test(text))) {
+    if (inserted && (cut === "immediate" || /^\s*update\s+["`]?threads["`]?\s+set\s+["`]?run_state\b/iu.test(text))) {
       stayAlive()
       console.log(`held ${cut}`)
       return Effect.never
     }
-    if (/^\s*insert\s+into\s+["`]?subagents\b/i.test(text)) {
+    if (/^\s*insert\s+into\s+["`]?subagents\b/iu.test(text)) {
       inserted = true
     }
     return Effect.succeed(statement)

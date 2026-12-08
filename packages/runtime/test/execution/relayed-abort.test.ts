@@ -62,7 +62,7 @@ for (const end of ["abort", "terminate"] as const) {
         expect(yield* row(ref)).toMatchObject({
           flow_id: null,
           run_state: "idle",
-          run_reason: end === "abort" ? expect.stringMatching(/^aborted/) : "aborted",
+          run_reason: end === "abort" ? expect.stringMatching(/^aborted/u) : "aborted",
         })
       } finally {
         finish.release()

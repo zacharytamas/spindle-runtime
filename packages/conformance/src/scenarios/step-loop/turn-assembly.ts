@@ -294,7 +294,7 @@ export const S03: Scenario = {
       (await render(undefined, { tone: "prompt-tone" }, { tone: "instance-tone" })).request?.messages[0]?.content
     ).toContain("tone=prompt-tone")
     const instanceOnly = await render(undefined, undefined, { tone: "instance-tone" })
-    expect(instanceOnly.outcome.error?.message).toMatch(/^Prompt assistant interpolates variable tone, whose value/)
+    expect(instanceOnly.outcome.error?.message).toMatch(/^Prompt assistant interpolates variable tone, whose value/u)
     expect(instanceOnly.request).toBeUndefined()
     const missing = await render(undefined, undefined, {})
     expect(missing.outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
@@ -318,7 +318,7 @@ export const S03: Scenario = {
         }),
       ],
     })
-    await expect(driver.load(cyclic)).rejects.toThrow(/include/)
+    await expect(driver.load(cyclic)).rejects.toThrow(/include/u)
     expect(provider.requests).toHaveLength(0)
   },
 }

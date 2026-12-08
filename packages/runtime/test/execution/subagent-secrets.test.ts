@@ -97,7 +97,7 @@ it.effect(
             delivery(
               ref,
               expect.stringMatching(
-                new RegExp(`^Subagent \\(reference: ${ref}\\) failed:[\\s\\S]*provider \\[redacted\\]$`)
+                new RegExp(`^Subagent \\(reference: ${ref}\\) failed:[\\s\\S]*provider \\[redacted\\]$`, "u")
               )
             )
           )

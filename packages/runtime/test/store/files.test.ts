@@ -67,7 +67,7 @@ describe("Thread file store", () => {
       yield* files.writeFile(id, parseFilePath("dir/file"), Uint8Array.of(1), mime, undefined, external)
       let descendant: Statement.Statement<unknown> | undefined
       const observe: Statement.Transformer = (statement) => {
-        if (/^\s*SELECT\s+max\(/i.test(statement.compile()[0])) {
+        if (/^\s*SELECT\s+max\(/iu.test(statement.compile()[0])) {
           descendant = statement
         }
         return Effect.succeed(statement)
@@ -78,8 +78,8 @@ describe("Thread file store", () => {
       expect.assert(descendant !== undefined, "move did not query descendant path lengths")
       const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${descendant}`
       const details = plan.map((row) => row.detail)
-      expect(details).toContainEqual(expect.stringMatching(/path>\? AND path<\?/i))
-      expect(details).not.toContainEqual(expect.stringMatching(/SCAN files\b|\(thread_id=\?\)/i))
+      expect(details).toContainEqual(expect.stringMatching(/path>\? AND path<\?/iu))
+      expect(details).not.toContainEqual(expect.stringMatching(/SCAN files\b|\(thread_id=\?\)/iu))
     })
   )
 
@@ -139,7 +139,7 @@ describe("Thread file transactions", () => {
       let expired = false
       const origin: WriteOrigin = { kind: "handle", flowId: null, terminated: null, expired: () => expired }
       const expireOnChunk: Statement.Transformer = (statement) => {
-        if (/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(statement.compile()[0])) {
+        if (/\binsert\b[\s\S]*?\bfile_chunks\b/iu.test(statement.compile()[0])) {
           expired = true
         }
         return Effect.succeed(statement)
@@ -221,7 +221,7 @@ describe("Thread file lock boundaries", () => {
       const sql = yield* SqlClient
       const tooLarge = new Uint8Array(256 * MiB + 1)
       const write = files.writeFile(id, parseFilePath("new/large"), tooLarge, mime, undefined, external)
-      expect(yield* Effect.flip(write)).toMatchObject({ message: expect.stringMatching(/256\s*MiB|268435456/i) })
+      expect(yield* Effect.flip(write)).toMatchObject({ message: expect.stringMatching(/256\s*MiB|268435456/iu) })
       expect(yield* counts(sql)).toEqual([{ entries: 1, chunks: 1 }])
     })
   )

@@ -9,7 +9,7 @@ import type { Thread } from "#runtime/store/model.ts"
 // invalid credential on a public endpoint is anonymous and is not refused. M4-3b fix round 1, F10: RFC 7235 and RFC 6750
 // separate the scheme from its credential with one or more spaces.
 export const callerOf = (authorization: string | undefined) => {
-  const credential = authorization === undefined ? undefined : /^Bearer +([^\s]+)$/i.exec(authorization)?.[1]
+  const credential = authorization === undefined ? undefined : /^Bearer +([^\s]+)$/iu.exec(authorization)?.[1]
   return credential === undefined ? Effect.succeed(null) : SqlClient.use((sql) => keyCaller(sql, credential))
 }
 

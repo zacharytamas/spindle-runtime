@@ -1155,7 +1155,7 @@ describe("Images on the chat completions wire", () => {
       type: "image_url",
       image_url: {
         url: expect.stringMatching(
-          new RegExp(`^[dD][aA][tT][aA]:image/png;base64,${png.data.replaceAll("+", "\\+")}$`)
+          new RegExp(`^[dD][aA][tT][aA]:image/png;base64,${png.data.replaceAll("+", "\\+")}$`, "u")
         ),
       },
     }

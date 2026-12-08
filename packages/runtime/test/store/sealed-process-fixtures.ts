@@ -37,7 +37,7 @@ export const otherRuntime = Effect.gen(function* () {
   }
   const spawner = yield* ChildProcessSpawner
   const paths = yield* spawner.string(ChildProcess.make("which", ["-a", "node"]))
-  for (const executable of paths.trim().split(/\r?\n/)) {
+  for (const executable of paths.trim().split(/\r?\n/u)) {
     const identity = yield* spawner.string(
       ChildProcess.make(executable, ["-p", "process.versions.bun ? 'bun' : 'node'"])
     )

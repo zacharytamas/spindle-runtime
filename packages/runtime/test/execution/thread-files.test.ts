@@ -71,16 +71,16 @@ for (const context of ["at rest", "tool"] as const) {
           await expect(state.statFile(path)).resolves.toStrictEqual(record)
         }
         const invalid: [string, RegExp][] = [
-          ["a/./b", /segment|component|\./i],
-          ["../b", /segment|component|\.\./i],
-          ["/a//b", /empty|segment/i],
-          ["//a", /empty|segment/i],
-          ["/a//", /empty|segment/i],
-          ["a\0b", /NUL|zero byte|U\+0000/i],
-          ["\uD800", /surrogate|UTF-?16|well.formed/i],
-          ["a\uDFFF", /surrogate|UTF-?16|well.formed/i],
-          [`/${"é".repeat(128)}`, /255|segment.*long/i],
-          ["/".concat("x".repeat(240)).repeat(17), /is longer than 4096 UTF-8 bytes/],
+          ["a/./b", /segment|component|\./iu],
+          ["../b", /segment|component|\.\./iu],
+          ["/a//b", /empty|segment/iu],
+          ["//a", /empty|segment/iu],
+          ["/a//", /empty|segment/iu],
+          ["a\0b", /NUL|zero byte|U\+0000/iu],
+          ["\uD800", /surrogate|UTF-?16|well.formed/iu],
+          ["a\uDFFF", /surrogate|UTF-?16|well.formed/iu],
+          [`/${"é".repeat(128)}`, /255|segment.*long/iu],
+          ["/".concat("x".repeat(240)).repeat(17), /is longer than 4096 UTF-8 bytes/u],
         ]
         for (const [path, reason] of invalid) {
           await expect(state.writeFile(path, "bad", text)).rejects.toThrow(reason)
@@ -100,7 +100,7 @@ for (const context of ["at rest", "tool"] as const) {
           () => state.renameFile("/", "elsewhere"),
         ]
         for (const operation of operations) {
-          await expect(operation()).rejects.toThrow(/root|directory|itself/i)
+          await expect(operation()).rejects.toThrow(/root|directory|itself/iu)
         }
         await expect(state.readdirFile("/")).resolves.toStrictEqual({ entries: [] })
       }))
@@ -132,9 +132,9 @@ for (const context of ["at rest", "tool"] as const) {
         expect(replacement).not.toHaveProperty("width")
         expect(replacement).not.toHaveProperty("height")
         await expect(state.readFile("d/image")).resolves.toStrictEqual(utf8.encode("new").buffer)
-        await expect(state.writeFile("d", "x", text)).rejects.toThrow(/directory/i)
-        await expect(state.writeFile("d/image/child", "x", text)).rejects.toThrow(/file|not a directory/i)
-        await expect(state.mkdirFile("d/image")).rejects.toThrow(/file|not a directory/i)
+        await expect(state.writeFile("d", "x", text)).rejects.toThrow(/directory/iu)
+        await expect(state.writeFile("d/image/child", "x", text)).rejects.toThrow(/file|not a directory/iu)
+        await expect(state.mkdirFile("d/image")).rejects.toThrow(/file|not a directory/iu)
       }))
 
     it("rules 1, 7; failure 7: copy ArrayBuffer, typed array slices and DataView before returning a promise", () =>
@@ -203,7 +203,7 @@ for (const context of ["at rest", "tool"] as const) {
             context === "tool" ? "tool" : "rest",
           ])
           const { refusal, growthKiB, file } = JSON.parse(yield* spawner.string(command))
-          expect(refusal).toMatch(/256\s*MiB|268435456/i)
+          expect(refusal).toMatch(/256\s*MiB|268435456/iu)
           expect(file).toBeNull()
           expect(growthKiB, "peak RSS growth in KiB during the refused write").toBeLessThan(128 * 1024)
         }).pipe(Effect.provide(PlatformLive))
@@ -248,13 +248,15 @@ for (const context of ["at rest", "tool"] as const) {
       check(async (state) => {
         const original = await state.writeFile("kept", "kept", text)
         for (const options of [{ width: 0 }, { width: 1.5 }, { height: -1 }, { height: 2.5 }]) {
-          await expect(state.writeFile("kept", "no", text, options)).rejects.toThrow(/width|height|dimension/i)
+          await expect(state.writeFile("kept", "no", text, options)).rejects.toThrow(/width|height|dimension/iu)
         }
-        await expect(state.writeFile("kept", "no", text, { metadata: { inner: [1n] } })).rejects.toThrow(/JSON|BigInt/i)
+        await expect(state.writeFile("kept", "no", text, { metadata: { inner: [1n] } })).rejects.toThrow(
+          /JSON|BigInt/iu
+        )
         await expect(
           Reflect.apply(state.writeFile, state, ["kept", "no", text, { metadata: ["label"] }])
-        ).rejects.toThrow(/metadata/i)
-        await expect(state.writeFile("kept", "no", "")).rejects.toThrow(/mime/i)
+        ).rejects.toThrow(/metadata/iu)
+        await expect(state.writeFile("kept", "no", "")).rejects.toThrow(/mime/iu)
         await expect(state.statFile("kept")).resolves.toStrictEqual(original)
         await expect(state.readFile("kept")).resolves.toStrictEqual(utf8.encode("kept").buffer)
       }))
@@ -270,8 +272,8 @@ for (const context of ["at rest", "tool"] as const) {
         const first = await state.statFile("d/a")
         await expect(state.readdirFile("d")).resolves.toStrictEqual({ entries: [first, middle, last] })
         await expect(state.readFile("d/𐀀")).resolves.toStrictEqual(utf8.encode("é").buffer)
-        await expect(state.readFile("d")).rejects.toThrow(/directory/i)
-        await expect(state.readdirFile("d/𐀀")).rejects.toThrow(/file|not a directory/i)
+        await expect(state.readFile("d")).rejects.toThrow(/directory/iu)
+        await expect(state.readdirFile("d/𐀀")).rejects.toThrow(/file|not a directory/iu)
       }))
   })
 
@@ -349,7 +351,7 @@ for (const context of ["at rest", "tool"] as const) {
           } else {
             await state.unlinkFile("big")
           }
-          await expect(stream.next()).rejects.toThrow(/changed while it was being read/i)
+          await expect(stream.next()).rejects.toThrow(/changed while it was being read/iu)
           expect(first.value.data).toHaveLength(MiB)
           expect(first.value.data.every((byte) => byte === 53)).toBe(true)
         }))
@@ -360,9 +362,9 @@ for (const context of ["at rest", "tool"] as const) {
     it("rules 11, 12: remove files and empty directories only; retrying a removal succeeds", () =>
       check(async (state) => {
         await state.writeFile("d/f", "kept", text)
-        await expect(state.rmdirFile("d/f")).rejects.toThrow(/file|not a directory/i)
-        await expect(state.rmdirFile("d")).rejects.toThrow(/not empty|non.empty/i)
-        await expect(state.unlinkFile("d")).rejects.toThrow(/directory/i)
+        await expect(state.rmdirFile("d/f")).rejects.toThrow(/file|not a directory/iu)
+        await expect(state.rmdirFile("d")).rejects.toThrow(/not empty|non.empty/iu)
+        await expect(state.unlinkFile("d")).rejects.toThrow(/directory/iu)
         await expect(state.readFile("d/f")).resolves.toStrictEqual(utf8.encode("kept").buffer)
         await state.unlinkFile("d/f")
         await state.unlinkFile("d/f")
@@ -405,11 +407,11 @@ for (const context of ["at rest", "tool"] as const) {
       check(async (state) => {
         await state.writeFile("d/f", "kept", text)
         await state.mkdirFile("other")
-        await expect(state.moveFile("none", "dest")).rejects.toThrow(/missing|not exist|not found|no such/i)
-        await expect(state.moveFile("d/f", "other")).rejects.toThrow(/already exists|destination.*exists/i)
-        await expect(state.moveFile("d", "d")).rejects.toThrow(/itself|same|already exists/i)
-        await expect(state.moveFile("d", "d/subtree")).rejects.toThrow(/itself|inside|descendant|below/i)
-        await expect(state.renameFile("d/f", "a/b")).rejects.toThrow(/separator|segment|bare|slash|\//i)
+        await expect(state.moveFile("none", "dest")).rejects.toThrow(/missing|not exist|not found|no such/iu)
+        await expect(state.moveFile("d/f", "other")).rejects.toThrow(/already exists|destination.*exists/iu)
+        await expect(state.moveFile("d", "d")).rejects.toThrow(/itself|same|already exists/iu)
+        await expect(state.moveFile("d", "d/subtree")).rejects.toThrow(/itself|inside|descendant|below/iu)
+        await expect(state.renameFile("d/f", "a/b")).rejects.toThrow(/separator|segment|bare|slash|\//iu)
         await expect(state.statFile("d/subtree")).resolves.toBeNull()
         await expect(state.readFile("d/f")).resolves.toStrictEqual(utf8.encode("kept").buffer)
       }))
@@ -418,7 +420,7 @@ for (const context of ["at rest", "tool"] as const) {
       check(async (state) => {
         await state.writeFile("src/file", "original", text)
         expect(utf8.encode(fullPath)).toHaveLength(4093)
-        await expect(state.moveFile("src", fullPath)).rejects.toThrow(/4096|path.*long/i)
+        await expect(state.moveFile("src", fullPath)).rejects.toThrow(/4096|path.*long/iu)
         expect((await state.readdirFile("/")).entries.map((e) => e.name)).toStrictEqual(["src"])
         await expect(state.readFile("src/file")).resolves.toStrictEqual(utf8.encode("original").buffer)
       }))
@@ -513,7 +515,7 @@ for (const context of ["at rest", "tool"] as const) {
         await state.writeFile("z", "first\r\nerr\r\nthird\r\nerror\r\n", mime)
         await state.writeFile("a", "error", text)
         await state.writeFile("bad", Uint8Array.of(101, 114, 114, 10, 255).buffer, text)
-        await expect(state.grepFiles("[")).rejects.toThrow(/pattern|regex|regular expression|unterminated/i)
+        await expect(state.grepFiles("[")).rejects.toThrow(/pattern|regex|regular expression|unterminated/iu)
         await expect(state.grepFiles("^err(or)?$")).resolves.toStrictEqual([
           { path: "/a", matches: [{ line: 1, content: "error" }] },
           {

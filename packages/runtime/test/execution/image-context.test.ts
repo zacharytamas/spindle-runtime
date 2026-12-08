@@ -129,7 +129,7 @@ describe("Images in requests", () => {
         if (scenario === "eligible") {
           expect(outcome).toMatchObject({
             status: "failed",
-            error: { message: expect.stringMatching(/sql|statement|table/i) },
+            error: { message: expect.stringMatching(/sql|statement|table/iu) },
           })
           expect(provider.requests).toHaveLength(0)
         } else {
@@ -778,7 +778,7 @@ describe("Images in requests", () => {
     const reads: number[] = []
     const counted = new Proxy(rows, {
       get(target, key, receiver) {
-        if (typeof key === "string" && /^\d+$/.test(key)) {
+        if (typeof key === "string" && /^\d+$/u.test(key)) {
           reads.push(Number(key))
         }
         return Reflect.get(target, key, receiver)

@@ -210,7 +210,7 @@ export const HD12: Scenario = {
           (error: unknown) => (error instanceof Error ? error.message : String(error))
         )
         expect(atRestOutcome).not.toBe("resolved")
-        expect(atRestOutcome).not.toMatch(/not available in this version/i)
+        expect(atRestOutcome).not.toMatch(/not available in this version/iu)
 
         // Turn 1: handler A -> Turn 2: prompt B ("B1") -> Turn 3: handler A calls stopSession() + forceTurn("b").
         const stopped = await sendWith(session, thread, "start")

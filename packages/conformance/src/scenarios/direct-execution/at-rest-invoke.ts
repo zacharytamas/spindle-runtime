@@ -291,7 +291,7 @@ export const DE05: Scenario = {
             expect(res).toEqual({ status: "success", result: "stamped-at-rest" })
             return { ...message, metadata: { ...message.metadata, tag: res.status === "success" ? res.result : "" } }
           }
-          const match = message.content?.match(/^rest-bounce (\d+)$/)
+          const match = message.content?.match(/^rest-bounce (\d+)$/u)
           if (match) {
             const depth = Number(match[1])
             if (depth < 12) {
@@ -335,7 +335,7 @@ export const DE05: Scenario = {
         await rest.injectMessage({ role: "user", content: "rest-bounce 0" })
         const bounced = (await session.messages(thread))
           .map((m) => m.content)
-          .filter((c): c is string => typeof c === "string" && /^rest-bounce [1-9]\d*$/.test(c))
+          .filter((c): c is string => typeof c === "string" && /^rest-bounce [1-9]\d*$/u.test(c))
         expect(bounced.sort()).toEqual([
           "rest-bounce 1",
           "rest-bounce 2",

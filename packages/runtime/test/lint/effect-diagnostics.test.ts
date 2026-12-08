@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { PlatformLive } from "#platform"
 
-const directive = new RegExp(`(?:^|[^\\w])${"@effect"}-diagnostics(?:-next-line)?\\b`)
+const directive = new RegExp(`(?:^|[^\\w])${"@effect"}-diagnostics(?:-next-line)?\\b`, "u")
 const sourceExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
 const skippedDirectories = new Set(["node_modules", "dist", ".git"])
 

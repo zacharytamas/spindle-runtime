@@ -204,7 +204,7 @@ it.effect("parent abort unwinds two same-flow handler waits and cancels the excl
     yield* abortParent(parent)
     yield* ThreadSupervisor.use((s) => s.settled(child))
     expect(held.aborted).toStrictEqual([child])
-    expect((yield* row(child))?.run_reason).toMatch(/^aborted/)
+    expect((yield* row(child))?.run_reason).toMatch(/^aborted/u)
     expect(yield* childWaits(child)).toStrictEqual([])
   }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(waitingParent(held, 2)))
 })
@@ -491,7 +491,7 @@ for (const answered of [true, false]) {
             expect(first).toMatchObject({
               tool_call_id: "first",
               tool_status: "error",
-              content: expect.stringMatching(/child.*terminated/i),
+              content: expect.stringMatching(/child.*terminated/iu),
             })
             expect(first?.content).not.toContain("subagent_message")
           }

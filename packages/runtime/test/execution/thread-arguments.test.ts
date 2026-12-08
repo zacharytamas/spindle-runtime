@@ -684,7 +684,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
           const { outcome } = yield* sendMessage(thread.id, "go")
           expect(outcome).toMatchObject({ reason: "fatal_error", steps: 0 })
-          expect(outcome?.error?.message).toMatch(/requiredSchema|not JSON/)
+          expect(outcome?.error?.message).toMatch(/requiredSchema|not JSON/u)
           expect(provider.requests).toHaveLength(0)
         }).pipe(
           Effect.provide(

@@ -20,13 +20,13 @@ const lockFile = path.join(conformance, "spec.lock.json")
 const requirementsFile = path.join(conformance, "requirements.json")
 const extrasFile = path.join(conformance, "requirements.extra.json")
 
-const KEYWORD = /\b(MUST NOT|MUST|SHOULD NOT|SHOULD|MAY)\b/
-const LOWERCASE = /\b(must not|must|should not|should)\b/
-const FENCE = /^\s*(```|~~~)/
-const HEADING = /^#{1,6}\s+(.*)$/
-const ITEM = /^\s*([-*]|\d+\.)\s+/
+const KEYWORD = /\b(MUST NOT|MUST|SHOULD NOT|SHOULD|MAY)\b/u
+const LOWERCASE = /\b(must not|must|should not|should)\b/u
+const FENCE = /^\s*(```|~~~)/u
+const HEADING = /^#{1,6}\s+(.*)$/u
+const ITEM = /^\s*([-*]|\d+\.)\s+/u
 
-const normalize = (text) => text.replaceAll(/\s+/g, " ").replaceAll("**", "").trim()
+const normalize = (text) => text.replaceAll(/\s+/gu, " ").replaceAll("**", "").trim()
 
 const requirementId = (page, section, text) =>
   `${page}:${createHash("sha1").update(`${section}\n${text}`).digest("hex").slice(0, 8)}`
@@ -46,8 +46,8 @@ const extract = (specDir) => {
       .relative(specDir, file)
       .split(path.sep)
       .join("/")
-      .replace(/\.md$/, "")
-      .replace(/^(specification|infrastructure|distribution|getting-started)\//, "$1:")
+      .replace(/\.md$/u, "")
+      .replace(/^(specification|infrastructure|distribution|getting-started)\//u, "$1:")
   const requirements = []
   for (const file of walk(specDir).sort()) {
     const page = slug(file)
@@ -97,9 +97,9 @@ const extract = (specDir) => {
       }
     }
     fs.readFileSync(file, "utf8")
-      .split(/\r?\n/)
+      .split(/\r?\n/u)
       .forEach((line, index) => {
-        tableRow = /^\s*\|/.test(line) ? tableRow + 1 : 0
+        tableRow = /^\s*\|/u.test(line) ? tableRow + 1 : 0
         if (FENCE.test(line)) {
           flush()
           closeLead()
@@ -117,7 +117,7 @@ const extract = (specDir) => {
           return
         }
         const item = ITEM.test(line)
-        const row = /^\s*\|/.test(line)
+        const row = /^\s*\|/u.test(line)
         if (line.trim() === "" || item || row) {
           flush()
         }
@@ -142,7 +142,7 @@ const extract = (specDir) => {
 const sections = (markdown) => {
   const found = [{ section: "", text: "", starts: [] }]
   let fenced = false
-  markdown.split(/\r?\n/).forEach((line, index) => {
+  markdown.split(/\r?\n/u).forEach((line, index) => {
     if (FENCE.test(line)) {
       fenced = !fenced
       found.push({ section: found.at(-1).section, text: "", starts: [] })

@@ -91,7 +91,7 @@ export const lockProbe = (filename: string) =>
     return () => {
       const acquired = run(Effect.result(peer`BEGIN IMMEDIATE`))
       if (Result.isFailure(acquired)) {
-        expect(String(acquired.failure.cause.cause)).toMatch(/locked|busy/i)
+        expect(String(acquired.failure.cause.cause)).toMatch(/locked|busy/iu)
         return true
       }
       run(peer`ROLLBACK`)

@@ -119,7 +119,7 @@ export const H15b: Scenario = {
       { provider, hooks, prompt: { hooks: hookIds(hooks), includeChat: true } },
       async (loaded, thread) => {
         expect(await loaded.send(thread, "go")).toMatchObject({ status: "idle", steps: 1 })
-        expect(await lateCall).toMatch(/^HookExpired: Hook slow_writer \(filter_messages\) ran past its time limit/)
+        expect(await lateCall).toMatch(/^HookExpired: Hook slow_writer \(filter_messages\) ran past its time limit/u)
         await loaded.send(thread, "next")
         expect(provider.requests.map((request) => request.messages[0]?.content)).toEqual([
           "You are a test assistant.",
@@ -155,7 +155,7 @@ export const H15c: Scenario = {
         hook: "before_create_message",
         id: "recurse",
         execute: async (state, message) => {
-          const depth = message.content === "start" ? 0 : Number(message.content?.match(/^nested (\d+)$/)?.[1] ?? 12)
+          const depth = message.content === "start" ? 0 : Number(message.content?.match(/^nested (\d+)$/u)?.[1] ?? 12)
           if (depth < 12) {
             await state.injectMessage({ role: "user", content: `nested ${depth + 1}` }).catch((error: Error) => {
               refused.push(`${error.name}: ${error.message}`)

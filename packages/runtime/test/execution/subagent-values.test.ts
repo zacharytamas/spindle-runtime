@@ -1008,9 +1008,9 @@ it.live(
       expect(yield* cmd.exit, cmd.err.join("\n")).toBe(0)
       const printed = [...cmd.out, ...cmd.err].join("\n")
       expect(printed).toContain("accepted request")
-      expect(printed).toMatch(/step 1\s+call/)
+      expect(printed).toMatch(/step 1\s+call/u)
       expect(printed).toContain("incoming ")
-      expect(printed).toMatch(/step 1\s+tools\s+end_session wire_/)
+      expect(printed).toMatch(/step 1\s+tools\s+end_session wire_/u)
       expect.soft(printed).toContain("end_session wire_[redacted]")
       expect.soft(printed).toContain("incoming [redacted]")
       expect.soft(printed).not.toContain(token)
@@ -1180,7 +1180,7 @@ it.effect("setEnv rechecks an origin that expires during the write and rolls bac
       yield* treeNode(id, "ordinary")
       let expired = false
       const expireOnWrite: Statement.Transformer = (statement) => {
-        if (/\b(?:insert\s+into|update)\s+["`]?thread_env\b/i.test(statement.compile()[0])) {
+        if (/\b(?:insert\s+into|update)\s+["`]?thread_env\b/iu.test(statement.compile()[0])) {
           expired = true
         }
         return Effect.succeed(statement)

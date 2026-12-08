@@ -2,7 +2,7 @@
 
 const rule = (create) => ({ create })
 
-const isRelative = (value) => typeof value === "string" && /^\.\.?\//.test(value)
+const isRelative = (value) => typeof value === "string" && /^\.\.?\//u.test(value)
 
 const RELATIVE = "Import a module by its #runtime or #conformance path, so it has one path everywhere."
 const COMPUTED =

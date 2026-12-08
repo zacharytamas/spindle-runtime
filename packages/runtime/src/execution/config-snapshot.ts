@@ -47,7 +47,7 @@ const live = (name: string) => (RUNTIME_SETTINGS.has(name) ? Effect.succeed(Resu
 // Rule 28's exception: a decision factory arrives with its call, so its slots read the live provider (rule 41).
 export const liveEnv = (name: string) => Effect.flatMap(live(name), Effect.fromResult)
 
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u
 
 // A definition's getter is module code, and one that throws holds no name. The validator reports it.
 const tolerant = <A>(read: () => A, otherwise: A) => {

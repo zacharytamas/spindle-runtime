@@ -273,7 +273,7 @@ describe("transferred names", () => {
       return Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
         const result = yield* invoke(id, "subagent_create", { agent: "worker", name: "w1" })
-        expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/lone surrogate/) })
+        expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/lone surrogate/u) })
         expect(yield* tables(db)).toEqual([[{ id }], [], []])
         expect(yield* ThreadStore.use((s) => s.listEnv(id))).toStrictEqual([])
       }).pipe(Effect.provide(runtime(db, key, setup({ scopedEnv: [lone] }))))

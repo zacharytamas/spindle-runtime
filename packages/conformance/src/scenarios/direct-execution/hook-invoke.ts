@@ -500,7 +500,7 @@ const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
     hook: "before_create_message",
     id: "bounce_hook",
     execute: async (state, message) => {
-      const match = message.content?.match(/^bounce (\d+)$/)
+      const match = message.content?.match(/^bounce (\d+)$/u)
       if (match) {
         const depth = Number(match[1])
         if (depth < 12) {
@@ -521,7 +521,7 @@ const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
       expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
       const bounced = (await session.messages(thread))
         .map((m) => m.content)
-        .filter((c): c is string => typeof c === "string" && /^bounce [1-9]\d*$/.test(c))
+        .filter((c): c is string => typeof c === "string" && /^bounce [1-9]\d*$/u.test(c))
       expect(bounced.sort()).toEqual([
         "bounce 1",
         "bounce 2",

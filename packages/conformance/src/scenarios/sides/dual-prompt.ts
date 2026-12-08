@@ -95,7 +95,7 @@ export const T01: Scenario = {
       ["tool", "shared_id"],
     ])
     expect(toolResults(history(providerB.requests[1])).map((m) => m.content)).toEqual(["review-1"])
-    expect(JSON.stringify(providerB.requests)).not.toMatch(/work_tool|work-1|work-2/)
+    expect(JSON.stringify(providerB.requests)).not.toMatch(/work_tool|work-1|work-2/u)
     expect(history(providerA.requests[2]).map(sideOf)).toEqual([
       ["user", "start task"],
       ["assistant", "working", ["shared_id"]],
@@ -105,7 +105,7 @@ export const T01: Scenario = {
       ["user", "needs revision"],
     ])
     expect(toolResults(history(providerA.requests[3])).map((m) => m.content)).toEqual(["work-1", "work-2"])
-    expect(JSON.stringify(providerA.requests)).not.toMatch(/review_tool|review-1/)
+    expect(JSON.stringify(providerA.requests)).not.toMatch(/review_tool|review-1/u)
   },
 }
 

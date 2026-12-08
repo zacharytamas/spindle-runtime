@@ -75,8 +75,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         )
         expect(called).toBe(false)
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
-        expect(outcome?.error?.message).toMatch(/defineHandler|brand|handler/i)
-        expect(outcome?.error?.message).not.toMatch(/does not yet execute handler/i)
+        expect(outcome?.error?.message).toMatch(/defineHandler|brand|handler/iu)
+        expect(outcome?.error?.message).not.toMatch(/does not yet execute handler/iu)
       })
   )
 
@@ -129,7 +129,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
             )
           )
           expect(restMessage).not.toBe("resolved")
-          expect(restMessage).not.toMatch(/not available in this version/i)
+          expect(restMessage).not.toMatch(/not available in this version/iu)
         }).pipe(
           Effect.provide(
             Layer.merge(

@@ -128,7 +128,7 @@ export const S26d: Scenario = {
             tools: [{ name: "reads_token", env: { API_TOKEN: "decoy" } }],
           } as Partial<PromptDefinition>,
         },
-        /^Prompt assistant interpolates variable API_TOKEN, which a declaration or the provider config marks secret/,
+        /^Prompt assistant interpolates variable API_TOKEN, which a declaration or the provider config marks secret/u,
       ],
       [
         "the provider config reads the variable as a secret and the agent gives it a value",
@@ -147,7 +147,7 @@ export const S26d: Scenario = {
             variables: [{ name: "SERVICE_KEY", type: "text", required: true, description: "Key" }],
           } as Partial<PromptDefinition>,
         },
-        /^Prompt assistant interpolates variable SERVICE_KEY, which a declaration or the provider config marks secret/,
+        /^Prompt assistant interpolates variable SERVICE_KEY, which a declaration or the provider config marks secret/u,
       ],
     ]
     for (const [label, setup, message] of refusedCases) {
@@ -218,7 +218,7 @@ export const S26e: Scenario = {
         const outcome = await session.send(thread, "go")
         expect([outcome.status, outcome.reason]).toEqual(["failed", "fatal_error"])
         expect(outcome.error?.message).toMatch(
-          /^Prompt assistant interpolates variable DISPLAY, whose value comes from/
+          /^Prompt assistant interpolates variable DISPLAY, whose value comes from/u
         )
         expect(holding(outcome, instance.DISPLAY)).toEqual([])
       },

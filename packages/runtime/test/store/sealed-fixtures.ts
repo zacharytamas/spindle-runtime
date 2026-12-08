@@ -57,7 +57,7 @@ export async function referenceOpenClassified(key: string, root: string, payload
   return openWith(key, classifiedAad(root), payload)
 }
 async function openWith(key: string, additionalData: Uint8Array<ArrayBuffer>, payload: string) {
-  expect(payload, "stored AES-GCM envelope").toMatch(/^v1\./)
+  expect(payload, "stored AES-GCM envelope").toMatch(/^v1\./u)
   const body = bytesOf(payload.slice(3))
   expect(base64(body)).toBe(payload.slice(3))
   const plaintext = await crypto.subtle.decrypt(

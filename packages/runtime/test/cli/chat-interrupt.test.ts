@@ -79,7 +79,7 @@ describe("spindle chat and Ctrl-C", () => {
         const held = `spindle: tool hold has not returned. Thread ${id} stays held until it returns. Press Ctrl-C twice to ${instruction}. Use --tool-timeout to bound tool calls.`
         yield* printed("explaining the hold", session.err, held)
         yield* session.signal("SIGINT")
-        yield* printed("acknowledging the stop request", session.err, /stopping .*current operation/)
+        yield* printed("acknowledging the stop request", session.err, /stopping .*current operation/u)
         expect(yield* runStatusIn(db, id)).toStrictEqual(["running", null])
         yield* session.signal("SIGINT")
         if (command === "chat") {
@@ -136,7 +136,7 @@ describe("spindle chat and Ctrl-C", () => {
       yield* session.signal("SIGTERM")
       expect(yield* session.exit).toBe(130)
       expect(linesOf(screen(session.err()))).toStrictEqual([
-        expect.stringMatching(/^spindle: thread \S+$/),
+        expect.stringMatching(/^spindle: thread \S+$/u),
         note.memory,
       ])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -331,7 +331,7 @@ describe("spindle chat and Ctrl-C", () => {
         expect(yield* requesters(gate)).toHaveLength(1)
         const status = yield* spindleWith(gate, ["status", thread, "--db", db])
         expect(yield* status.exit, status.err()).toBe(0)
-        expect(linesOf(status.out())[0]).toMatch(/^idle aborted_by_user since /)
+        expect(linesOf(status.out())[0]).toMatch(/^idle aborted_by_user since /u)
         yield* session.type("next\n")
         yield* prompt(session, 3)
         yield* session.end
@@ -375,7 +375,7 @@ describe("spindle chat and Ctrl-C", () => {
           `> ${line}`,
           callLine("hold", { name: "b", watch: true }),
           "> next",
-          expect.stringMatching(/^\[tool result\] hold error: ./),
+          expect.stringMatching(/^\[tool result\] hold error: ./u),
           "ack: next",
           "> ",
         ])

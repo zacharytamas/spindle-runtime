@@ -360,8 +360,8 @@ describe("pipelined requests on the listener", () => {
           `POST /threads/${id}/input?read HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${bytes.length}\r\nConnection: ${connection}\r\n\r\n${bytes}`
         const wire = yield* pipelined(files, server.url, [request("1234", "keep-alive"), request("4321", "close")])
         expect({
-          statuses: [...wire.matchAll(/HTTP\/1\.1 (\d{3})/g)].map((match) => match[1]),
-          bodies: [...wire.matchAll(/"bytes":\[[\d,]*\]/g)].map((match) => match[0]),
+          statuses: [...wire.matchAll(/HTTP\/1\.1 (\d{3})/gu)].map((match) => match[1]),
+          bodies: [...wire.matchAll(/"bytes":\[[\d,]*\]/gu)].map((match) => match[0]),
         }).toStrictEqual({ statuses: ["200", "200"], bodies: ['"bytes":[49,50,51,52]', '"bytes":[52,51,50,49]'] })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -464,7 +464,7 @@ describe("a package's own chunked framing on the listener", () => {
         expect({
           fields: head
             .split("\r\n")
-            .filter((line) => /^(content-length|transfer-encoding):/i.test(line))
+            .filter((line) => /^(content-length|transfer-encoding):/iu.test(line))
             .map((line) => line.toLowerCase()),
           responses: responses(wire),
         }).toStrictEqual({

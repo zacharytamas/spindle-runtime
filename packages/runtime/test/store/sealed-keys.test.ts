@@ -137,7 +137,7 @@ const status = (db: string, key: string | undefined, file: string | undefined) =
 const refusedBeforeSchema = (db: string, result: Effect.Success<ReturnType<typeof status>>) =>
   Effect.gen(function* () {
     expect(result.code, result.err).not.toBe(0)
-    expect(result.err).toMatch(/encryption key/i)
+    expect(result.err).toMatch(/encryption key/iu)
     if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db))) {
       expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toStrictEqual([])
     }

@@ -10,7 +10,8 @@ const location = (issue: Issue) => (issue.path === "" ? issue.file : `${issue.fi
 
 const ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\u2028": "\\u2028", "\u2029": "\\u2029" }
 
-const oneLine = (text: string) => text.replaceAll(/[\n\r\u2028\u2029]/g, (separator) => ESCAPES[separator] ?? separator)
+const oneLine = (text: string) =>
+  text.replaceAll(/[\n\r\u2028\u2029]/gu, (separator) => ESCAPES[separator] ?? separator)
 
 const listRow = (definition: Definition) => [
   definition.kind,

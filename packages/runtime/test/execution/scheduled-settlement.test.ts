@@ -344,15 +344,15 @@ const indexedByFlow = () =>
       (text) =>
         sql.unsafe<{ detail: string }>(
           `EXPLAIN QUERY PLAN ${text}`,
-          Array.from(text.matchAll(/\?/g), () => null)
+          Array.from(text.matchAll(/\?/gu), () => null)
         ),
       { concurrency: 1 }
     )
     expect(plans.map((plan) => plan.map((step) => step.detail).join(" | "))).toStrictEqual([
-      expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
-      expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
+      expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/u),
+      expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/u),
       expect.stringMatching(
-        /^SEARCH effects USING INDEX effects_thread \(thread_id=\? AND flow_id=\? AND scheduled_at<\?\)$/
+        /^SEARCH effects USING INDEX effects_thread \(thread_id=\? AND flow_id=\? AND scheduled_at<\?\)$/u
       ),
     ])
   }).pipe(Effect.provide(worker()))

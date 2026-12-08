@@ -40,7 +40,7 @@ for (const file of [false, true]) {
           file ? db : ":memory:",
         ])
         expect(yield* run.exit, run.err.join("\n")).toBe(0)
-        expect(run.out.join("\n")).toMatch(/\[r1\].*Tidal reply\./)
+        expect(run.out.join("\n")).toMatch(/\[r1\].*Tidal reply\./u)
         if (file) {
           expect(yield* query(db, "SELECT run_state FROM threads WHERE parent_id IS NOT NULL")).toEqual([
             { run_state: "idle" },
@@ -175,7 +175,7 @@ for (const interrupts of [1, 2, 3]) {
         yield* session.signal("SIGINT")
         yield* until(
           "stop acknowledgement",
-          Effect.sync(() => /stopping.*current operation/i.test(session.out()))
+          Effect.sync(() => /stopping.*current operation/iu.test(session.out()))
         )
         if (interrupts >= 2) {
           yield* session.signal("SIGINT")
@@ -203,7 +203,7 @@ for (const interrupts of [1, 2, 3]) {
           Array.from({ length: 2 }, () => ({ run_reason: "aborted_by_user" }))
         )
         if (interrupts === 1) {
-          expect(session.out()).toMatch(/queued work remains on 1 thread/)
+          expect(session.out()).toMatch(/queued work remains on 1 thread/u)
           expect(yield* query(db, "SELECT wake FROM queue WHERE disposition='pending'")).toEqual([{ wake: 1 }])
         }
       })
@@ -218,7 +218,7 @@ scenario("decision 5 chat prints the child's labeled reply before the next promp
     yield* prompt(session, 1)
     yield* session.type("go\n")
     yield* prompt(session, 2)
-    expect(session.out()).toMatch(/\[r1\].*Tidal reply\.[\s\S]*\n> $/)
+    expect(session.out()).toMatch(/\[r1\].*Tidal reply\.[\s\S]*\n> $/u)
     yield* session.end
     expect(yield* session.exit).toBe(0)
   })
@@ -239,7 +239,7 @@ scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wa
       yield* run.signal("SIGINT")
       yield* until(
         "stop acknowledgement",
-        Effect.sync(() => /stopping thread/.test(output()))
+        Effect.sync(() => /stopping thread/u.test(output()))
       )
       yield* touch(at("release-lead"))
       yield* until(
@@ -254,8 +254,8 @@ scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wa
       yield* touch(at("release-one"))
     }
     expect(yield* run.exit, run.err.join("\n")).toBe(0)
-    expect(output().match(/stopping thread/g)).toHaveLength(1)
-    expect(output()).toMatch(/aborting thread/)
+    expect(output().match(/stopping thread/gu)).toHaveLength(1)
+    expect(output()).toMatch(/aborting thread/u)
     expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual([
       { run_reason: "aborted_by_user" },
     ])
@@ -274,7 +274,7 @@ scenario("decision 5 chat prints a child's handler reply that run prints", () =>
       },
       asker: { responses: [{ text: "Asker reply." }], repeat: true },
     })
-    const handlerReply = /\[e1\] Echo handler reply\./
+    const handlerReply = /\[e1\] Echo handler reply\./u
     const run = yield* spindle(gate, ["run", "echo_lead", "-m", "go", ...flags, "--script", at("echo.json")])
     expect(yield* run.exit, run.err.join("\n")).toBe(0)
     expect(run.out.join("\n")).toMatch(handlerReply)
@@ -282,7 +282,7 @@ scenario("decision 5 chat prints a child's handler reply that run prints", () =>
     yield* prompt(session, 1)
     yield* session.type("go\n")
     yield* prompt(session, 2)
-    expect(session.out()).toMatch(/\[e1\] Asker reply\./)
+    expect(session.out()).toMatch(/\[e1\] Asker reply\./u)
     expect(session.out()).toMatch(handlerReply)
     yield* session.end
     expect(yield* session.exit).toBe(0)

@@ -75,7 +75,7 @@ export const loadDirectory = Effect.fn("loadDirectory")(function* (root: string,
     }
     for (const entry of entries.success.sort()) {
       const extension = path.extname(entry)
-      if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/.test(entry) || entry.startsWith(".")) {
+      if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/u.test(entry) || entry.startsWith(".")) {
         continue
       }
       const name = path.basename(entry, extension)

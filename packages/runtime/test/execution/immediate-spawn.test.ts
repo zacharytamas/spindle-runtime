@@ -336,7 +336,7 @@ for (const entry of ["root", "manual"] as const) {
         for (const table of ["subagents", "thread_env", "queue"]) {
           expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
         }
-        expect(message).toMatch(/cycl/i)
+        expect(message).toMatch(/cycl/iu)
       }).pipe(
         Effect.provide(makeLayer({ ...project(hooksFor(filename).hooks), agents: [hub, cyclic, leaf] }, { filename }))
       )
@@ -617,7 +617,7 @@ it.effect("a manual create fences the parent after inserting its immediate desce
       for (const table of ["thread_env", "queue"]) {
         expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
       }
-      expect(problem).toMatch(/flow|superseded|expired|authority|execution.*ended|lost the execution/i)
+      expect(problem).toMatch(/flow|superseded|expired|authority|execution.*ended|lost the execution/iu)
     }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename })))
   )
 )

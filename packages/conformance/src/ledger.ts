@@ -35,7 +35,7 @@ const decode =
   (input: unknown): Result.Result<S["Type"], string> =>
     Result.mapError(
       Schema.decodeUnknownResult(schema, options)(input),
-      (error) => `${file}: ${error.message.replaceAll(/\s*\n\s*/g, " ")}`
+      (error) => `${file}: ${error.message.replaceAll(/\s*\n\s*/gu, " ")}`
     )
 
 export const decodeLedger = decode(Ledger, "ledger.json", { onExcessProperty: "error" })
@@ -43,7 +43,7 @@ export const decodeLedger = decode(Ledger, "ledger.json", { onExcessProperty: "e
 export const duplicateKeys = (json: string): string[] => {
   const duplicates: string[] = []
   const frames: { readonly path: string; readonly seen: Set<string>; last: string }[] = []
-  for (const [token, key, colon] of json.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]/g)) {
+  for (const [token, key, colon] of json.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]/gu)) {
     const frame = frames.at(-1)
     if (token === "{" || token === "[") {
       frames.push({ path: frame === undefined ? "" : `${frame.path}${frame.last}.`, seen: new Set(), last: "" })

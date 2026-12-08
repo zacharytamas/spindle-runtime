@@ -6,5 +6,5 @@ test("rejects when admission never happens within the polling limit", async ({ o
   onTestFinished(() => {
     vi.useRealTimers()
   })
-  await expect(waitForAdmission(async () => false)).rejects.toThrow(/admission/i)
+  await expect(waitForAdmission(async () => false)).rejects.toThrow(/admission/iu)
 })

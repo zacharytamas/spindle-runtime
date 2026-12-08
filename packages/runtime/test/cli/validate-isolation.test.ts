@@ -16,7 +16,7 @@ const VALID = 'export default { description: "A valid tool", execute: async () =
 // A file whose top-level await settles after 200 ms. It keeps the load running while a timer of another file fires.
 const SLOW = `await new Promise((resolve) => setTimeout(resolve, 200))\n${VALID}`
 
-const SUMMARY = /^(\d+) errors?, (\d+) warnings?$/
+const SUMMARY = /^(\d+) errors?, (\d+) warnings?$/u
 
 const project = (files: Record<string, string>) =>
   Effect.gen(function* () {
@@ -48,7 +48,7 @@ const ownFrames = (child: Pick<Child, "err">) =>
     const path = yield* Path.Path
     const runtime = yield* path.fromFileUrl(new URL("../../", import.meta.url))
     return child.err.filter(
-      (line) => /^\s*at\s/.test(line) && (line.includes(runtime) || line.includes("node_modules"))
+      (line) => /^\s*at\s/u.test(line) && (line.includes(runtime) || line.includes("node_modules"))
     )
   })
 
@@ -84,7 +84,7 @@ describe("spindle validate with a definition file that reaches the process", () 
         const root = yield* project({ "quit.js": `process.exit(0)\n${VALID}`, "slow.js": SLOW })
         const run = yield* validate(root)
         expect(run.out.filter((line) => line.startsWith("definition_load_failed "))).toStrictEqual([
-          expect.stringMatching(/^definition_load_failed error agents\/tools\/quit\.js .*called process\.exit\(0\)/),
+          expect.stringMatching(/^definition_load_failed error agents\/tools\/quit\.js .*called process\.exit\(0\)/u),
         ])
         expect(run.out.at(-1)).toBe("1 error, 0 warnings")
         expect(run.exit).toBe(1)
@@ -102,7 +102,7 @@ describe("spindle validate with a definition file that reaches the process", () 
         const run = yield* validate(root, ["--load-timeout", "0.3"])
         expect(run.out.filter((line) => line.startsWith("definition_load_failed "))).toStrictEqual([
           expect.stringMatching(
-            /^definition_load_failed error agents\/tools\/stuck\.js .*exceeded the 0\.3 second time limit$/
+            /^definition_load_failed error agents\/tools\/stuck\.js .*exceeded the 0\.3 second time limit$/u
           ),
         ])
         expect(run.out.at(-1)).toBe("1 error, 0 warnings")
@@ -124,7 +124,7 @@ describe("spindle validate with a definition file that reaches the process", () 
           })
         )
         expect(child.out.filter((line) => line.includes("--load-timeout"))).toStrictEqual([
-          expect.stringMatching(/--load-timeout\s+number\s+.*\bdefault is 30\b/i),
+          expect.stringMatching(/--load-timeout\s+number\s+.*\bdefault is 30\b/iu),
         ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     20_000

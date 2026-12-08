@@ -22,23 +22,23 @@ see is one that does not spell a fact by these names, and review has to catch th
 const FACTS: readonly (readonly [string, RegExp])[] = [
   [
     "origin",
-    /kind: "(?:handle|flow)"|:\s*WriteOrigin\s*=|\bcontextOrigin\(|[(,]\s*external\s*[,)]|(?:^\s*|,\s*)\{\s*flowId(?::\s*[\w.]+)?\s*\}|[(,]\s*origin\s*\)/,
+    /kind: "(?:handle|flow)"|:\s*WriteOrigin\s*=|\bcontextOrigin\(|[(,]\s*external\s*[,)]|(?:^\s*|,\s*)\{\s*flowId(?::\s*[\w.]+)?\s*\}|[(,]\s*origin\s*\)/u,
   ],
-  ["chain", /\bchain\??:\s*[a-z[(]|:\s*Chain\s*=|\bchainOf\(|\bwithInitialization\(|[(,]\s*[\w.?]*\.chain\s*[,)]/],
+  ["chain", /\bchain\??:\s*[a-z[(]|:\s*Chain\s*=|\bchainOf\(|\bwithInitialization\(|[(,]\s*[\w.?]*\.chain\s*[,)]/u],
   [
     "secrets",
-    /\bnewSecrets\(|\bloadThreadSecrets\(|\bsecrets\??:\s*[a-z[{(.]|\bsourceSecrets\b|[(,]\s*[\w.?]*\.secrets(?:\??\.values)?\s*[,)]|[(,]\s*secrets\s*,/,
+    /\bnewSecrets\(|\bloadThreadSecrets\(|\bsecrets\??:\s*[a-z[{(.]|\bsourceSecrets\b|[(,]\s*[\w.?]*\.secrets(?:\??\.values)?\s*[,)]|[(,]\s*secrets\s*,/u,
   ],
-  ["deadline", /\bnew Callback\(|\bdeadlineNanos\??:\s*[a-z(]|[(,]\s*[\w.?]*deadlineNanos\s*[,)]|^\s*deadlineNanos,/],
-  ["settings", /\bchildOutput\(|\btree\.(?:open|wake)\(|\bopened\.set\(|\bthreadControl\(|\battach\(|\bclaimWith\(/],
-  ["handle", /\b[a-z][\w.]*\.of\(|\brelayedState\(|\.direct\(|\.queueMessage\(|\.queueTool\(|\.runAgent\(/],
+  ["deadline", /\bnew Callback\(|\bdeadlineNanos\??:\s*[a-z(]|[(,]\s*[\w.?]*deadlineNanos\s*[,)]|^\s*deadlineNanos,/u],
+  ["settings", /\bchildOutput\(|\btree\.(?:open|wake)\(|\bopened\.set\(|\bthreadControl\(|\battach\(|\bclaimWith\(/u],
+  ["handle", /\b[a-z][\w.]*\.of\(|\brelayedState\(|\.direct\(|\.queueMessage\(|\.queueTool\(|\.runAgent\(/u],
   // A write context carries the secret set and the origin into another thread's write pipeline.
-  ["write", /\b(?:injectMessage|updateMessage|commitMessage)\(\s*write\b/],
+  ["write", /\b(?:injectMessage|updateMessage|commitMessage)\(\s*write\b/u],
 ]
 
 // Words that name another thread, a handle on one, or the tree's settings.
 const CROSSING =
-  /\.of\(|\brelayedState\(|\.direct\(|\bgetChildThread\b|\bgetParentThread\b|\bchain\b|\bchainOf\b|(?<!\.\.)\.source\b|\bsourceSecrets\b|\breference\b|\bparentId\b|\bcall\.(?:secrets|chain|deadlineNanos)\b|\bchildOutput\(|\btree\.|\bopened\b|\bwithInitialization\(|\bthreadControl\(|\brelayed\b|\bdirect(?:Watermark|Execution)\b|\bdirect:/
+  /\.of\(|\brelayedState\(|\.direct\(|\bgetChildThread\b|\bgetParentThread\b|\bchain\b|\bchainOf\b|(?<!\.\.)\.source\b|\bsourceSecrets\b|\breference\b|\bparentId\b|\bcall\.(?:secrets|chain|deadlineNanos)\b|\bchildOutput\(|\btree\.|\bopened\b|\bwithInitialization\(|\bthreadControl\(|\brelayed\b|\bdirect(?:Watermark|Execution)\b|\bdirect:/u
 
 // Design note rule C1: the members a relayed handle offers that pass a fact, the control method and the run that
 // invokeTool reaches from a handle, and the admission they and the lifecycle calls share. A relayed handle is made by
@@ -77,25 +77,25 @@ const MEMBERS = new Set([
   "admit",
 ])
 
-const MEMBER = /^\s*(?:async\s+)?([\w$]+)\s*(?::|\()/
+const MEMBER = /^\s*(?:async\s+)?([\w$]+)\s*(?::|\()/u
 
 const DECLARATION = [
-  /^\s*(?:export\s+)?(?:const|let|function\*?|class)\s+([\w$]+)/,
-  /^\s*(?:get\s+)?([\w$]+)\s*:\s*(?:async\s+)?(?:\(|Effect\.fn|[\w$]+\s*=>|function)/,
-  /^\s*(?:async\s+|get\s+)?([\w$]+)\s*\([^)]*\)\s*(?::[^{]*)?\{\s*$/,
+  /^\s*(?:export\s+)?(?:const|let|function\*?|class)\s+([\w$]+)/u,
+  /^\s*(?:get\s+)?([\w$]+)\s*:\s*(?:async\s+)?(?:\(|Effect\.fn|[\w$]+\s*=>|function)/u,
+  /^\s*(?:async\s+|get\s+)?([\w$]+)\s*\([^)]*\)\s*(?::[^{]*)?\{\s*$/u,
 ]
 
 const isTypeOnly = (line: string) =>
-  /^\s*(?:readonly\s+)?[\w$]+\??\s*:\s*(?:[A-Z"]|bigint\b|string\b|number\b|boolean\b)[^(=]*$/.test(line)
+  /^\s*(?:readonly\s+)?[\w$]+\??\s*:\s*(?:[A-Z"]|bigint\b|string\b|number\b|boolean\b)[^(=]*$/u.test(line)
 
 const isSkipped = (line: string) =>
-  /^\s*(?:\/\/|\*|\/\*|\||import\b|export\s+type\b|type\b)/.test(line) || isTypeOnly(line)
+  /^\s*(?:\/\/|\*|\/\*|\||import\b|export\s+type\b|type\b)/u.test(line) || isTypeOnly(line)
 
 // One line without its comment and its string contents, so an apostrophe in a comment cannot open a string.
 const withoutStrings = (line: string) =>
-  /^\s*(?:\/\/|\*|\/\*)/.test(line)
+  /^\s*(?:\/\/|\*|\/\*)/u.test(line)
     ? ""
-    : line.replaceAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""').replace(/\/\/.*$/, "")
+    : line.replaceAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/gu, '""').replace(/\/\/.*$/u, "")
 
 const indent = (line: string) => line.length - line.trimStart().length
 
@@ -178,7 +178,7 @@ const enclosingMember = (lines: readonly string[], index: number) => {
   for (let i = index - 1; i >= 0 && limit > 0; i--) {
     const line = lines[i] ?? ""
     // A line that opens with a closing bracket ends a parameter list or a block, so it holds no scope of its own.
-    if (line.trim() === "" || /^\s*[)\]}]/.test(line) || indent(line) >= limit) {
+    if (line.trim() === "" || /^\s*[)\]}]/u.test(line) || indent(line) >= limit) {
       continue
     }
     limit = indent(line)

@@ -112,12 +112,12 @@ function cutAtCommit(operation: "create" | "relay") {
   const inserts: { sql: string; params: readonly unknown[] }[] = []
   const observe: Statement.Transformer = (statement) => {
     const [text, params] = statement.compile()
-    const sql = text.replaceAll('"', "").replaceAll(/\s+/g, " ").trim()
-    if (params.includes(path) && /\binsert\b.*\binto files\b.*\bselect\b.*\bfrom files\b/i.test(sql)) {
+    const sql = text.replaceAll('"', "").replaceAll(/\s+/gu, " ").trim()
+    if (params.includes(path) && /\binsert\b.*\binto files\b.*\bselect\b.*\bfrom files\b/iu.test(sql)) {
       copied = true
       inserts.push({ sql, params })
     }
-    if ((operation === "relay" ? /\binsert\s+into\s+queue\b/i : /\binsert\s+into\s+subagent_waits\b/i).test(sql)) {
+    if ((operation === "relay" ? /\binsert\s+into\s+queue\b/iu : /\binsert\s+into\s+subagent_waits\b/iu).test(sql)) {
       admitted = true
     }
     return Effect.succeed(statement)
@@ -212,7 +212,7 @@ for (const kind of ["new child", "continued singleton", "subagent_message", "rel
       if (relay) {
         expect(cut.inserts).toHaveLength(1)
         const [insert] = cut.inserts
-        expect(insert?.sql).toMatch(/\bwhere\b.*\bcontent_id\s*=\s*\?/i)
+        expect(insert?.sql).toMatch(/\bwhere\b.*\bcontent_id\s*=\s*\?/iu)
         expect(insert?.params).toStrictEqual(expect.arrayContaining([id, path, ref.id]))
       }
     }).pipe(Effect.provide(cut.layer))

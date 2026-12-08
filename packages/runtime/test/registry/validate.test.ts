@@ -796,7 +796,7 @@ describe("validate", () => {
       const cause = Object.assign(new SyntaxError("TypeScript enum is not supported in strip-only mode"), {
         code: "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX",
       })
-      expect(describeImportFailure(cause)).toMatch(/TypeScript syntax that Node cannot strip, such as an enum/)
+      expect(describeImportFailure(cause)).toMatch(/TypeScript syntax that Node cannot strip, such as an enum/u)
     })
   })
 })

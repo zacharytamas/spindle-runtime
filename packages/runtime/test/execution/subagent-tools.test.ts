@@ -66,7 +66,7 @@ it.effect(
           })
         }
         expect(JSON.stringify(request.messages.filter((m) => m.role === "system"))).not.toMatch(
-          /watcher|researcher|work_notes/
+          /watcher|researcher|work_notes/u
         )
       }
       expect(yield* empty).toStrictEqual([])
@@ -152,7 +152,7 @@ it.effect(
       yield* sendMessage(id, "list")
       for (const request of providers.lead.requests) {
         const system = request.messages.filter((message) => message.role === "system")
-        expect(JSON.stringify(system)).not.toMatch(/work_notes|watcher|home_notes/)
+        expect(JSON.stringify(system)).not.toMatch(/work_notes|watcher|home_notes/u)
         for (const child of children) {
           expect(JSON.stringify(system)).not.toContain(child.reference)
         }
@@ -294,7 +294,7 @@ test("rule 19 a throwing after_subagent_created sees the committed child with an
     const ref = JSON.parse(result.result).reference
     expect(observations).toStrictEqual([[id, ref, null, ref]])
     expect((await session.state(id)).children.map((c) => c.reference)).toStrictEqual([ref])
-    expect(session.logs().join("\n")).toMatch(/observe \(after_subagent_created.*threw an error\. Spindle went on\./s)
+    expect(session.logs().join("\n")).toMatch(/observe \(after_subagent_created.*threw an error\. Spindle went on\./su)
   })
 })
 

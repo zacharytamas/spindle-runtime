@@ -166,7 +166,7 @@ const heldDueEffect = () => {
       effects: yield* rowsOf(child.id),
     }).toMatchObject({
       completed: 0,
-      answer: expect.stringMatching(/nothing left to run/),
+      answer: expect.stringMatching(/nothing left to run/u),
       root: { work_held: 1, run_state: "idle" },
       effects: [{ name: "finish_later", flow_id: null }],
     })

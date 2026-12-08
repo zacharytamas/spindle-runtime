@@ -91,8 +91,8 @@ describe("thread_env store and migration 0010", () => {
             const [table] = yield* sql<{ sql: string }>`
               SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'thread_env'`
             expect(table?.sql).toBeDefined()
-            expect(table?.sql).toMatch(/STRICT/i)
-            expect(table?.sql).toMatch(/WITHOUT ROWID/i)
+            expect(table?.sql).toMatch(/STRICT/iu)
+            expect(table?.sql).toMatch(/WITHOUT ROWID/iu)
 
             const columns = yield* sql<{ name: string; type: string; notnull: number; pk: number }>`
               PRAGMA table_info(thread_env)`

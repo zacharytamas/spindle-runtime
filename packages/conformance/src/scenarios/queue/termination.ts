@@ -154,8 +154,8 @@ export const Q16: Scenario = {
         await (await session.state(thread)).terminate()
         expect(await run).toMatchObject({ status: "idle", reason: "aborted" })
         releaseHook.release()
-        expect(await injection).toMatch(/^rejected: /)
-        await expect(toolState?.getValue("anything")).rejects.toThrow(/has ended, so Spindle refused this call/)
+        expect(await injection).toMatch(/^rejected: /u)
+        await expect(toolState?.getValue("anything")).rejects.toThrow(/has ended, so Spindle refused this call/u)
         expect((await session.messages(thread)).map((m) => m.content)).not.toContain("from the tool")
       }
     )

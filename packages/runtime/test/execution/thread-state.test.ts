@@ -116,7 +116,7 @@ async function refusal(call: () => unknown): Promise<string> {
       return "rejected with a storage error"
     }
     const message = error instanceof Error ? error.message : String(error)
-    if (/is not a function|Cannot read properties|Cannot destructure|is not iterable/.test(message)) {
+    if (/is not a function|Cannot read properties|Cannot destructure|is not iterable/u.test(message)) {
       return `crashed: ${message}`
     }
     return "refused"

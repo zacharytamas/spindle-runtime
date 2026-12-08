@@ -618,7 +618,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           const result = yield* Fiber.join(direct)
           expect(result).toStrictEqual({ status: "error", error: CLOSING.aborted })
           expect(sawAbort).toBe(true)
-          expect(lateWrite).toMatch(/^(HandleExpired|ExecutionEnded|FlowEnded)$/)
+          expect(lateWrite).toMatch(/^(HandleExpired|ExecutionEnded|FlowEnded)$/u)
           expect(yield* supervisor.status(id)).toMatchObject({ state: "idle", reason: "aborted_by_user" })
           expect(yield* threads.getValue(id, "after-abort")).toBeNull()
         }).pipe(
@@ -735,7 +735,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           releaseTool.release()
           yield* doneLate.await
           expect(submittedWriteTag).toBe("FlowEnded")
-          expect(laterWriteTag).toMatch(/^(FlowEnded|HandleExpired|ExecutionEnded)$/)
+          expect(laterWriteTag).toMatch(/^(FlowEnded|HandleExpired|ExecutionEnded)$/u)
           expect((yield* messages.getMessages(id, { order: "asc", includeSilent: true })).messages).toStrictEqual([])
           expect(yield* threads.getValue(id, "after-term")).toBeNull()
         }).pipe(

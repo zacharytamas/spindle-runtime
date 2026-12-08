@@ -75,9 +75,9 @@ export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) 
 // Rule 32: a dump prints how many octets a payload decodes to, never the payload. A data URL keeps its header. As
 // Fetch's data: URL processor does, a payload is percent-decoded, then base64-decoded when the header ends in base64,
 // where ASCII whitespace and up to two trailing = signs carry no data.
-const ESCAPE = /%([\da-f]{2})/gi
+const ESCAPE = /%([\da-f]{2})/giu
 const base64Size = (text: string) =>
-  Math.floor((text.replaceAll(/[\t\n\f\r ]/g, "").replace(/={1,2}$/, "").length * 3) / 4)
+  Math.floor((text.replaceAll(/[\t\n\f\r ]/gu, "").replace(/={1,2}$/u, "").length * 3) / 4)
 // Each escape stands for one octet, and so does the one ASCII character that replaces it.
 const payloadSize = (payload: string, base64: boolean) =>
   base64
@@ -91,7 +91,7 @@ const printedData = (data: string) => {
   if (url.payload === undefined) {
     return url.header
   }
-  return `${url.header},<${payloadSize(url.payload, /;\s*base64\s*$/i.test(url.header))} bytes>`
+  return `${url.header},<${payloadSize(url.payload, /;\s*base64\s*$/iu.test(url.header))} bytes>`
 }
 const printedPart = (part: ContentPart): ContentPart => {
   if (part.type === "image" || part.type === "file") {
@@ -171,7 +171,7 @@ const loadScript = (file: string, echo: boolean) =>
       Effect.catch((error) =>
         fail(
           echo
-            ? `${file} is not a valid script: ${error.message.replaceAll(/\s*\n\s*/g, " ")}`
+            ? `${file} is not a valid script: ${error.message.replaceAll(/\s*\n\s*/gu, " ")}`
             : "the --script file is not a valid script"
         )
       )

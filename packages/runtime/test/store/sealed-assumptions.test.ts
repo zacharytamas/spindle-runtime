@@ -22,7 +22,7 @@ describe("pre-M4 lockout assumptions", () => {
         )
 
         const error = yield* Effect.flip(write)
-        expect(error.reason.cause).toMatchObject({ message: expect.stringMatching(/no such column: value/i) })
+        expect(error.reason.cause).toMatchObject({ message: expect.stringMatching(/no such column: value/iu) })
         expect(yield* old`SELECT sealed FROM thread_env`).toEqual([{ sealed: "cached" }])
       }).pipe(Effect.provide(SqliteLive({ filename })))
     )
@@ -45,7 +45,7 @@ describe("pre-M4 lockout assumptions", () => {
           _tag: "MigrationError",
           kind: "Failed",
           message: 'Migration "1_threads" failed',
-          cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/i) } } },
+          cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/iu) } } },
         })
         expect(yield* sql`SELECT id FROM threads`).toEqual([{ id: "original" }])
         expect(yield* sql`SELECT migration_id FROM effect_sql_migrations`).toStrictEqual([])

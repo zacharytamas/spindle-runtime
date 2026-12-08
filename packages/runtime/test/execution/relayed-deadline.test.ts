@@ -67,7 +67,7 @@ for (const boundary of ["message hook", "argument schema"] as const) {
         const state = () => Promise.race([pending, Promise.resolve("pending")])
         expect(yield* Effect.promise(state)).toBe("pending")
         yield* TestClock.adjust("2 millis")
-        expect(yield* Effect.promise(state)).toMatch(/timed out|deadline|expired/i)
+        expect(yield* Effect.promise(state)).toMatch(/timed out|deadline|expired/iu)
       } finally {
         release.release()
       }
@@ -151,7 +151,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
       expect(yield* row(ref)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
       // The receipt settles on the caller's promise chain, which runs after the settlement commits.
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
-      expect(receipt).toMatch(/timed out|deadline|expired/i)
+      expect(receipt).toMatch(/timed out|deadline|expired/iu)
     } finally {
       finish.release()
     }

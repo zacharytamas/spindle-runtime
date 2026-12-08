@@ -105,10 +105,10 @@ export const H11: Scenario = {
       ]
       const excluded = await requestOf(humanOn, [pass], false)
       expect(assistants(excluded)).toEqual(bare)
-      expect(JSON.stringify(excluded)).not.toMatch(/thought|detail/)
+      expect(JSON.stringify(excluded)).not.toMatch(/thought|detail/u)
       const restored = await requestOf(humanOn, [restore], false)
       expect(assistants(restored)).toEqual(bare)
-      expect(JSON.stringify(restored)).not.toMatch(/thought|detail/)
+      expect(JSON.stringify(restored)).not.toMatch(/thought|detail/u)
     }
   },
 }

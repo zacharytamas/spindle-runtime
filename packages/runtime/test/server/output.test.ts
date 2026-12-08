@@ -137,7 +137,7 @@ describe("endpoint output", () => {
         200,
         {
           thread: { id: app.id, agent: "assistant", user: state.userId, createdAt: state.createdAt },
-          exportedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+          exportedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/u),
           messages: page.messages,
         },
       ])

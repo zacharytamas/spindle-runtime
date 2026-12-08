@@ -71,7 +71,7 @@ const runValidationAndTermination = async (driver: RuntimeDriver) => {
       expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
       await lateDone.opened
       expect(expiredHookTag).toBe("HookExpired")
-      expect(await attempt(() => savedToolHandle?.runAgent("helper"))).toMatch(/^(HandleExpired|ExecutionEnded)$/)
+      expect(await attempt(() => savedToolHandle?.runAgent("helper"))).toMatch(/^(HandleExpired|ExecutionEnded)$/u)
 
       // Rule 55: terminated thread rejects handles created before and after termination without queuing.
       const beforeTerm = await session.state(thread)

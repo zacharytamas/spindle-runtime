@@ -213,7 +213,7 @@ export const Q18: Scenario = {
             results: results.map((m) => [
               m.tool_call_id === call?.id,
               m.tool_status,
-              /did not run/.test(m.content ?? ""),
+              /did not run/u.test(m.content ?? ""),
             ]),
           }
         }
@@ -340,7 +340,7 @@ export const Q21: Scenario = {
           seen[hook.id] = {
             entries,
             outcome: [outcome.status, outcome.reason],
-            results: results.map((m) => [m.tool_call_id, m.tool_status, /did not run/.test(m.content ?? "")]),
+            results: results.map((m) => [m.tool_call_id, m.tool_status, /did not run/u.test(m.content ?? "")]),
           }
         }
       )

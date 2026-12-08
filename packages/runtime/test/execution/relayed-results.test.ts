@@ -18,7 +18,7 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const fileRef = (id: string, path: string) => FileStore.use((s) => s.attachmentRef(id, parseFilePath(path), external))
-const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu
 
 it.effect("C37: the returned result is redacted before two independent parent states consume it", () => {
   const read = defineTool({

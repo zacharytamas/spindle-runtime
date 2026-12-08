@@ -510,7 +510,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
     )
     const messages = historyOf(provider.requests[2])
     expect(messages.map((message) => message.role)).toStrictEqual(["assistant", "tool"])
-    expect(messages[0]).toMatchObject({ toolCalls: [{ id: expect.stringMatching(/^queued-/), name: "work" }] })
+    expect(messages[0]).toMatchObject({ toolCalls: [{ id: expect.stringMatching(/^queued-/u), name: "work" }] })
   })
 
   for (const delivery of ["queued", "injected"] as const) {

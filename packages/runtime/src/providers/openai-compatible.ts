@@ -30,7 +30,7 @@ type Json = Record<string, unknown>
 // The scheme of a data URL is case-insensitive. Its header is the text before the first comma, or all of it when there
 // is no comma, and its payload is the text after that comma.
 const dataUrl = (text: string): { readonly header: string; readonly payload?: string } | undefined => {
-  if (!/^data:/i.test(text)) {
+  if (!/^data:/iu.test(text)) {
     return undefined
   }
   const comma = text.indexOf(",")
@@ -50,7 +50,7 @@ export const parsedDataUrl = (
   while (end > start && text.charCodeAt(end - 1) <= 0x20) {
     end--
   }
-  const url = text.slice(start, end).replaceAll(/[\t\n\r]/g, "")
+  const url = text.slice(start, end).replaceAll(/[\t\n\r]/gu, "")
   const hash = url.indexOf("#")
   const parsed = dataUrl(hash === -1 ? url : url.slice(0, hash))
   return parsed === undefined || hash === -1 ? parsed : { ...parsed, fragment: url.slice(hash + 1) }
@@ -263,10 +263,10 @@ const retryAfterSeconds = (response: Response): number | undefined => {
     return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
   }
   // Date.parse accepts unrelated strings such as "wait 5" and treats an asctime date as local time.
-  const asctime = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(header)
+  const asctime = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/u.test(header)
   if (
     !asctime &&
-    !/^[A-Za-z]+, (?:\d{2} [A-Za-z]{3} \d{4}|\d{2}-[A-Za-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/i.test(header)
+    !/^[A-Za-z]+, (?:\d{2} [A-Za-z]{3} \d{4}|\d{2}-[A-Za-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/iu.test(header)
   ) {
     return undefined
   }
@@ -413,7 +413,7 @@ async function* eventLines(body: ReadableStream<Uint8Array>): AsyncGenerator<str
     buffer += decoder.decode(bytes, { stream: true })
     let end = buffer.indexOf("\n")
     while (end !== -1) {
-      const line = buffer.slice(0, end).replace(/\r$/, "")
+      const line = buffer.slice(0, end).replace(/\r$/u, "")
       buffer = buffer.slice(end + 1)
       yield line
       end = buffer.indexOf("\n")
@@ -421,7 +421,7 @@ async function* eventLines(body: ReadableStream<Uint8Array>): AsyncGenerator<str
   }
   buffer += decoder.decode()
   if (buffer !== "") {
-    yield buffer.replace(/\r$/, "")
+    yield buffer.replace(/\r$/u, "")
   }
 }
 
@@ -654,7 +654,7 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
   (config: ProviderFactoryConfig): LLMProviderInterface => {
     const send: FetchLike = config.fetch ?? ((input, init) => fetch(input, init))
     const baseUrl = (typeof config.baseUrl === "string" ? config.baseUrl : "https://api.openai.com/v1").replace(
-      /\/+$/,
+      /\/+$/u,
       ""
     )
     // The timeout covers the body too, so a failure while reading it is classified like a failed send. A timeout

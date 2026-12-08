@@ -33,7 +33,7 @@ const lastText = (request: RecordedRequest) => {
 }
 const routed = (named: ReturnType<typeof gates>) => async (request: RecordedRequest) => {
   const text = lastText(request)
-  const name = /^wait:(.+)$/.exec(text)?.[1]
+  const name = /^wait:(.+)$/u.exec(text)?.[1]
   if (name !== undefined) {
     named(name).entered.release()
     await named(name).leave.opened

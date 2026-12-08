@@ -563,8 +563,8 @@ const classifiedName = () =>
     )
     expect(results.slice(0, 3)).toStrictEqual(["SecretInArguments", "SecretInArguments", "SecretInArguments"])
     expect(results.slice(3)).toStrictEqual([
-      expect.stringMatching(/^QueueRefused: /),
-      expect.stringMatching(/^InvalidArguments: /),
+      expect.stringMatching(/^QueueRefused: /u),
+      expect.stringMatching(/^InvalidArguments: /u),
     ])
     for (const text of results) {
       expect(text).not.toContain(marker)
@@ -687,7 +687,10 @@ const notJsonText = () =>
         rejection(() => older.scheduleEffect("alarm", throwing)),
       ])
     )
-    expect(results).toStrictEqual([expect.stringMatching(/^ValueNotJson: /), expect.stringMatching(/^ValueNotJson: /)])
+    expect(results).toStrictEqual([
+      expect.stringMatching(/^ValueNotJson: /u),
+      expect.stringMatching(/^ValueNotJson: /u),
+    ])
     for (const text of results) {
       expect(text).not.toContain(marker)
     }

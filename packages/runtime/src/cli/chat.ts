@@ -39,13 +39,13 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 const shellWord = (word: string) =>
-  /^[a-zA-Z0-9_./:@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`
+  /^[a-zA-Z0-9_./:@%+=,-]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`
 
 const escapeControls = (text: string) =>
   text
     // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
     .replaceAll(
-      /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g,
+      /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu,
       (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`
     )
     .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
@@ -58,7 +58,7 @@ const formatLines = (message: Message, chat: Printing, reply: boolean) => {
   const content = message.content ?? ""
   if (message.role === "tool") {
     const label = `[tool result] ${chat.clean(String(message.name))}`
-    const text = chat.clean(content).replaceAll(/[\n\u2028\u2029]/g, " ")
+    const text = chat.clean(content).replaceAll(/[\n\u2028\u2029]/gu, " ")
     if (message.tool_status !== "success") {
       return [`${label} error: ${text}`]
     }

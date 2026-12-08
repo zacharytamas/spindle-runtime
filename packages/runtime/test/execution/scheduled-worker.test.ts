@@ -33,7 +33,7 @@ const migration = () =>
         expect.objectContaining({
           column: "scheduled_at",
           partial: 1,
-          ddl: expect.stringMatching(/where\s+["`[]?flow_id["`\]]?\s+is\s+null/i),
+          ddl: expect.stringMatching(/where\s+["`[]?flow_id["`\]]?\s+is\s+null/iu),
         }),
         expect.objectContaining({ column: "thread_id", partial: 0 }),
       ])
@@ -340,11 +340,11 @@ const treeScanPlan = () =>
     const text = String(statements[0])
     const plan = yield* sql.unsafe<{ detail: string }>(
       `EXPLAIN QUERY PLAN ${text}`,
-      Array.from(text.matchAll(/\?/g), () => null)
+      Array.from(text.matchAll(/\?/gu), () => null)
     )
     const details = plan.map((step) => step.detail)
     expect(details).toStrictEqual(expect.arrayContaining([expect.stringContaining("effects_due")]))
-    expect(details.filter((detail) => /\btree\b|RECURSIVE|SCAN t\b|threads_by_parent/.test(detail))).toStrictEqual([])
+    expect(details.filter((detail) => /\btree\b|RECURSIVE|SCAN t\b|threads_by_parent/u.test(detail))).toStrictEqual([])
   }).pipe(Effect.provide(worker()))
 
 describe("scheduled effect worker", () => {

@@ -60,7 +60,7 @@ const run = (args: readonly string[], env: Record<string, string> = {}, fixture 
 
 const storedMessages = (filename: string, err: readonly string[]) =>
   Effect.gen(function* () {
-    const threadId = err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+    const threadId = err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
   }).pipe(Effect.provide(Layer.provide(settingsStores(filename), SqliteLive({ filename }))))
@@ -91,7 +91,7 @@ const billingThread = Effect.gen(function* () {
   const db = path.join(root, "run.db")
   const first = yield* run(["source", "-m", "Transfer", "--script", "@transfer.json", "--db", db], {}, root)
   expect(Exit.isSuccess(first.exit), first.err.join("\n")).toBe(true)
-  const id = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+  const id = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
   expect(id).not.toBe("")
   return { root, db, id }
 })
@@ -116,14 +116,14 @@ describe("spindle run", () => {
       const { exit, out, err } = yield* run(["assistant", "-m", "hello", "--script", "@text-reply.json"])
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(out).toStrictEqual(["Hello! How can I help?"])
-      expect(err[0]).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /)
+      expect(err[0]).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)
     })
   )
 
   it.effect("prints the seven phases of a step in order with --trace", () =>
     Effect.gen(function* () {
       const { out } = yield* run(["assistant", "-m", "hello", "--script", "@text-reply.json", "--trace"])
-      const lines = out.filter((line) => line.startsWith("step 1 ")).map((line) => line.split(/[\s,]+/))
+      const lines = out.filter((line) => line.startsWith("step 1 ")).map((line) => line.split(/[\s,]+/u))
       const phases = lines.map((words) => words[2]).filter((phase, index, all) => phase !== all[index - 1])
       expect(phases).toStrictEqual([
         "drain",
@@ -257,7 +257,7 @@ describe("spindle run", () => {
         [
           `spindle: cannot open the database ${path.join(dir, "[redacted]", "x.db")}: the directory ${path.join(dir, "[redacted]")} does not exist`,
         ],
-        [expect.stringMatching(/^spindle: cannot read the script .*\[redacted\]\.json/)],
+        [expect.stringMatching(/^spindle: cannot read the script .*\[redacted\]\.json/u)],
       ])
       for (const result of [missingDb, missingScript]) {
         expect([...result.out, ...result.err].join("\n")).not.toContain(token)
@@ -276,7 +276,7 @@ describe("spindle run", () => {
       expect(out.filter((line) => line.startsWith("step 1 stop") || line.startsWith("step 2"))).toStrictEqual([
         "step 1 stop             stop_tool",
       ])
-      expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_tool\) after 1 step, thread /)])
+      expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_tool\) after 1 step, thread /u)])
     })
   )
 
@@ -371,7 +371,7 @@ describe("spindle run", () => {
         }
         const byteCount = atob(png.data).length
         expect(dumps[1]).toContain(`"data": "<${byteCount} bytes>"`)
-        expect([...out, ...err].join("\n")).not.toMatch(/[A-Za-z0-9+/]{65}/)
+        expect([...out, ...err].join("\n")).not.toMatch(/[A-Za-z0-9+/]{65}/u)
       })
     )
   }
@@ -457,9 +457,9 @@ describe("spindle run", () => {
       expect(unknown.err).toStrictEqual(["spindle: No agent named nobody is defined"])
       const script = yield* run(["assistant", "-m", "hi", "--script", "@missing.json"])
       expect(script.err).toHaveLength(1)
-      expect(script.err[0]).toMatch(/^spindle: cannot read the script .*missing\.json/)
+      expect(script.err[0]).toMatch(/^spindle: cannot read the script .*missing\.json/u)
       for (const result of [missing, unknown, script]) {
-        expect(result.err.join("\n")).not.toMatch(/\n\s+at /)
+        expect(result.err.join("\n")).not.toMatch(/\n\s+at /u)
       }
     })
   )
@@ -492,7 +492,7 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(seen).toStrictEqual([`Bearer ${key}`, `Bearer ${key}`])
       expect(out).toContain("echo [redacted]")
-      const dumps = out.join("\n").match(/^\{$[\s\S]*?^\}$/gm) ?? []
+      const dumps = out.join("\n").match(/^\{$[\s\S]*?^\}$/gmu) ?? []
       expect(dumps).toHaveLength(2)
       expect(JSON.parse(dumps[1] ?? "{}").messages[2]).toMatchObject({ role: "assistant", content: "echo [redacted]" })
       expect([...out, ...err].join("\n")).not.toContain(key)
@@ -554,7 +554,7 @@ describe("spindle run", () => {
         { REGION_HINT: hint }
       )
       expect(Exit.isSuccess(exit)).toBe(true)
-      const dumps = out.join("\n").match(/^\{$[\s\S]*?^\}$/gm) ?? []
+      const dumps = out.join("\n").match(/^\{$[\s\S]*?^\}$/gmu) ?? []
       expect(JSON.parse(dumps[0] ?? "{}").messages[0]).toStrictEqual({
         role: "system",
         content: "Region: public-region",
@@ -577,7 +577,7 @@ describe("spindle run", () => {
       )
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(err).toStrictEqual([
-        expect.stringMatching(/^spindle: idle \(stop_on_\[redacted\]\) after 2 steps, thread /),
+        expect.stringMatching(/^spindle: idle \(stop_on_\[redacted\]\) after 2 steps, thread /u),
       ])
       expect(out).toContain("[tool result] reveal success: key [redacted] token [redacted]")
       for (const line of [...out, ...err]) {
@@ -595,7 +595,7 @@ describe("spindle run", () => {
         SHORT_TOKEN: "top",
       })
       expect(Exit.isSuccess(exit)).toBe(true)
-      expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /)])
+      expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /u)])
       expect(out).toContain("[tool result] reveal success: key [redacted] token top")
       expect([...out, ...err].join("\n")).not.toContain("sk-test-1357913579")
     })
@@ -629,7 +629,7 @@ describe("spindle run", () => {
 
       const first = yield* run(["assistant", "-m", "hi", "--script", "@text-reply.json", "--db", db])
       expect(Exit.isSuccess(first.exit)).toBe(true)
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
       expect(threadId).not.toBe("")
 
       // Persist an undeclared secret directly into thread_env on disk, then close the connection.
@@ -685,7 +685,7 @@ describe("spindle run", () => {
       yield* fs.writeFileString(reply, JSON.stringify({ responses: [{ text: `reply ${value}` }] }))
       const first = yield* run(["main", "-m", "hi", "--script", reply, "--db", db], {}, root)
       expect(Exit.isSuccess(first.exit)).toBe(true)
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
       yield* query(db, "INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (?, 'REGION', ?, 'text')", [
         threadId,
         sealedAt(threadId, "REGION", value),
@@ -801,7 +801,7 @@ describe("spindle run", () => {
         "step 1 call             spindle_test claude-haiku-5-5 attempt 1",
         "step 1 call             spindle_test claude-haiku-5-5 attempt 2",
       ])
-      expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 1 step, thread /)])
+      expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)])
     })
   )
 
@@ -869,14 +869,14 @@ describe("spindle run", () => {
         const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-sides-" }), "sides.db")
         const first = yield* run(["capped", "-m", "m1", "--script", "@reply.json", "--db", db], {}, "sides")
         expect(Exit.isSuccess(first.exit)).toBe(true)
-        expect(first.err.at(-1)).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /)
-        const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+        expect(first.err.at(-1)).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)
+        const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
         const second = yield* invoke("send", [threadId, "-m", "m2", "--script", "@reply.json", "--db", db], {}, "sides")
         expect(Exit.isSuccess(second.exit)).toBe(true)
-        expect(second.err.at(-1)).toMatch(/^spindle: idle \(max_session_turns\) after 1 step, thread /)
+        expect(second.err.at(-1)).toMatch(/^spindle: idle \(max_session_turns\) after 1 step, thread /u)
         const third = yield* invoke("send", [threadId, "-m", "m3", "--script", "@reply.json", "--db", db], {}, "sides")
         expect(Exit.isSuccess(third.exit)).toBe(true)
-        expect(third.err.at(-1)).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /)
+        expect(third.err.at(-1)).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   )
 
@@ -887,7 +887,7 @@ describe("spindle run", () => {
       const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-sides-" }), "pair.db")
       const result = yield* run(["pair", "-m", "start", "--script", "@pair.json", "--db", db], {}, "sides")
       expect(Exit.isSuccess(result.exit)).toBe(true)
-      expect(result.err.at(-1)).toMatch(/^spindle: idle \(max_session_turns\) after 2 steps, thread /)
+      expect(result.err.at(-1)).toMatch(/^spindle: idle \(max_session_turns\) after 2 steps, thread /u)
       const messages = yield* storedMessages(db, result.err)
       expect(messages.map((m) => [m.role, m.content, m.prompt])).toStrictEqual([
         ["user", "start", null],
@@ -904,7 +904,7 @@ describe("spindle run", () => {
       const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-sides-" }), "queued.db")
       const first = yield* run(["capped", "-m", "m1", "--script", "@reply.json", "--db", db], {}, "sides")
       expect(Exit.isSuccess(first.exit)).toBe(true)
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
 
       const entered = gate()
       const release = gate()
@@ -961,7 +961,7 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(secondResult.exit)).toBe(true)
       // Server rules 22 and 23: the third send's entry wakes, and the stop holds it, so the stopped command reports it.
       expect(secondResult.err.slice(-2)).toStrictEqual([
-        expect.stringMatching(/^spindle: idle \(aborted_by_user\) after 1 step, thread /),
+        expect.stringMatching(/^spindle: idle \(aborted_by_user\) after 1 step, thread /u),
         "spindle: queued work remains on 1 thread(s). The tree stays held until the next send to it.",
       ])
       expect(Exit.isSuccess(thirdResult.exit)).toBe(true)
@@ -982,7 +982,7 @@ describe("spindle run", () => {
       const okRun = yield* run(["relay", "-m", "reply", "--db", relayDb], {}, "handlers-crash")
       expect(Exit.isSuccess(okRun.exit), okRun.err.join(" | ")).toBe(true)
       expect(okRun.out).toStrictEqual(["handler-replied"])
-      expect(okRun.err.at(-1)).toMatch(/^spindle: idle \(handler_idle\) after 0 steps, thread /)
+      expect(okRun.err.at(-1)).toMatch(/^spindle: idle \(handler_idle\) after 0 steps, thread /u)
 
       const failRun = yield* run(["relay", "-m", "throw", "--db", path.join(dir, "fail.db")], {}, "handlers-crash")
       expect(Exit.isFailure(failRun.exit)).toBe(true)
@@ -993,7 +993,7 @@ describe("spindle run", () => {
       const pairDb = path.join(dir, "pair.db")
       const pairRun = yield* run(["ping_pong", "-m", "go", "--db", pairDb], {}, "handlers-crash")
       expect(Exit.isSuccess(pairRun.exit)).toBe(true)
-      expect(pairRun.err.at(-1)).toMatch(/^spindle: idle \(max_session_turns\) after 0 steps, thread /)
+      expect(pairRun.err.at(-1)).toMatch(/^spindle: idle \(max_session_turns\) after 0 steps, thread /u)
       const stored = yield* storedMessages(pairDb, pairRun.err)
       expect(stored.map((m) => [m.role, m.content])).toStrictEqual([
         ["user", "go"],
@@ -1014,7 +1014,7 @@ describe("quality review, one open per command", () => {
       const path = yield* Path.Path
       const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-send-" }), "send.db")
       const first = yield* run(["assistant", "-m", "hello", "--script", "@text-reply.json", "--db", db])
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
       let opens = 0
       const counting = (statement: Statement.Statement<unknown>) =>
         Effect.sync(() => {

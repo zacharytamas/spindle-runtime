@@ -50,7 +50,7 @@ export const discoverEndpoints = Effect.fn("discoverEndpoints")(function* (root:
   }
   for (const entry of entries.success.sort()) {
     const extension = path.extname(entry)
-    if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/.test(entry) || path.basename(entry).startsWith(".")) {
+    if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/u.test(entry) || path.basename(entry).startsWith(".")) {
       continue
     }
     const absolute = path.join(dir, entry)

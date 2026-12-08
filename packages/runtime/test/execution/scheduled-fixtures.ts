@@ -8,7 +8,7 @@ import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 
-export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 
 // Give worker tests the on-disk input of a previous process, even on the tests-first base.
 // Never repair a migrated file. The separate migration test opens a fresh store without this fixture.

@@ -18,7 +18,7 @@ import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
 import { storeAt, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const MiB = 1024 * 1024
-const attachmentPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const attachmentPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu
 const sample = { name: "sample.txt", mimeType: "text/plain", data: "aGVsbG8=" }
 const hello = new TextEncoder().encode("hello").buffer
 const result = (...attachments: ToolAttachment[]) => ({ ...ok("tool's own text"), attachments })
@@ -209,7 +209,7 @@ describe("New file attachments", () => {
       expect(names).toStrictEqual(["[redacted]"])
       const row = yield* toolRow(id)
       expect(onlyRef(row).path).toBe("/archive/[redacted]")
-      expect(row.content).toMatch(/attachment|reference|path/i)
+      expect(row.content).toMatch(/attachment|reference|path/iu)
     }).pipe(Effect.provide(live(fixture)))
   })
 
@@ -380,7 +380,7 @@ describe("New file attachments", () => {
       const [ref, stored] = row.attachments ?? []
       expect.assert(ref)
       expect(stored).toStrictEqual(added)
-      expect(ref.id).toMatch(/.+/)
+      expect(ref.id).toMatch(/.+/u)
       expect(yield* sql`SELECT path FROM files WHERE thread_id = ${id} AND content_id = ${ref.id}`).toHaveLength(1)
       expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(hello)
     }).pipe(Effect.provide(live(fixture)))
@@ -439,10 +439,10 @@ describe("New file attachments", () => {
         }
         expect(row.content).toMatch(
           problem === "invalid base64"
-            ? /base64/i
+            ? /base64/iu
             : problem === "aggregate over 256 MiB"
-              ? /256\s*MiB|268435456/i
-              : /\/attachments/
+              ? /256\s*MiB|268435456/iu
+              : /\/attachments/u
         )
         expect(row.attachments ?? []).toStrictEqual([])
         expect(yield* counts(sql)).toStrictEqual(before)
@@ -466,7 +466,7 @@ describe("New file attachments", () => {
       const files = yield* sql`SELECT path, content_id FROM files WHERE thread_id = ${id} AND is_directory = 0`
       for (const message of messages) {
         for (const ref of message.attachments ?? []) {
-          expect(ref.id).toMatch(/.+/)
+          expect(ref.id).toMatch(/.+/u)
           expect(files).toContainEqual({ path: ref.path, content_id: ref.id })
         }
       }
@@ -701,7 +701,7 @@ describe("New file attachments", () => {
       const { id, sql, control, flowId } = yield* heldThread
       let expired = false
       const expireOnChunk: Statement.Transformer = (statement) => {
-        if (/^\s*INSERT INTO file_chunks\b/i.test(statement.compile()[0])) {
+        if (/^\s*INSERT INTO file_chunks\b/iu.test(statement.compile()[0])) {
           expired = true
         }
         return Effect.succeed(statement)
@@ -739,7 +739,7 @@ describe("New file attachments", () => {
       const clock = yield* Clock.Clock
       let now = 0n
       const expireOnClaim: Statement.Transformer = (statement) => {
-        if (/^\s*UPDATE threads SET run_state = [^,]+, run_reason = NULL,/i.test(statement.compile()[0])) {
+        if (/^\s*UPDATE threads SET run_state = [^,]+, run_reason = NULL,/iu.test(statement.compile()[0])) {
           now = 1_000_000n
         }
         return Effect.succeed(statement)
@@ -759,7 +759,7 @@ describe("New file attachments", () => {
       const files = yield* counts(sql)
       expect(afterClaim).toBe("HookExpired")
       expect({ admission, queue, files }).toEqual({
-        admission: expect.stringMatching(/^(?:Hook|Handle)Expired$/),
+        admission: expect.stringMatching(/^(?:Hook|Handle)Expired$/u),
         queue: [],
         files: [{ entries: 0, chunks: 0 }],
       })

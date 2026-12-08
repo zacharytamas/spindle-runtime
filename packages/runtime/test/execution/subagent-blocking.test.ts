@@ -183,8 +183,8 @@ it.effect("a stopped child with an open session and no live subtree ends with th
     const { id } = yield* createThread("assistant")
     yield* sendMessage(id, "go", { stepCap: 1 })
     const [answer] = yield* results(id)
-    expect(answer).toMatchObject({ tool_status: "error", content: expect.stringMatching(/subagent_message/) })
-    expect(answer?.content).toMatch(/idle|max_total_steps|stalled/i)
+    expect(answer).toMatchObject({ tool_status: "error", content: expect.stringMatching(/subagent_message/u) })
+    expect(answer?.content).toMatch(/idle|max_total_steps|stalled/iu)
     const [child] = yield* childRefs(id)
     expect.assert(child)
     expect(yield* row(child.id)).toMatchObject({ run_reason: "max_total_steps", session_id: expect.any(String) })
@@ -255,7 +255,7 @@ it.effect("quarantine and discard before observation still end the exact wait as
     yield* Fiber.join(run)
     const [answer] = yield* results(id)
     expect(answer).toMatchObject({ tool_status: "error" })
-    expect(answer?.content).toMatch(/failed.delivery|delivery.*failed|failed to deliver/i)
+    expect(answer?.content).toMatch(/failed.delivery|delivery.*failed|failed to deliver/iu)
     expect(answer?.content).toContain("subagent_message")
     expect(yield* waits(child)).toStrictEqual([])
   }).pipe(Effect.provide(setup([], {}, true)))
@@ -304,7 +304,7 @@ for (const end of [
       } else {
         expect(answer?.tool_status).toBe("error")
         if (end === "terminate without answer") {
-          expect(answer?.content).toMatch(/terminated/i)
+          expect(answer?.content).toMatch(/terminated/iu)
           expect(answer?.content).not.toContain("subagent_message")
         } else {
           expect(answer?.content).toContain(
@@ -920,7 +920,7 @@ it.effect(
       expect(yield* pending(child)).toStrictEqual([])
       const outcome = yield* Fiber.join(call)
       const diagnostic = outcome._tag === "Failure" ? outcome.failure.message : outcome.success.error
-      expect(diagnostic).toMatch(/execut|flow|superseded|expired|authority/i)
+      expect(diagnostic).toMatch(/execut|flow|superseded|expired|authority/iu)
       expect(yield* row(source)).toMatchObject({ flow_id: live.flowId })
       expect(yield* waits(child)).toStrictEqual([])
     }).pipe(Effect.provide(setup([], {}, true)))
@@ -1050,7 +1050,7 @@ it.effect("the blocking relationship still bounds user argument validation befor
     yield* Fiber.join(run)
     expect((yield* results(id))[0]).toMatchObject({
       tool_status: "error",
-      content: expect.stringMatching(/validating.*timed out/i),
+      content: expect.stringMatching(/validating.*timed out/iu),
     })
     expect(yield* childRefs(id)).toStrictEqual([])
     expect(yield* SqlClient.use((sql) => sql`SELECT wait_id FROM subagent_waits`)).toStrictEqual([])

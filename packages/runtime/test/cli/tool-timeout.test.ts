@@ -18,23 +18,23 @@ it.live(
       expect(yield* seed.exit).toBe(0)
       const thread = yield* threadIn(seed)
       const cases = [
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["0"], issue: /from 0\.001 to/ },
-        { cmd: ["send", thread, "-m", "go"], limits: ["hold=-1"], issue: /from 0\.001 to/ },
-        { cmd: ["chat", "assistant"], limits: ["bogus=1"], issue: /no tool.*bogus/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=1", "hold=2"], issue: /hold.*twice/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["=2"], issue: /NAME=SECONDS/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=1=2"], issue: /NAME=SECONDS/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["NaN"], issue: /from 0\.001 to/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["Infinity"], issue: /from 0\.001 to/ },
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=-Infinity"], issue: /from 0\.001 to/ },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["0"], issue: /from 0\.001 to/u },
+        { cmd: ["send", thread, "-m", "go"], limits: ["hold=-1"], issue: /from 0\.001 to/u },
+        { cmd: ["chat", "assistant"], limits: ["bogus=1"], issue: /no tool.*bogus/u },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=1", "hold=2"], issue: /hold.*twice/u },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["=2"], issue: /NAME=SECONDS/u },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=1=2"], issue: /NAME=SECONDS/u },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["NaN"], issue: /from 0\.001 to/u },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["Infinity"], issue: /from 0\.001 to/u },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["hold=-Infinity"], issue: /from 0\.001 to/u },
         // M4-3b fix round 3: a limit that rounds below 1 ms would end every call before its code ran.
-        { cmd: ["run", "assistant", "-m", "go"], limits: ["0.0004"], issue: /from 0\.001 to/ },
+        { cmd: ["run", "assistant", "-m", "go"], limits: ["0.0004"], issue: /from 0\.001 to/u },
       ]
       for (const { cmd, limits, issue } of cases) {
         const child = yield* spindle(gate, [...cmd, ...flags, ...limits.flatMap((v) => ["--tool-timeout", v])])
         expect(yield* child.exit).toBe(1)
         expect(child.out).toStrictEqual([])
-        expect(child.err).toStrictEqual([expect.stringMatching(/^spindle: --tool-timeout /)])
+        expect(child.err).toStrictEqual([expect.stringMatching(/^spindle: --tool-timeout /u)])
         expect(child.err[0]).toMatch(issue)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -51,24 +51,24 @@ it.live(
       const { gate, db, at } = yield* setup
       const flags = [...project, "--db", db]
       const cases = [
-        { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "0"], issue: /from 0\.001 to/ },
-        { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "hold=-1"], issue: /from 0\.001 to/ },
-        { cmd: ["send", crypto.randomUUID(), "-m", "go"], more: ["--tool-timeout", "0"], issue: /from 0\.001 to/ },
-        { cmd: ["chat", "assistant"], more: ["--tool-timeout", "bogus=1"], issue: /no tool.*bogus/ },
+        { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "0"], issue: /from 0\.001 to/u },
+        { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "hold=-1"], issue: /from 0\.001 to/u },
+        { cmd: ["send", crypto.randomUUID(), "-m", "go"], more: ["--tool-timeout", "0"], issue: /from 0\.001 to/u },
+        { cmd: ["chat", "assistant"], more: ["--tool-timeout", "bogus=1"], issue: /no tool.*bogus/u },
         {
           cmd: ["chat", "assistant", "--thread", crypto.randomUUID()],
           more: ["--tool-timeout", "x"],
-          issue: /--tool-timeout takes a number/,
+          issue: /--tool-timeout takes a number/u,
         },
         {
           cmd: ["chat", "assistant", "--thread", crypto.randomUUID()],
           more: ["--tool-timeout", "hold=1", "--tool-timeout", "hold=2"],
-          issue: /sets the limit for a tool twice/,
+          issue: /sets the limit for a tool twice/u,
         },
         {
           cmd: ["run", "assistant", "-m", "go"],
           more: ["--script", at("missing.json")],
-          issue: /cannot read the script/,
+          issue: /cannot read the script/u,
         },
       ]
       for (const { cmd, more, issue } of cases) {
@@ -144,7 +144,7 @@ it.live(
         "finished",
       ])
       expect(child.err).toStrictEqual([
-        expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /),
+        expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /u),
       ])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   10_000

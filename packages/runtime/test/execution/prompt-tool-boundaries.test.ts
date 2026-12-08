@@ -828,7 +828,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
 
           const depth8ToolErr = stored.find((m) => m.depth === 8 && m.role === "tool" && m.tool_status === "error")
           expect(depth8ToolErr).toBeDefined()
-          expect(depth8ToolErr?.content ?? "").toMatch(/depth|recursion|limit/i)
+          expect(depth8ToolErr?.content ?? "").toMatch(/depth|recursion|limit/iu)
         }).pipe(Effect.provide(directLive))
 
         yield* Effect.gen(function* () {
@@ -842,7 +842,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           expect(stored.some((m) => (m.depth ?? 0) >= 9)).toBe(false)
           const depth8Err = stored.find((m) => m.depth === 8 && m.role === "tool" && m.tool_status === "error")
           expect(depth8Err).toBeDefined()
-          expect(depth8Err?.content ?? "").toMatch(/depth|recursion|limit/i)
+          expect(depth8Err?.content ?? "").toMatch(/depth|recursion|limit/iu)
         }).pipe(Effect.provide(mutualLive))
       })
     }
@@ -1323,11 +1323,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         const stored = (yield* storedMessages(thread.id)).messages
         const brokenRow = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_broken_model")
         expect(brokenRow).toMatchObject({ tool_status: "error", depth: 0 })
-        expect(brokenRow?.content ?? "").toMatch(/missing tool result|Invalid model request/i)
+        expect(brokenRow?.content ?? "").toMatch(/missing tool result|Invalid model request/iu)
         expect(holding(brokenRow, secret)).toStrictEqual([])
 
         expect(invokedBrokenResult).toMatchObject({ status: "error" })
-        expect(invokedBrokenResult?.error ?? "").toMatch(/missing tool result|Invalid model request/i)
+        expect(invokedBrokenResult?.error ?? "").toMatch(/missing tool result|Invalid model request/iu)
         expect(holding(invokedBrokenResult, secret)).toStrictEqual([])
       }).pipe(Effect.provide(live))
     }
@@ -1380,7 +1380,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           const stored = (yield* storedMessages(thread.id)).messages
           const outerErr = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_slow_sub")
           expect(outerErr).toMatchObject({ tool_status: "error", depth: 0 })
-          expect(outerErr?.content ?? "").toMatch(/timed out/i)
+          expect(outerErr?.content ?? "").toMatch(/timed out/iu)
           expect(cleanupRead).toBe(true)
           expect(directDoneEvents).toHaveLength(1)
           expect(directDoneEvents[0]).toMatchObject({ status: "error" })
@@ -1445,11 +1445,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
           const stored = (yield* storedMessages(thread.id)).messages
           expect(stored.filter((m) => m.tool_call_id === "inh_inner_1").map((m) => m.content)).toStrictEqual([
-            expect.stringMatching(/timed out/i),
+            expect.stringMatching(/timed out/iu),
           ])
           const parentErr = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_bounded_parent")
           expect(parentErr).toMatchObject({ tool_status: "error", depth: 0 })
-          expect(parentErr?.content ?? "").toMatch(/timed out/i)
+          expect(parentErr?.content ?? "").toMatch(/timed out/iu)
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
@@ -1517,7 +1517,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           const delivery = yield* Fiber.join(sent)
           expect(shorterSignal?.aborted).toBe(true)
           expect(childTimeoutResult).toMatchObject({ status: "error" })
-          expect(childTimeoutResult?.error ?? "").toMatch(/timed out/i)
+          expect(childTimeoutResult?.error ?? "").toMatch(/timed out/iu)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
           const stored = (yield* storedMessages(thread.id)).messages
           const parentRow = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_long_parent")
@@ -1644,9 +1644,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
 
         for (const [label, result] of Object.entries(refusals)) {
           expect(result, `${label} should return an error ToolResult`).toMatchObject({ status: "error" })
-          expect(result?.error ?? "", `${label} should name the caller/parent limit`).toMatch(/caller|parent/i)
+          expect(result?.error ?? "", `${label} should name the caller/parent limit`).toMatch(/caller|parent/iu)
           expect(result?.error ?? "", `${label} should not return the old function-tools-only stub`).not.toMatch(
-            /function tools only/i
+            /function tools only/iu
           )
         }
 

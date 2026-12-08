@@ -277,6 +277,7 @@ function fileSearches(
       }
       let compiled: RegExp
       try {
+        // oxlint-disable-next-line require-unicode-regexp -- The spec leaves the pattern dialect open, and the u flag would refuse patterns that compile today, such as \-.
         compiled = new RegExp(pattern)
       } catch (error) {
         return invalid(`grepFiles takes a valid regular expression pattern: ${describeCause(error)}`)

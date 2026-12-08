@@ -32,7 +32,7 @@ describe("server keys", () => {
           expect(yield* added.exit, added.err.join("\n")).toBe(0)
           expect(added.out).toHaveLength(1)
           const key = added.out[0] ?? ""
-          expect(/^[\da-f]{64}$/.test(key)).toBe(true)
+          expect(/^[\da-f]{64}$/u.test(key)).toBe(true)
           expect(added.err.join("\n").includes(key)).toBe(false)
           keys.add(key)
         }

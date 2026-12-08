@@ -62,7 +62,7 @@ export const recoverCommand = Command.make(
     Effect.gen(function* () {
       const store = yield* RunStore
       if (Option.isSome(discardFailed)) {
-        if (!/^-?[0-9]+$/.test(discardFailed.value)) {
+        if (!/^-?[0-9]+$/u.test(discardFailed.value)) {
           return yield* fail("--discard-failed takes an integer sequence number")
         }
         const seq = BigInt(discardFailed.value).toString()

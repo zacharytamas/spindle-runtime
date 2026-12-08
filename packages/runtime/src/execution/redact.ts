@@ -7,7 +7,7 @@ const eligible = (secret: string) => secret.trim() !== "" && [...secret].length 
 // Preserve tab, LF and non-ASCII controls. Remove DEL and the bidirectional formatting characters.
 export const sanitize = (value: string) => {
   let clean = ""
-  for (const ch of value.replaceAll(/\r\n?/g, "\n")) {
+  for (const ch of value.replaceAll(/\r\n?/gu, "\n")) {
     if ((ch < " " && ch !== "\t" && ch !== "\n") || /[\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(ch)) {
       continue
     }

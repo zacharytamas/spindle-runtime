@@ -3,7 +3,10 @@ import { Effect, FileSystem, Path } from "effect"
 import { PlatformLive } from "#platform"
 
 const script = `scripts/${"store-probe"}.ts`
-const clone = new RegExp(String.raw`new\s+URL\s*\(\s*(['"\`])[^'"\`]*${script.replace(".", String.raw`\.`)}\1`)
+const clone = new RegExp(
+  String.raw`new\s+URL\s*\(\s*(['"${"`"}])[^'"${"`"}]*${script.replace(".", String.raw`\.`)}\1`,
+  "u"
+)
 const skippedDirectories = new Set(["node_modules", "dist", ".git"])
 const sourceExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
 const allowed = "packages/runtime/test/cli/processes.ts"

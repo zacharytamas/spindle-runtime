@@ -136,7 +136,7 @@ export const HD13: Scenario = {
             [expectedRole, null, null, null, { queued: true }],
             ["tool", "expected tool failure", null, "error", {}],
           ])
-          expect(callsOf(stored[0])[0]?.id).toMatch(/^queued-/)
+          expect(callsOf(stored[0])[0]?.id).toMatch(/^queued-/u)
           const inspected = await session.inspect(thread)
           expect(toolResults(inspected.messages).map((m) => m.callerSeq)).toEqual([
             inspected.messages[0]?.seq,

@@ -101,7 +101,7 @@ describe("cross-process keys", () => {
       Effect.gen(function* () {
         const [a, b] = yield* Effect.all([callPeer(["memory"]), callPeer(["memory"])], { concurrency: 2 })
         for (const pair of [a, b]) {
-          expect(pair.first).toMatch(/^[0-9a-f]{32}$/)
+          expect(pair.first).toMatch(/^[0-9a-f]{32}$/u)
           expect(pair.second).toBe(pair.first)
         }
         expect(a.first).not.toBe(b.first)

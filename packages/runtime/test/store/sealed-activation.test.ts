@@ -82,7 +82,7 @@ describe("pre-M4 CLI compatibility", () => {
             _tag: "MigrationError",
             kind: "Failed",
             message: 'Migration "1_threads" failed',
-            cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/i) } } },
+            cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/iu) } } },
           },
         })
         expect(yield* raw(db, (sql) => sql`SELECT * FROM effect_sql_migrations`)).toStrictEqual([])
@@ -108,7 +108,7 @@ describe("pre-M4 CLI compatibility", () => {
           expect(Result.isFailure(result), "old environment statement succeeded after activation").toBe(true)
           if (Result.isFailure(result)) {
             expect(result.failure.reason.cause).toMatchObject({
-              message: expect.stringMatching(/no such column: (?:thread_env\.)?value|no column named value/i),
+              message: expect.stringMatching(/no such column: (?:thread_env\.)?value|no column named value/iu),
             })
           }
         }

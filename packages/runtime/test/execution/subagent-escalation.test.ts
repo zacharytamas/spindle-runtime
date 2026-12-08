@@ -194,7 +194,7 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
       }),
       Effect.provideService(Statement.CurrentTransformer, (statement) =>
         Effect.sync(() => {
-          if (armed && /INSERT INTO queue|UPDATE subagents SET status_text/i.test(statement.compile()[0])) {
+          if (armed && /INSERT INTO queue|UPDATE subagents SET status_text/iu.test(statement.compile()[0])) {
             offset += 20_000_000n
             armed = false
           }

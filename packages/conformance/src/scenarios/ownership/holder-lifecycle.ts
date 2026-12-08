@@ -110,7 +110,7 @@ export const O06: Scenario = {
         order: ["tool starts", "tool returns", "second model call"],
         outcome: ["idle", "stop_on_response"],
       })
-      expect(await lateWrite).toMatch(/^(ExecutionEnded|HandleExpired|FlowEnded)$/)
+      expect(await lateWrite).toMatch(/^(ExecutionEnded|HandleExpired|FlowEnded)$/u)
       expect(await contents(session, thread)).toEqual(["A", null, "error", "B", "the reply to B"])
       expect((await peer.inspect(thread)).values).toEqual({})
       expect(provider.requests).toHaveLength(2)
@@ -145,7 +145,7 @@ export const O07: Scenario = {
       expect(await attempt(() => peer.send(thread, "B"))).toBe("ThreadTerminated")
       leave.release()
       await late.opened
-      expect(refused).toMatch(/^(ExecutionEnded|FlowEnded|HandleExpired)$/)
+      expect(refused).toMatch(/^(ExecutionEnded|FlowEnded|HandleExpired)$/u)
       expect(provider.requests).toHaveLength(1)
       const outcome = await run
       const after = await peer.inspect(thread)

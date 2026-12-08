@@ -282,7 +282,7 @@ const openSession = (
       ).then(() => undefined),
     // A trigger cannot take a bound value, and a thread id is a UUID that the runtime made.
     breakSettlement: (threadId) =>
-      /^[0-9a-f-]{36}$/.test(threadId)
+      /^[0-9a-f-]{36}$/u.test(threadId)
         ? withSql((sql) =>
             sql.unsafe(
               `CREATE TRIGGER driver_break_settlement BEFORE UPDATE ON threads

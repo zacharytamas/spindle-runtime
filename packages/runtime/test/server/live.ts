@@ -21,7 +21,7 @@ export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] 
   const cli = yield* spindle(gate, ["serve", "--db", db, "--port", "0", ...flags, fixture], options)
   const exited = yield* Effect.forkScoped(cli.exit)
   const address = () =>
-    cli.err.map((line) => /^spindle: listening (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1]).find(Boolean)
+    cli.err.map((line) => /^spindle: listening (http:\/\/127\.0\.0\.1:\d+)$/u.exec(line)?.[1]).find(Boolean)
   yield* until(
     "the ephemeral listening address or process exit",
     Effect.sync(() => address() !== undefined || exited.pollUnsafe() !== undefined)
@@ -54,7 +54,7 @@ export const responses = (wire: string) => {
     }
     const [status = "", ...lines] = wire.slice(at, end).split("\r\n")
     const field = (name: string) =>
-      lines.find((line) => line.toLowerCase().startsWith(`${name}:`))?.replace(/^[^:]*:\s*/, "") ?? null
+      lines.find((line) => line.toLowerCase().startsWith(`${name}:`))?.replace(/^[^:]*:\s*/u, "") ?? null
     const chunked = field("transfer-encoding") === "chunked"
     let body = ""
     at = end + 4

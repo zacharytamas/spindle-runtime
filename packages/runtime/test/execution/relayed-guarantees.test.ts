@@ -437,7 +437,7 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
     try {
       yield* Effect.promise(() => write)
       committed = yield* copies
-      expect(committed).toEqual([{ path: expect.stringMatching(/^\/attachments\//), content_id: ref.id }])
+      expect(committed).toEqual([{ path: expect.stringMatching(/^\/attachments\//u), content_id: ref.id }])
     } finally {
       receive.release()
     }

@@ -35,7 +35,7 @@ const sparseIndexes = (table: "threads" | "queue", members: number) =>
     WHERE type='index' AND tbl_name=${table} AND sql IS NOT NULL`
       const names: string[] = []
       for (const index of schema) {
-        const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/i)?.[1]
+        const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/iu)?.[1]
         if (!predicate) {
           continue
         }
@@ -114,7 +114,7 @@ describe("database obligations", () => {
       const queueIndexes = yield* sparseIndexes("queue", 2)
       const childIndexes = yield* sparseIndexes("threads", 1)
       const used = (name: string) =>
-        details.some((line) => line.includes(`INDEX ${name}`) && line.split(`INDEX ${name}`)[1]?.match(/^(?:\s|$)/))
+        details.some((line) => line.includes(`INDEX ${name}`) && line.split(`INDEX ${name}`)[1]?.match(/^(?:\s|$)/u))
       const indexes = new Set([...childIndexes, ...queueIndexes])
       const fullScans = walks.filter((name) => !indexes.has(name))
       expect(
@@ -154,7 +154,7 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
           WHERE type='index' AND name IN ('threads_unstarted','queue_woken')`
         const counts: Record<string, number> = {}
         for (const index of schema) {
-          const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/i)?.[1] ?? "1"
+          const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/iu)?.[1] ?? "1"
           const table = index.name === "queue_woken" ? "queue" : "threads"
           const [row] = yield* sql.unsafe<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${predicate}`)
           counts[index.name] = row?.n ?? -1

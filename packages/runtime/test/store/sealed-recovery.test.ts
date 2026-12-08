@@ -101,7 +101,7 @@ describe("CLI recovery", () => {
               supplied === "with a wrong key" ? wrong : undefined
             )
             expect.soft(result.code, "CLI accepted a file without the matching key").not.toBe(0)
-            expect.soft(result.err).toMatch(/encryption.key/i)
+            expect.soft(result.err).toMatch(/encryption.key/iu)
             for (const hidden of [key, wrong, secret]) {
               expect(result.err + result.out).not.toContain(hidden)
             }

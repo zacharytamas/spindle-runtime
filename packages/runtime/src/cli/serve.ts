@@ -69,8 +69,8 @@ const serveFlags = {
 
 // Server design note rule 2: the prefix is empty or a path, and thread routes mount below it.
 const prefixOf = (prefix: string) => {
-  const trimmed = prefix.replace(/\/+$/, "")
-  return trimmed === "" || /^\/[^?#]*$/.test(trimmed) ? Effect.succeed(trimmed) : fail("--prefix must start with /")
+  const trimmed = prefix.replace(/\/+$/u, "")
+  return trimmed === "" || /^\/[^?#]*$/u.test(trimmed) ? Effect.succeed(trimmed) : fail("--prefix must start with /")
 }
 
 // Rules 1, 22 and 25: one process, one database, one supervisor that scans the whole file, and one listener. SIGTERM

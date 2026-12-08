@@ -57,7 +57,7 @@ const REPORTED_BY_SPEC_PACKAGE = [
   "sessionStatus",
 ]
 
-const SNAKE_CASE = /^[a-z][a-z0-9_]*$/
+const SNAKE_CASE = /^[a-z][a-z0-9_]*$/u
 
 type Shape = Record<string, unknown>
 
@@ -593,7 +593,7 @@ const checkModel = (at: Site, model: unknown) => {
   if (!Predicate.isObject(model)) {
     return at.report("model_property_invalid", "", "A model definition must be an object")
   }
-  if (!isNonEmptyString(model.name) || /\s/.test(model.name)) {
+  if (!isNonEmptyString(model.name) || /\s/u.test(model.name)) {
     at.report("model_name_invalid", "name", "name must be a non-empty string without spaces")
   }
   if (typeof model.provider !== "function") {

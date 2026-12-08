@@ -49,7 +49,7 @@ const instruction = (id: string, rel: string, db: string) =>
   `child ${id} (${rel}) awaits a human. Answer with: spindle send --db ${db} ${id} -m '<answer>'`
 const memoryAbortLine = (id: string) =>
   `child ${id} awaits a human, and an in-memory thread cannot be answered from another process. Run with --db <file>.`
-const promptFor = (rel: string) => new RegExp(`child (${uid}) \\(${rel}\\) awaits a human:`)
+const promptFor = (rel: string) => new RegExp(`child (${uid}) \\(${rel}\\) awaits a human:`, "u")
 const terminalRun = (gate: string, args: string[], env: Record<string, string> = {}) =>
   shell(gate, 'exec python3 "$SPINDLE_TEST_TERMINAL" "$@"', args, { SPINDLE_TEST_TERMINAL: terminal, ...env })
 const shown = (s: Session, pattern: RegExp, early = settledRoot) =>
@@ -99,9 +99,9 @@ for (const file of [true, false]) {
         const lines = output(run)
           .split("\n")
           .filter((l) => l.includes("awaits a human"))
-          .map((l) => l.replace(/^spindle: /, ""))
+          .map((l) => l.replace(/^spindle: /u, ""))
         const [child] = file ? yield* query(db, "SELECT id,session_due FROM threads WHERE parent_id IS NOT NULL") : []
-        const id = file ? String(child?.id) : lines[0]?.match(new RegExp(uid))?.[0]
+        const id = file ? String(child?.id) : lines[0]?.match(new RegExp(uid, "u"))?.[0]
         expect(lines).toStrictEqual([
           file
             ? instruction(String(id), "asker", db)
@@ -120,7 +120,8 @@ scenario("an in-memory command aborts a blocking human wait with the exact diagn
     expect(yield* run.exit, output(run)).toBe(1)
     expect(output(run)).toMatch(
       new RegExp(
-        `(?:^|\\n)(?:spindle: )?child ${uid} awaits a human, and an in-memory thread cannot be answered from another process\\. Run with --db <file>\\.(?:\\n|$)`
+        `(?:^|\\n)(?:spindle: )?child ${uid} awaits a human, and an in-memory thread cannot be answered from another process\\. Run with --db <file>\\.(?:\\n|$)`,
+        "u"
       )
     )
   })
@@ -132,7 +133,7 @@ scenario("a file-backed blocking run prints once and receives a child answer com
     const run = yield* spindleWith(s.gate, s.args(s.db))
     const id = yield* shown(
       run,
-      new RegExp(`child (${uid}) \\(approver\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`)
+      new RegExp(`child (${uid}) \\(approver\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`, "u")
     )
     const line = instruction(id, "approver", s.db)
     expect(output(run)).toContain(line)
@@ -234,14 +235,14 @@ scenario("chat serves child output and returns stdin to the root after its block
     const session = yield* chat(s.gate, ["lead", "--dir", dir, "--script", s.script, "--db", s.db], {
       view: "terminal",
     })
-    yield* shown(session, /(?:^|\n)> /)
+    yield* shown(session, /(?:^|\n)> /u)
     yield* session.type("go\n")
     const id = yield* shown(session, promptFor("clerk"))
     expect(output(session)).toContain("Approve?")
     yield* session.type("child answer\n")
-    yield* shown(session, /root settled/, "spindle: resume")
+    yield* shown(session, /root settled/u, "spindle: resume")
     yield* session.type("second root input\n")
-    yield* shown(session, /next root reply/, "spindle: resume")
+    yield* shown(session, /next root reply/u, "spindle: resume")
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(yield* answers(s.db, id)).toContainEqual({ role: "user", content: "child answer" })
@@ -258,7 +259,7 @@ scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat
     const hold = { toolCalls: [{ name: "hold", arguments: { name: "review", watch: true } }] }
     const s = yield* setup(["reviewer"], { reviewer: [hold, finish("unused")] })
     const session = yield* chat(s.gate, ["lead", "--dir", dir, "--script", s.script, "--db", s.db], { view: "merged" })
-    yield* shown(session, /(?:^|\n)> /)
+    yield* shown(session, /(?:^|\n)> /u)
     yield* session.type("go\n")
     try {
       yield* until(
@@ -267,13 +268,13 @@ scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat
       )
       expect(yield* exists(s.at("tool-entered-review")), output(session)).toBe(true)
       yield* session.signal("SIGINT")
-      yield* shown(session, /stopping.*current operation/i)
+      yield* shown(session, /stopping.*current operation/iu)
       expect(yield* query(s.db, "SELECT run_state FROM threads ORDER BY rowid")).toEqual([
         { run_state: "running" },
         { run_state: "running" },
       ])
       yield* session.signal("SIGINT")
-      yield* shown(session, /aborting/i)
+      yield* shown(session, /aborting/iu)
       yield* until("aborted review", exists(s.at("tool-aborted-review")))
       yield* until(
         "chat to return to its prompt",
@@ -363,7 +364,7 @@ for (const command of ["run", "chat"] as const) {
           ? yield* terminalRun(s.gate, ["run", "lead", "-m", "go", ...flags])
           : yield* chat(s.gate, ["lead", ...flags], { view: "terminal" })
       if (command === "chat") {
-        yield* shown(session, /(?:^|\n)> /)
+        yield* shown(session, /(?:^|\n)> /u)
         yield* session.type("go\n")
       }
       yield* shown(session, promptFor("approver"))
@@ -376,7 +377,7 @@ for (const command of ["run", "chat"] as const) {
       )
       expect(yield* answers(s.db, clerk)).toContainEqual({ role: "user", content: "clerk answer" })
       if (command === "chat") {
-        yield* shown(session, /root settled/, "spindle: resume")
+        yield* shown(session, /root settled/u, "spindle: resume")
         yield* session.type("\u0004")
       }
       expect(yield* session.exit, output(session)).toBe(0)
@@ -438,13 +439,13 @@ for (const file of [true, false]) {
       yield* session.end
       if (!file) {
         expect(yield* session.exit, output(session)).toBe(1)
-        expect(output(session)).toMatch(new RegExp(memoryAbortLine(uid).replaceAll(/[.()]/g, "\\$&")))
+        expect(output(session)).toMatch(new RegExp(memoryAbortLine(uid).replaceAll(/[.()]/gu, "\\$&"), "u"))
         expect(output(session)).not.toContain("next root reply")
         return
       }
       const id = yield* shown(
         session,
-        new RegExp(`child (${uid}) \\(clerk\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`)
+        new RegExp(`child (${uid}) \\(clerk\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`, "u")
       )
       const other = yield* spindleWith(s.gate, ["send", id, "-m", "approved", "--db", s.db, "--dir", dir])
       expect(yield* other.exit, output(other)).toBe(0)
@@ -468,13 +469,13 @@ scenario("chat asks for a quiet nonblocking child before the next root input", (
     const session = yield* chat(s.gate, ["lead", "--dir", dir, "--script", s.script, "--db", s.db], {
       view: "terminal",
     })
-    yield* shown(session, /(?:^|\n)> /)
+    yield* shown(session, /(?:^|\n)> /u)
     yield* session.type("go\n")
     const id = yield* shown(session, promptFor("asker"), "spindle: resume")
     yield* session.type("approval-for-child\n")
     yield* until(
       "the root prompt after the child's answer",
-      Effect.sync(() => output(session).split(/(?:^|\n)> /).length >= 3)
+      Effect.sync(() => output(session).split(/(?:^|\n)> /u).length >= 3)
     )
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
@@ -505,7 +506,7 @@ scenario("chat prompts for a creation hook's wait before its first root prompt",
     })
     const id = yield* shown(session, promptFor("clerk"), "> ")
     yield* session.type("creation answer\n")
-    yield* shown(session, /(?:^|\n)> /)
+    yield* shown(session, /(?:^|\n)> /u)
     expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "creation answer" })
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
@@ -531,7 +532,7 @@ scenario("the first Ctrl-C during a creation hook's wait stops spindle run grace
     ])
     yield* shown(run, promptFor("clerk"))
     yield* run.type("\u0003")
-    yield* shown(run, /stopping .*after its current operation/)
+    yield* shown(run, /stopping .*after its current operation/u)
     expect(yield* query(s.db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).toEqual([
       { run_reason: null },
     ])
@@ -543,7 +544,7 @@ scenario("the first Ctrl-C during a creation hook's wait stops spindle run grace
       "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND content='first send'"
     )
     expect(sent).toStrictEqual([])
-    expect(output(run)).toMatch(/the message was not sent/)
+    expect(output(run)).toMatch(/the message was not sent/u)
   })
 )
 
@@ -578,12 +579,12 @@ for (const command of ["run", "chat"] as const) {
           : yield* chat(s.gate, ["bootstrap", ...flags], { view: "terminal", env })
       yield* until("argument validation", exists(env.SPINDLE_TEST_VALIDATING))
       yield* session.type("\u0003")
-      yield* shown(session, /stopping .*after (?:its|the) current operation/)
+      yield* shown(session, /stopping .*after (?:its|the) current operation/u)
       yield* touch(env.SPINDLE_TEST_ALLOW)
       yield* shown(session, promptFor("approver"))
       yield* session.type("approved\n")
       if (command === "chat") {
-        yield* shown(session, /(?:^|\n)> /)
+        yield* shown(session, /(?:^|\n)> /u)
         yield* session.type("\u0004")
       }
       expect(yield* session.exit, output(session)).toBe(0)
@@ -608,7 +609,7 @@ for (const file of [true, false]) {
       yield* shown(session, promptFor("clerk"))
       yield* session.type("\u0004")
       expect(yield* session.exit, output(session)).toBe(0)
-      expect(output(session)).not.toMatch(/Answer with:|cannot be answered from another process|did not settle/)
+      expect(output(session)).not.toMatch(/Answer with:|cannot be answered from another process|did not settle/u)
       if (file) {
         expect(yield* query(db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).not.toContainEqual({
           run_reason: "fatal_error",
@@ -627,7 +628,7 @@ scenario("chat prints a creation hook child's question before its prompt", () =>
       view: "terminal",
     })
     yield* shown(session, promptFor("clerk"))
-    expect(output(session)).toMatch(/(?:^|\n)\[plan\] Approve\?\n(?:spindle: )?child \S+ \(clerk\) awaits a human:/)
+    expect(output(session)).toMatch(/(?:^|\n)\[plan\] Approve\?\n(?:spindle: )?child \S+ \(clerk\) awaits a human:/u)
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
   })
@@ -664,7 +665,7 @@ scenario("chat prints a root reply stored during its creation once", () =>
       )
     )
     yield* touch(env.SPINDLE_TEST_ALLOW)
-    yield* shown(session, /(?:^|\n)> /, "\0")
+    yield* shown(session, /(?:^|\n)> /u, "\0")
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(output(session)).toContain("[elsewhere] Read the opening note.")
@@ -702,7 +703,7 @@ scenario("chat prints a root reply that a creation hook corrected after it print
       )
     )
     yield* touch(env.SPINDLE_TEST_ALLOW)
-    yield* shown(session, /(?:^|\n)> /, "\0")
+    yield* shown(session, /(?:^|\n)> /u, "\0")
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(output(session)).toContain("Final root reply: shipment postponed.")
@@ -739,7 +740,7 @@ scenario("chat prints a redacted root reply stored during its creation once", ()
       )
     )
     yield* touch(env.SPINDLE_TEST_ALLOW)
-    yield* shown(session, /(?:^|\n)> /, "\0")
+    yield* shown(session, /(?:^|\n)> /u, "\0")
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(output(session)).not.toContain("model replied")

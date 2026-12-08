@@ -64,7 +64,7 @@ describe("spindle across processes", () => {
         const [owner, waiter] = queued(a) ? [b, a] : [a, b]
         const status = yield* spindle(gate, ["status", thread, "--db", db])
         expect(yield* status.exit).toBe(0)
-        expect(status.out[0]).toMatch(/^running none since /)
+        expect(status.out[0]).toMatch(/^running none since /u)
         expect(status.out[1]).toBe(`held by process ${owner.pid}`)
         yield* touch(at("release-model"))
         expect([yield* owner.exit, yield* waiter.exit]).toStrictEqual([0, 0])
@@ -148,7 +148,7 @@ describe("spindle across processes", () => {
           expect(sender.err.at(-1)).toMatch(
             code === 1
               ? `spindle: the run of thread ${thread} ended execution_lost. Your message is still queued and the next run of this thread will deliver it.`
-              : /^spindle: idle \(stop_on_response\)/
+              : /^spindle: idle \(stop_on_response\)/u
           )
         }
         expect(
@@ -274,9 +274,9 @@ describe("spindle across processes", () => {
         const status = yield* spindle(gate, ["status", thread, "--db", db])
         expect(yield* status.exit).toBe(0)
         expect(status.out).toStrictEqual([
-          expect.stringMatching(/^idle aborted since /),
+          expect.stringMatching(/^idle aborted since /u),
           "queued 1",
-          expect.stringMatching(/^terminated \d{4}-\d\d-\d\dT.*Z \(\d{16}\)$/),
+          expect.stringMatching(/^terminated \d{4}-\d\d-\d\dT.*Z \(\d{16}\)$/u),
         ])
         const refusal = `thread ${thread} is terminated, so it takes no new message, queued work, or execution`
         const send = yield* spindle(gate, ["send", thread, "-m", "late", ...project, "--db", db])

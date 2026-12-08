@@ -49,7 +49,7 @@ it.effect("refuses a write submitted by a hook before its timeout that reaches S
     yield* TestClock.adjust("30 seconds")
     expect((yield* Fiber.join(sent)).status).toMatchObject({ state: "idle", reason: "stop_on_response" })
     release.release()
-    expect(yield* Effect.promise(async () => submitted)).toMatch(/^(FlowEnded|HandleExpired)$/)
+    expect(yield* Effect.promise(async () => submitted)).toMatch(/^(FlowEnded|HandleExpired)$/u)
     expect(yield* ThreadStore.use((store) => store.getValue(id, "late"))).toBeNull()
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
@@ -126,7 +126,7 @@ test("finishes inbound delivery on stop and runs the pending tool once on the ne
       await expect(session.send(thread, "next")).resolves.toMatchObject({ status: "idle", steps: 1 })
       expect(ran).toBe(1)
       await (await session.state(thread)).terminate()
-      await expect(staleWrite()).resolves.toMatch(/^(HandleExpired|ThreadTerminated)$/)
+      await expect(staleWrite()).resolves.toMatch(/^(HandleExpired|ThreadTerminated)$/u)
       expect((await session.messages(thread)).map((m) => m.content)).toStrictEqual(["first", null, "1", "next", "done"])
     }
   )

@@ -17,7 +17,7 @@ export interface Route {
 const METHODS = new Set(["get", "post", "put", "patch", "delete"])
 
 const segmentOf = (text: string): Segment => {
-  const param = /^\[([^[\]/]+)\]$/.exec(text)?.[1]
+  const param = /^\[([^[\]/]+)\]$/u.exec(text)?.[1]
   return param === undefined ? { kind: "static", text } : { kind: "param", name: param }
 }
 
@@ -64,7 +64,7 @@ export type ThreadPath =
 const decoded = (segment: string) => {
   try {
     const text = decodeURIComponent(segment)
-    return /[/\\]/.test(text) ? undefined : text
+    return /[/\\]/u.test(text) ? undefined : text
   } catch {
     return undefined
   }

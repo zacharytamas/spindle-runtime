@@ -66,8 +66,8 @@ const holderRows = (sql: SqlClient) =>
 
 describe("ThreadStore claims", () => {
   it("explains expired handles and refusals to delete open calls", () => {
-    expect(new HandleExpired().message).toMatch(/handle.*expired.*current/i)
-    expect(new CallerHasOpenCalls({ messageId: "m1" }).message).toMatch(/m1.*open.*settle/i)
+    expect(new HandleExpired().message).toMatch(/handle.*expired.*current/iu)
+    expect(new CallerHasOpenCalls({ messageId: "m1" }).message).toMatch(/m1.*open.*settle/iu)
   })
 
   it.effect("recovers unregistered holders with this process id or a nonpositive pid", () =>

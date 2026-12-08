@@ -331,7 +331,7 @@ describe("spindle chat", () => {
           note.status("idle", "stop_on_response"),
           resume,
         ])
-        const dumps = second.out().match(/^\{$[\s\S]*?^\}$/gm) ?? []
+        const dumps = second.out().match(/^\{$[\s\S]*?^\}$/gmu) ?? []
         expect(dumps).toHaveLength(1)
         const request = JSON.parse(dumps[0] ?? "{}") as { messages: { role: string; content: unknown }[] }
         expect(request.messages.map((message) => [message.role, message.content]).slice(1)).toStrictEqual([
@@ -656,7 +656,7 @@ describe("spindle chat", () => {
         expect(rows[0]?.content === long).toBe(true)
         expect([rows[2]?.content, rows[3]?.content]).toStrictEqual([odd, `ack: ${odd}`])
         // oxlint-disable-next-line no-control-regex -- the test looks for the raw control bytes
-        expect(session.out()).not.toMatch(/[\u001B\u0007]/)
+        expect(session.out()).not.toMatch(/[\u001B\u0007]/u)
         expect(linesOf(session.out()).slice(2)).toStrictEqual([
           "> a\\x1b[31mb\\x07c\td",
           "ack: a\\x1b[31mb\\x07c\td",
@@ -850,7 +850,7 @@ describe("spindle chat", () => {
         expect(linesOf(down.out())).toStrictEqual(["> one", "> "])
         expect(linesOf(down.err())).toStrictEqual([
           note.thread(thread),
-          expect.stringMatching(/^spindle: provider error: ./),
+          expect.stringMatching(/^spindle: provider error: ./u),
           note.status("failed", "step_error"),
           note.resume("assistant", thread, db, stepLoop),
         ])

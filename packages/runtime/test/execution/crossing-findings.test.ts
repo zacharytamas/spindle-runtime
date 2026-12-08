@@ -121,7 +121,7 @@ it.effect("finding 2 rule 13 a local create validates the redacted snapshot of t
   // Lowercase words only, so the raw value passes and its redaction does not.
   const topic = z.string().refine((value) => {
     seen.push(value)
-    return /^[a-z0-9 -]+$/.test(value)
+    return /^[a-z0-9 -]+$/u.test(value)
   })
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -211,10 +211,10 @@ it.live(
         await state.getValue("via_argument"),
       ])
       expect({ outcomes, stored }).toStrictEqual({
-        outcomes: { lookup: expect.not.stringMatching(/^done$/), argument: expect.not.stringMatching(/^done$/) },
+        outcomes: { lookup: expect.not.stringMatching(/^done$/u), argument: expect.not.stringMatching(/^done$/u) },
         stored: [null, null],
       })
-      expect(logs.join("\n")).toMatch(/observe_child \(after_subagent_created.*inherited deadline/s)
+      expect(logs.join("\n")).toMatch(/observe_child \(after_subagent_created.*inherited deadline/su)
     }).pipe(Effect.provide(layer))
   }
 )

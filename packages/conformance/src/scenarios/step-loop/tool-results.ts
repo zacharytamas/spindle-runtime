@@ -506,7 +506,7 @@ export const S15: Scenario = {
       const stored = {
         type: "file",
         id: expect.any(String),
-        path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
+        path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
         name: fresh.name,
         mimeType: fresh.mimeType,
         size: 8,
