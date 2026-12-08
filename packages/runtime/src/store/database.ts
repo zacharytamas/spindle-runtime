@@ -67,24 +67,35 @@ export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 // Design note rule 29: every store transaction marks the fiber it runs in, so a configuration read knows it is inside
 // one whatever services its caller holds. The mark closes at the end of the transaction, so a handle made inside it
 // and called later reads as any other caller does (audit fix round 1, P1).
-const StoreTransaction = Context.Reference<{ open: boolean } | undefined>("spindle/StoreTransaction", {
+interface Mark {
+  open: boolean
+  readonly committed: Array<Effect.Effect<void>>
+}
+const StoreTransaction = Context.Reference<Mark | undefined>("spindle/StoreTransaction", {
   defaultValue: () => undefined,
 })
 
 export const inStoreTransaction = Effect.map(StoreTransaction, (mark) => mark?.open === true)
+
+// M4-4 fix round 2, F9: what a transaction reports runs once its outermost transaction commits, so a rollback reports
+// nothing. Outside a store transaction it runs at once.
+export const afterCommit = (report: Effect.Effect<void>) =>
+  Effect.flatMap(StoreTransaction, (mark) =>
+    mark?.open ? Effect.sync(() => void mark.committed.push(report)) : report,
+  )
 
 // The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark.
 export const marked = (sql: SqlClient): SqlClient => {
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(StoreTransaction, (mark) => {
       if (mark?.open) return sql.withTransaction(effect)
-      const opened = { open: true }
+      const opened: Mark = { open: true, committed: [] }
       return Effect.ensuring(
         sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),
         Effect.sync(() => {
           opened.open = false
         }),
-      )
+      ).pipe(Effect.tap(() => Effect.all(opened.committed, { concurrency: 1, discard: true })))
     })
   return new Proxy(sql, {
     get: (target, key, receiver) => (key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver)),

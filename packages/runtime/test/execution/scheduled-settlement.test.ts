@@ -302,6 +302,26 @@ const sealedGiveUp = () => {
   }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
 }
 
+// Fix round 2, F9: a settlement that rolls back gives nothing up and logs nothing. The retry that commits logs once.
+const rolledBackGiveUp = () => {
+  const logs: string[] = []
+  return Effect.gen(function* () {
+    const { threadId } = yield* own
+    const sql = yield* SqlClient
+    const { id, flowId } = yield* lastClaim(threadId, "alarm")
+    yield* sql`CREATE TEMP TRIGGER fail_settlement BEFORE UPDATE OF run_state ON threads
+      WHEN NEW.run_state <> 'running' BEGIN SELECT RAISE(ABORT, 'rolled back'); END`
+    expect((yield* Effect.exit(settleLost(threadId, flowId)))._tag).toBe("Failure")
+    expect({ rows: yield* rowsOf(threadId), logs }).toMatchObject({ rows: [{ id, flow_id: flowId }], logs: [] })
+    yield* sql`DROP TRIGGER fail_settlement`
+    yield* settleLost(threadId, flowId)
+    expect({ rows: yield* rowsOf(threadId), logs }).toEqual({
+      rows: [],
+      logs: ["Effect alarm was given up after 5 attempts."],
+    })
+  }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
+}
+
 describe("scheduled effect settlement", () => {
   for (const ending of ["orderly exit", "initialization failure"] as const)
     it.effect(`${ending} before the handler releases its claim for one later attempt`, () => earlyEnd(ending))
@@ -324,4 +344,6 @@ describe("scheduled effect settlement", () => {
   it.effect("the effect's timeout covers validating its stored arguments", validationDeadline)
 
   it.effect("a settlement with no run redacts its give-up warning with the tree's classifications", sealedGiveUp)
+
+  it.effect("a settlement that rolls back logs no give-up warning until one commits", rolledBackGiveUp)
 })
