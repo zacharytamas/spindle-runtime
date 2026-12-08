@@ -14,6 +14,7 @@ import {
   fullSetOf,
   identitiesAt,
   nowMicros,
+  pendingEffect,
   pendingIn,
   queueHead,
   type RunRow,
@@ -24,7 +25,7 @@ import {
   startObligation,
   unyielding,
 } from "#runtime/store/database.ts"
-import { dueEffect, effectRows } from "#runtime/store/effects.ts"
+import { effectRows } from "#runtime/store/effects.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   type Claim,
@@ -368,7 +369,7 @@ const holdTrees = (sql: SqlClient) =>
 
 // How a claim starts its thread: a direct run, which starts no obligation, an ordinary start, an ordinary start whose
 // obligation its caller already read in this transaction, or a due effect's direct run, which a held tree refuses as it
-// refuses an ordinary start (server rule 37).
+// refuses an ordinary start (server rule 37). M4-4 fix round 1, F2: a stop's permit exempts no effect.
 type Start = "direct" | "start" | "obliged" | "effect"
 
 // Execution State section 4.3: a run starts from idle or failed.
@@ -384,8 +385,8 @@ const claiming = (sql: SqlClient) => (threadId: string, row: RunRow, claim: Clai
     const ordinary = start !== "direct"
     if (ordinary && claim.stop?.writing()) return "stopping" as const
     const root = yield* rootFacts(sql, threadId)
-    if (ordinary && root.held && !(yield* claim.stop?.exempt(threadId, root) ?? Effect.succeed(false)))
-      return "held" as const
+    const exempt = start === "effect" ? undefined : claim.stop?.exempt(threadId, root)
+    if (ordinary && root.held && !(yield* exempt ?? Effect.succeed(false))) return "held" as const
     if (root.scriptHolder !== null && root.scriptHolder !== claim.holder) return "foreign" as const
     const obligation = sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
     const obliged = start === "obliged" || (start === "start" && (yield* obligation).length > 0)
@@ -731,7 +732,7 @@ export const makeRunStore = (db: Database) => {
             UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
           SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,
             coalesce(sum(t.run_state <> 'running'
-              AND (${sql.literal(startObligation("t"))} OR ${dueEffect(sql, now)})), 0) AS waiting,
+              AND (${sql.literal(startObligation("t"))} OR ${pendingEffect(sql, now)})), 0) AS waiting,
             (SELECT r.work_held FROM threads s JOIN threads r ON r.id = s.root_id WHERE s.id = ${threadId}) AS held
           FROM tree JOIN threads t ON t.id = tree.id`
         return { running: row?.running ?? 0, waiting: row?.waiting ?? 0, held: row?.held === 1 }

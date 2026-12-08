@@ -1,6 +1,5 @@
 import type { ScheduledEffect } from "@standardagents/spec"
 import { Effect } from "effect"
-import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { SecretInArguments } from "#runtime/execution/admission.ts"
 import { holdsSecret } from "#runtime/execution/redact.ts"
@@ -39,10 +38,6 @@ interface EffectRow {
   readonly scheduled_at: number
   readonly created_at: number
 }
-
-// Rule 40: a thread's unclaimed effect that is due at now counts as pending work.
-export const dueEffect = (sql: SqlClient, now: number) => sql`(t.terminated_at IS NULL AND EXISTS (SELECT 1
-  FROM effects e WHERE e.thread_id = t.id AND e.flow_id IS NULL AND e.scheduled_at <= ${now}))`
 
 type ClaimRun = (
   threadId: string,
