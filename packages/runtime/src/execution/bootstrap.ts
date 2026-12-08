@@ -61,14 +61,17 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
 })
 
 // Rule 17 and decision D4: the rows of the request's child, redacted with what the parent classifies when the
-// transaction runs and with every value its transfers carry.
+// transaction runs and with every value its transfers carry. Fix round 2 and Codex PRRT_kwDOV8Uz-c7BB7H9: and with
+// every value the request holds, a deeper edge's included, which the immediate tree inherits as known. Only the edge a
+// value fills transfers it.
 const policyOf =
   (prepared: Prepared, frame: CreateFrame, request: EnvRequest, files: ReadonlyArray<unknown>) =>
   (_singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
       const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(), names: frame.secrets.names })
       const transfers = yield* transfersAt(sql, frame, prepared.relationship, prepared.child.qualifiedName)
-      const secrets = new Set([...classified, ...frame.secrets.values, ...transfers.map((row) => row.value)])
+      const posted = frame.gaps.values.values()
+      const secrets = new Set([...classified, ...frame.secrets.values, ...transfers.map((row) => row.value), ...posted])
       const { relationship, child } = prepared
       return yield* childRow(
         frame,
