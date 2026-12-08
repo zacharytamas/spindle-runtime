@@ -409,9 +409,10 @@ const relayedHeldInsert = () => {
   }).pipe(Effect.provide(worker({ waiting })))
 }
 
-// Fix round 3 recheck: a tool whose run is aborted while its schedule's schema runs gets HandleExpired, not the run's
-// interruption.
-const abortedDuringSchema = () => {
+// Fix round 3 recheck: a tool whose run ends while its schedule's schema runs gets what ended the run, never the run's
+// untagged interruption. A terminated direct run is FlowEnded.
+type SchemaEnding = "aborted run, schema accepts" | "aborted run, schema refuses" | "terminated direct run"
+const endedDuringSchema = (ending: SchemaEnding) => {
   const entered = gate()
   const go = gate()
   const done = gate()
@@ -419,13 +420,13 @@ const abortedDuringSchema = () => {
   const waits = z.object({ label: z.string() }).refine(async () => {
     entered.release()
     await go.opened
-    return true
+    return ending !== "aborted run, schema refuses"
   })
   const waiting = defineEffect("Waits to validate", waits, () => {})
   const schedule = defineTool({
     description: "Schedule an effect whose schema waits",
     execute: async (s: ThreadState) => {
-      outcome = await attempt(() => s.scheduleEffect("waiting", { label: "aborted" }))
+      outcome = await attempt(() => s.scheduleEffect("waiting", { label: "ended" }))
       done.release()
       return ok("ran")
     },
@@ -434,13 +435,24 @@ const abortedDuringSchema = () => {
   return Effect.gen(function* () {
     const state = yield* own
     const supervisor = yield* ThreadSupervisor
-    const send = yield* Effect.forkChild(supervisor.send(state.threadId, "start"))
+    const run =
+      ending === "terminated direct run"
+        ? Effect.promise(() => state.invokeTool("schedule", {}))
+        : supervisor.send(state.threadId, "start")
+    const fiber = yield* Effect.forkChild(run)
     yield* Effect.promise(() => entered.opened)
-    yield* supervisor.abortAll(true)
+    if (ending === "terminated direct run") yield* Effect.promise(() => state.terminate())
+    else yield* supervisor.abortAll(true)
     go.release()
     yield* Effect.promise(() => done.opened)
-    yield* Fiber.await(send)
-    expect({ outcome, rows: yield* rowsOf(state.threadId) }).toEqual({ outcome: "HandleExpired", rows: [] })
+    yield* Fiber.await(fiber)
+    const expected = {
+      "aborted run, schema accepts": "HandleExpired",
+      // The abort interrupts the validation, so its later refusal is never the answer, as with decide's provider.
+      "aborted run, schema refuses": "HandleExpired",
+      "terminated direct run": "FlowEnded",
+    }[ending]
+    expect({ outcome, rows: yield* rowsOf(state.threadId) }).toEqual({ outcome: expected, rows: [] })
   }).pipe(
     Effect.ensuring(Effect.sync(go.release)),
     Effect.provide(worker({ waiting }, { provider, tools: { schedule } })),
@@ -691,7 +703,10 @@ describe("scheduled effect admission", () => {
 
   it.effect("a relayed schedule whose insert waits past the handle's deadline rejects at it", relayedHeldInsert)
 
-  it.effect("a tool aborted while its schedule's schema runs gets HandleExpired", abortedDuringSchema)
+  for (const ending of ["aborted run, schema accepts", "aborted run, schema refuses", "terminated direct run"] as const)
+    it.effect(`a schedule whose run ends during its schema gets what ended it, ${ending}`, () =>
+      endedDuringSchema(ending),
+    )
 
   it.effect("stores the snapshot the schema did not see and validates it once per run", preprocessedArgs)
 
