@@ -195,11 +195,15 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
 
   // Rule 38 and defect 14: the receipt carries the effect and its flow, so a stale flow never consumes a replacement's row.
   // Fix round 2, F8: it returns a failure's warning redacted with the run's live set and everything its thread and tree
-  // classify when the receipt commits, so a value another handle classified during the run is redacted too.
+  // classify when the receipt commits, so a value another handle classified during the run is redacted too. A receipt
+  // whose row a terminate removed, or another flow claimed, says so and is stale, so its failure is not a problem.
   effectReceipt: Effect.fn("RunStore.effectReceipt")(
     function* (threadId: string, id: string, flowId: string, secrets: ChildSecrets, warning?: string) {
-      yield* sql`DELETE FROM effects WHERE id = ${id} AND flow_id = ${flowId}`
-      return warning === undefined ? undefined : redactor(yield* knownAt(sql, threadId, secrets))(warning)
+      const consumed = yield* sql`DELETE FROM effects WHERE id = ${id} AND flow_id = ${flowId} RETURNING id`
+      if (warning === undefined) return undefined
+      const stale = consumed.length === 0
+      const text = stale ? `${warning} Its row was already removed or claimed by another run.` : warning
+      return { text: redactor(yield* knownAt(sql, threadId, secrets))(text), stale }
     },
     sql.withTransaction,
     unyielding,

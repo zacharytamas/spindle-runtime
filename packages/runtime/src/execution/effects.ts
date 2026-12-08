@@ -70,7 +70,7 @@ export const effectExecution = (row: ClaimedEffect) =>
       const warning = ending === "returned" ? undefined : `Effect ${row.target} ${ending}`
       const { thread, execution, secrets } = context
       // Fix round 2, F8: the receipt redacts the warning with what the run and its thread classify when it commits.
-      const redacted = yield* (yield* RunStore).effectReceipt(thread.id, row.id, execution.flowId, secrets, warning)
-      if (redacted !== undefined) yield* Effect.logWarning(redacted)
+      const receipt = yield* (yield* RunStore).effectReceipt(thread.id, row.id, execution.flowId, secrets, warning)
+      if (receipt !== undefined) yield* (receipt.stale ? Effect.logInfo : Effect.logWarning)(receipt.text)
     }),
   )

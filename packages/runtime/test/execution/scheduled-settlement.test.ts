@@ -386,6 +386,27 @@ const failedSibling = () => {
   }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
 }
 
+// Bugbot on 93a9d99c, the operator's call: a receipt whose flow no longer holds the row consumes nothing, and its failure
+// says why and is stale, so it is logged at Info rather than as a warning.
+const staleReceipt = () =>
+  Effect.gen(function* () {
+    const { threadId } = yield* own
+    const id = yield* seedEffect(threadId)
+    const flowId = crypto.randomUUID()
+    const holder = (yield* ThreadSupervisor).holderId
+    expect(yield* RunStore.use((s) => s.claimEffect(threadId, { holder, flowId }))).toBeDefined()
+    const none = { values: new Set<string>(), names: new Set<string>() }
+    const receipt = (flow: string) =>
+      RunStore.use((s) => s.effectReceipt(threadId, id, flow, none, "Effect alarm threw."))
+    expect(yield* receipt(crypto.randomUUID())).toEqual({
+      text: "Effect alarm threw. Its row was already removed or claimed by another run.",
+      stale: true,
+    })
+    expect(yield* rowsOf(threadId)).toMatchObject([{ id, flow_id: flowId }])
+    expect(yield* receipt(flowId)).toEqual({ text: "Effect alarm threw.", stale: false })
+    expect(yield* rowsOf(threadId)).toEqual([])
+  }).pipe(Effect.provide(worker()))
+
 describe("scheduled effect settlement", () => {
   it.effect("a settlement and a claim search their thread's effects by flow", indexedByFlow)
 
@@ -416,4 +437,6 @@ describe("scheduled effect settlement", () => {
   it.effect("a nested settlement that rolls back inside a committed transaction logs nothing", nestedRollback)
 
   it.effect("a failed sibling savepoint keeps a committed settlement's warning", failedSibling)
+
+  it.effect("a receipt whose flow no longer holds the row consumes nothing and is stale", staleReceipt)
 })
