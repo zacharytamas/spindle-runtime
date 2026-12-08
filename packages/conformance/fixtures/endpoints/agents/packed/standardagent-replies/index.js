@@ -52,3 +52,7 @@ export const threadEndpoints = {
       { access: "public" },
     ),
 }
+
+export const effects = {
+  alarm: async () => (await import("../../effects/alarm.ts")).default,
+}
