@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineEffect, defineHandler, type ThreadState } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Clock, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
@@ -354,6 +354,28 @@ const relayedSnapshot = () =>
     ])
   }).pipe(Effect.provide(worker()))
 
+// Fix round 3, finding 2: a relayed schedule waits for its schema no longer than the handle's deadline.
+const relayedStuckSchema = () => {
+  const never = z.object({ label: z.string() }).refine(() => new Promise<boolean>(() => {}))
+  const stuck = defineEffect("Never validates", never, () => {})
+  return Effect.gen(function* () {
+    const thread = yield* createThread("assistant")
+    const clock = yield* Clock.Clock
+    const callback = new Callback(clock.monotonicTimeNanosUnsafe() + 250_000_000n, undefined, clock)
+    const control = (yield* ThreadSupervisor).control(thread.id)
+    const { state } = yield* atRest(thread, control, { learn: true, callback })
+    const child = yield* seedChild(thread.id, "assistant")
+    const handle = yield* Effect.promise(() => childHandle(state, child.id))
+    const receipt = attempt(() => handle.scheduleEffect("stuck", { label: "late" }))
+    const now = () => Promise.race([receipt, Promise.resolve("pending")])
+    yield* TestClock.adjust("249 millis")
+    expect(yield* Effect.promise(now)).toBe("pending")
+    yield* TestClock.adjust("2 millis")
+    expect(yield* Effect.promise(now)).toBe("HandleExpired")
+    expect(yield* rowsOf(child.id)).toEqual([])
+  }).pipe(Effect.provide(worker({ stuck })))
+}
+
 // Fix round 1, F6: the schema validates its own copy, so a preprocessor that edits its input changes neither the stored
 // snapshot nor the run's one validation of it.
 const preprocessedArgs = () => {
@@ -593,6 +615,8 @@ describe("scheduled effect admission", () => {
   it.effect("resolves a name in the writer's namespace through a handle on another package's thread", writerNamespace)
 
   it.effect("a relayed schedule stores the arguments as they were at the call", relayedSnapshot)
+
+  it.effect("a relayed schedule whose schema never settles rejects at the handle's deadline", relayedStuckSchema)
 
   it.effect("stores the snapshot the schema did not see and validates it once per run", preprocessedArgs)
 
