@@ -27,6 +27,15 @@ export default defineConfig({
     // Promise-returning ThreadState methods and definition callbacks rely on. The preset's own
     // typescript/promise-function-async asks for async on these functions, the opposite of this rule.
     "require-await": "off",
+    // The four rules below are off because their autofixes, which the agent edit hook applies, break code here.
+    // Off: the fix turns `type` into `interface`, and an interface lacks the index signature a Record constraint needs.
+    "typescript/consistent-type-definitions": "off",
+    // Off: the fix rewrites any "utf8" string literal, including data such as an env var name, not only encoding names.
+    "unicorn/text-encoding-identifier-case": "off",
+    // Off: the fix turns `() => undefined` into a void callback and drops `return undefined`, which changes inferred types.
+    "unicorn/no-useless-undefined": "off",
+    // Off: the fix turns str.charAt(i), a string, into str.at(i), a string | undefined.
+    "unicorn/prefer-at": "off",
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",
@@ -56,6 +65,9 @@ export default defineConfig({
         ],
         // A scenario test checks several facets of one run. Past 10, split the test or exempt its file with a reason.
         "vitest/max-expects": ["error", { max: 10 }],
+        // Off: the fix titles a describe with a function, and Vitest prints that function's runtime name. Functions
+        // built by Effect.fn have none, so tests print as <anonymous>, and a rename renames the tests the ledger maps.
+        "vitest/prefer-describe-function-title": "off",
       },
     },
     {
