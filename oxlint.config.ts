@@ -40,6 +40,14 @@ export default defineConfig({
   },
   overrides: [
     {
+      files: vitest.overrides?.[0]?.files ?? [],
+      plugins: ["vitest"],
+      rules: {
+        // @effect/vitest runs a test body through it.effect and it.live.
+        "vitest/no-standalone-expect": ["error", { additionalTestBlockFunctions: ["it.effect", "it.live"] }],
+      },
+    },
+    {
       files: ["packages/runtime/**"],
       rules: {
         "spindle/no-node-spawn": "error",
