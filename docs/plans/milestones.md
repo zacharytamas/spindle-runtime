@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-5, the ledger has 1013 statements: 616 covered, 33 partial, 279 planned, 58 deferred, and 27 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. Its fix rounds 1 and 2 change no status. 2087 tests in 158 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-5, the ledger has 1013 statements: 616 covered, 33 partial, 279 planned, 58 deferred, and 27 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. Its fix rounds 1 to 3 change no status. 2091 tests in 158 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
