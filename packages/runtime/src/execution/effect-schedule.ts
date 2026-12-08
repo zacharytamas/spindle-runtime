@@ -1,8 +1,7 @@
 import type { NamespaceContext, ThreadState, ToolArgs } from "@standardagents/spec"
 import { Context, Effect, Predicate, Result } from "effect"
-import { untilChainAbort } from "#runtime/execution/abort-link.ts"
 import { SecretInArguments } from "#runtime/execution/admission.ts"
-import { spanned } from "#runtime/execution/call-context.ts"
+import { withinCall } from "#runtime/execution/decide.ts"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import type { StateContext } from "#runtime/execution/thread-state.ts"
 import { QueueRefused } from "#runtime/execution/tools.ts"
@@ -84,18 +83,6 @@ const validated = async ({ schema, args }: Schedule) => {
   if (parsed?.success !== true) throw new InvalidArguments({ message: mismatch })
 }
 
-// Fix round 3, finding 2: the wait for the schema ends at the handle's deadline and at the abort of a flow of its chain,
-// as decide's wait for its provider does (rules C29 and C42), so a validator that never settles holds no caller past them.
-const validatedWithin = (state: StateContext, call: Schedule) =>
-  untilChainAbort(
-    state.authority?.chain ?? state.chain ?? [],
-    spanned(
-      state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos,
-      Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) }),
-    ),
-    () => undefined,
-  )
-
 interface Bridge {
   readonly check: () => void
   readonly origin: WriteOrigin
@@ -117,7 +104,14 @@ export const effectMethods = (
       const call = taken(state, registry, name, args, delay)
       if (call instanceof Error) throw call
       return bridge.run(
-        Effect.andThen(validatedWithin(state, call), runs.scheduleEffect(threadId, call, bridge.origin, state.secrets)),
+        Effect.andThen(
+          // Fix round 3, F2: a validator that never settles holds no caller past the handle's deadline.
+          withinCall(
+            state,
+            Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) }),
+          ),
+          runs.scheduleEffect(threadId, call, bridge.origin, state.secrets),
+        ),
       )
     },
     getScheduledEffects: (name) =>
