@@ -574,7 +574,9 @@ describe("bootstrap confidentiality", () => {
       }).pipe(Effect.provide(layer))
     }),
   )
+})
 
+describe("bootstrap deeper values", () => {
   it.live("redacts a deeper edge's posted value from the direct child's rows and transfers it at that edge alone", () =>
     withDatabaseFile((db) => {
       const leaf = defineAgent({ name: "leaf", sideA: { prompt: "notes" }, sideB: { human: true } })
