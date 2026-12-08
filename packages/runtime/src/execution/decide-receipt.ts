@@ -206,8 +206,10 @@ const answerSchema = (question: DecisionQuestion): AnswerSchema => {
 // is answered with its kind and no other is, token counts are numbers, keys come from the question's options or levels,
 // a score lies within its levels, and every probability and confidence lies in [0, 1].
 const resultSchema = (questions: DecisionQuestions) => {
-  const answers: Record<string, AnswerSchema> = {}
-  for (const [id, question] of Object.entries(questions)) answers[id] = answerSchema(question)
+  // Own entries only: an assignment loop would hand a question named `__proto__` to the prototype setter.
+  const answers: Record<string, AnswerSchema> = Object.fromEntries(
+    Object.entries(questions).map(([id, question]) => [id, answerSchema(question)]),
+  )
   return specOf<DecisionResult>()(
     open({
       model: Schema.String,
@@ -223,6 +225,7 @@ const resultSchema = (questions: DecisionQuestions) => {
 export const expectedOf = (questions: DecisionQuestions) => ({
   echo: echoesOf(questions),
   schema: resultSchema(questions),
+  ids: Object.keys(questions),
 })
 type Expected = ReturnType<typeof expectedOf>
 
@@ -247,8 +250,18 @@ export const screen = (
 }
 
 // F8: decoding validates only. The caller gets the plain copy it checked.
+// Final check: a struct with no fields accepts any object, so the answers' own keys must be exactly the questions asked,
+// the empty set included.
+const answersExactly = (plain: unknown, ids: ReadonlyArray<string>) => {
+  const answers = Predicate.isObject(plain) ? Reflect.get(plain, "answers") : undefined
+  if (!Predicate.isObject(answers)) return false
+  const keys = Object.keys(answers)
+  return keys.length === ids.length && everyIndex(keys, (key) => ids.includes(key))
+}
+
 export const answersRequest = <Q extends DecisionQuestions>(
   plain: unknown,
-  { schema }: Expected,
+  { schema, ids }: Expected,
 ): plain is DecisionResult<Q> =>
+  answersExactly(plain, ids) &&
   Result.isSuccess(Schema.decodeUnknownResult(schema, { onExcessProperty: "error" })(plain))

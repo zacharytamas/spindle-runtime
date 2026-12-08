@@ -3,7 +3,16 @@ import type { DecisionResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { attempt } from "#conformance/scenarios/harness.ts"
-import { adapter, answer, decisionLayer, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
+import {
+  adapter,
+  answer,
+  decisionLayer,
+  optionsFor,
+  requestFor,
+  resting,
+} from "#runtime/test/execution/decide-fixtures.ts"
+
+const misanswered = ["DecisionFailed", "The decision provider returned a result that does not answer the request"]
 
 // Fix round 1, F8: a provider is in-process code, so it can return any shape. Each of these misanswers the request.
 const raw =
@@ -19,8 +28,9 @@ function malformedResults(): Record<string, DecisionStep> {
     "no usage": raw({ model: result.model, answers: result.answers }),
     "no answers": answers({}),
     "missing answer": answers({ route, grade }),
-    "extra answer": answers({ route, grade, ready, other: ready }),
-    "wrong kind": answers({ route, grade, ready: route }),
+    // Final check: a fresh answer object, so these reach the schema instead of the plain-JSON alias refusal.
+    "extra answer": answers({ route, grade, ready, other: structuredClone(ready) }),
+    "wrong kind": answers({ route, grade, ready: structuredClone(route) }),
     "P(true) above 1": answers({ route, grade, ready: { type: "boolean", probability: 1.5 } }),
     "negative probability": answers({ route: { ...route, probabilities: { left: -0.1, middle: 1 } }, grade, ready }),
     "confidence above 1": answers({ route, grade: { ...grade, confidence: 1.01 }, ready }),
@@ -70,12 +80,52 @@ describe("decision result", () => {
       const state = yield* resting
       const cases = malformedResults()
       const outcomes = yield* Effect.promise(async () => {
-        const seen: Record<string, string> = {}
+        const seen: Record<string, unknown> = {}
         for (const [name, step] of Object.entries(cases))
-          seen[name] = await attempt(() => state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)))
+          seen[name] = await state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)).then(
+            () => "done",
+            (error: unknown) => [Reflect.get(Object(error), "_tag"), Reflect.get(Object(error), "message")],
+          )
         return seen
       })
-      expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
+      expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, misanswered])))
+    }).pipe(Effect.provide(decisionLayer)),
+  )
+
+  // Final check, F8: the answers are exactly the questions asked. An empty request takes only an empty answer map, and a
+  // question named `__proto__` is held to like any other.
+  it.effect("answers exactly the questions asked, for an empty request and a question named __proto__", () =>
+    Effect.gen(function* () {
+      const state = yield* resting
+      const { ready } = requestFor().questions
+      const result = answer()
+      const yes = { type: "boolean", probability: 0.9 }
+      // JSON.parse makes `__proto__` an own key, as a caller's parsed request would have it.
+      const asked = JSON.parse(`{"ready":${JSON.stringify(ready)},"__proto__":${JSON.stringify(ready)}}`)
+      const proto = (given: string) => JSON.parse(`{"ready":${JSON.stringify(yes)}${given}}`)
+      const call = (questions: object, answers: object) =>
+        state
+          .decide({
+            ...optionsFor(new ScriptedDecisionProvider([raw({ ...result, answers })]).factory),
+            questions,
+          } as never)
+          .then(
+            () => "done",
+            (error: unknown) => Reflect.get(Object(error), "_tag"),
+          )
+      const outcomes = yield* Effect.promise(async () => ({
+        emptyWithAnswers: await call({}, result.answers),
+        emptyWithNone: await call({}, {}),
+        protoComplete: await call(asked, proto(`,"__proto__":${JSON.stringify(yes)}`)),
+        protoIncomplete: await call(asked, proto("")),
+      }))
+      expect(Object.hasOwn(asked, "__proto__")).toBe(true)
+      expect(outcomes).toEqual({
+        emptyWithAnswers: "DecisionFailed",
+        emptyWithNone: "done",
+        protoComplete: "done",
+        protoIncomplete: "DecisionFailed",
+      })
     }).pipe(Effect.provide(decisionLayer)),
   )
 
