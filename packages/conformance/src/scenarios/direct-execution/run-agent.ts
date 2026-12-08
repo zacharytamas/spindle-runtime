@@ -406,10 +406,11 @@ export const DE10: Scenario = {
           release.release()
         }
         await running
-        await waitForAdmission(
-          async () =>
-            (await peer.inspect(thread)).status.state === "idle" && (await peer.inspect(thread)).queue.length === 0,
-        )
+        // One inspection, so idle and the empty queue hold at the same moment.
+        await waitForAdmission(async () => {
+          const { status, queue } = await peer.inspect(thread)
+          return status.state === "idle" && queue.length === 0
+        })
         expect(receivedSingle).toEqual(["for-single"])
         expect(receivedDual).toEqual(["a:for-dual", "b:from-dual-a"])
         expect((await peer.inspect(thread)).values).toMatchObject({ handled_by: "single_handler" })
