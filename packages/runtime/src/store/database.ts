@@ -45,6 +45,12 @@ export const startObligation = (alias: string) =>
     WHERE q.thread_id = ${alias}.id AND q.disposition = 'pending' AND q.wake = 1)
     OR (${alias}.parent_id IS NOT NULL AND ${alias}.initialized_at IS NULL)))`
 
+// Server rule 23: a thread at rest that a scan may claim. Its tree is not held, and a tree whose settings name a local
+// provider is claimed only by the holder that installed it.
+export const resting = (sql: SqlClient, holder: string | undefined) => sql`t.run_state <> 'running'
+  AND NOT EXISTS (SELECT 1 FROM threads r WHERE r.id = t.root_id
+    AND (r.work_held = 1 OR (r.script_holder IS NOT NULL AND r.script_holder IS NOT ${holder ?? null})))`
+
 // A synchronous queueTool call must find the shared connection free between fiber turns.
 export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provideService(effect, Scheduler.PreventSchedulerYield, true)
