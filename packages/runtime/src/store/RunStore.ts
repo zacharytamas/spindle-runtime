@@ -582,7 +582,7 @@ export const makeRunStore = (db: Database) => {
       // 38 and defect 14: an effect the flow claimed and did not consume returns to unclaimed, so it runs again.
       if (row.flow_id !== null) {
         for (const run of yield* wait.releaseFlow(row.flow_id)) facts.served?.(run.id, run.flow_id)
-        yield* sql`UPDATE effects SET flow_id = NULL WHERE flow_id = ${row.flow_id}`
+        yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${row.flow_id}`
       }
       const released = yield* release(sql, threadId, row, next, facts)
       // New senders behind a direct call await the normal run that will take their entries.
