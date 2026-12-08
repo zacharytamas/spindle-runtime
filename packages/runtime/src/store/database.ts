@@ -47,10 +47,12 @@ export const startObligation = (alias: string) =>
     OR (${alias}.parent_id IS NOT NULL AND ${alias}.initialized_at IS NULL)))`
 
 // Server rule 40: a thread's effect that is due at now, or that a run claimed, is pending work. M4-4 fix round 1, F3: the
-// quiet check and a blocking wait's stall check both count it.
+// quiet check and a blocking wait's stall check both count it. Fix round 2, F3: a due effect on a held tree cannot run
+// until a human's send, so it is not pending work, and a blocking parent waiting on it gets the stalled outcome.
 export const pendingEffect = (sql: SqlClient, now: number, alias = "t") =>
   sql`(${sql.literal(alias)}.terminated_at IS NULL AND EXISTS (SELECT 1 FROM effects e
-    WHERE e.thread_id = ${sql.literal(alias)}.id AND (e.flow_id IS NOT NULL OR e.scheduled_at <= ${now})))`
+    WHERE e.thread_id = ${sql.literal(alias)}.id AND (e.flow_id IS NOT NULL OR (e.scheduled_at <= ${now}
+      AND NOT EXISTS (SELECT 1 FROM threads r WHERE r.id = ${sql.literal(alias)}.root_id AND r.work_held = 1)))))`
 
 // Server rule 23: a thread at rest that a scan may claim. Its tree is not held, and a tree whose settings name a local
 // provider is claimed only by the holder that installed it.

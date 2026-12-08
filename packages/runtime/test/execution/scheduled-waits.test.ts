@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineEffect, type ThreadState } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate } from "#conformance/scenarios/harness.ts"
@@ -122,8 +122,60 @@ const dueAnswer = () => {
   }).pipe(Effect.provide(makeLayer(fx.setup)))
 }
 
+// Fix round 2, F3: after the first Ctrl-C, a held child whose only work left is a due effect cannot answer, so its
+// blocking parent gets the ordinary stalled-child outcome and settles. The effect waits for the human's next send.
+const heldDueEffect = () => {
+  const entered = gate()
+  const leave = gate()
+  let completed = 0
+  const fx = upwardSetup([calls("schedule")], {
+    tools: {
+      schedule: fnTool(async (s) => {
+        await s.scheduleEffect("finish_later", {})
+        entered.release()
+        await leave.opened
+      }),
+    },
+    setup: {
+      side: blockingAsker,
+      provider: new ScriptedProvider([{ toolCalls: [createCall("asker", "request", { topic: "task" })] }]),
+      effects: {
+        finish_later: defineEffect("Return the result", async (s: ThreadState) => {
+          completed++
+          await s.stopSession({ result: "effect during hold" })
+        }),
+      },
+    },
+  })
+  return Effect.gen(function* () {
+    const parent = yield* own
+    const sql = yield* SqlClient
+    const run = yield* Effect.forkChild(sendMessage(parent.threadId, "start", { stepCap: 1 }))
+    yield* Effect.promise(() => entered.opened)
+    expect(yield* ThreadSupervisor.use((s) => s.stopAll)).toBe(true)
+    leave.release()
+    yield* Fiber.join(run).pipe(Effect.timeout("10 seconds"))
+    const [child] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE parent_id=${parent.threadId}`
+    expect.assert(child)
+    const [answer] = yield* results(parent.threadId)
+    expect({
+      completed,
+      answer: answer?.content,
+      root: yield* row(parent.threadId),
+      effects: yield* rowsOf(child.id),
+    }).toMatchObject({
+      completed: 0,
+      answer: expect.stringMatching(/nothing left to run/),
+      root: { work_held: 1, run_state: "idle" },
+      effects: [{ name: "finish_later", flow_id: null }],
+    })
+  }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(makeLayer(fx.setup)))
+}
+
 describe("scheduled effects and blocking waits", () => {
   it.live("a hold that commits after the due scan keeps a blocking child's effect from running", holdAfterScan, 15_000)
 
   it.live("a blocking parent waits for the answer its child's due effect delivers", dueAnswer, 15_000)
+
+  it.live("a held child's only due effect gives its blocking parent the stalled outcome", heldDueEffect, 15_000)
 })
