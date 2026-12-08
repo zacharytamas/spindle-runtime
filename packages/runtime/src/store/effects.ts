@@ -15,7 +15,7 @@ import {
   resting,
   unyielding,
 } from "#runtime/store/database.ts"
-import type { Claim, Claimed, WriteOrigin } from "#runtime/store/model.ts"
+import { type Claim, type Claimed, InvalidArguments, type WriteOrigin } from "#runtime/store/model.ts"
 import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts"
 
 // Rule 36 and defect 14: what a schedule stores, the name as the caller wrote it, the qualified target that name
@@ -82,6 +82,8 @@ export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string,
     yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${flowId}`
   })
 
+const tooLate = "scheduleEffect takes a delay that ends before the latest time Spindle can store"
+
 // Rule 36: the row is fenced on the caller's origin. Fix round 1, F7 and F8: its name, target and arguments are checked
 // at commit against everything known then, so a value another handle classified after this one's set was made is
 // refused too.
@@ -95,13 +97,16 @@ const admission = ({ sql, selectRun, fence }: Database) =>
       if (holdsSecret(known, effect.args, effect.name, effect.target)) return yield* new SecretInArguments()
       const id = crypto.randomUUID()
       const now = yield* nowMicros
+      // Fix round 3, F3: a time SQLite cannot return as a safe integer would make the thread's schedule unreadable.
+      const scheduledAt = now + Math.round(effect.delay * 1000)
+      if (!Number.isSafeInteger(scheduledAt)) return yield* new InvalidArguments({ message: tooLate })
       yield* sql`INSERT INTO effects ${sql.insert({
         id,
         thread_id: threadId,
         name: effect.name,
         target: effect.target,
         args: JSON.stringify(effect.args),
-        scheduled_at: now + Math.round(effect.delay * 1000),
+        scheduled_at: scheduledAt,
         created_at: now,
       })}`
       const late = yield* fence(threadId, row, origin)

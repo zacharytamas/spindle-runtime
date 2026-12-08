@@ -215,6 +215,17 @@ const expiredOrigin = () =>
     expect(yield* rowsOf(thread.id)).toEqual([])
   }).pipe(Effect.provide(worker()))
 
+// Fix round 3, F3: a delay whose time SQLite cannot return as a safe integer is refused, so the schedule stays readable.
+const unstorableDelay = () =>
+  Effect.gen(function* () {
+    const state = yield* own
+    yield* Effect.promise(async () => {
+      const id = await state.scheduleEffect("alarm", { label: "soon" }, 1000)
+      expect(await attempt(() => state.scheduleEffect("alarm", { label: "far" }, 1e13))).toBe("InvalidArguments")
+      expect((await state.getScheduledEffects()).map((effect) => effect.id)).toEqual([id])
+    })
+  }).pipe(Effect.provide(worker()))
+
 const delayUnits = () =>
   Effect.gen(function* () {
     yield* TestClock.adjust("123 millis")
@@ -559,6 +570,8 @@ describe("scheduled effect admission", () => {
   it.effect("fences an endpoint schedule when its request expires during the insert wait", expiredOrigin)
 
   it.effect("converts the millisecond delay to epoch microseconds on the returned record", delayUnits)
+
+  it.effect("refuses a delay past the latest storable time and keeps the schedule readable", unstorableDelay)
 
   it.effect("lists unclaimed effects in time order and cancels only this thread's unclaimed rows", inspectAndCancel)
 
