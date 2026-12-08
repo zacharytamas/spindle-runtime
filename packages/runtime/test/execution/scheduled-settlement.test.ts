@@ -6,8 +6,10 @@ import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { settleOrphan } from "#runtime/execution/tree-work.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { pending, polls } from "#runtime/test/execution/durable-work-fixtures.ts"
 import { alarm, own, rowsOf, seedEffect, warnings, worker } from "#runtime/test/execution/scheduled-fixtures.ts"
 import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
@@ -271,6 +273,35 @@ const validationDeadline = () => {
   )
 }
 
+// Fix round 2, F8 and F9: a row on its fifth claim, which the next settlement gives up.
+const lastClaim = Effect.fn(function* (thread: string, name: string) {
+  const id = yield* seedEffect(thread, { name })
+  yield* SqlClient.use((sql) => sql`UPDATE effects SET attempts=4 WHERE id=${id}`)
+  const flowId = crypto.randomUUID()
+  const holder = (yield* ThreadSupervisor).holderId
+  expect(yield* RunStore.use((s) => s.claimEffect(thread, { holder, flowId }))).toBeDefined()
+  return { id, flowId }
+})
+
+const settleLost = (thread: string, flowId: string) => Effect.flatMap(RunStore, (s) => settleOrphan(s, thread, flowId))
+
+// Fix round 2, F8: a settlement with no run behind it gives the effect up with a warning redacted with what its tree's
+// admissions sealed.
+const sealedGiveUp = () => {
+  const logs: string[] = []
+  return Effect.gen(function* () {
+    const { threadId } = yield* own
+    const sealed = crypto.randomUUID()
+    const { flowId } = yield* lastClaim(threadId, `${sealed}_job`)
+    yield* ThreadStore.use((s) => s.classify(threadId, new Set([sealed])))
+    yield* settleLost(threadId, flowId)
+    expect({ rows: yield* rowsOf(threadId), logs }).toEqual({
+      rows: [],
+      logs: ["Effect [redacted]_job was given up after 5 attempts."],
+    })
+  }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
+}
+
 describe("scheduled effect settlement", () => {
   for (const ending of ["orderly exit", "initialization failure"] as const)
     it.effect(`${ending} before the handler releases its claim for one later attempt`, () => earlyEnd(ending))
@@ -291,4 +322,6 @@ describe("scheduled effect settlement", () => {
   )
 
   it.effect("the effect's timeout covers validating its stored arguments", validationDeadline)
+
+  it.effect("a settlement with no run redacts its give-up warning with the tree's classifications", sealedGiveUp)
 })

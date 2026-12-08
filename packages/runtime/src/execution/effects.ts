@@ -3,7 +3,6 @@ import { Effect, Result } from "effect"
 import { Callback } from "#runtime/execution/callback.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { effectNamed } from "#runtime/execution/effect-schedule.ts"
-import { redactor } from "#runtime/execution/redact.ts"
 import type { ToolContext } from "#runtime/execution/tools.ts"
 import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
@@ -68,9 +67,10 @@ export const effectExecution = (row: ClaimedEffect) =>
     Effect.gen(function* () {
       const ending = yield* attempt(row, context)
       if (ending === undefined) return
-      yield* (yield* RunStore).effectReceipt(row.id, context.execution.flowId)
-      // Fix round 1, F8: the name is redacted with what the run classifies when it warns.
-      const redact = redactor(context.secrets.values)
-      if (ending !== "returned") yield* Effect.logWarning(redact(`Effect ${row.target} ${ending}`))
+      const warning = ending === "returned" ? undefined : `Effect ${row.target} ${ending}`
+      const { thread, execution, secrets } = context
+      // Fix round 2, F8: the receipt redacts the warning with what the run and its thread classify when it commits.
+      const redacted = yield* (yield* RunStore).effectReceipt(thread.id, row.id, execution.flowId, secrets, warning)
+      if (redacted !== undefined) yield* Effect.logWarning(redacted)
     }),
   )

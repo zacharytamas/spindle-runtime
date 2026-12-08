@@ -5,7 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { attempt, project } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, project } from "#conformance/scenarios/harness.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
@@ -488,6 +488,35 @@ const classifiedLater = () =>
     expect(yield* rowsOf(childId)).toMatchObject([{ id, name: `${marker}_job`, args: JSON.stringify(args) }])
   }).pipe(Effect.provide(worker({ [`${marker}_job`]: alarm() })))
 
+// Fix round 2, F8: the run's warning is redacted when its receipt commits, so a value another handle classified while
+// the handler ran is redacted too.
+const classifiedDuringRun = () => {
+  const logs: string[] = []
+  const entered = gate()
+  const leave = gate()
+  return Effect.gen(function* () {
+    const state = yield* own
+    yield* Effect.promise(() => state.scheduleEffect(`${marker}_job`, { label: "ordinary" }))
+    yield* polls
+    yield* Effect.promise(() => entered.opened)
+    yield* Effect.promise(() => state.setEnv("KEY", marker, { type: "secret" }))
+    leave.release()
+    yield* settled(state.threadId)
+    expect({ rows: yield* rowsOf(state.threadId), logs }).toEqual({ rows: [], logs: ["Effect [redacted]_job threw."] })
+  }).pipe(
+    Effect.ensuring(Effect.sync(leave.release)),
+    Effect.provide(
+      worker({
+        [`${marker}_job`]: alarm(async () => {
+          entered.release()
+          await leave.opened
+          throw new Error("ordinary failure")
+        }),
+      }).pipe(Layer.provideMerge(warnings(logs))),
+    ),
+  )
+}
+
 // Fix round 2, F8: arguments JSON cannot hold are refused with fixed text, so neither a key nor a thrown message that
 // another handle classified reaches the caller of an older handle.
 const notJsonText = () =>
@@ -550,6 +579,8 @@ describe("scheduled effect admission", () => {
   it.effect("redacts the effect's name in its warning with the classifications at the warning", classifiedWarning)
 
   it.effect("redacts a listed name and arguments with the classifications at the read", classifiedLater)
+
+  it.effect("redacts a warning with a value another handle classified while the handler ran", classifiedDuringRun)
 
   it.effect("refuses arguments JSON cannot hold with fixed text", notJsonText)
 })

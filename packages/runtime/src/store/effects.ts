@@ -53,20 +53,6 @@ type ClaimRun = (
 // run first, so an initializer that always fails, or a handler that always kills its process, stops replaying.
 const ATTEMPTS = 5
 
-// Rule 38 and defect 14: a settlement returns the rows its flow claimed and did not consume, so each runs again. F9: a row
-// that used its last attempt is deleted instead, with a warning that names it with what its thread classifies now.
-export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string) =>
-  Effect.gen(function* () {
-    const spent = yield* sql<{ target: string }>`DELETE FROM effects
-      WHERE thread_id = ${threadId} AND flow_id = ${flowId} AND attempts >= ${ATTEMPTS} RETURNING target`
-    if (spent.length > 0) {
-      const redact = redactor(yield* classifiedAt(sql, threadId, { values: new Set(), names: new Set() }))
-      for (const { target } of spent)
-        yield* Effect.logWarning(redact(`Effect ${target} was given up after ${ATTEMPTS} attempts.`))
-    }
-    yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${flowId}`
-  })
-
 // Fix round 2, F7 and F8: everything classified for a thread's effects when the caller's transaction reads it, the
 // caller's live set with the thread's classified rows, a crossing's full set, and what its tree's admissions sealed.
 const knownAt = (sql: SqlClient, threadId: string, secrets: ChildSecrets, origin?: WriteOrigin) =>
@@ -75,6 +61,23 @@ const knownAt = (sql: SqlClient, threadId: string, secrets: ChildSecrets, origin
     const full = origin && (yield* fullSetOf(sql, origin))
     for (const value of [...(full ?? []), ...(yield* classifiedOf(sql, threadId))]) known.add(value)
     return known
+  })
+
+const noSecrets: ChildSecrets = { values: new Set(), names: new Set() }
+
+// Rule 38 and defect 14: a settlement returns the rows its flow claimed and did not consume, so each runs again. F9: a row
+// that used its last attempt is deleted instead, with a warning. Fix round 2, F8: the warning is redacted with the run's
+// live set, when a run settles, and everything its thread and tree classify.
+export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string, secrets = noSecrets) =>
+  Effect.gen(function* () {
+    const spent = yield* sql<{ target: string }>`DELETE FROM effects
+      WHERE thread_id = ${threadId} AND flow_id = ${flowId} AND attempts >= ${ATTEMPTS} RETURNING target`
+    if (spent.length > 0) {
+      const redact = redactor(yield* knownAt(sql, threadId, secrets))
+      for (const { target } of spent)
+        yield* Effect.logWarning(redact(`Effect ${target} was given up after ${ATTEMPTS} attempts.`))
+    }
+    yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${flowId}`
   })
 
 // Rule 36: the row is fenced on the caller's origin. Fix round 1, F7 and F8: its name, target and arguments are checked
@@ -182,8 +185,14 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
   ),
 
   // Rule 38 and defect 14: the receipt carries the effect and its flow, so a stale flow never consumes a replacement's row.
+  // Fix round 2, F8: it returns a failure's warning redacted with the run's live set and everything its thread and tree
+  // classify when the receipt commits, so a value another handle classified during the run is redacted too.
   effectReceipt: Effect.fn("RunStore.effectReceipt")(
-    (id: string, flowId: string) => sql`DELETE FROM effects WHERE id = ${id} AND flow_id = ${flowId}`,
+    function* (threadId: string, id: string, flowId: string, secrets: ChildSecrets, warning?: string) {
+      yield* sql`DELETE FROM effects WHERE id = ${id} AND flow_id = ${flowId}`
+      return warning === undefined ? undefined : redactor(yield* knownAt(sql, threadId, secrets))(warning)
+    },
+    sql.withTransaction,
     unyielding,
   ),
 })
