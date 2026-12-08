@@ -277,6 +277,19 @@ const taken = <Q extends DecisionQuestions>(options: DecideOptions<Q>): DecideOp
   return { provider, model, ...copied, ...(signal && { signal }) }
 }
 
+// Fix round 3, F6: the caller's abort also ends the wait for the handle's final liveness read, which runs after the
+// call's own race. That path returns nothing of the provider's, and the read's outcome is dropped.
+const untilAborted = <A>(pending: Promise<A>, signal: AbortSignal | undefined) =>
+  signal === undefined
+    ? pending
+    : new Promise<A>((resolve, reject) => {
+        const abort = () => reject(new DecisionAborted())
+        signal.addEventListener("abort", abort, { once: true })
+        const settle = () => signal.removeEventListener("abort", abort)
+        pending.then(resolve, reject)
+        pending.then(settle, settle)
+      })
+
 // Fix round 2: the one entry of every handle kind. F7: a relayed handle calls it before its gate, so its options are
 // taken at the call. F6: the caller's signal can end the call until it returns, the receipt's screen included, and is
 // read again at the return. F3: the call's outcome, a refusal or a provider's diagnostic as much as a result, is data
@@ -288,7 +301,8 @@ export const decideOn =
     if (typeof call === "string") return invalid(call)
     const { signal } = call
     const work = decision(state, caller.origin, call)
-    const outcome = await caller.read(Effect.result(signal ? Effect.raceFirst(callerAbort(signal), work) : work))
+    const read = caller.read(Effect.result(signal ? Effect.raceFirst(callerAbort(signal), work) : work))
+    const outcome = await untilAborted(read, signal)
     caller.check()
     if (signal?.aborted) throw new DecisionAborted()
     if (Result.isFailure(outcome)) throw outcome.failure

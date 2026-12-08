@@ -7,6 +7,7 @@ import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { answer, decisionLayer, heldFlow, optionsFor, resting } from "#runtime/test/execution/decide-fixtures.ts"
 import { reached, recover } from "#runtime/test/execution/relayed-code-fixtures.ts"
@@ -237,6 +238,49 @@ function receiptAbort() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
+// Fix round 3, F6: a caller abort that arrives during a relayed handle's final liveness read, after the provider answered
+// and the receipt was screened, ends the call at once instead of waiting for that read.
+function finalReadAbort() {
+  const hold = heldFlow()
+  const reading = gate()
+  const resume = gate()
+  const caller = new AbortController()
+  let answered = false
+  const provider = new ScriptedDecisionProvider([
+    () => {
+      answered = true
+      return answer()
+    },
+  ])
+  const held = () =>
+    Effect.promise(() => {
+      reading.release()
+      return resume.opened
+    })
+  return Effect.gen(function* () {
+    const { root, ref } = yield* family
+    const runs = yield* RunStore
+    const live = runs.live.bind(runs)
+    const spy = vi
+      .spyOn(runs, "live")
+      .mockImplementation((id, origin) => (answered ? Effect.andThen(held(), live(id, origin)) : live(id, origin)))
+    const flow = yield* Effect.promise(() => hold.open(root))
+    try {
+      const relay = yield* Effect.promise(() => childHandle(flow.state, ref))
+      const outcome = attempt(() => relay.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
+      yield* Effect.promise(() => reached(reading, outcome, "final liveness read"))
+      caller.abort()
+      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the read"))
+      expect(yield* Effect.promise(() => Promise.race([outcome, waiting]))).toBe("DecisionAborted")
+    } finally {
+      resume.release()
+      spy.mockRestore()
+      flow.release()
+      yield* Effect.promise(() => flow.done)
+    }
+  }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
+}
+
 // Fix round 2, F6: a provider's signal belongs to its call. A caller that reuses one signal for 32 decisions and aborts
 // it after they all settled reaches none of the providers' abort callbacks.
 function reusedSignal() {
@@ -334,6 +378,11 @@ describe("decision lifetime", () => {
   )
 
   it.effect("leaves nothing of a settled decision on a caller signal reused for the next ones", reusedSignal)
+
+  it.effect(
+    "rejects a caller abort during a relayed handle's final liveness read without waiting for it",
+    finalReadAbort,
+  )
 
   it.effect("rejects both a provider's answer and its diagnostic once another process recovers the source flow", () =>
     recoveredSource(),
