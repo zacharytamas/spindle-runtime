@@ -41,14 +41,14 @@ it.effect("C38: terminating a thread in a backup ends no relayed hook of the ori
         yield* Effect.gen(function* () {
           const other = yield* stateAtRest(ref)
           yield* Effect.promise(() => other.terminate())
-          expect((yield* row(ref))?.terminated_at).toEqual(expect.any(Number))
+          expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
         }).pipe(Effect.provide(makeLayer(setup, { filename: copy })))
       } finally {
         finish.release()
       }
       const receipt = yield* Effect.promise(() => pending)
       const [messages] = yield* sql`SELECT count(*) AS count FROM messages WHERE thread_id=${ref}`
-      expect({ receipt, terminated: (yield* row(ref))?.terminated_at, messages: messages?.count }).toEqual({
+      expect({ receipt, terminated: (yield* row(ref))?.terminated_at, messages: messages?.count }).toStrictEqual({
         receipt: "done",
         terminated: null,
         messages: 1,
@@ -103,7 +103,7 @@ for (const phase of ["before", "after"] as const) {
             ...queueFixtureArgs,
           ]).pipe(Effect.provide(PlatformLive))
           expect(yield* peer.exit, peer.err.join("\n")).toBe(0)
-          expect((yield* row(ref))?.terminated_at).toEqual(expect.any(Number))
+          expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
           yield* TestClock.adjust("500 millis")
           early = yield* Effect.promise(() => Promise.race([pending, Promise.resolve("waiting")]))
         } finally {
@@ -113,9 +113,9 @@ for (const phase of ["before", "after"] as const) {
         const final = yield* Effect.promise(() => pending)
         const sql = yield* SqlClient
         const rows = yield* sql`SELECT id FROM messages WHERE thread_id=${ref}`
-        expect(rows.map((r) => r.id)).toEqual(phase === "before" ? [] : [returnedId])
+        expect(rows.map((r) => r.id)).toStrictEqual(phase === "before" ? [] : [returnedId])
         const expected = phase === "before" ? "ThreadTerminated" : "done"
-        expect({ early, final, readAllowed: localRead === "done" }).toEqual({
+        expect({ early, final, readAllowed: localRead === "done" }).toStrictEqual({
           early: expected,
           final: expected,
           readAllowed: false,
@@ -155,7 +155,7 @@ it.effect("C38: a before hook that throws after another store's termination give
       }
       expect(yield* Effect.promise(() => pending)).toBe("ThreadTerminated")
       const sql = yield* SqlClient
-      expect(yield* sql`SELECT id FROM messages WHERE thread_id=${ref}`).toEqual([])
+      expect(yield* sql`SELECT id FROM messages WHERE thread_id=${ref}`).toStrictEqual([])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   })
 )

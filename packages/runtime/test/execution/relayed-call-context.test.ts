@@ -67,7 +67,7 @@ it.effect("control C29: recovering a caller releases a target-owned blocking wai
         yield* TestClock.adjust("500 millis")
         expect(yield* row(id)).toMatchObject({ flow_id: null, run_reason: "execution_lost" })
         expect(yield* row(ref)).toMatchObject({ flow_id: null, run_state: "idle" })
-        expect(yield* sql`SELECT wait_id FROM subagent_waits`).toEqual([])
+        expect(yield* sql`SELECT wait_id FROM subagent_waits`).toStrictEqual([])
       } finally {
         finish.release()
         yield* ThreadSupervisor.use((s) => s.abort(ref))
@@ -167,7 +167,7 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { root, own, ref } = yield* family
-    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("ready"))
+    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toStrictEqual(ok("ready"))
     target = ref
     const pending = root.invokeTool("relay", {})
     try {
@@ -237,10 +237,10 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
     expect(live.attachments).toBeUndefined()
     yield* Effect.promise(() => own.terminate())
     const after = yield* Effect.promise(() => parent.invokeTool("give", {}).catch((error: Error) => error.name))
-    expect(published).toEqual([before, before])
-    expect(yield* paths(ref)).toEqual(before)
+    expect(published).toStrictEqual([before, before])
+    expect(yield* paths(ref)).toStrictEqual(before)
     expect(calls).toBe(2)
-    expect(after).toEqual(live)
+    expect(after).toStrictEqual(live)
   }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { stores })))
 })
 
@@ -275,12 +275,12 @@ it.effect("C41: queueTool admits synchronously on the first call after handoff",
     const results = yield* Effect.promise(async () => ({
       emit: await attempt(() => live.emit("progress", {})),
       runCode: await attempt(() => live.runCode("")),
-      agents: await attempt(() => expect(live.getAgentNames()).toEqual(own.getAgentNames())),
-      prompts: await attempt(() => expect(live.getPromptNames()).toEqual(own.getPromptNames())),
-      models: await attempt(() => expect(live.getModelNames()).toEqual(own.getModelNames())),
+      agents: await attempt(() => expect(live.getAgentNames()).toStrictEqual(own.getAgentNames())),
+      prompts: await attempt(() => expect(live.getPromptNames()).toStrictEqual(own.getPromptNames())),
+      models: await attempt(() => expect(live.getModelNames()).toStrictEqual(own.getModelNames())),
     }))
     yield* Effect.promise(() => live.getValue("heading"))
-    expect(results).toEqual({
+    expect(results).toStrictEqual({
       emit: "done",
       runCode: yield* Effect.promise(() => attempt(() => own.runCode(""))),
       agents: "done",
@@ -370,8 +370,8 @@ for (const stage of [
     return Effect.gen(function* () {
       const { ref, own, root } = yield* family
       childId = ref
-      expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toEqual(ok("done"))
-      expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+      expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toStrictEqual(ok("done"))
+      expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
       const pending = root.invokeTool("relay", {})
       let atDeadline: { state: unknown; flow: unknown; receipt: string; retry: ToolResult | string }
       try {
@@ -469,7 +469,7 @@ it.effect("C42: initialization finishes and releases its claim when the caller d
     })
     expect(yield* Effect.promise(() => own.getValue("initialized"))).toBe(true)
     expect(calls).toBe(0)
-    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("done"))
+    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toStrictEqual(ok("done"))
     expect(outcome).toBe("HandleExpired")
   }).pipe(
     Effect.provide(
@@ -507,7 +507,7 @@ it.effect("control C42: a pending tool releases its claim at its own limit", () 
         status: "error",
         error: expect.stringContaining("timed out"),
       })
-      expect(yield* Effect.promise(() => live.invokeTool("work", {}))).toEqual(ok("done"))
+      expect(yield* Effect.promise(() => live.invokeTool("work", {}))).toStrictEqual(ok("done"))
     } finally {
       release.release()
     }
@@ -620,7 +620,11 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
         yield* Effect.promise(() => pending)
         const { messages } = yield* Effect.promise(() => own.getMessages())
         if (stage === "before the first hook") {
-          expect({ atDeadline, hooks, rows: messages }).toEqual({ atDeadline: "HandleExpired", hooks: 0, rows: [] })
+          expect({ atDeadline, hooks, rows: messages }).toStrictEqual({
+            atDeadline: "HandleExpired",
+            hooks: 0,
+            rows: [],
+          })
         } else {
           expect(messages).toMatchObject([{ content: "deadline fixture", id: acknowledgment }])
           if (stage === "during the after hook") {
@@ -706,15 +710,15 @@ const defaultCrossesDeadline = (installedOn: "sibling" | "invoked tool") =>
     const tools = installedOn === "sibling" ? { sibling, work, relay } : { work, relay }
     yield* Effect.gen(function* defaultCrossesDeadline() {
       const { root, ref, own } = yield* family
-      expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("done"))
+      expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toStrictEqual(ok("done"))
       yield* Effect.promise(() => root.invokeTool("relay", {}))
       expect.assert(receipt)
       const result = yield* Effect.promise(() => Promise.resolve(receipt))
       active = false
       expect(shift.offset).toBe(101_000_000n)
       expect(yield* row(ref)).toMatchObject({ flow_id: null, run_state: "idle" })
-      expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("done"))
-      expect({ result, afterDeadline, calls }).toEqual({ result: "HandleExpired", afterDeadline: 0, calls: 2 })
+      expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toStrictEqual(ok("done"))
+      expect({ result, afterDeadline, calls }).toStrictEqual({ result: "HandleExpired", afterDeadline: 0, calls: 2 })
     }).pipe(
       Effect.provide(
         makeLayer(treeSetup({}, { tools }).setup, {
@@ -817,7 +821,7 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
               run_reason: reasons[end],
             })
             if (caller === "expired") {
-              expect(actual).toEqual({ kind: "rejected", tag: "HandleExpired" })
+              expect(actual).toStrictEqual({ kind: "rejected", tag: "HandleExpired" })
             } else {
               const results = {
                 success: ok("complete"),
@@ -827,7 +831,7 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
                 termination: { status: "error", error: CLOSING.terminated },
                 recovery: { status: "error", error: CLOSING.lost },
               }
-              expect(actual).toEqual({ kind: "fulfilled", result: results[end] })
+              expect(actual).toStrictEqual({ kind: "fulfilled", result: results[end] })
             }
           } finally {
             leaveCaller.release()
@@ -954,14 +958,17 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
             run_reason: reason === "fatal setup" ? "fatal_error" : before?.run_reason,
           })
           if (caller === "expired") {
-            expect(exit).toEqual({ kind: "rejected", tag: "HandleExpired" })
+            expect(exit).toStrictEqual({ kind: "rejected", tag: "HandleExpired" })
           } else if (reason === "outside uses") {
-            expect(exit).toEqual({
+            expect(exit).toStrictEqual({
               kind: "fulfilled",
               result: { status: "error", error: expect.stringContaining("does not list work in uses") },
             })
           } else {
-            expect(exit).toEqual({ kind: "rejected", tag: reason === "invalid input" ? "ValueNotJson" : "SetupError" })
+            expect(exit).toStrictEqual({
+              kind: "rejected",
+              tag: reason === "invalid input" ? "ValueNotJson" : "SetupError",
+            })
           }
         } finally {
           resume.release()
@@ -1064,7 +1071,7 @@ for (const handles of ["one handle", "two handles"] as const) {
         }
         expect.assert(secondCall)
         const verdicts = yield* Effect.promise(() => Promise.all([firstCall, secondCall]))
-        expect(verdicts).toEqual(["SecretInValue", "SecretInValue"])
+        expect(verdicts).toStrictEqual(["SecretInValue", "SecretInValue"])
       }).pipe(Effect.provide(makeLayer({ ...setup, prompts }, { stores })))
     }
   )
@@ -1137,7 +1144,7 @@ for (const timing of ["before the gate", "before the commit"] as const) {
       expect.assert(fresh)
       const freshOutcome = yield* Effect.promise(() => attempt(() => fresh.setValue("fresh", "acknowledged")))
       const stored = yield* Effect.promise(() => Promise.all([own.getValue("retained"), own.getValue("fresh")]))
-      expect({ retainedOutcome, freshOutcome, stored }).toEqual({
+      expect({ retainedOutcome, freshOutcome, stored }).toStrictEqual({
         retainedOutcome: "SecretInValue",
         freshOutcome: "SecretInValue",
         stored: [null, null],
@@ -1214,7 +1221,7 @@ it.effect("C41: the same source agent's current handoff entry supplies its commi
         agentId: "receiver",
         handoffEntry: { prompt: "second_route", tool: "receiver" },
       })
-      expect(yield* handoffEntryEnv(current, current.agentId)).toEqual({ SECOND_LABEL: secondLabel })
+      expect(yield* handoffEntryEnv(current, current.agentId)).toStrictEqual({ SECOND_LABEL: secondLabel })
     } finally {
       proceed.release()
     }

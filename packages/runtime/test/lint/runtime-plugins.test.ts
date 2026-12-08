@@ -53,14 +53,14 @@ describe('ChildProcess.make("node") ban', () => {
 
   it.effect("rejects ChildProcess.make with a node string literal under packages/runtime", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/test/probe")).toEqual(rejected)
-      expect(yield* lint(rejected, "packages/runtime/src/probe")).toEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/test/probe")).toStrictEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
     })
   )
 
   it.effect("allows platformName, a variable command, and non-ChildProcess spawns", () =>
     Effect.gen(function* () {
-      expect(yield* lint(allowed, "packages/runtime/test/probe")).toEqual([])
+      expect(yield* lint(allowed, "packages/runtime/test/probe")).toStrictEqual([])
     })
   )
 })
@@ -79,14 +79,14 @@ describe("hole-skipping check ban", () => {
 
   it.effect("rejects Array.every and Array.some under packages/runtime/src", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/src/probe")).toEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
     })
   )
 
   it.effect("allows everyIndex and someIndex, and leaves tests alone", () =>
     Effect.gen(function* () {
-      expect(yield* lint([...allowed, ...rejected], "packages/runtime/test/probe")).toEqual([])
-      expect(yield* lint(allowed, "packages/runtime/src/probe")).toEqual([])
+      expect(yield* lint([...allowed, ...rejected], "packages/runtime/test/probe")).toStrictEqual([])
+      expect(yield* lint(allowed, "packages/runtime/src/probe")).toStrictEqual([])
     })
   )
 })
@@ -107,14 +107,14 @@ describe("thrown-value formatting ban", () => {
 
   it.effect("rejects String(cause) and Error.message under packages/runtime/src", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/src/probe")).toEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
     })
   )
 
   it.effect("allows describeCause and String of a non-thrown name, and leaves tests alone", () =>
     Effect.gen(function* () {
-      expect(yield* lint(allowed, "packages/runtime/src/probe")).toEqual([])
-      expect(yield* lint(rejected, "packages/runtime/test/probe")).toEqual([])
+      expect(yield* lint(allowed, "packages/runtime/src/probe")).toStrictEqual([])
+      expect(yield* lint(rejected, "packages/runtime/test/probe")).toStrictEqual([])
     })
   )
 })

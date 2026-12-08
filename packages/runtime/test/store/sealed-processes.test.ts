@@ -76,7 +76,7 @@ describe("cross-process keys", () => {
           const id = yield* seed("from writer").pipe(Effect.provide(opened(db, key)))
           const [first] = yield* raw(db, rawRows)
           expect.assert(first)
-          expect(yield* callPeer(["exchange", db, id], key, yield* otherRuntime)).toEqual({
+          expect(yield* callPeer(["exchange", db, id], key, yield* otherRuntime)).toStrictEqual({
             runtime: platformName === "node" ? "bun" : "node",
             value: "from writer",
           })

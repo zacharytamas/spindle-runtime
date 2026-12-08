@@ -33,7 +33,10 @@ const privateSettings = () => {
         }
         await expect(user.env("SPINDLE_ENCRYPTION_KEY_FILE_SUFFIX")).resolves.toBe("application setting")
       })
-      expect(settings.startup.slice(0, 2).sort()).toEqual(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"])
+      expect(settings.startup.slice(0, 2).sort()).toStrictEqual([
+        "SPINDLE_ENCRYPTION_KEY",
+        "SPINDLE_ENCRYPTION_KEY_FILE",
+      ])
       for (const name of settings.startup.slice(2)) {
         expect(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"]).not.toContain(name)
       }
@@ -117,7 +120,7 @@ const snapshotAndLiveReads = () => {
         await expect(instance("LIVE")).resolves.toBe("live again")
       })
       for (const name of ["SNAP_KEY", "SNAP_VALUE", "SNAP_ABSENT", "FIXED_SETTING"]) {
-        expect(startup.filter((read) => read === name)).toEqual([name])
+        expect(startup.filter((read) => read === name)).toStrictEqual([name])
         expect(reads.slice(startup.length)).not.toContain(name)
       }
       expect(startup).not.toContain("LIVE")
@@ -143,9 +146,9 @@ const discoveredSlot = () => {
       settings.close()
       const model = yield* lookup("model", "scripted", undefined)
       expect.assert(model)
-      expect(yield* providerConfig(model, newSecrets())).toEqual({ label: "initial label" })
-      expect(settings.startup.filter((name) => name === "DISCOVERED_SLOT")).toEqual(["DISCOVERED_SLOT"])
-      expect(settings.late).toEqual([])
+      expect(yield* providerConfig(model, newSecrets())).toStrictEqual({ label: "initial label" })
+      expect(settings.startup.filter((name) => name === "DISCOVERED_SLOT")).toStrictEqual(["DISCOVERED_SLOT"])
+      expect(settings.late).toStrictEqual([])
     })
   )
 }
@@ -179,9 +182,9 @@ const immediateChild = () => {
       const rows = yield* SubagentStore.use((store) => store.list(root.id))
       expect(rows).toMatchObject([{ thread_name: "Visible title", description: "Visible description", agent: "child" }])
       for (const key of ["ENABLE_CHILD", "CHILD_TITLE", "CHILD_DESCRIPTION"]) {
-        expect(settings.startup.filter((name) => name === key)).toEqual([key])
+        expect(settings.startup.filter((name) => name === key)).toStrictEqual([key])
       }
-      expect(settings.late).toEqual([])
+      expect(settings.late).toStrictEqual([])
     })
   )
 }

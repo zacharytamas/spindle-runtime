@@ -97,7 +97,7 @@ describe("Thread file store", () => {
         SELECT content_id, idx, length(data) AS size FROM file_chunks ORDER BY idx`
       const original = yield* chunks()
       const oldId = original[0]?.content_id
-      expect(oldId).toEqual(expect.any(String))
+      expect(oldId).toStrictEqual(expect.any(String))
       expect(original).toEqual([
         { content_id: oldId, idx: 0, size: MiB },
         { content_id: oldId, idx: 1, size: 2 },
@@ -107,7 +107,7 @@ describe("Thread file store", () => {
       expect(next).toMatchObject({ createdAt: first.createdAt, updatedAt: 3_000_000 })
       const current = yield* chunks()
       const newId = current[0]?.content_id
-      expect(newId).toEqual(expect.any(String))
+      expect(newId).toStrictEqual(expect.any(String))
       expect(newId).not.toBe(oldId)
       expect(current).toEqual(original.map((row) => ({ ...row, content_id: newId })))
       expect(yield* sql`SELECT content_id FROM files WHERE thread_id = ${id} AND path = ${path}`).toEqual([
@@ -173,7 +173,7 @@ describe("Thread file transactions", () => {
             content_id: string
           }>`SELECT content_id FROM files WHERE thread_id = ${second.id} AND path = ${path}`
           const contentId = shared[0]?.content_id
-          expect(contentId).toEqual(expect.any(String))
+          expect(contentId).toStrictEqual(expect.any(String))
           const chunks = () => sql`SELECT idx, data FROM file_chunks WHERE content_id = ${contentId} ORDER BY idx`
           if (drop === "replace") {
             yield* files.writeFile(first.id, path, Uint8Array.of(99), mime, undefined, external)
@@ -181,9 +181,9 @@ describe("Thread file transactions", () => {
             yield* files.unlinkFile(first.id, path, external)
           }
           expect(yield* chunks()).toEqual([{ idx: 0, data: bytes }])
-          expect(yield* files.readFile(second.id, path, external)).toEqual(bytes.buffer)
+          expect(yield* files.readFile(second.id, path, external)).toStrictEqual(bytes.buffer)
           yield* files.unlinkFile(second.id, path, external)
-          expect(yield* chunks()).toEqual([])
+          expect(yield* chunks()).toStrictEqual([])
         })
     )
   }
@@ -211,7 +211,7 @@ describe("Thread file lock boundaries", () => {
   it.effect("rule 7: reading committed bytes does not need a write lock", () =>
     withWriterLock(function* (id) {
       const files = yield* FileStore
-      expect(yield* files.readFile(id, path, external)).toEqual(Uint8Array.of(1, 2, 3).buffer)
+      expect(yield* files.readFile(id, path, external)).toStrictEqual(Uint8Array.of(1, 2, 3).buffer)
     })
   )
 

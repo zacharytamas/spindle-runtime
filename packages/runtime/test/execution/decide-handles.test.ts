@@ -51,9 +51,12 @@ const historyCheck = (state: ThreadState) =>
     for (const spy of reads) {
       spy.mockRestore()
     }
-    expect(calls).toEqual(reads.map(() => 0))
-    expect(yield* snapshot(state.threadId)).toEqual(before)
-    expect({ result, requests: provider.requests.map(({ request: { signal: _, ...request } }) => request) }).toEqual({
+    expect(calls).toStrictEqual(reads.map(() => 0))
+    expect(yield* snapshot(state.threadId)).toStrictEqual(before)
+    expect({
+      result,
+      requests: provider.requests.map(({ request: { signal: _, ...request } }) => request),
+    }).toStrictEqual({
       result: "done",
       requests: [requestFor()],
     })
@@ -68,7 +71,7 @@ describe("decision handles", () => {
         const { root, live } = yield* family
         const flow = yield* Effect.promise(() => hold.open(root))
         try {
-          expect([root.execution, live.execution]).toEqual([null, null])
+          expect([root.execution, live.execution]).toStrictEqual([null, null])
           for (const [kind, state] of [
             ["flow", flow.state],
             ["at rest", root],
@@ -127,7 +130,7 @@ describe("decision history", () => {
           )
           yield* historyCheck(flow?.state ?? root)
           expect(ran).not.toHaveBeenCalled()
-          expect(chat.requests).toEqual([])
+          expect(chat.requests).toStrictEqual([])
         } finally {
           flow?.release()
           if (flow) {

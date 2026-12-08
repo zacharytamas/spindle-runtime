@@ -35,19 +35,19 @@ describe("ThreadStore", () => {
         const thread = yield* store.createThread({ agentId: "assistant" })
         yield* TestClock.adjust("1 second")
         const running = yield* startRun(thread.id, claim)
-        expect(running).toEqual({ state: "running", since: 1_000_000, reason: null })
+        expect(running).toStrictEqual({ state: "running", since: 1_000_000, reason: null })
         yield* TestClock.adjust("1 second")
-        expect(yield* startRun(thread.id, claim)).toEqual(running)
+        expect(yield* startRun(thread.id, claim)).toStrictEqual(running)
         yield* TestClock.adjust("1 second")
         const idle = yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_on_response" })
-        expect(idle).toEqual({ state: "idle", since: 3_000_000, reason: "stop_on_response" })
+        expect(idle).toStrictEqual({ state: "idle", since: 3_000_000, reason: "stop_on_response" })
         yield* TestClock.adjust("1 second")
-        expect(yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_on_response" })).toEqual(idle)
+        expect(yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_on_response" })).toStrictEqual(idle)
         yield* TestClock.adjust("1 second")
         yield* startRun(thread.id, claim)
         const stopTool = yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_tool" })
-        expect(stopTool).toEqual({ state: "idle", since: 5_000_000, reason: "stop_tool" })
-        expect((yield* store.getThread(thread.id)).status).toEqual(stopTool)
+        expect(stopTool).toStrictEqual({ state: "idle", since: 5_000_000, reason: "stop_tool" })
+        expect((yield* store.getThread(thread.id)).status).toStrictEqual(stopTool)
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -63,13 +63,13 @@ describe("ThreadStore", () => {
             const status = yield* settleRun(thread.id, claim, { state: "failed", reason: "execution_lost" })
             return { threadId: thread.id, status }
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(written.status).toEqual({ state: "failed", since: 2_000_000, reason: "execution_lost" })
+          expect(written.status).toStrictEqual({ state: "failed", since: 2_000_000, reason: "execution_lost" })
           yield* TestClock.adjust("1 second")
           const status = yield* Effect.gen(function* status() {
             const store = yield* ThreadStore
             return (yield* store.getThread(written.threadId)).status
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(status).toEqual(written.status)
+          expect(status).toStrictEqual(written.status)
         })
       )
     )
@@ -93,12 +93,12 @@ describe("ThreadStore", () => {
           claim
         )
         const taken = yield* drainEntries(thread.id, claim.flowId)
-        expect(taken.map(({ seq: _, queuedAt: __, ...entry }) => entry)).toEqual([
+        expect(taken.map(({ seq: _, queuedAt: __, ...entry }) => entry)).toStrictEqual([
           { kind: "message", message: { role: "user", content: "first" } },
           { kind: "tool", toolName: "lookup", args: { q: "x" } },
           { kind: "message", message: { role: "assistant", content: "third", silent: true } },
         ])
-        expect(yield* drainEntries(thread.id, claim.flowId)).toEqual([])
+        expect(yield* drainEntries(thread.id, claim.flowId)).toStrictEqual([])
         expect(yield* drainEntries(other.id, claim.flowId)).toHaveLength(1)
       }).pipe(Effect.provide(inMemory))
     )
@@ -429,7 +429,7 @@ describe("ThreadStore", () => {
                   session_turns: 1,
                 })
                 // Cursor was already advanced and queue row removed BEFORE handler.execute ran!
-                expect(observedInHandler[0]).toEqual({
+                expect(observedInHandler[0]).toStrictEqual({
                   msgSeq: expect.any(Number),
                   cursorA: observedInHandler[0]?.msgSeq,
                   queueLeft: 0,
@@ -453,7 +453,7 @@ describe("ThreadStore", () => {
                   )
                 const second = yield* sendMessage(threadId, "throws")
                 expect(second.outcome).toMatchObject({ status: "failed", reason: "handler_error" })
-                expect(observedInHandler[1]).toEqual({
+                expect(observedInHandler[1]).toStrictEqual({
                   msgSeq: expect.any(Number),
                   cursorA: observedInHandler[1]?.msgSeq,
                   queueLeft: 0,
@@ -610,11 +610,16 @@ describe("ThreadStore", () => {
             ),
             Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
           )
-          expect(capturedSideA).toEqual([
+          expect(capturedSideA).toStrictEqual([
             { toolName: "noop", toolKind: "tool", args: { who: "a" }, side: "a" },
             { toolName: "noop", toolKind: "tool", args: { who: "rest" }, side: null },
           ])
-          expect(capturedSideB.at(-1)).toEqual({ toolName: "noop", toolKind: "tool", args: { who: "b" }, side: "b" })
+          expect(capturedSideB.at(-1)).toStrictEqual({
+            toolName: "noop",
+            toolKind: "tool",
+            args: { who: "b" },
+            side: "b",
+          })
 
           // Verify prompt side B also records side: "b" in queue payload.
           const enteredPromptB = gate()
@@ -651,7 +656,7 @@ describe("ThreadStore", () => {
             Effect.ensuring(Effect.sync(releasePromptB.release)),
             Effect.provide(Layer.merge(registryOf(dual), Layer.provideMerge(supervisorLayer(), inMemory)))
           )
-          expect(promptBPayloads).toEqual([
+          expect(promptBPayloads).toStrictEqual([
             { toolName: "noop", toolKind: "tool", args: { who: "prompt-b" }, side: "b" },
           ])
         })

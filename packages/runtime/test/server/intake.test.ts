@@ -48,7 +48,7 @@ describe("request intake", () => {
             declared ? { "content-length": "5" } : {}
           )
           const r = yield* Effect.promise(() => app.handle(req))
-          expect([r.status, yield* json(r), yield* invoked(app.id), pulls]).toEqual([
+          expect([r.status, yield* json(r), yield* invoked(app.id), pulls]).toStrictEqual([
             413,
             body("body_too_large", "Request body too large."),
             null,
@@ -72,7 +72,7 @@ describe("request intake", () => {
           })
         )
       )
-      expect([r.status, yield* json(r), yield* invoked(app.id)]).toEqual([
+      expect([r.status, yield* json(r), yield* invoked(app.id)]).toStrictEqual([
         408,
         body("body_timeout", "Request body timed out."),
         null,
@@ -90,7 +90,7 @@ describe("accepted request bodies", () => {
         headers: { "x-test": "opaque" },
         body: new Uint8Array([0, 255, 128, 1]),
       })
-      expect([r.status, yield* json(r), yield* invoked(app.id)]).toEqual([
+      expect([r.status, yield* json(r), yield* invoked(app.id)]).toStrictEqual([
         200,
         { bytes: [0, 255, 128, 1], method: "POST", header: "opaque" },
         true,
@@ -111,7 +111,7 @@ describe("request ownership", () => {
         const marker = crypto.randomUUID()
         const r = yield* app.call(`fault/${mode}`, { headers: { "x-detail": marker } })
         expect(yield* exists(at("entered"))).toBe(true)
-        expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
+        expect([r.status, yield* json(r)]).toStrictEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         yield* touch(at("release"))
         yield* until("late settlement", exists(at("settling")))
         expect(yield* (yield* FileSystem.FileSystem).readFileString(at("settling"))).toBe("true")
@@ -127,7 +127,7 @@ describe("request ownership", () => {
           )
         }
         const next = yield* app.call("public")
-        expect([next.status, yield* json(next)]).toEqual([200, { caller: null, threadAccess: false }])
+        expect([next.status, yield* json(next)]).toStrictEqual([200, { caller: null, threadAccess: false }])
         expect(logs.join("\n")).not.toContain(marker)
       }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer(logs)))
     })
@@ -153,7 +153,7 @@ describe("request ownership", () => {
         Effect.sync(() => logs.some((line) => line.includes("late_endpoint_rejection")))
       )
       const line = logs.find((line) => line.includes("late_endpoint_rejection")) ?? ""
-      expect([line.includes(`GET /fault/[] thread ${app.id} disconnected`), line.includes("status")]).toEqual([
+      expect([line.includes(`GET /fault/[] thread ${app.id} disconnected`), line.includes("status")]).toStrictEqual([
         true,
         false,
       ])
@@ -177,7 +177,7 @@ describe("request ownership", () => {
           leave.abort()
         } else {
           const r = yield* Fiber.join(response)
-          expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
+          expect([r.status, yield* json(r)]).toStrictEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         }
         yield* until("the request signal to abort", exists(at("aborted")))
         yield* touch(at("release"))
@@ -199,7 +199,7 @@ describe("request ownership", () => {
       const marker = crypto.randomUUID()
       for (const mode of ["throw", "wrong"]) {
         const r = yield* app.call(`fault/${mode}?value=${marker}`, { headers: { "x-detail": marker } })
-        expect([r.status, yield* json(r)]).toEqual([500, failed])
+        expect([r.status, yield* json(r)]).toStrictEqual([500, failed])
       }
       const line = logs.find((line) =>
         ["GET /fault/[]", app.id, "500", "endpoint_failed"].every((s) => line.includes(s))
@@ -228,14 +228,14 @@ describe("request ownership", () => {
           leave.abort()
         } else {
           const r = yield* Fiber.join(response)
-          expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
+          expect([r.status, yield* json(r)]).toStrictEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         }
         let state = yield* runState(app.id)
         for (let tries = 0; tries < 250 && state === "running"; tries++) {
           yield* Effect.sleep("20 millis")
           state = yield* runState(app.id)
         }
-        expect({ state, released: yield* exists(at("tool-release")) }).toEqual({ state: "idle", released: false })
+        expect({ state, released: yield* exists(at("tool-release")) }).toStrictEqual({ state: "idle", released: false })
         yield* touch(at("tool-release"))
         yield* until("the tool to finish", exists(at("tool-done")))
       }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))

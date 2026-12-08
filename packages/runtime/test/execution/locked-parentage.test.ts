@@ -70,7 +70,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
 
         const stored = (yield* storedMessages(thread.id)).messages
-        expect(stored.map((m) => [m.role, m.content, m.parent_id, m.depth, m.metadata?.preserved])).toEqual([
+        expect(stored.map((m) => [m.role, m.content, m.parent_id, m.depth, m.metadata?.preserved])).toStrictEqual([
           ["user", "user-original", null, 0, true],
           ["assistant", "asst-original", null, 0, true],
           ["tool", "tool-original", null, 0, true],
@@ -200,7 +200,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
         const handlerDelivery = yield* sendMessage(handlerThread.id, "ping")
         expect(handlerDelivery.outcome).toMatchObject({ status: "idle", reason: "handler_idle" })
 
-        expect(results).toEqual([
+        expect(results).toStrictEqual([
           ["rest:parent", "HookFailed"],
           ["rest:depth", "HookFailed"],
           ["rest:omit-ok", "done"],
@@ -216,7 +216,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
         expect(afterSeen).not.toContain("bad-depth")
         const storedPrompt = (yield* storedMessages(thread.id)).messages
         expect(storedPrompt.some((m) => m.content === "bad-parent" || m.content === "bad-depth")).toBe(false)
-        expect(storedPrompt.filter((m) => m.content === "omit-ok").map((m) => [m.parent_id, m.depth])).toEqual([
+        expect(storedPrompt.filter((m) => m.content === "omit-ok").map((m) => [m.parent_id, m.depth])).toStrictEqual([
           [null, 0],
           [null, 0],
         ])
@@ -282,7 +282,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
         const remaining = (yield* storedMessages(thread.id)).messages
         expect(remaining.find((m) => m.id === callerId)).toBeUndefined()
         expect(remaining.find((m) => m.id === result?.id)).toBeUndefined()
-        expect(remaining.filter((m) => (m.depth ?? 0) > 0).map((m) => [m.id, m.parent_id, m.depth])).toEqual([
+        expect(remaining.filter((m) => (m.depth ?? 0) > 0).map((m) => [m.id, m.parent_id, m.depth])).toStrictEqual([
           [nested.message.id, callerId, 1],
           [grandchild.message.id, nested.message.id, 2],
         ])
@@ -426,7 +426,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           expect(att.name).toBe("doc-[redacted].png")
           expect(att.description).toBe("desc [redacted]")
         }
-        expect(holding([stored, afterMessages, doneResults, provider.requests], secret)).toEqual([])
+        expect(holding([stored, afterMessages, doneResults, provider.requests], secret)).toStrictEqual([])
       }).pipe(Effect.provide(live))
     }
   )

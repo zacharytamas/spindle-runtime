@@ -96,8 +96,8 @@ it.effect(
         "asker:subagents": "QueueRefused",
         "asker:subagent_create": "done",
       })
-      expect(yield* queuedTools(worker)).toEqual([])
-      expect(yield* queuedTools(asker)).toEqual(["send", "subagent_create"])
+      expect(yield* queuedTools(worker)).toStrictEqual([])
+      expect(yield* queuedTools(asker)).toStrictEqual(["send", "subagent_create"])
     }).pipe(Effect.provide(layer))
   }
 )
@@ -130,10 +130,10 @@ it.effect("finding 2 rule 13 a local create validates the redacted snapshot of t
     const result = yield* Effect.promise(() =>
       root.invokeTool("subagent_create", { agent: "researcher", name: "r", arguments: { topic: `about ${secret}` } })
     )
-    expect(seen.filter((value) => value.includes(secret))).toEqual([])
+    expect(seen.filter((value) => value.includes(secret))).toStrictEqual([])
     expect(result).toMatchObject({ status: "error", error_code: "subagent_arguments_required" })
-    expect(result.error_data).toEqual({ missing: [], invalid: ["topic"] })
-    expect(yield* children(id)).toEqual([])
+    expect(result.error_data).toStrictEqual({ missing: [], invalid: ["topic"] })
+    expect(yield* children(id)).toStrictEqual([])
   }).pipe(Effect.provide(researcherWith(topic)))
 })
 
@@ -163,7 +163,7 @@ it.effect("finding 2 rule 13 a create whose arguments gain a secret during valid
     const result = yield* Effect.promise(() => pending)
     expect(result.status).toBe("error")
     expect(JSON.stringify(result)).not.toContain(late)
-    expect(yield* children(id)).toEqual([])
+    expect(yield* children(id)).toStrictEqual([])
   }).pipe(Effect.provide(researcherWith(topic)))
 })
 
@@ -210,7 +210,7 @@ it.live(
         await state.getValue("via_lookup"),
         await state.getValue("via_argument"),
       ])
-      expect({ outcomes, stored }).toEqual({
+      expect({ outcomes, stored }).toStrictEqual({
         outcomes: { lookup: expect.not.stringMatching(/^done$/), argument: expect.not.stringMatching(/^done$/) },
         stored: [null, null],
       })
@@ -265,7 +265,7 @@ it.effect("finding 4 rule C18 a retained handle classifies env reads by its targ
       await root.queueMessage({ role: "user", content: `after ${value}` })
     })
     const contents = yield* delivered(id)
-    expect(contents).toEqual(expect.arrayContaining([`before ${value}`, "after [redacted]"]))
+    expect(contents).toStrictEqual(expect.arrayContaining([`before ${value}`, "after [redacted]"]))
     expect(contents).not.toContain(`after ${value}`)
   }).pipe(Effect.provide(layer))
 })
@@ -321,7 +321,7 @@ it.effect("finding 5 rule C16 a child whose hook binding is missing can still be
           await child.terminate()
           return child.terminated
         })
-        expect(terminated).toEqual(expect.any(Number))
+        expect(terminated).toStrictEqual(expect.any(Number))
         expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
       }).pipe(Effect.provide(makeLayer(missing, { filename })))
     })
@@ -378,7 +378,7 @@ it.effect(
         Effect.gen(function* () {
           const result = yield* Effect.promise(() => retained.invokeTool("learn", {}))
           expect(result, result.error).toMatchObject({ status: "success" })
-          expect(seen).toEqual({ init: true, tool: true })
+          expect(seen).toStrictEqual({ init: true, tool: true })
           yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
           expect(yield* delivered(ref)).toContain("[redacted] [redacted]")
         })
@@ -435,7 +435,7 @@ it.effect("finding 7 rule C14 a read through a handle checks every link's flow a
     }
     yield* Effect.promise(() => finished.opened)
     // Rule C14: a link that another flow took over is the handle's expiry.
-    expect(outcomes).toEqual({
+    expect(outcomes).toStrictEqual({
       getValue: "HandleExpired",
       children: "HandleExpired",
       terminated: "HandleExpired",
@@ -462,10 +462,9 @@ it.effect("finding 7 rules C16 and C17 a relayed terminate and setValue check ex
     const other = yield* threads.createThread({ agentId: "assistant" })
     const terminated = yield* Effect.result(runs.terminate(id, expiresAfterFirstCheck()))
     const written = yield* Effect.result(threads.setValue(other.id, "late", "value", expiresAfterFirstCheck()))
-    expect([terminated, written].map((result) => (Result.isFailure(result) ? result.failure._tag : "done"))).toEqual([
-      "HandleExpired",
-      "HandleExpired",
-    ])
+    expect(
+      [terminated, written].map((result) => (Result.isFailure(result) ? result.failure._tag : "done"))
+    ).toStrictEqual(["HandleExpired", "HandleExpired"])
     expect(yield* row(id)).toMatchObject({ terminated_at: null })
     expect(yield* threads.getValue(other.id, "late")).toBeNull()
   }).pipe(Effect.provide(treeSetup().layer))
@@ -506,7 +505,7 @@ it.effect(
       yield* Effect.promise(async () => (await childHandle(root, ref)).queueMessage({ role: "user", content: text }))
       yield* settled(ref)
       const contents = (yield* storedMessages(ref)).messages.map((m) => m.content)
-      expect(contents).toEqual(expect.arrayContaining([text, "same words [redacted]"]))
+      expect(contents).toStrictEqual(expect.arrayContaining([text, "same words [redacted]"]))
     }).pipe(Effect.provide(treeSetup().layer))
   }
 )
@@ -540,15 +539,15 @@ it.effect(
           await refusal(() => child.setValue("value", { deep: [`holds ${secret}`] })),
         ]
       })
-      expect(failures.map((failure) => failure.split(":")[0])).toEqual([
+      expect(failures.map((failure) => failure.split(":")[0])).toStrictEqual([
         "SecretInValue",
         "SecretInValue",
         "ValueNotJson",
         "SecretInValue",
       ])
-      expect(failures.filter((failure) => failure.includes(secret))).toEqual([])
+      expect(failures.filter((failure) => failure.includes(secret))).toStrictEqual([])
       const sql = yield* SqlClient
-      expect(yield* sql`SELECT key FROM kv WHERE thread_id=${ref}`).toEqual([])
+      expect(yield* sql`SELECT key FROM kv WHERE thread_id=${ref}`).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
   }
 )
@@ -573,7 +572,7 @@ it.effect("finding 9 rule C4 a relayed control is bound to its authority's targe
     expect(unbound).toBeTypeOf("function")
     yield* relayed.queueMessage({ role: "user", content: `bound ${secret}` })
     expect(yield* delivered(first)).toContain("bound [redacted]")
-    expect((yield* delivered(second)).filter((content) => content?.startsWith("bound"))).toEqual([])
+    expect((yield* delivered(second)).filter((content) => content?.startsWith("bound"))).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 

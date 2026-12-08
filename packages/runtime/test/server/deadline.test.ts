@@ -86,7 +86,7 @@ describe("the request deadline on an early platform clock", () => {
         early.set(arrival)
         offer()
         const r = yield* Fiber.join(answer)
-        expect([r.status, yield* json(r)]).toEqual(
+        expect([r.status, yield* json(r)]).toStrictEqual(
           status === 200
             ? [200, { bytes: [65], header: null, method: "POST" }]
             : [408, body("body_timeout", "Request body timed out.")]
@@ -117,7 +117,7 @@ describe("the request deadline on an early platform clock", () => {
         early.set(arrival)
         yield* touch(at("release"))
         const r = yield* Fiber.join(answer)
-        expect([r.status, handled === 200 ? yield* text(r) : yield* json(r)]).toEqual(
+        expect([r.status, handled === 200 ? yield* text(r) : yield* json(r)]).toStrictEqual(
           handled === 200 ? [200, marker] : [504, body("endpoint_timeout", "Endpoint timed out.")]
         )
       }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))
@@ -142,7 +142,7 @@ describe("the request deadline on an early platform clock", () => {
         write: yield* (yield* FileSystem.FileSystem).readFileString(at("write-finished")),
         stored: yield* ThreadStore.use((store) => store.getValue(app.id, "late")),
         answer: [r.status, yield* json(r)],
-      }).toEqual({
+      }).toStrictEqual({
         write: "refused",
         stored: null,
         answer: [504, body("endpoint_timeout", "Endpoint timed out.")],
@@ -166,7 +166,7 @@ describe("the response body on an early platform clock", () => {
       const r = yield* app.call("deadline")
       const reader = r.body?.getReader()
       expect.assert(reader)
-      expect([r.status, yield* Effect.promise(() => reader.read())]).toEqual([
+      expect([r.status, yield* Effect.promise(() => reader.read())]).toStrictEqual([
         200,
         { value: new TextEncoder().encode("A"), done: false },
       ])
@@ -186,7 +186,7 @@ describe("the response body on an early platform clock", () => {
       expect({
         rest,
         logged: logs.some((line) => line.includes(`thread ${app.id} status 200 endpoint_timeout`)),
-      }).toEqual({
+      }).toStrictEqual({
         rest: "ended incomplete",
         logged: true,
       })
@@ -213,7 +213,7 @@ describe("the span deadline on an early platform clock", () => {
       )
       expect(span.pollUnsafe()).toBeUndefined()
       early.ring()
-      expect(yield* Fiber.join(span)).toEqual(Exit.fail(new HandleExpired()))
+      expect(yield* Fiber.join(span)).toStrictEqual(Exit.fail(new HandleExpired()))
     })
   )
 })

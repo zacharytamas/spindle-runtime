@@ -146,7 +146,7 @@ it.effect("rule 43 and decision 7 a failed start redacts a hook id known as a se
     yield* sql`INSERT INTO thread_env(thread_id,name,sealed,type)
       VALUES (${ref},'HOOK',${yield* sealedFor(sql, ref, "HOOK", name)},'secret')`
     yield* sendMessage(ref, "go")
-    expect((yield* row(ref))?.start_failed_at).toEqual(expect.any(Number))
+    expect((yield* row(ref))?.start_failed_at).toStrictEqual(expect.any(Number))
     yield* clean(parent.id, ref, name)
     yield* verifyDelivery(parent, [
       delivery(

@@ -90,7 +90,7 @@ describe("decision result", () => {
         }
         return seen
       })
-      expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, misanswered])))
+      expect(outcomes).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, misanswered])))
     }).pipe(Effect.provide(decisionLayer))
   )
 
@@ -122,7 +122,7 @@ describe("decision result", () => {
         protoIncomplete: await call(asked, proto("")),
       }))
       expect(Object.hasOwn(asked, "__proto__")).toBe(true)
-      expect(outcomes).toEqual({
+      expect(outcomes).toStrictEqual({
         emptyWithAnswers: "DecisionFailed",
         emptyWithNone: "done",
         protoComplete: "done",
@@ -142,7 +142,7 @@ describe("decision result", () => {
         }
         return seen
       })
-      expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
+      expect(outcomes).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
     }).pipe(Effect.provide(decisionLayer))
   )
 
@@ -161,7 +161,7 @@ describe("decision result", () => {
       const returned = yield* Effect.promise(() =>
         Promise.all(given.map((result) => state.decide(optionsFor(new ScriptedDecisionProvider([result]).factory))))
       )
-      expect(returned).toEqual(given)
+      expect(returned).toStrictEqual(given)
     }).pipe(Effect.provide(decisionLayer))
   )
 
@@ -186,7 +186,7 @@ describe("decision result", () => {
         added: await attempt(() => state.decide(optionsFor(added))),
         consumed: await state.decide(optionsFor(consumed)).catch((error: unknown) => error),
       }))
-      expect(outcomes).toEqual({ added: "DecisionFailed", consumed: answer() })
+      expect(outcomes).toStrictEqual({ added: "DecisionFailed", consumed: answer() })
     }).pipe(Effect.provide(decisionLayer))
   )
 })

@@ -40,9 +40,9 @@ describe("Effect diagnostic suppression ban", () => {
       `/** ${tag} globalDateInEffect:off */`,
     ]
     for (const sample of samples) {
-      expect(suppressionLines(sample)).toEqual([1])
+      expect(suppressionLines(sample)).toStrictEqual([1])
     }
-    expect(suppressionLines("const clean = Effect.succeed(1)")).toEqual([])
+    expect(suppressionLines("const clean = Effect.succeed(1)")).toStrictEqual([])
   })
 
   it.effect("forbids Effect diagnostic suppression comments across the workspace", () =>
@@ -59,7 +59,7 @@ describe("Effect diagnostic suppression ban", () => {
           ),
         { concurrency: "unbounded" }
       )
-      expect(findings.flat()).toEqual([])
+      expect(findings.flat()).toStrictEqual([])
     }).pipe(Effect.provide(PlatformLive))
   )
 })

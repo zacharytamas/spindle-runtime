@@ -78,7 +78,7 @@ it.effect(
       const supervisor = yield* ThreadSupervisor
       try {
         yield* Effect.promise(() => entered.opened)
-        expect(history).toEqual([])
+        expect(history).toStrictEqual([])
         expect(active).toBe(true)
         expect(yield* row(ref)).toMatchObject({
           holder_id: supervisor.holderId,
@@ -91,14 +91,14 @@ it.effect(
       try {
         yield* Effect.promise(() => delivering.opened)
         expect(yield* row(ref)).toMatchObject({ initialized_at: expect.any(Number) })
-        expect((yield* storedMessages(ref)).messages).toEqual([])
+        expect((yield* storedMessages(ref)).messages).toStrictEqual([])
       } finally {
         commit.release()
       }
       yield* settled(ref)
       const thread = yield* row(ref)
       const [first] = (yield* storedMessages(ref)).messages
-      expect(thread?.initialized_at).toEqual(expect.any(Number))
+      expect(thread?.initialized_at).toStrictEqual(expect.any(Number))
       expect(first?.created_at).toBeGreaterThanOrEqual(Number(thread?.initialized_at))
       expect(first).toMatchObject({ role: "user", metadata: { forwarded_from: id } })
     }).pipe(Effect.provide(layer))
@@ -218,7 +218,7 @@ for (const failure of ["initialization", "setup"]) {
           run_state: "failed",
           run_reason: "fatal_error",
         })
-        expect((yield* storedMessages(ref)).messages).toEqual([])
+        expect((yield* storedMessages(ref)).messages).toStrictEqual([])
         expect(yield* sql`SELECT wake,disposition FROM queue WHERE thread_id=${ref}`).toEqual([
           { wake: 1, disposition: "pending" },
         ])
@@ -234,10 +234,9 @@ for (const failure of ["initialization", "setup"]) {
         yield* settled(ref)
         expect(yield* sql`SELECT thread_id FROM starts WHERE thread_id=${ref}`).toHaveLength(2)
         expect(yield* row(ref)).toMatchObject({ start_failed_at: null, run_state: "idle" })
-        expect((yield* storedMessages(ref)).messages.filter((m) => m.role === "user").map((m) => m.content)).toEqual([
-          '{"topic":"tides"}',
-          "retry",
-        ])
+        expect(
+          (yield* storedMessages(ref)).messages.filter((m) => m.role === "user").map((m) => m.content)
+        ).toStrictEqual(['{"topic":"tides"}', "retry"])
       }).pipe(Effect.provide(layer))
     }
   )
@@ -496,11 +495,11 @@ it.effect("decision 5 a terminated thread inside the subtree still connects its 
     yield* sql`UPDATE threads SET terminated_at=1 WHERE id=${middle.id}`
     yield* pendingWake(leaf.id)
     const runs = yield* RunStore
-    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 0, waiting: 1, held: false })
-    expect(yield* runs.treeObligations(id)).toEqual([leaf.id])
+    expect(yield* runs.subtreeBusy(id)).toStrictEqual({ running: 0, waiting: 1, held: false })
+    expect(yield* runs.treeObligations(id)).toStrictEqual([leaf.id])
     yield* sql`DELETE FROM queue`
     yield* sql`UPDATE threads SET run_state='running' WHERE id IN (${middle.id},${leaf.id})`
-    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 1, waiting: 0, held: false })
+    expect(yield* runs.subtreeBusy(id)).toStrictEqual({ running: 1, waiting: 0, held: false })
   }).pipe(Effect.provide(treeSetup().layer))
 )
 
@@ -580,8 +579,8 @@ it.live(
           "SELECT admission_seq AS seq,content FROM messages WHERE thread_id=? AND role='user' AND admission_seq IS NOT NULL",
           [ref]
         )
-      ).toEqual(pending)
-      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [ref])).toEqual([])
+      ).toStrictEqual(pending)
+      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [ref])).toStrictEqual([])
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   35_000
 )
@@ -604,7 +603,7 @@ it.effect("decision 6 a human send refreshes the settings a takeover in its open
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(child.id)
     // Fix round 1, item 12: the takeover's run retried as the send's settings allow.
-    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toStrictEqual({
       claims: [[child.id, 3]],
       requests: 4,
     })
@@ -697,7 +696,7 @@ it.effect(
       expect(attempts).toBe(2)
       const contents = (yield* storedMessages(ref)).messages.map((message) => message.content)
       expect(contents).toContain("token [redacted]")
-      expect(contents.filter((content) => content?.includes(secret))).toEqual([])
+      expect(contents.filter((content) => content?.includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(layer))
   }
 )

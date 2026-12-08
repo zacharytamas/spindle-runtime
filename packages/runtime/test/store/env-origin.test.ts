@@ -95,7 +95,7 @@ function keptOrigins() {
       local,
       transferred: yield* origins(reference),
       unknown: yield* origins(grand.reference),
-    }).toEqual({
+    }).toStrictEqual({
       root: [["TOKEN", id]],
       propagated: [["TOKEN", id]],
       local: [["TOKEN", child.id]],
@@ -135,7 +135,7 @@ describe("environment row origins", () => {
         const rows = yield* Effect.forEach(["root", "child", "grandchild"], origins, { concurrency: 1 }).pipe(
           Effect.provide(opened(db, randomKey()))
         )
-        expect(rows).toEqual([
+        expect(rows).toStrictEqual([
           [["KEY", "root"]],
           [
             ["KEY", null],

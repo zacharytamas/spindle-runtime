@@ -28,7 +28,7 @@ it.effect("C22: deleteMessage deletes on a live chain and preserves rows on expi
       const missing = await live.deleteMessage(a.id)
       await own.terminate()
       const dead = await attempt(() => live.deleteMessage(b.id))
-      expect([late, removed, missing, dead]).toEqual(["HandleExpired", true, false, "ThreadTerminated"])
+      expect([late, removed, missing, dead]).toStrictEqual(["HandleExpired", true, false, "ThreadTerminated"])
       await expect(own.getMessage(a.id)).resolves.toBeNull()
       await expect(own.getMessage(b.id)).resolves.toMatchObject({ content: "on the child" })
     })
@@ -80,7 +80,7 @@ it.effect("C36: deleteMessage refuses a classified message id and preserves the 
       await classify(root, a.id.slice(0, 12))
       const refused = await attempt(() => live.deleteMessage(a.id))
       const accepted = await live.deleteMessage(b.id)
-      expect([refused, accepted]).toEqual(["SecretInValue", true])
+      expect([refused, accepted]).toStrictEqual(["SecretInValue", true])
       await expect(own.getMessage(a.id)).resolves.toMatchObject({ content: "protected" })
       await expect(own.getMessage(b.id)).resolves.toBeNull()
     })
@@ -104,7 +104,7 @@ it.effect("C25: notifyParent and setStatus act as the child, redact at commit an
       await attempt(() => expired.setStatus("late")),
       await attempt(() => expired.notifyParent("late")),
     ])
-    expect(answers).toEqual(["done", "done", "HandleExpired", "HandleExpired"])
+    expect(answers).toStrictEqual(["done", "done", "HandleExpired", "HandleExpired"])
     const sql = yield* SqlClient
     expect(yield* sql`SELECT status_text FROM subagents WHERE reference=${ref}`).toEqual([
       { status_text: "progress [redacted] [redacted]" },
@@ -123,7 +123,7 @@ it.effect("C25: notifyParent and setStatus act as the child, redact at commit an
         },
       },
     ])
-    expect(yield* admissions(ref)).toEqual([])
+    expect(yield* admissions(ref)).toStrictEqual([])
     yield* settled(id)
   }).pipe(Effect.provide(env.layer))
 })
@@ -149,7 +149,7 @@ it.effect("C36: upward signals redact a separate writer's value absent from the 
     expect((yield* admissions(id)).map((r) => JSON.parse(r.payload))).toMatchObject([
       { content: "notice [redacted]", silent: true, subagent_id: ref },
     ])
-    expect(yield* admissions(ref)).toEqual([])
+    expect(yield* admissions(ref)).toStrictEqual([])
     yield* settled(id)
   }).pipe(Effect.provide(treeSetup().layer))
 )
@@ -165,8 +165,8 @@ it.effect("C25: notifyParent and setStatus on a relayed root are no-ops", () =>
       await parent.notifyParent("update")
       await parent.setStatus("working")
     })
-    expect(yield* admissions(id)).toEqual([])
-    expect(yield* admissions(ref)).toEqual([])
+    expect(yield* admissions(id)).toStrictEqual([])
+    expect(yield* admissions(ref)).toStrictEqual([])
     expect(yield* sql`SELECT reference,status_text FROM subagents`).toEqual([{ reference: ref, status_text: null }])
   }).pipe(Effect.provide(treeSetup().layer))
 )

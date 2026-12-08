@@ -33,7 +33,7 @@ describe("pre-M4 lockout assumptions", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient
         const migrate = Migrator.make({})({ loader: Migrator.fromRecord({ "0001_threads": threads }) })
-        expect(yield* migrate).toEqual([[1, "threads"]])
+        expect(yield* migrate).toStrictEqual([[1, "threads"]])
         yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('original', 'a', '{}', 1)`
         if (record === "empty") {
           yield* sql`DELETE FROM effect_sql_migrations`
@@ -48,7 +48,7 @@ describe("pre-M4 lockout assumptions", () => {
           cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/i) } } },
         })
         expect(yield* sql`SELECT id FROM threads`).toEqual([{ id: "original" }])
-        expect(yield* sql`SELECT migration_id FROM effect_sql_migrations`).toEqual([])
+        expect(yield* sql`SELECT migration_id FROM effect_sql_migrations`).toStrictEqual([])
       }).pipe(Effect.provide(SqliteLive({ filename: ":memory:" })))
     )
   }

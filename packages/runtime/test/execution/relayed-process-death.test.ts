@@ -47,7 +47,7 @@ it.live(
         yield* sendMessage(ref, "park")
         return { id, ref, session: (yield* row(ref))?.session_id }
       }).pipe(Effect.provide(makeLayer(treeSetup().setup, { filename: env.db })))
-      expect(session).toEqual(expect.any(String))
+      expect(session).toStrictEqual(expect.any(String))
       const owner = yield* spindle(env.gate, ["send", id, "-m", "close", "--dir", dir, "--db", env.db])
       const exit = yield* Effect.forkScoped(owner.exit)
       const marks = () => query(env.db, "SELECT key,value FROM kv WHERE key IN ('accepted','refusal')")

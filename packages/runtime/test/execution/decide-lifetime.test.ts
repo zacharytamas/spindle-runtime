@@ -103,7 +103,7 @@ function abortText() {
         cause: Reflect.get(Object(error), "cause"),
         discloses: disclosed(error).includes("fixture-abort"),
       }))
-    ).toEqual(
+    ).toStrictEqual(
       Array.from({ length: 2 }, () => ({
         tag: "DecisionAborted",
         message: "The caller's signal aborted this decision",
@@ -128,7 +128,7 @@ function entryAbort() {
     const outcome = yield* Effect.promise(() =>
       attempt(() => state.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
     )
-    expect({ outcome, providerAborted: provider.requests[0]?.request.signal?.aborted }).toEqual({
+    expect({ outcome, providerAborted: provider.requests[0]?.request.signal?.aborted }).toStrictEqual({
       outcome: "DecisionAborted",
       providerAborted: true,
     })
@@ -390,7 +390,12 @@ function reusedSignal() {
     }
     const before = fired
     caller.abort()
-    expect({ calls: signals.length, before, after: fired, aborted: signals.filter((s) => s.aborted).length }).toEqual({
+    expect({
+      calls: signals.length,
+      before,
+      after: fired,
+      aborted: signals.filter((s) => s.aborted).length,
+    }).toStrictEqual({
       calls: 32,
       before: 0,
       after: 0,

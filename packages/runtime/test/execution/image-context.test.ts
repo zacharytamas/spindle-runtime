@@ -82,7 +82,7 @@ describe("Images in requests", () => {
       const note = yield* write(target, "/note.txt", new TextEncoder().encode("note").buffer, "text/plain")
       yield* seed(target.id, "look", [picture, note])
       yield* send(target.id)
-      expect(lastHistory(provider)).toEqual([
+      expect(lastHistory(provider)).toStrictEqual([
         { role: "user", content: [text(caption("look", picture, note)), image()] },
         { role: "user", content: "go" },
       ])
@@ -100,11 +100,11 @@ describe("Images in requests", () => {
         const ref = yield* write(target, "/picture.png")
         yield* seed(target.id, "look", [ref])
         yield* send(target.id)
-        expect(lastHistory(provider)).toEqual([
+        expect(lastHistory(provider)).toStrictEqual([
           { role: "user", content: caption("look", ref) },
           { role: "user", content: "go" },
         ])
-        expect((yield* storedMessages(target.id)).messages[0]?.attachments).toEqual([ref])
+        expect((yield* storedMessages(target.id)).messages[0]?.attachments).toStrictEqual([ref])
       }).pipe(Effect.provide(live(setup(provider, { model }))))
     })
   }
@@ -134,7 +134,7 @@ describe("Images in requests", () => {
           expect(provider.requests).toHaveLength(0)
         } else {
           expect(outcome).toMatchObject({ status: "idle", steps: 1 })
-          expect(lastHistory(provider)[0]).toEqual({
+          expect(lastHistory(provider)[0]).toStrictEqual({
             role: scenario === "own" ? "assistant" : "user",
             content: caption("look", ref),
           })
@@ -185,7 +185,7 @@ describe("Images in requests", () => {
             ]
           })
           expect(provider.requests).toHaveLength(turns)
-          expect(lastHistory(provider)).toEqual(expected)
+          expect(lastHistory(provider)).toStrictEqual(expected)
         }).pipe(
           Effect.provide(
             live(
@@ -243,14 +243,14 @@ describe("Images in requests", () => {
         if (moved) {
           expect(moved).toMatchObject({ path: "/moved.png", id: ref.id })
         }
-        expect(final.slice(1)).toEqual([
+        expect(final.slice(1)).toStrictEqual([
           { role: "assistant", content: null, toolCalls: [call("A", "make")] },
           original,
           { role: "assistant", content: null, toolCalls: [call("B", "change")] },
           { role: "tool", toolCallId: "B", toolName: "change", content: moved ? caption("moved", moved) : change },
           ...(moved ? [lifted("B", "change")] : []),
         ])
-        expect(provider.requests[1]?.messages.slice(-2)).toEqual([original, lifted("A", "make")])
+        expect(provider.requests[1]?.messages.slice(-2)).toStrictEqual([original, lifted("A", "make")])
       })
     })
   }
@@ -270,7 +270,7 @@ describe("Images in requests", () => {
       ]
       yield* appendMessages(target.id, [{ role: "user", content: "fallbacks", attachments: refs }], true)
       yield* send(target.id)
-      expect(lastHistory(provider)).toEqual([
+      expect(lastHistory(provider)).toStrictEqual([
         { role: "user", content: caption("fallbacks", ...refs) },
         { role: "user", content: "go" },
       ])
@@ -290,8 +290,8 @@ describe("Images in requests", () => {
       yield* send(target.id)
       const content = lastHistory(provider)[0]?.content
       expect.assert(Array.isArray(content), "expected text and two image parts")
-      expect(content.map((part) => part.type)).toEqual(["text", "image", "image"])
-      expect(content[0]).toEqual(text(caption("twice", ...refs)))
+      expect(content.map((part) => part.type)).toStrictEqual(["text", "image", "image"])
+      expect(content[0]).toStrictEqual(text(caption("twice", ...refs)))
       const expected = Base64.encode(bytes)
       for (const part of content.slice(1)) {
         expect.assert(part.type === "image")
@@ -322,8 +322,8 @@ describe("Images in requests", () => {
           expect(content).toBe(body)
         } else {
           expect.assert(Array.isArray(content), `expected image ${i}`)
-          expect(content.map((part) => part.type)).toEqual(["text", "image"])
-          expect(content[0]).toEqual(text(body))
+          expect(content.map((part) => part.type)).toStrictEqual(["text", "image"])
+          expect(content[0]).toStrictEqual(text(body))
           const part = content[1]
           expect.assert(part?.type === "image")
           expect(part.data === Base64.encode(new Uint8Array(4 * MiB).fill(i)), `bytes for image ${i}`).toBe(true)
@@ -353,8 +353,8 @@ describe("Images in requests", () => {
           continue
         }
         expect.assert(Array.isArray(content), `expected image ${i}`)
-        expect(content.map((part) => part.type)).toEqual(["text", "image"])
-        expect(content[0]).toEqual(text(body))
+        expect(content.map((part) => part.type)).toStrictEqual(["text", "image"])
+        expect(content[0]).toStrictEqual(text(body))
         const part = content[1]
         expect.assert(part?.type === "image")
         expect(part.data === expected, `bytes for image ${i}`).toBe(true)
@@ -390,7 +390,7 @@ describe("Images in requests", () => {
             continue
           }
           expect.assert(Array.isArray(content), `expected image ${i}`)
-          expect(content.map((part) => part.type)).toEqual(["text", "image"])
+          expect(content.map((part) => part.type)).toStrictEqual(["text", "image"])
           const part = content[1]
           expect.assert(part?.type === "image")
           const bytes = i === 5 ? small : new Uint8Array(5 * MiB).fill(i)
@@ -422,11 +422,11 @@ describe("Images in requests", () => {
       yield* seed(target.id, "from A", [ref], "assistant")
       yield* send(target.id)
       const body = caption("from A", ref)
-      expect(lastHistory(a)).toEqual([
+      expect(lastHistory(a)).toStrictEqual([
         { role: "assistant", content: body },
         { role: "user", content: "go" },
       ])
-      expect(lastHistory(b)).toEqual([
+      expect(lastHistory(b)).toStrictEqual([
         { role: "user", content: [text(body), image()] },
         { role: "assistant", content: "go" },
         { role: "user", content: "A done" },
@@ -462,13 +462,13 @@ describe("Images in requests", () => {
         lifted("A", "illustrate"),
         { role: "user", content: "intervening note" },
       ]
-      expect(lastHistory(provider).slice(1)).toEqual([
+      expect(lastHistory(provider).slice(1)).toStrictEqual([
         ...group,
         { role: "assistant", content: null, toolCalls: second },
         { role: "tool", toolCallId: "C", toolName: "another", content: caption("again", refOf(rows, "C")) },
         lifted("C", "another"),
       ])
-      expect(provider.requests[1]?.messages.slice(2)).toEqual(group)
+      expect(provider.requests[1]?.messages.slice(2)).toStrictEqual(group)
     })
   })
 
@@ -540,7 +540,7 @@ describe("Images in requests", () => {
     await using(spindleDriver, fixture, async (session, id) => {
       await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
     })
-    expect(lastHistory(provider)).toEqual([
+    expect(lastHistory(provider)).toStrictEqual([
       { role: "user", content: "go" },
       { role: "assistant", content: null, toolCalls: [call("A", "noop")] },
       { role: "tool", toolCallId: "A", toolName: "noop", content: "plain" },
@@ -578,13 +578,13 @@ describe("Images in requests", () => {
       async (session, id) => {
         await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
         const user = { role: "user", content: [text("go"), image("dXNlcg==", "[redacted]")] }
-        expect(lastHistory(provider)).toEqual([
+        expect(lastHistory(provider)).toStrictEqual([
           user,
           { role: "assistant", content: null, toolCalls: [call("A", "noop")] },
           { role: "tool", toolCallId: "A", toolName: "noop", content: "plain" },
           lifted("A", "noop", image("dG9vbA==", "[redacted]")),
         ])
-        expect(provider.requests[0]?.messages.slice(1)).toEqual([user])
+        expect(provider.requests[0]?.messages.slice(1)).toStrictEqual([user])
       },
       { instanceEnv: { MEDIA: secret } }
     )
@@ -616,14 +616,16 @@ describe("Images in requests", () => {
           if (valid) {
             expect(result._tag).toBe("Success")
             expect(rows[0]).toMatchObject({ role: "user", content: "look", attachments: [ref] })
-            expect(lastHistory(provider)).toEqual([{ role: "user", content: [text(caption("look", ref)), image()] }])
+            expect(lastHistory(provider)).toStrictEqual([
+              { role: "user", content: [text(caption("look", ref)), image()] },
+            ])
           } else {
             expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "InvalidOption" } })
             expect(admitted).toBe(false)
-            expect(rows).toEqual([])
+            expect(rows).toStrictEqual([])
             expect(provider.requests).toHaveLength(0)
             const sql = yield* SqlClient
-            expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${target.id}`).toEqual([])
+            expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${target.id}`).toStrictEqual([])
           }
         }).pipe(Effect.provide(live(setup(provider))))
       }
@@ -645,7 +647,7 @@ describe("Images in requests", () => {
       })
       yield* (yield* ThreadSupervisor).send(target.id, "look", options)
       expect(reads).toBe(1)
-      expect(lastHistory(provider)).toEqual([{ role: "user", content: [text(caption("look", ref)), image()] }])
+      expect(lastHistory(provider)).toStrictEqual([{ role: "user", content: [text(caption("look", ref)), image()] }])
     }).pipe(Effect.provide(live(setup(provider))))
   })
 
@@ -697,7 +699,7 @@ describe("Images in requests", () => {
       yield* seed(target.id, "look", [small])
       yield* send(target.id, "first")
       yield* send(target.id)
-      expect(lastHistory(provider)).toEqual([
+      expect(lastHistory(provider)).toStrictEqual([
         { role: "user", content: [text(caption("look", small)), image()] },
         { role: "user", content: "first" },
         { role: "assistant", content: "a1" },
@@ -734,7 +736,7 @@ describe("Images in requests", () => {
       refs.push(big, big, big, big)
       yield* seed(target.id, "look", [small], "assistant")
       yield* send(target.id)
-      expect(lastHistory(b)).toEqual([
+      expect(lastHistory(b)).toStrictEqual([
         { role: "user", content: [text(caption("look", small)), image()] },
         { role: "assistant", content: "go" },
         { role: "user", content: "A done" },
@@ -752,7 +754,7 @@ describe("Images in requests", () => {
       const sql = yield* SqlClient
       yield* sql`ALTER TABLE files RENAME TO files_hidden`
       yield* send(target.id)
-      expect(lastHistory(provider)).toEqual([
+      expect(lastHistory(provider)).toStrictEqual([
         { role: "user", content: "first" },
         { role: "assistant", content: "a1" },
         { role: "user", content: "go" },
@@ -786,10 +788,10 @@ describe("Images in requests", () => {
     const emitted = new Set(rows.keys())
     const threshold = 3
     const slots = selectImages(counted, emitted, { supportsImages: true, recentImageThreshold: threshold })
-    expect([...slots.keys()].sort((a, b) => a - b)).toEqual([4998, 4999, 5000])
+    expect([...slots.keys()].sort((a, b) => a - b)).toStrictEqual([4998, 4999, 5000])
     for (const selected of slots.values()) {
-      expect(selected).toEqual([{ path: ref.path, id: ref.id }])
+      expect(selected).toStrictEqual([{ path: ref.path, id: ref.id }])
     }
-    expect(reads.sort((a, b) => a - b)).toEqual([4998, 4999, 5000])
+    expect(reads.sort((a, b) => a - b)).toStrictEqual([4998, 4999, 5000])
   })
 })

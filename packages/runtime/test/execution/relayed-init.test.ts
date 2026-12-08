@@ -123,7 +123,7 @@ it.effect("C35: initialization keeps its own hook limit after the caller deadlin
     expect.assert(direct)
     yield* Effect.promise(() => Promise.resolve(direct))
     expect(yield* row(ref)).toMatchObject({ initialized_at: expect.any(Number), start_failed_at: null })
-    expect(yield* Effect.promise(async () => [await own.getValue("born"), await own.getValue("ran")])).toEqual([
+    expect(yield* Effect.promise(async () => [await own.getValue("born"), await own.getValue("ran")])).toStrictEqual([
       true,
       null,
     ])

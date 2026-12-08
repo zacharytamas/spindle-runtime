@@ -32,7 +32,7 @@ for (const end of ["return", "abort", "terminate", "recover"] as const) {
           const { ref, live, own } = yield* family
           yield* sendMessage(ref, "park")
           const session = (yield* row(ref))?.session_id
-          expect(session).toEqual(expect.any(String))
+          expect(session).toStrictEqual(expect.any(String))
           const direct = live.invokeTool("close", {})
           try {
             yield* Effect.promise(() => reached(accepted, direct, "stopSession accepted"))
@@ -52,10 +52,10 @@ for (const end of ["return", "abort", "terminate", "recover"] as const) {
           const result = yield* Effect.promise(() => direct)
           const outcome = yield* row(ref)
           if (end === "return") {
-            expect(result).toEqual(ok("tool returned"))
+            expect(result).toStrictEqual(ok("tool returned"))
             expect(outcome).toMatchObject({ run_state: "idle", flow_id: null, session_id: null })
           } else {
-            expect(result).toEqual({
+            expect(result).toStrictEqual({
               status: "error",
               error: { abort: CLOSING.aborted, terminate: CLOSING.terminated, recover: CLOSING.lost }[end],
             })
@@ -103,7 +103,7 @@ for (const action of ["setValue", "stopSession"] as const) {
           const { id, ref, root, own } = yield* family
           yield* sendMessage(ref, "park")
           const session = (yield* row(ref))?.session_id
-          expect(session).toEqual(expect.any(String))
+          expect(session).toStrictEqual(expect.any(String))
           const outer = root.invokeTool("relay", {})
           try {
             yield* Effect.promise(() => reached(entered, outer, "child action"))
@@ -120,9 +120,9 @@ for (const action of ["setValue", "stopSession"] as const) {
             flow_id: null,
             session_id: session,
           })
-          expect(yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("late")])).toEqual(
-            [true, null]
-          )
+          expect(
+            yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("late")])
+          ).toStrictEqual([true, null])
           // The same operation under a new caller flow succeeds.
           yield* Effect.promise(() => root.invokeTool("relay", {}))
           expect(tag).toBe("done")

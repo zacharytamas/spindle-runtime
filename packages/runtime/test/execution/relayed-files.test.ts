@@ -59,9 +59,9 @@ for (const method of methods) {
       yield* Effect.promise(() => prepare(own, method, "/entry"))
       const before = yield* files
       const late = yield* Effect.promise(() => attempt(() => apply(expired, method, "/entry")))
-      expect(yield* files).toEqual(before)
+      expect(yield* files).toStrictEqual(before)
       const active = yield* Effect.promise(() => attempt(() => apply(live, method, "/entry")))
-      expect([late, active]).toEqual(["HandleExpired", "done"])
+      expect([late, active]).toStrictEqual(["HandleExpired", "done"])
       yield* Effect.promise(async () => {
         const moved = method === "moveFile" || method === "renameFile"
         const original = await own.statFile("/entry")
@@ -95,7 +95,7 @@ it.effect("C36: every file mutator refuses a classified path before changing any
       })
       const before = yield* files
       const refused = yield* Effect.promise(() => attempt(() => apply(live, method, unsafe, `bad-${method}`)))
-      expect(yield* files, method).toEqual(before)
+      expect(yield* files, method).toStrictEqual(before)
       const accepted = yield* Effect.promise(() => attempt(() => apply(live, method, safe, `ok-${method}`)))
       expect.soft([refused, accepted], method).toEqual(["SecretInValue", "done"])
     }
@@ -111,7 +111,7 @@ it.effect("C36: moveFile and renameFile refuse classified destination identifier
       yield* Effect.promise(() => write(own, path))
       const before = yield* files
       const refused = yield* Effect.promise(() => attempt(() => apply(live, method, path, `new-${secret}`)))
-      expect(yield* files).toEqual(before)
+      expect(yield* files).toStrictEqual(before)
       const accepted = yield* Effect.promise(() => attempt(() => apply(live, method, path, `public-${method}`)))
       expect.soft([refused, accepted], method).toEqual(["SecretInValue", "done"])
     }
@@ -131,12 +131,12 @@ it.effect("C36: writeFile checks the canonical path and moveFile checks rewritte
       await attempt(() => write(live, "private-path")),
       await attempt(() => live.moveFile("/source", "/new/folder")),
     ])
-    expect(yield* files).toEqual(before)
+    expect(yield* files).toStrictEqual(before)
     const safe = yield* Effect.promise(async () => [
       await attempt(() => write(live, "public-path")),
       await attempt(() => live.moveFile("/source", "/new/other")),
     ])
-    expect([refused, safe]).toEqual([
+    expect([refused, safe]).toStrictEqual([
       ["SecretInValue", "SecretInValue"],
       ["done", "done"],
     ])
@@ -155,9 +155,15 @@ it.effect("C22: writeFile refuses classified text, bytes, metadata and MIME type
       await attempt(() => live.writeFile("/metadata", "public", "text/plain", { metadata: { nested: [secret] } })),
       await attempt(() => live.writeFile("/mime", "public", `text/x-${secret}`)),
     ])
-    expect(yield* files).toEqual(before)
+    expect(yield* files).toStrictEqual(before)
     const safe = yield* Effect.promise(() => attempt(() => write(live, "/safe")))
-    expect([...outcomes, safe]).toEqual(["SecretInValue", "SecretInValue", "SecretInValue", "SecretInValue", "done"])
+    expect([...outcomes, safe]).toStrictEqual([
+      "SecretInValue",
+      "SecretInValue",
+      "SecretInValue",
+      "SecretInValue",
+      "done",
+    ])
     expect(yield* Effect.promise(() => own.statFile("/safe"))).toMatchObject({ size: 7 })
   }).pipe(Effect.provide(treeSetup().layer))
 )
@@ -178,7 +184,7 @@ it.effect("C36: writeFile takes the bytes and metadata before waiting for the co
     expect(yield* Effect.promise(() => written)).toBe("done")
     const copy = yield* Effect.promise(() => own.readFile("/copy"))
     expect.assert(copy)
-    expect([...new Uint8Array(copy)]).toEqual([1, 2, 3])
+    expect([...new Uint8Array(copy)]).toStrictEqual([1, 2, 3])
     expect(yield* Effect.promise(() => own.statFile("/copy"))).toMatchObject({ metadata: { version: { number: 1 } } })
   }).pipe(Effect.provide(treeSetup().layer))
 )
@@ -198,7 +204,7 @@ it.effect("C36: writeFile refuses bytes classified by a second writer while the 
           return { rejected, accepted }
         })
       )
-      expect(yield* Effect.promise(() => Promise.all([rejected, accepted]))).toEqual(["SecretInValue", "done"])
+      expect(yield* Effect.promise(() => Promise.all([rejected, accepted]))).toStrictEqual(["SecretInValue", "done"])
       expect(yield* Effect.promise(() => own.statFile("/late"))).toBeNull()
       expect(yield* Effect.promise(() => own.statFile("/public"))).toMatchObject({ size: 7 })
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
@@ -220,14 +226,14 @@ it.effect("C36: every file mutator refuses a path whose supplied form alone hold
       })
       const before = yield* files
       const refused = yield* Effect.promise(() => attempt(() => apply(live, method, `${target}/`, `bad-${method}`)))
-      expect(yield* files, method).toEqual(before)
+      expect(yield* files, method).toStrictEqual(before)
       const accepted = yield* Effect.promise(() => attempt(() => apply(live, method, safe, `ok-${method}`)))
       expect.soft([refused, accepted], method).toEqual(["SecretInValue", "done"])
     }
     yield* Effect.promise(() => write(own, "/moved"))
     const before = yield* files
     const destination = yield* Effect.promise(() => attempt(() => live.moveFile("/moved", `/to-${secret}/`)))
-    expect(yield* files).toEqual(before)
+    expect(yield* files).toStrictEqual(before)
     expect(destination).toBe("SecretInValue")
   }).pipe(Effect.provide(treeSetup().layer))
 )
@@ -247,7 +253,7 @@ it.effect("C36: writeFile keeps a metadata encoding failure taken at the call", 
     )
     const outcome = yield* Effect.promise(() => pending)
     const safe = yield* Effect.promise(() => attempt(() => live.writeFile("/safe", "demo", "text/plain", { metadata })))
-    expect([outcome, safe]).toEqual(["ValueNotJson", "done"])
+    expect([outcome, safe]).toStrictEqual(["ValueNotJson", "done"])
     expect(yield* Effect.promise(() => own.statFile("/review"))).toBeNull()
   }).pipe(Effect.provide(treeSetup().layer))
 )
@@ -268,7 +274,7 @@ it.effect("C36: a relayed failure that would show a value only the target classi
       await told(() => live.writeFile("/review", "demo", "text/plain", { metadata: { revision: 1n } })),
       await told(() => live.setValue("revision", 1n)),
     ])
-    expect(outcomes).toEqual([
+    expect(outcomes).toStrictEqual([
       ["SecretInValue", false],
       ["SecretInValue", false],
     ])
@@ -289,7 +295,7 @@ it.effect("C36: writeFile keeps an oversized buffer's refusal when the caller tr
     )
     const outcome = yield* Effect.promise(() => pending)
     const safe = yield* Effect.promise(() => attempt(() => live.writeFile("/small", new ArrayBuffer(1), "text/plain")))
-    expect([outcome, safe]).toEqual(["FileRefused", "done"])
+    expect([outcome, safe]).toStrictEqual(["FileRefused", "done"])
     expect(yield* Effect.promise(() => own.statFile("/oversized"))).toBeNull()
   }).pipe(Effect.provide(treeSetup().layer))
 )
@@ -310,9 +316,9 @@ it.effect("C36: writeFile checks the bytes and MIME type in the form the store k
       await attempt(() => live.writeFile("/marked", new TextEncoder().encode(marked).buffer, "text/plain")),
       await attempt(() => live.writeFile("/replaced", "public", "text/x-mime-secret-\uD800-7730")),
     ])
-    expect(yield* files).toEqual(before)
+    expect(yield* files).toStrictEqual(before)
     const safe = yield* Effect.promise(() => attempt(() => live.writeFile("/safe", "﻿public", "text/x-\uD800")))
-    expect([...refused, safe]).toEqual(["SecretInValue", "SecretInValue", "done"])
+    expect([...refused, safe]).toStrictEqual(["SecretInValue", "SecretInValue", "done"])
     expect(yield* Effect.promise(() => own.statFile("/safe"))).toMatchObject({ mimeType: "text/x-�" })
   }).pipe(Effect.provide(treeSetup().layer))
 )

@@ -98,7 +98,7 @@ const createChildren = (handle: ThreadState) =>
       yield* quiet(handle.threadId)
     }
     const rows = yield* SubagentStore.use((s) => s.list(handle.threadId))
-    expect(rows.map((r) => r.relationship).sort()).toEqual(["notes", "responder"])
+    expect(rows.map((r) => r.relationship).sort()).toStrictEqual(["notes", "responder"])
     return rows.map((r) => r.reference)
   })
 
@@ -110,7 +110,7 @@ const runRelays = (created: string[]) =>
     yield* quiet(id)
     const receipt = yield* Effect.promise(() => live.invokeTool("work", {}))
     const refs = yield* createChildren(live)
-    expect(created.toSorted()).toEqual(refs.toSorted())
+    expect(created.toSorted()).toStrictEqual(refs.toSorted())
     yield* Effect.promise(() => live.queueMessage({ role: "user", content: "queued" }))
     yield* settled(ref)
     yield* Effect.promise(() => live.runAgent("notes"))
@@ -119,10 +119,12 @@ const runRelays = (created: string[]) =>
     expect((yield* row(ref))?.agent_id).toBe("successor")
     live.queueTool("work", {})
     yield* settled(ref)
-    expect((yield* admissions(ref)).map((r) => r.kind)).toEqual(expect.arrayContaining(["message", "agent", "tool"]))
+    expect((yield* admissions(ref)).map((r) => r.kind)).toStrictEqual(
+      expect.arrayContaining(["message", "agent", "tool"])
+    )
     yield* Effect.promise(() => live.terminate())
-    expect((yield* row(ref))?.terminated_at).toEqual(expect.any(Number))
-    expect(receipt).toEqual(ok("got [redacted]"))
+    expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
+    expect(receipt).toStrictEqual(ok("got [redacted]"))
   })
 
 const handoffSetup = (pause: ReturnType<typeof defineHook<"before_create_message">>) => {
@@ -203,10 +205,10 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
       }
       const saved = yield* Effect.promise(() => pending)
       expect(saved.content).toBe("[redacted]")
-      expect(seen).toEqual([value])
-      expect({ reads, attempts }).toEqual({ reads: [], attempts: 1 })
+      expect(seen).toStrictEqual([value])
+      expect({ reads, attempts }).toStrictEqual({ reads: [], attempts: 1 })
       const history = yield* Effect.promise(() => own.getMessages())
-      expect(history.messages.filter((m) => m.id === saved.id).map((m) => m.content)).toEqual(["[redacted]"])
+      expect(history.messages.filter((m) => m.id === saved.id).map((m) => m.content)).toStrictEqual(["[redacted]"])
     }),
     insertAttempts(() => {
       if (afterHandoff) {
@@ -228,8 +230,8 @@ for (const entry of entries) {
         Effect.gen(function* () {
           settings.close()
           yield* runRelays(created)
-          expect(settings.startup.filter((name) => name === "STABLE")).toEqual(["STABLE"])
-          expect(settings.late).toEqual([])
+          expect(settings.startup.filter((name) => name === "STABLE")).toStrictEqual(["STABLE"])
+          expect(settings.late).toStrictEqual([])
         })
       )
     })

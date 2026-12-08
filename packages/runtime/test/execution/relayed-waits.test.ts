@@ -96,14 +96,14 @@ for (const same of [true, false]) {
           yield* Effect.yieldNow
         }
         if (same) {
-          expect(yield* waits).toEqual([])
+          expect(yield* waits).toStrictEqual([])
           expect(result).toMatchObject({
             status: "error",
             error_code: "subagent_wait_cycle",
             error: expect.stringContaining(ref),
           })
           expect(result?.error).toMatch(/wait/i)
-          expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toEqual(["go"])
+          expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toStrictEqual(["go"])
         } else {
           expect(yield* waits, JSON.stringify(result)).toEqual([{ child: ref, origin_flow: (yield* row(id))?.flow_id }])
           const [wait] = yield* sql<{ waiters: string }>`SELECT waiters FROM subagent_waits`
@@ -112,7 +112,7 @@ for (const same of [true, false]) {
           release.release()
           yield* Fiber.join(run)
           expect(result).toMatchObject({ status: "success", result: "answered" })
-          expect(yield* waits).toEqual([])
+          expect(yield* waits).toStrictEqual([])
         }
       } finally {
         release.release()
@@ -175,14 +175,14 @@ it.effect(
           while (!refusal && !peerRun.pollUnsafe() && (yield* waits).length === 1) {
             yield* Effect.yieldNow
           }
-          expect(yield* waits).toEqual(existing)
+          expect(yield* waits).toStrictEqual(existing)
           expect(refusal).toMatchObject({
             status: "error",
             error_code: "subagent_wait_cycle",
             error: expect.stringContaining(ref),
           })
           const sql = yield* SqlClient
-          expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref}`).toEqual([])
+          expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref}`).toStrictEqual([])
         } finally {
           continueGrand.release()
           finish.release()
@@ -194,7 +194,7 @@ it.effect(
         yield* TestClock.adjust("250 millis")
         yield* Fiber.join(local)
         expect(delegated).toMatchObject({ status: "success", result: "completed grandchild" })
-        expect(yield* waits).toEqual([])
+        expect(yield* waits).toStrictEqual([])
       }).pipe(Effect.provide(primary))
     }),
   15_000
@@ -225,7 +225,7 @@ it.effect("C29: abort of a caller removes the blocking wait owned by the child's
       // The grandchild may be cancelled as exclusively served. Its callback still owns its own lifetime.
       release.release()
       yield* Effect.promise(() => outer)
-      expect(yield* waits).toEqual([])
+      expect(yield* waits).toStrictEqual([])
       expect(yield* row(ref)).toMatchObject({
         flow_id: null,
         run_state: "idle",
@@ -279,12 +279,12 @@ it.effect("C34: initialization cannot wait on the caller of its direct claim", (
       yield* TestClock.adjust("1 millis")
       expect(attempts).toBe(1)
       expect(receipt).toMatchObject({ status: "error", error_code: "subagent_wait_cycle" })
-      expect(yield* waits).toEqual([])
+      expect(yield* waits).toStrictEqual([])
     } finally {
       yield* ThreadSupervisor.use((s) => s.abort(ref))
       yield* Effect.promise(() => outer)
     }
-    expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+    expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
   }).pipe(Effect.provide(makeLayer(project)))
 })
 
@@ -328,7 +328,7 @@ it.effect("C34: a direct call an initializer makes keeps the initialization's wa
       yield* Effect.promise(() => reached(entered, pending, "initialization"))
       yield* TestClock.adjust("1 millis")
       const queued = yield* sql`SELECT seq FROM queue WHERE thread_id=${ref}`
-      expect({ waits: (yield* waits).length, entries: queued.length, receipt: result?.error_code }).toEqual({
+      expect({ waits: (yield* waits).length, entries: queued.length, receipt: result?.error_code }).toStrictEqual({
         waits: 0,
         entries: 0,
         receipt: "subagent_wait_cycle",

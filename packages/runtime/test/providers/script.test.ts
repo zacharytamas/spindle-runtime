@@ -23,8 +23,8 @@ describe("scriptedProvider", () => {
     for await (const chunk of await provider.stream(request)) {
       streamed.push(chunk)
     }
-    expect(streamed).toEqual(chunks)
-    await expect(provider.generate(request)).resolves.toEqual({
+    expect(streamed).toStrictEqual(chunks)
+    await expect(provider.generate(request)).resolves.toStrictEqual({
       content: "Looking.",
       toolCalls: [{ id: "c1", name: "lookup", arguments: { q: "rain" } }],
       finishReason: "tool_calls",
@@ -43,7 +43,7 @@ describe("scriptedProvider", () => {
       await provider.generate(request).catch((error) => error),
       await provider.generate(request).catch((error) => error),
     ]
-    expect(failures.map((error) => [error.constructor.name, error.code, error.isRetryable])).toEqual([
+    expect(failures.map((error) => [error.constructor.name, error.code, error.isRetryable])).toStrictEqual([
       ["ProviderError", "server_error", true],
       ["ProviderError", "rate_limit", true],
     ])

@@ -35,7 +35,7 @@ it.effect("rules C2 and C3 a send to one child sets the settings its sibling's t
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(second.id)
     // Fix round 1, item 12: the takeover's run retried as the sibling send's settings allow.
-    expect({ claims: claimsOf(seen, second.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(seen, second.id), requests: marker.requests() }).toStrictEqual({
       claims: [[second.id, 3]],
       requests: 4,
     })
@@ -83,7 +83,7 @@ it.effect("rule C3 a send that admission refuses leaves the tree's settings and 
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(child.id)
     // Fix round 1, item 12: the takeover's run retried as the valid send's settings allow.
-    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toStrictEqual({
       claims: [[child.id, 3]],
       requests: 4,
     })

@@ -25,7 +25,7 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
         if (draft.content !== "first") {
           return draft
         }
-        expect((await state.getMessages()).messages).toEqual([])
+        expect((await state.getMessages()).messages).toStrictEqual([])
         waiting.release()
         await resume.opened
         outcome = await attempt(async () => {
@@ -41,7 +41,7 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
       try {
         yield* Effect.promise(() => reached(waiting, write, "first read"))
         yield* RunStore.use((other) => other.terminate(ref, external)).pipe(Effect.provide(storeAt(filename)))
-        expect((yield* row(ref))?.terminated_at).toEqual(expect.any(Number))
+        expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
         const fresh = yield* Effect.promise(() => root.getChildThread(ref))
         expect.assert(fresh)
         expect(yield* Effect.promise(() => fresh.injectMessage({ role: "user", content: "after" }))).toMatchObject({
@@ -51,7 +51,7 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
         resume.release()
       }
       yield* Effect.promise(() => write)
-      expect({ outcome, seen }).toEqual({ outcome: "HandleExpired", seen: [] })
+      expect({ outcome, seen }).toStrictEqual({ outcome: "HandleExpired", seen: [] })
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }), { filename })))
   })
 )
@@ -84,7 +84,7 @@ it.effect("C44: a direct run's read after another process recovers its caller re
       try {
         yield* Effect.promise(() => reached(waiting, outer, "first read"))
         const before = (yield* row(id))?.flow_id
-        expect(before).toEqual(expect.any(String))
+        expect(before).toStrictEqual(expect.any(String))
         yield* recover(filename, id)
         expect((yield* row(id))?.flow_id).not.toBe(before)
       } finally {

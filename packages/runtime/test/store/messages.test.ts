@@ -30,7 +30,7 @@ describe("ThreadStore", () => {
           },
         ])
         expect(assistant).toBeDefined()
-        expect(yield* messageStore.getMessage(thread.id, assistant?.id ?? "")).toEqual({
+        expect(yield* messageStore.getMessage(thread.id, assistant?.id ?? "")).toStrictEqual({
           id: assistant?.id,
           role: "assistant",
           content: null,
@@ -64,7 +64,7 @@ describe("ThreadStore", () => {
           reasoning_content: null,
           reasoning_details: null,
         })
-        expect((yield* messageStore.getMessages(thread.id, { order: "asc" })).messages).toEqual([
+        expect((yield* messageStore.getMessages(thread.id, { order: "asc" })).messages).toStrictEqual([
           yield* messageStore.getMessage(thread.id, assistant?.id ?? ""),
           plain,
         ])
@@ -81,9 +81,9 @@ describe("ThreadStore", () => {
         yield* TestClock.adjust("1 second")
         const second = yield* appendMessages(thread.id, [user("c")])
         const read = (yield* messageStore.getMessages(thread.id, { order: "asc" })).messages
-        expect(read.map((m) => m.created_at)).toEqual([1_500_000, 1_500_000, 2_500_000])
+        expect(read.map((m) => m.created_at)).toStrictEqual([1_500_000, 1_500_000, 2_500_000])
         expect(new Set(read.map((m) => m.id)).size).toBe(3)
-        expect(read.map((m) => m.id)).toEqual([...first, ...second].map((m) => m.id))
+        expect(read.map((m) => m.id)).toStrictEqual([...first, ...second].map((m) => m.id))
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -107,9 +107,9 @@ describe("ThreadStore", () => {
           external
         )
         expect(inserted).toMatchObject({ id: "chosen-id", created_at: 42, content: "second", silent: true })
-        expect(yield* messageStore.getMessage(thread.id, "chosen-id")).toEqual(inserted)
+        expect(yield* messageStore.getMessage(thread.id, "chosen-id")).toStrictEqual(inserted)
         const read = (yield* messageStore.getMessages(thread.id, { order: "asc", includeSilent: true })).messages
-        expect(read.map((m) => [m.id, m.created_at])).toEqual([
+        expect(read.map((m) => [m.id, m.created_at])).toStrictEqual([
           [first?.id, 5_000_000],
           ["chosen-id", 42],
         ])
@@ -132,7 +132,7 @@ describe("ThreadStore", () => {
           messageStore.insertMessage(other.id, { id, created_at: 1, role: "user", content: "elsewhere" }, external)
         )
         expect(elsewhere._tag).toBe("MessageIdTaken")
-        expect(yield* messageStore.getMessage(thread.id, id)).toEqual(existing)
+        expect(yield* messageStore.getMessage(thread.id, id)).toStrictEqual(existing)
         expect((yield* messageStore.getMessages(thread.id, { includeSilent: true })).total).toBe(1)
         expect((yield* messageStore.getMessages(other.id, { includeSilent: true })).total).toBe(0)
         const missing = yield* Effect.flip(
@@ -164,8 +164,8 @@ describe("ThreadStore", () => {
           { role: "assistant", content: "c" },
         ])
         const read = (yield* messageStore.getMessages(thread.id, { order: "asc" })).messages
-        expect(read).toEqual(written)
-        expect(read.map((m) => [m.reasoning_content, m.reasoning_details])).toEqual([
+        expect(read).toStrictEqual(written)
+        expect(read.map((m) => [m.reasoning_content, m.reasoning_details])).toStrictEqual([
           ["text only", null],
           [null, '[{"type":"encrypted"}]'],
           [null, null],
@@ -185,7 +185,7 @@ describe("ThreadStore", () => {
           user("plain"),
         ])
         const read = (yield* messageStore.getMessages(thread.id, { order: "asc" })).messages
-        expect(read.map((m) => m.status)).toEqual(["pending", "completed", "failed", null])
+        expect(read.map((m) => m.status)).toStrictEqual(["pending", "completed", "failed", null])
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -202,8 +202,8 @@ describe("ThreadStore", () => {
             const store = yield* MessageStore
             return yield* store.getMessages(written.threadId, { includeSilent: true, order: "asc" })
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(read.messages).toEqual(written.messages)
-          expect(read.messages.map((m) => m.silent)).toEqual([false, true])
+          expect(read.messages).toStrictEqual(written.messages)
+          expect(read.messages.map((m) => m.silent)).toStrictEqual([false, true])
         })
       )
     )
@@ -218,8 +218,8 @@ describe("ThreadStore", () => {
           { role: "tool", content: "timeout", name: "search", tool_call_id: "call-2", tool_status: "error", depth: 1 },
         ])
         const read = yield* messageStore.getMessages(thread.id, { order: "asc" })
-        expect(read.messages).toEqual(results)
-        expect(read.messages.map((m) => [m.name, m.tool_call_id, m.tool_status, m.depth])).toEqual([
+        expect(read.messages).toStrictEqual(results)
+        expect(read.messages.map((m) => [m.name, m.tool_call_id, m.tool_status, m.depth])).toStrictEqual([
           ["lookup", "call-1", "success", 0],
           ["search", "call-2", "error", 1],
         ])
@@ -266,7 +266,7 @@ describe("ThreadStore", () => {
             messageStore.updateMessage(thread.id, message?.id ?? "", { metadata: { n: 2n } }, external)
           )
           expect(updated).toMatchObject({ _tag: "ValueNotJson", path: "$.n" })
-          expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toEqual(message)
+          expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toStrictEqual(message)
         }).pipe(Effect.provide(inMemory))
     )
 
@@ -298,7 +298,7 @@ describe("ThreadStore", () => {
               { concurrency: 1 }
             )
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(contents).toEqual([
+          expect(contents).toStrictEqual([
             ["a1", "a2", "a3"],
             ["b1", "b2", "b3"],
           ])
@@ -321,8 +321,8 @@ describe("ThreadStore", () => {
           },
           external
         )
-        expect(updated).toEqual({ ...message, content: "final", metadata: { source: "tool", edited: true } })
-        expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toEqual(updated)
+        expect(updated).toStrictEqual({ ...message, content: "final", metadata: { source: "tool", edited: true } })
+        expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toStrictEqual(updated)
         const error = yield* Effect.flip(messageStore.updateMessage(thread.id, "missing", { content: "x" }, external))
         expect(error._tag).toBe("MessageNotFound")
       }).pipe(Effect.provide(inMemory))
@@ -345,7 +345,7 @@ describe("ThreadStore", () => {
           expect(yield* messageStore.deleteMessage(thread.id, assistant?.id ?? "", external)).toBe(true)
           expect(yield* messageStore.deleteMessage(thread.id, assistant?.id ?? "", external)).toBe(false)
           const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
-          expect(left.messages.map((m) => m.content)).toEqual(["look up two things", "other"])
+          expect(left.messages.map((m) => m.content)).toStrictEqual(["look up two things", "other"])
         }).pipe(Effect.provide(inMemory))
     )
 
@@ -362,7 +362,7 @@ describe("ThreadStore", () => {
         ])
         expect(yield* messageStore.deleteMessage(thread.id, first?.id ?? "", external)).toBe(true)
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
-        expect(left.messages.map((m) => [m.id === second?.id, m.content])).toEqual([
+        expect(left.messages.map((m) => [m.id === second?.id, m.content])).toStrictEqual([
           [true, null],
           [false, "second result"],
         ])
@@ -386,7 +386,7 @@ describe("ThreadStore", () => {
         ])
         expect(yield* messageStore.deleteMessage(thread.id, second?.id ?? "", external)).toBe(true)
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
-        expect(left.messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual(["outer result"])
+        expect(left.messages.filter((m) => m.role === "tool").map((m) => m.content)).toStrictEqual(["outer result"])
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -405,7 +405,7 @@ describe("ThreadStore", () => {
         const outcome = yield* Effect.result(messageStore.deleteMessage(thread.id, assistant?.id ?? "", origin))
         expect(Result.isFailure(outcome) ? outcome.failure._tag : outcome.success).toBe("HandleExpired")
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
-        expect(left.messages.map((m) => m.role)).toEqual(["assistant", "tool"])
+        expect(left.messages.map((m) => m.role)).toStrictEqual(["assistant", "tool"])
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -428,7 +428,7 @@ describe("ThreadStore", () => {
           { role: "tool", content: "a\uD800b", name: "n\uDC00", tool_call_id: "i\uD800" },
         ])
         expect(written?.content).toBe("a\uFFFDb")
-        expect(yield* messageStore.getMessage(thread.id, written?.id ?? "")).toEqual(written)
+        expect(yield* messageStore.getMessage(thread.id, written?.id ?? "")).toStrictEqual(written)
         const updated = yield* messageStore.updateMessage(thread.id, written?.id ?? "", { content: "\uD800" }, external)
         expect(updated.content).toBe("\uFFFD")
       }).pipe(Effect.provide(inMemory))
@@ -459,7 +459,7 @@ describe("ThreadStore", () => {
           { role: "tool", content: "kept", tool_call_id: "call_0" },
         ])
         expect(yield* messageStore.deleteMessage(thread.id, broken?.id ?? "", external)).toBe(true)
-        expect((yield* messageStore.getMessages(thread.id)).messages.map((m) => m.content)).toEqual(["kept"])
+        expect((yield* messageStore.getMessages(thread.id)).messages.map((m) => m.content)).toStrictEqual(["kept"])
         const [valid] = yield* appendMessages(thread.id, [
           { role: "assistant", content: null, tool_calls: toolCalls("call_1") },
           { role: "assistant", content: null, tool_calls: "not json" },
@@ -485,7 +485,7 @@ describe("ThreadStore", () => {
             { role: "tool", content: "kept", tool_call_id: "not an envelope" },
           ])
           expect(yield* messageStore.deleteMessage(thread.id, assistant?.id ?? "", external)).toBe(true)
-          expect((yield* messageStore.getMessages(thread.id)).messages.map((m) => m.content)).toEqual(["kept"])
+          expect((yield* messageStore.getMessages(thread.id)).messages.map((m) => m.content)).toStrictEqual(["kept"])
         }).pipe(Effect.provide(inMemory))
     )
 
@@ -503,7 +503,7 @@ describe("ThreadStore", () => {
           ])
           expect(yield* messageStore.deleteMessage(thread.id, assistant?.id ?? "", external)).toBe(true)
           const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
-          expect(left.messages.map((m) => [m.role, m.content])).toEqual([["assistant", null]])
+          expect(left.messages.map((m) => [m.role, m.content])).toStrictEqual([["assistant", null]])
         }).pipe(Effect.provide(inMemory))
     )
 
@@ -525,8 +525,8 @@ describe("ThreadStore", () => {
             const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
             return left.messages.filter((m) => m.role === "tool").map((m) => m.content)
           })
-        expect(yield* survivorAfterDeleting("p\u0000suffix")).toEqual(["short result"])
-        expect(yield* survivorAfterDeleting("p")).toEqual(["long result"])
+        expect(yield* survivorAfterDeleting("p\u0000suffix")).toStrictEqual(["short result"])
+        expect(yield* survivorAfterDeleting("p")).toStrictEqual(["long result"])
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -561,7 +561,7 @@ describe("ThreadStore", () => {
         ])
         expect(yield* messageStore.deleteMessage(thread.id, first?.id ?? "", external)).toBe(true)
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
-        expect(left.messages.map((m) => m.content)).toEqual(["side B again", "second result"])
+        expect(left.messages.map((m) => m.content)).toStrictEqual(["side B again", "second result"])
         expect(yield* messageStore.deleteMessage(thread.id, second?.id ?? "", external)).toBe(true)
         expect((yield* messageStore.getMessages(thread.id)).total).toBe(0)
       }).pipe(Effect.provide(inMemory))
@@ -581,7 +581,7 @@ describe("ThreadStore", () => {
         expect(yield* messageStore.deleteMessage(thread.id, result?.id ?? "", external)).toBe(true)
         expect(yield* messageStore.deleteMessage(thread.id, plain?.id ?? "", external)).toBe(true)
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
-        expect(left.messages.map((m) => m.content)).toEqual(["calls", "2"])
+        expect(left.messages.map((m) => m.content)).toStrictEqual(["calls", "2"])
       }).pipe(Effect.provide(inMemory))
     )
   })
@@ -643,25 +643,27 @@ describe("ThreadStore", () => {
             return { thread: yield* store.getThread(thread.id), status, message }
           }).pipe(Effect.provide(storeAt(filename)))
           expect(written.thread.agentId).toBe(nul("agent"))
-          expect(written.thread.arguments).toEqual({ [nul("argument key")]: nul("argument") })
+          expect(written.thread.arguments).toStrictEqual({ [nul("argument key")]: nul("argument") })
           expect(written.status.reason).toBe(nul("reason"))
-          expect(written.thread.status).toEqual(written.status)
+          expect(written.thread.status).toStrictEqual(written.status)
 
           yield* Effect.gen(function* () {
             const threadStore = yield* ThreadStore
             const messageStore = yield* MessageStore
             const runStore = yield* RunStore
             const threadId = written.thread.id
-            expect(yield* threadStore.getThread(threadId)).toEqual(written.thread)
-            expect(yield* messageStore.getMessage(threadId, written.message?.id ?? "")).toEqual(written.message)
-            expect((yield* messageStore.getMessages(threadId)).messages).toEqual([written.message])
+            expect(yield* threadStore.getThread(threadId)).toStrictEqual(written.thread)
+            expect(yield* messageStore.getMessage(threadId, written.message?.id ?? "")).toStrictEqual(written.message)
+            expect((yield* messageStore.getMessages(threadId)).messages).toStrictEqual([written.message])
             expect(written.message?.content).toBe(nul("content"))
             yield* runStore.claim(threadId, claim)
             expect(yield* drainEntries(threadId, claim.flowId)).toMatchObject([
               { kind: "message", message: { role: "user", content: nul("queued") } },
               { kind: "tool", toolName: nul("tool"), args: { [nul("arg")]: nul("value") } },
             ])
-            expect(yield* threadStore.getValue(threadId, nul("key"))).toEqual({ [nul("value key")]: nul("value") })
+            expect(yield* threadStore.getValue(threadId, nul("key"))).toStrictEqual({
+              [nul("value key")]: nul("value"),
+            })
             expect(yield* threadStore.getValue(threadId, "key")).toBeNull()
           }).pipe(Effect.provide(storeAt(filename)))
         })
@@ -681,8 +683,8 @@ describe("ThreadStore", () => {
           { metadata: { again: true } },
           external
         )
-        expect(updated).toEqual({ ...message, metadata: { touched: true, again: true } })
-        expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toEqual(updated)
+        expect(updated).toStrictEqual({ ...message, metadata: { touched: true, again: true } })
+        expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toStrictEqual(updated)
       }).pipe(Effect.provide(inMemory))
     )
   })

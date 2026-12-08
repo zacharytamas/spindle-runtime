@@ -65,7 +65,7 @@ describe("key checks before migration and recovery", () => {
         const result = yield* Effect.result(
           RunStore.use((s) => s.recoverThread(id, true)).pipe(Effect.provide(opened(db, wrong)))
         )
-        expect(yield* snapshot(db)).toEqual(before)
+        expect(yield* snapshot(db)).toStrictEqual(before)
         expect(result._tag, "opening a bound database with another key").toBe("Failure")
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("EncryptionKeyMismatch")
@@ -105,7 +105,7 @@ describe("CLI recovery", () => {
             for (const hidden of [key, wrong, secret]) {
               expect(result.err + result.out).not.toContain(hidden)
             }
-            expect(yield* snapshot(db)).toEqual(before)
+            expect(yield* snapshot(db)).toStrictEqual(before)
           })
         ),
       10_000

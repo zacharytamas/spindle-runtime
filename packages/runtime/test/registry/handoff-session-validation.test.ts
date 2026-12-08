@@ -105,12 +105,12 @@ describe("Handoff and session tool validation (M2b-4)", () => {
         const errors = errorsOf(issues)
 
         // Valid neighbors (local and installed package) produce zero errors
-        expect(errors.filter((i) => i.file.includes("local_bindings"))).toEqual([])
-        expect(errors.filter((i) => i.file.includes("standardagent-installed"))).toEqual([])
+        expect(errors.filter((i) => i.file.includes("local_bindings"))).toStrictEqual([])
+        expect(errors.filter((i) => i.file.includes("standardagent-installed"))).toStrictEqual([])
 
         expect(
           errors.filter((i) => i.file.includes("bad_backing") && i.path === "sideB.sessionStatus").map((i) => i.code)
-        ).toEqual(["agent_side_option_invalid_for_backing"])
+        ).toStrictEqual(["agent_side_option_invalid_for_backing"])
 
         // Missing package on sessionStop, sessionFail, and sessionStatus each produce an error
         const missingErrors = errors.filter((i) => i.file.includes("missing_pkg_bindings"))
@@ -215,7 +215,7 @@ describe("Handoff and session tool validation (M2b-4)", () => {
             defineAgent({ name: "source_human_a", sideA: { human: true }, sideB: { prompt: "source_a_prompt" } }),
           ],
         } as Project)
-        expect(validErrors).toEqual([])
+        expect(validErrors).toStrictEqual([])
 
         // 2. Invalid: target has no human side
         const noHumanTargetErrors = yield* validateProject({

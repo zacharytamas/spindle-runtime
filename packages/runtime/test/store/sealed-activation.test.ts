@@ -37,14 +37,14 @@ describe("sealed database activation", () => {
         yield* legacy.pipe(Effect.provide(SqliteLive({ filename: db })))
         const history = yield* raw(db, (sql) => sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`)
         const env = yield* ThreadStore.use((s) => s.listEnv("old")).pipe(Effect.provide(opened(db, key)))
-        expect(env).toEqual([
+        expect(env).toStrictEqual([
           { name: "LABEL", value: "before", type: "text", transfer: false, origin: "old" },
           { name: "TOKEN", value: "v1.preexisting-plaintext", type: "secret", transfer: true, origin: null },
           { name: "UTF8", value: "\uFEFFhistoric\u0000雪", type: "text", transfer: true, origin: null },
         ])
         const sql = yield* SqlClient
         const rows = yield* rawRows(sql)
-        expect(rows.map((r) => [r.name, r.type, r.transfer])).toEqual([
+        expect(rows.map((r) => [r.name, r.type, r.transfer])).toStrictEqual([
           ["LABEL", "text", 0],
           ["TOKEN", "secret", 1],
           ["UTF8", "text", 1],
@@ -54,8 +54,8 @@ describe("sealed database activation", () => {
             env[i]?.value
           )
         }
-        expect(yield* sql`SELECT name FROM sqlite_schema WHERE name='effect_sql_migrations'`).toEqual([])
-        expect(yield* sql`SELECT * FROM spindle_migrations WHERE migration_id<=16 ORDER BY migration_id`).toEqual(
+        expect(yield* sql`SELECT name FROM sqlite_schema WHERE name='effect_sql_migrations'`).toStrictEqual([])
+        expect(yield* sql`SELECT * FROM spindle_migrations WHERE migration_id<=16 ORDER BY migration_id`).toStrictEqual(
           history
         )
         expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=17`).toEqual([{ name: "sealed_env" }])
@@ -85,7 +85,7 @@ describe("pre-M4 CLI compatibility", () => {
             cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/i) } } },
           },
         })
-        expect(yield* raw(db, (sql) => sql`SELECT * FROM effect_sql_migrations`)).toEqual([])
+        expect(yield* raw(db, (sql) => sql`SELECT * FROM effect_sql_migrations`)).toStrictEqual([])
         expect(
           yield* ThreadStore.use((s) => s.getEnv("old", "LABEL")).pipe(Effect.provide(opened(db, key)))
         ).toMatchObject({ value: "before" })
@@ -212,12 +212,12 @@ describe("activation scrub", () => {
             yield* Effect.scoped(
               Effect.gen(function* () {
                 yield* Layer.build(opened(db, key))
-                expect(yield* leaked(db), "while the activating connection is open").toEqual([])
+                expect(yield* leaked(db), "while the activating connection is open").toStrictEqual([])
               })
             )
-            expect(yield* leaked(db), "after the activating connection closed").toEqual([])
+            expect(yield* leaked(db), "after the activating connection closed").toStrictEqual([])
           }).pipe(Effect.provide(SqliteLive({ filename: db })))
-          expect(yield* leaked(db), "after every connection closed").toEqual([])
+          expect(yield* leaked(db), "after every connection closed").toStrictEqual([])
           yield* readsBack(db, key)
         })
       )
@@ -243,7 +243,7 @@ describe("activation scrub", () => {
             ])
             yield* Effect.scoped(Layer.build(opened(db, key)))
           }).pipe(Effect.provide(SqliteLive({ filename: db })))
-          expect(yield* leaked(db), "after the next open and every connection closed").toEqual([])
+          expect(yield* leaked(db), "after the next open and every connection closed").toStrictEqual([])
           yield* readsBack(db, key)
         })
       ),
@@ -290,11 +290,11 @@ describe("activation scrub", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               yield* Layer.build(opened(db, key))
-              expect(yield* leaked(db), "while the next open's connection is open").toEqual([])
+              expect(yield* leaked(db), "while the next open's connection is open").toStrictEqual([])
             })
           )
         }).pipe(Effect.provide(SqliteLive({ filename: db })))
-        expect(yield* leaked(db), "after every connection closed").toEqual([])
+        expect(yield* leaked(db), "after every connection closed").toStrictEqual([])
         yield* readsBack(db, key)
       })
     )
@@ -372,7 +372,7 @@ describe("quality review, the switch to WAL", () => {
         const failed = Result.isFailure(yield* Effect.result(Effect.scoped(open)))
         yield* peer`ROLLBACK`
         const [after] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
-        expect({ failed, timeout: after?.timeout }).toEqual({ failed: true, timeout: 225 })
+        expect({ failed, timeout: after?.timeout }).toStrictEqual({ failed: true, timeout: 225 })
       }).pipe(Effect.scoped)
     )
   )

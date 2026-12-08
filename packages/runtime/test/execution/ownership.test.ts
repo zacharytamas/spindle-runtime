@@ -62,7 +62,7 @@ it.effect("the control poll removes the holder row of a dead process that holds 
     const supervisor = yield* ThreadSupervisor
     yield* SqlClient.use((sql) => sql`INSERT INTO holders (id, pid) VALUES ('dead', 2147483647)`)
     yield* TestClock.adjust("250 millis")
-    expect(yield* holderRows).toEqual([supervisor.holderId])
+    expect(yield* holderRows).toStrictEqual([supervisor.holderId])
   }).pipe(Effect.provide(withSupervisor))
 )
 
@@ -73,7 +73,7 @@ it.effect("the control poll keeps its own holder row and the row of a live pid w
     // Process 1 belongs to the system, so a probe of it from a test gets a permission error or finds it alive.
     yield* SqlClient.use((sql) => sql`INSERT INTO holders (id, pid) VALUES ('reused', 1)`)
     yield* TestClock.adjust("250 millis")
-    expect(yield* holderRows).toEqual([supervisor.holderId, "reused"].sort())
+    expect(yield* holderRows).toStrictEqual([supervisor.holderId, "reused"].sort())
   }).pipe(Effect.provide(withSupervisor))
 )
 
@@ -152,7 +152,7 @@ test("preserves the result prompt when termination closes a queued call", async 
         await entered.opened
         await state.terminate()
         const stored = await session.messages(thread)
-        expect(stored.map((message) => [message.role, message.prompt])).toEqual([
+        expect(stored.map((message) => [message.role, message.prompt])).toStrictEqual([
           ["assistant", null],
           ["tool", "helper"],
         ])
@@ -214,11 +214,11 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
           )
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-between', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-between' WHERE id = ${id}`
-          expect(yield* runs.recoverLost(id)).toEqual([id])
+          expect(yield* runs.recoverLost(id)).toStrictEqual([id])
           expect(yield* sessionTurnsOf(id)).toBe(0)
           expect(yield* runs.queueLength(id)).toBe(1)
           const stored = (yield* messages.getMessages(id, { order: "asc", includeSilent: true })).messages
-          expect(stored.map((m) => [m.role, m.content])).toEqual([
+          expect(stored.map((m) => [m.role, m.content])).toStrictEqual([
             ["user", "start"],
             ["assistant", "A1"],
           ])
@@ -275,7 +275,7 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
           expect(yield* sessionTurnsOf(id)).toBe(1)
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-side-b', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-side-b' WHERE id = ${id}`
-          expect(yield* runs.recoverLost(id)).toEqual([id])
+          expect(yield* runs.recoverLost(id)).toStrictEqual([id])
           expect(yield* sessionTurnsOf(id)).toBe(0)
           const history = yield* messages.history(id)
           const bCaller = history.rows.find((row) => row.message.role === "user" && row.message.content === null)
@@ -288,7 +288,7 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
               r.message.content,
               r.callerSeq,
             ])
-          ).toEqual([
+          ).toStrictEqual([
             ["b1", "success", "reviewer", "finished", bCaller?.seq],
             ["b2", "error", "reviewer", CLOSING.lost, bCaller?.seq],
           ])
@@ -361,10 +361,10 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
           )
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-handler', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-handler' WHERE id = ${id}`
-          expect(yield* runs.recoverLost(id)).toEqual([id])
+          expect(yield* runs.recoverLost(id)).toStrictEqual([id])
 
           const stored = (yield* messages.getMessages(id, { order: "asc", includeSilent: true })).messages
-          expect(stored.map((m) => m.content)).toEqual(["turn-1", "lost-turn"])
+          expect(stored.map((m) => m.content)).toStrictEqual(["turn-1", "lost-turn"])
           expect(yield* runs.queueLength(id)).toBe(1)
           const afterCrash = yield* cursorsOf(id)
           expect(afterCrash?.session_turns).toBe(0)
@@ -378,7 +378,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
             status: "idle",
             reason: "handler_idle",
           })
-          expect(delivered).toEqual(["turn-1", "lost-turn", "still-queued", "after-crash"])
+          expect(delivered).toStrictEqual(["turn-1", "lost-turn", "still-queued", "after-crash"])
         }).pipe(
           Effect.ensuring(Effect.sync(release.release)),
           Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
@@ -413,7 +413,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
           )
           // Server rule 22: an external admission wakes its target, so the claim that takes it is a start claim.
           expect(admitted.claimed).toBe("start")
-          expect(yield* runs.recoverLost(id)).toEqual([id])
+          expect(yield* runs.recoverLost(id)).toStrictEqual([id])
           expect(yield* runs.queueLength(id)).toBe(1)
           expect(yield* cursorsOf(id)).toEqual({
             side_a_delivered_seq: 0,
@@ -423,7 +423,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
 
           // Next trigger delivers "pre-dequeue" once, then "next" once.
           expect((yield* sendMessage(id, "next")).outcome).toMatchObject({ status: "idle", reason: "handler_idle" })
-          expect(delivered).toEqual(["pre-dequeue", "next"])
+          expect(delivered).toStrictEqual(["pre-dequeue", "next"])
         }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
       })
   )
@@ -460,7 +460,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
             if (mode === "control poll") yield* TestClock.adjust("250 millis")
             else {
               expect((yield* supervisor.send(id, "go again")).outcome?.reason).toBe("handler_idle")
-              expect(received).toEqual(["go", "go again"])
+              expect(received).toStrictEqual(["go", "go again"])
             }
           } else {
             const settlement = yield* supervisor.abort(id)
@@ -552,7 +552,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
 
           yield* releaseClaim.open
           const result = yield* Fiber.join(direct)
-          expect(result).toEqual({ status: "success", result: "claimed-and-ran" })
+          expect(result).toStrictEqual({ status: "success", result: "claimed-and-ran" })
           expect(toolRuns).toBe(1)
           expect(yield* supervisor.status(id)).toMatchObject({ state: "idle", reason: "direct_tool" })
         }).pipe(
@@ -606,7 +606,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
 
           release.release()
           const result = yield* Fiber.join(direct)
-          expect(result).toEqual({ status: "error", error: CLOSING.aborted })
+          expect(result).toStrictEqual({ status: "error", error: CLOSING.aborted })
           expect(sawAbort).toBe(true)
           expect(lateWrite).toMatch(/^(HandleExpired|ExecutionEnded|FlowEnded)$/)
           expect(yield* supervisor.status(id)).toMatchObject({ state: "idle", reason: "aborted_by_user" })
@@ -657,7 +657,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
 
           releaseValidator.release()
           const result = yield* Fiber.join(direct)
-          expect(result).toEqual(notRun)
+          expect(result).toStrictEqual(notRun)
           expect(executed).toBe(false)
           expect(yield* supervisor.status(id)).toMatchObject({ state: "idle", reason: "aborted_by_user" })
         }).pipe(
@@ -717,7 +717,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           yield* supervisor.control(id).terminate(external)
           // Local execution is displaced immediately and resolves invokeTool to CLOSING.terminated without waiting on tool.
           const result = yield* Fiber.join(direct)
-          expect(result).toEqual({ status: "error", error: CLOSING.terminated })
+          expect(result).toStrictEqual({ status: "error", error: CLOSING.terminated })
           expect(yield* supervisor.status(id)).toMatchObject({ state: "idle", reason: "aborted" })
           expect((yield* threads.getThread(id)).terminated).not.toBeNull()
 
@@ -726,7 +726,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           yield* doneLate.await
           expect(submittedWriteTag).toBe("FlowEnded")
           expect(laterWriteTag).toMatch(/^(FlowEnded|HandleExpired|ExecutionEnded)$/)
-          expect((yield* messages.getMessages(id, { order: "asc", includeSilent: true })).messages).toEqual([])
+          expect((yield* messages.getMessages(id, { order: "asc", includeSilent: true })).messages).toStrictEqual([])
           expect(yield* threads.getValue(id, "after-term")).toBeNull()
         }).pipe(
           Effect.ensuring(
@@ -788,7 +788,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-direct', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-direct' WHERE id = ${id}`
 
-          expect(yield* runs.recoverLost(id)).toEqual([id])
+          expect(yield* runs.recoverLost(id)).toStrictEqual([id])
           expect((yield* threads.getThread(id)).status).toMatchObject({ state: "failed", reason: "execution_lost" })
           expect(yield* holderRows).not.toContain("dead-direct")
           expect(yield* threads.getValue(id, "committed_before_crash")).toBe(true)
@@ -853,12 +853,12 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
 
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-after-consume', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-after-consume' WHERE id = ${id}`
-          expect(yield* runs.recoverLost(id)).toEqual([id])
+          expect(yield* runs.recoverLost(id)).toStrictEqual([id])
           expect(yield* runs.queueLength(id)).toBe(0)
           const results = (yield* messages.getMessages(id, { order: "asc", includeSilent: true })).messages.filter(
             (m) => m.role === "tool"
           )
-          expect(results).toEqual([
+          expect(results).toStrictEqual([
             expect.objectContaining({
               tool_call_id: "c_helper",
               tool_status: "error",
@@ -914,7 +914,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           yield* sql`INSERT INTO queue (thread_id, kind, payload, queued_at) VALUES (${id}, 'agent', ${JSON.stringify({ agentName: "helper" })}, 1)`
           yield* sql`UPDATE threads SET run_state = 'running', holder_id = 'dead-pre-consume', flow_id = 'lost-pre-agent' WHERE id = ${id}`
 
-          expect(yield* runs.recoverLost(id)).toEqual([id])
+          expect(yield* runs.recoverLost(id)).toStrictEqual([id])
           expect(yield* runs.queueLength(id)).toBe(1)
 
           // Next trigger consumes the pending agent entry and runs helper over the thread.

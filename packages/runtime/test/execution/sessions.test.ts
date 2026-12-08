@@ -78,7 +78,7 @@ for (const reason of [
       const { id } = yield* makeThread()
       yield* take(id, claim.flowId)
       const before = yield* row(id)
-      expect(before?.session_id).toEqual(expect.any(String))
+      expect(before?.session_id).toStrictEqual(expect.any(String))
       const sql = yield* SqlClient
       yield* sql`UPDATE threads SET session_turns=3 WHERE id=${id}`
       if (reason === "execution_lost") {
@@ -92,8 +92,8 @@ for (const reason of [
       expect(yield* row(id)).toMatchObject({ session_id: null, session_due: null, session_turns: 0 })
       yield* take(id, "next")
       const next = yield* row(id)
-      expect(next?.session_id).toEqual(expect.any(String))
-      expect(next?.session_id).not.toEqual(before?.session_id)
+      expect(next?.session_id).toStrictEqual(expect.any(String))
+      expect(next?.session_id).not.toStrictEqual(before?.session_id)
     }).pipe(Effect.provide(inMemory))
   )
 }
@@ -120,17 +120,17 @@ it.effect(
       const parked = yield* session()
       expect(parked).toMatchObject([{ session_id: expect.any(String), session_due: "b", session_turns: 1 }])
       expect(yield* invoke(child, "noop")).toMatchObject(ok("done"))
-      expect(yield* session()).toEqual(parked)
+      expect(yield* session()).toStrictEqual(parked)
       const state = yield* stateAtRest(child)
       yield* sql`UPDATE threads SET agent_id='no-longer-installed' WHERE id=${child}`
       yield* Effect.promise(() => expect(state.invokeTool("noop", {})).rejects.toBeDefined())
       expect(yield* row(child)).toMatchObject({ run_state: "failed", run_reason: "fatal_error" })
       yield* sql`UPDATE threads SET agent_id='asker' WHERE id=${child}`
-      expect(yield* session()).toEqual(parked)
+      expect(yield* session()).toStrictEqual(parked)
       const runs = yield* RunStore
       yield* runs.claimDirect(child, claim)
       yield* runs.recoverThread(child, true)
-      expect(yield* session()).toEqual(parked)
+      expect(yield* session()).toStrictEqual(parked)
       expect(yield* registry(id)).toMatchObject([{ status: "awaiting_human" }])
       yield* invoke(child, "finish")
       expect(yield* session()).toMatchObject([{ session_id: null, session_due: null, session_turns: 0 }])
@@ -208,6 +208,6 @@ it.effect("rule 2 an answered child reads running through its parent's handle be
       release.release()
     }
     yield* Fiber.join(answer)
-    expect(seen).toEqual(["running", "running"])
+    expect(seen).toStrictEqual(["running", "running"])
   }).pipe(Effect.provide(setup.layer))
 })

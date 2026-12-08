@@ -43,7 +43,7 @@ it.effect("C32: a retained file writer uses the new agent's declared secret name
     ])
     yield* Effect.promise(() => live.writeFile("/public", "public", "text/plain"))
     const tag = yield* Effect.promise(() => attempt(() => live.writeFile("/private", secret, "text/plain")))
-    expect({ tag, file: yield* Effect.promise(() => other.statFile("/private")) }).toEqual({
+    expect({ tag, file: yield* Effect.promise(() => other.statFile("/private")) }).toStrictEqual({
       tag: "SecretInValue",
       file: null,
     })
@@ -80,7 +80,7 @@ it.effect("C32: a retained handle's synchronous queueTool uses the new agent's d
     expect(() => live.queueTool("audit-fixture-label", {})).toThrow(
       expect.objectContaining({ _tag: "SecretInValue", message: expect.not.stringContaining("audit-fixture-label") })
     )
-    expect(yield* admissions(ref)).toEqual([])
+    expect(yield* admissions(ref)).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -131,7 +131,7 @@ for (const operation of ["insertMessage", "updateMessage", "setAgent"] as const)
         outcome: Result.isFailure(changed) ? changed.failure._tag : "committed",
         stored: yield* snapshot(),
         sourceFlow: (yield* row(id))?.flow_id,
-      }).toEqual({ outcome: "HandleExpired", stored: before, sourceFlow: flowId })
+      }).toStrictEqual({ outcome: "HandleExpired", stored: before, sourceFlow: flowId })
     }).pipe(Effect.provide(treeSetup().layer))
   )
 }

@@ -110,7 +110,7 @@ const resumeStoppedChild = () =>
         { content: "waiting" },
         { content: "also waiting" },
       ])
-      expect(yield* pending(child)).toEqual([])
+      expect(yield* pending(child)).toStrictEqual([])
       expect(fixture.providers.asker.requests).toHaveLength(1)
     }).pipe(Effect.provide(server(db, fixture.setup).pipe(Layer.provideMerge(TestClock.layer()))))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -170,7 +170,7 @@ const checkScriptOwner = (ending: "orderly exit" | "process death") =>
       yield* supervisor.send(id, "resume with this provider")
       yield* polls
       yield* settled(child)
-      expect(yield* pending(child)).toEqual([])
+      expect(yield* pending(child)).toStrictEqual([])
       expect(foreign.requests).toHaveLength(2)
     }).pipe(Effect.provide(server(db, { provider: foreign }).pipe(Layer.provideMerge(TestClock.layer()))))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))

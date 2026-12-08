@@ -46,7 +46,7 @@ it.effect("chunk lifetime follows the last copy after replacement and unlink of 
     const chunkCounts = () =>
       sql`SELECT content_id,count(*) AS n FROM file_chunks GROUP BY content_id ORDER BY content_id`
     const before = yield* chunkCounts()
-    expect(before.map((r) => r.n)).toEqual([2, 2])
+    expect(before.map((r) => r.n)).toStrictEqual([2, 2])
     const sent = yield* invoke(id, "subagent_message", {
       agent: "asker",
       reference: child,
@@ -57,8 +57,8 @@ it.effect("chunk lifetime follows the last copy after replacement and unlink of 
     yield* settled(child)
     const msg = (yield* storedMessages(child)).messages.find((m) => m.content === "files")
     const refs = msg?.attachments ?? []
-    expect(refs.map((r) => r.id)).toEqual(paths.map((p) => sources.find((r) => r.path === p)?.content_id))
-    expect(yield* chunkCounts()).toEqual(before)
+    expect(refs.map((r) => r.id)).toStrictEqual(paths.map((p) => sources.find((r) => r.path === p)?.content_id))
+    expect(yield* chunkCounts()).toStrictEqual(before)
     yield* files.writeFile(id, path, Uint8Array.of(3), mime, undefined, external)
     yield* files.unlinkFile(id, parseFilePath("/other"), external)
     for (const ref of refs) {
@@ -67,7 +67,7 @@ it.effect("chunk lifetime follows the last copy after replacement and unlink of 
       expect(yield* count()).toEqual([{ n: 2 }])
       const content = yield* files.readFile(child, target, external)
       expect.assert(content)
-      expect(new Uint8Array(yield* Effect.promise(() => crypto.subtle.digest("SHA-256", content)))).toEqual(
+      expect(new Uint8Array(yield* Effect.promise(() => crypto.subtle.digest("SHA-256", content)))).toStrictEqual(
         new Uint8Array(digest)
       )
       yield* files.unlinkFile(child, target, external)
@@ -91,9 +91,9 @@ it.effect("a regular file at the target /attachments refuses the copy and remain
       content: "no room",
       attachments: [path],
     })
-    expect(yield* rows).toEqual(before)
+    expect(yield* rows).toStrictEqual(before)
     const content = yield* files.readFile(child, occupied, external)
-    expect(content && new Uint8Array(content)).toEqual(Uint8Array.of(66))
+    expect(content && new Uint8Array(content)).toStrictEqual(Uint8Array.of(66))
     expect(sent.status).toBe("error")
     expect(sent.error).toContain("/attachments")
   }).pipe(Effect.provide(treeSetup().layer))
@@ -208,12 +208,12 @@ for (const kind of ["new child", "continued singleton", "subagent_message", "rel
         "the transaction must reach the file insert and the admission before the fence expires"
       ).toBe(true)
       expect(cut.refusedByFence()).toBe(true)
-      expect(yield* rows).toEqual(before)
+      expect(yield* rows).toStrictEqual(before)
       if (relay) {
         expect(cut.inserts).toHaveLength(1)
         const [insert] = cut.inserts
         expect(insert?.sql).toMatch(/\bwhere\b.*\bcontent_id\s*=\s*\?/i)
-        expect(insert?.params).toEqual(expect.arrayContaining([id, path, ref.id]))
+        expect(insert?.params).toStrictEqual(expect.arrayContaining([id, path, ref.id]))
       }
     }).pipe(Effect.provide(cut.layer))
   })

@@ -84,7 +84,7 @@ describe("ThreadStore claims", () => {
             Effect.provide(SqliteLive({ filename }))
           )
           yield* runStore.admit(thread.id, message("pending"), claim("lost", holder), external)
-          expect(yield* runStore.recoverLost(thread.id)).toEqual([thread.id])
+          expect(yield* runStore.recoverLost(thread.id)).toStrictEqual([thread.id])
           expect((yield* threadStore.getThread(thread.id)).status).toMatchObject({
             state: "failed",
             reason: "execution_lost",
@@ -103,16 +103,16 @@ describe("ThreadStore claims", () => {
       const first = yield* runStore.admit(thread.id, message("one"), claim("flow-a"), external)
       const second = yield* runStore.admit(thread.id, message("two"), claim("flow-b", "holder-2"), external)
       // Server rule 22: an external admission wakes its target, so the claim that takes it is a start claim.
-      expect([first.claimed, second.claimed]).toEqual(["start", false])
-      expect((yield* threadStore.getThread(thread.id)).status).toEqual({
+      expect([first.claimed, second.claimed]).toStrictEqual(["start", false])
+      expect((yield* threadStore.getThread(thread.id)).status).toStrictEqual({
         state: "running",
         since: 1_000_000,
         reason: null,
       })
-      expect(yield* runStore.owned("holder-1")).toEqual(new Map([[thread.id, "flow-a"]]))
+      expect(yield* runStore.owned("holder-1")).toStrictEqual(new Map([[thread.id, "flow-a"]]))
       expect((yield* runStore.owned("holder-2")).size).toBe(0)
-      expect([first.queued.seq < second.queued.seq, yield* runStore.queueLength(thread.id)]).toEqual([true, 2])
-      expect(yield* runStore.nextQueued(thread.id, { flowId: "flow-a" })).toEqual(first.queued)
+      expect([first.queued.seq < second.queued.seq, yield* runStore.queueLength(thread.id)]).toStrictEqual([true, 2])
+      expect(yield* runStore.nextQueued(thread.id, { flowId: "flow-a" })).toStrictEqual(first.queued)
     }).pipe(Effect.provide(inMemory))
   )
 
@@ -126,7 +126,7 @@ describe("ThreadStore claims", () => {
       yield* TestClock.adjust("2 seconds")
       // Server rule 22: an external admission wakes its target, so the claim that takes it is a start claim.
       expect((yield* runStore.admit(thread.id, message("again"), claim("flow-r"), external)).claimed).toBe("start")
-      expect((yield* threadStore.getThread(thread.id)).status).toEqual({
+      expect((yield* threadStore.getThread(thread.id)).status).toStrictEqual({
         state: "running",
         since: 2_000_000,
         reason: null,
@@ -182,7 +182,7 @@ describe("ThreadStore claims", () => {
       expect(yield* runStore.isQueued(thread.id, queued.seq)).toBe(true)
       // Server rule 22: the external entry still wakes the thread, so this claim takes a start obligation.
       expect(yield* runStore.claim(thread.id, claim("flow-b"))).toBe("start")
-      expect(yield* runStore.owned("holder-1")).toEqual(new Map([[thread.id, "flow-b"]]))
+      expect(yield* runStore.owned("holder-1")).toStrictEqual(new Map([[thread.id, "flow-b"]]))
       yield* runStore.settle(
         thread.id,
         { flowId: "flow-b" },
@@ -214,7 +214,7 @@ describe("ThreadStore claims", () => {
       )
       yield* TestClock.adjust("3 seconds")
       expect(yield* runStore.settle(thread.id, { flowId: "flow-a" }, idle, options)).toBe("settled")
-      expect((yield* threadStore.getThread(thread.id)).status).toEqual({
+      expect((yield* threadStore.getThread(thread.id)).status).toStrictEqual({
         state: "idle",
         since: 3_000_000,
         reason: "stop_on_response",
@@ -247,7 +247,7 @@ describe("ThreadStore claims", () => {
         expect([
           (yield* threadStore.getThread(thread.id)).status.reason,
           yield* runStore.queueLength(thread.id),
-        ]).toEqual(["aborted", 1])
+        ]).toStrictEqual(["aborted", 1])
       }).pipe(Effect.provide(inMemory))
   )
 
@@ -270,7 +270,7 @@ describe("ThreadStore claims", () => {
           closing: CLOSING.failed,
         })
       ).toBe("settled")
-      expect(yield* rows(thread.id)).toEqual([
+      expect(yield* rows(thread.id)).toStrictEqual([
         ["assistant", null, null],
         ["assistant", null, null],
         ["tool", "c1", "success"],
@@ -282,7 +282,7 @@ describe("ThreadStore claims", () => {
         -2
       )
       expect(closed[0]?.content).toContain("It does not know whether the tool ran")
-      expect(closed.map((m) => [m.name, m.prompt, m.content, m.status])).toEqual([
+      expect(closed.map((m) => [m.name, m.prompt, m.content, m.status])).toStrictEqual([
         ["tool_c2", "assistant", CLOSING.failed, "completed"],
         ["tool_c3", "assistant", CLOSING.failed, "completed"],
       ])
@@ -303,15 +303,15 @@ describe("ThreadStore claims", () => {
       yield* insertCalls(lost.id, "flow-lost", callsBy("assistant", "c1", "c2"), resultFor("c1"))
       yield* runStore.admit(lost.id, message("z"), claim("flow-ignored"), external)
       yield* TestClock.adjust("2 seconds")
-      expect(yield* runStore.recoverLost(live.id)).toEqual([])
-      expect(yield* runStore.recoverLost()).toEqual([lost.id])
-      expect((yield* threadStore.getThread(lost.id)).status).toEqual({
+      expect(yield* runStore.recoverLost(live.id)).toStrictEqual([])
+      expect(yield* runStore.recoverLost()).toStrictEqual([lost.id])
+      expect((yield* threadStore.getThread(lost.id)).status).toStrictEqual({
         state: "failed",
         since: 2_000_000,
         reason: "execution_lost",
       })
       expect((yield* threadStore.getThread(live.id)).status.state).toBe("running")
-      expect(yield* rows(lost.id)).toEqual([
+      expect(yield* rows(lost.id)).toStrictEqual([
         ["assistant", null, null],
         ["tool", "c1", "success"],
         ["tool", "c2", "error"],
@@ -320,7 +320,7 @@ describe("ThreadStore claims", () => {
         (yield* messageStore.getMessages(lost.id, { order: "asc", includeSilent: true })).messages.at(-1)?.content
       ).toBe(CLOSING.lost)
       expect(yield* runStore.queueLength(lost.id)).toBe(2)
-      expect(yield* runStore.recoverLost()).toEqual([])
+      expect(yield* runStore.recoverLost()).toStrictEqual([])
     }).pipe(Effect.provide(inMemory))
   )
 
@@ -331,7 +331,7 @@ describe("ThreadStore claims", () => {
       const thread = yield* threadStore.createThread({ agentId: "assistant" })
       yield* runStore.admit(thread.id, message("x"), claim("flow-a", "never-beat"), external)
       expect(yield* runStore.holderOf(thread.id)).toBeNull()
-      expect(yield* runStore.recoverLost(thread.id)).toEqual([thread.id])
+      expect(yield* runStore.recoverLost(thread.id)).toStrictEqual([thread.id])
     }).pipe(Effect.provide(inMemory))
   )
 
@@ -369,8 +369,8 @@ describe("ThreadStore claims", () => {
         _tag: "FlowEnded",
         why: "terminated",
       })
-      expect((yield* rows(thread.id)).map((row) => row[1])).toEqual(["kept"])
-      expect(yield* rows(other.id)).toEqual([])
+      expect((yield* rows(thread.id)).map((row) => row[1])).toStrictEqual(["kept"])
+      expect(yield* rows(other.id)).toStrictEqual([])
     }).pipe(Effect.provide(inMemory))
   )
 
@@ -429,12 +429,12 @@ describe("ThreadStore claims", () => {
       yield* TestClock.adjust("4 seconds")
       const terminated = yield* runStore.terminate(thread.id, external)
       const after = yield* threadStore.getThread(thread.id)
-      expect([terminated, after.terminated, after.status]).toEqual([
+      expect([terminated, after.terminated, after.status]).toStrictEqual([
         4_000_000,
         4_000_000,
         { state: "idle", since: 4_000_000, reason: "aborted" },
       ])
-      expect(yield* rows(thread.id)).toEqual([
+      expect(yield* rows(thread.id)).toStrictEqual([
         ["assistant", null, null],
         ["tool", "c1", "error"],
       ])
@@ -471,7 +471,7 @@ describe("ThreadStore claims", () => {
       yield* sql`UPDATE queue SET payload = 'unreadable' WHERE seq = ${queued.seq}`
       expect(yield* runs.nextQueued(id, owner)).toBeUndefined()
       expect(yield* runs.discardFailed(id, String(queued.seq))).toBe("message")
-      expect(yield* runs.failedDeliveries(id)).toEqual([])
+      expect(yield* runs.failedDeliveries(id)).toStrictEqual([])
       expect(yield* runs.queueDisposition(id, queued.seq)).toBe("failed_delivery")
       expect(yield* runs.holderOf(id)).toEqual({ id: owner.holder, pid: processId })
       yield* runs.releaseSender(queued.seq, owner.holder)
@@ -494,13 +494,13 @@ describe("ThreadStore claims", () => {
         yield* runs.admit(first.id, message("one"), claim("flow-1", "dead"), external)
         yield* runs.admit(second.id, message("two"), claim("flow-2", "dead"), external)
         yield* recover(first.id)
-        expect(yield* holderRows(sql)).toEqual(["dead"])
+        expect(yield* holderRows(sql)).toStrictEqual(["dead"])
         yield* recover(second.id)
         expect((yield* threads.getThread(second.id)).status).toMatchObject({
           state: "failed",
           reason: "execution_lost",
         })
-        expect(yield* holderRows(sql)).toEqual([])
+        expect(yield* holderRows(sql)).toStrictEqual([])
       }).pipe(Effect.provide(inMemory))
     )
   }
@@ -515,11 +515,11 @@ describe("ThreadStore claims", () => {
       yield* sql`INSERT INTO holders (id, pid) VALUES ('reused', 1)`
       const thread = yield* threads.createThread({ agentId: "assistant" })
       yield* runs.admit(thread.id, message("one"), claim("flow-1", "reused"), external)
-      expect(yield* runs.recoverLost()).toEqual([])
+      expect(yield* runs.recoverLost()).toStrictEqual([])
       expect((yield* runs.recoverThread(thread.id, false)).kind).toBe("alive")
       expect((yield* runs.recoverThread(thread.id, true)).kind).toBe("recovered")
-      expect(yield* runs.recoverLost()).toEqual([])
-      expect(yield* holderRows(sql)).toEqual(["reused"])
+      expect(yield* runs.recoverLost()).toStrictEqual([])
+      expect(yield* holderRows(sql)).toStrictEqual(["reused"])
     }).pipe(Effect.provide(inMemory))
   )
 
@@ -535,11 +535,11 @@ describe("ThreadStore claims", () => {
         Effect.gen(function* () {
           yield* runs.acquireHolder({ id: holder, pid: processId })
           yield* runs.admit(thread.id, message("pending"), claim("flow", holder), external)
-          expect(yield* runs.recoverLost(thread.id)).toEqual([])
+          expect(yield* runs.recoverLost(thread.id)).toStrictEqual([])
         })
       )
       expect(yield* runs.holderOf(thread.id)).toEqual({ id: holder, pid: processId })
-      expect(yield* runs.recoverLost(thread.id)).toEqual([thread.id])
+      expect(yield* runs.recoverLost(thread.id)).toStrictEqual([thread.id])
       expect((yield* threads.getThread(thread.id)).status).toMatchObject({ state: "failed", reason: "execution_lost" })
     }).pipe(Effect.provide(inMemory))
   )
@@ -575,7 +575,7 @@ describe("ThreadStore claims", () => {
           })
       )
       yield* Fiber.interrupt(busy)
-      expect(exits.filter((exit) => !Exit.isSuccess(exit))).toEqual([])
+      expect(exits.filter((exit) => !Exit.isSuccess(exit))).toStrictEqual([])
     }).pipe(Effect.provide(inMemory))
   )
 })

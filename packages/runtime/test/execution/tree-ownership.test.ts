@@ -41,8 +41,8 @@ it.effect("terminate commits a subtree at one timestamp, settles its runs and up
         { id: grand, terminated_at: at, run_state: "idle", run_reason: "aborted" },
         { id: sibling, terminated_at: null, run_state: "running", run_reason: null },
       ])
-      expect((yield* stateAtRest(root)).children.map((c) => c.status)).toEqual(["terminated", "running"])
-      expect((yield* stateAtRest(branch)).children.map((c) => c.status)).toEqual(["terminated"])
+      expect((yield* stateAtRest(root)).children.map((c) => c.status)).toStrictEqual(["terminated", "running"])
+      expect((yield* stateAtRest(branch)).children.map((c) => c.status)).toStrictEqual(["terminated"])
     }).pipe(Effect.provide(upwardSetup([], { layer: { filename: file } }).layer))
   )
 )
@@ -58,7 +58,7 @@ it.effect("a descendant write failure rolls back the entire terminate cascade", 
     yield* sql`CREATE TEMP TRIGGER refuse_leaf BEFORE UPDATE OF terminated_at ON threads
       WHEN NEW.id IN (SELECT id FROM prevent_terminate) BEGIN SELECT RAISE(ABORT,'injected leaf failure'); END`
     expect((yield* Effect.result(runs.terminate(branch, external)))._tag).toBe("Failure")
-    expect(yield* sql`SELECT id FROM threads WHERE terminated_at IS NOT NULL`).toEqual([])
+    expect(yield* sql`SELECT id FROM threads WHERE terminated_at IS NOT NULL`).toStrictEqual([])
   }).pipe(Effect.provide(inMemory))
 )
 
@@ -203,9 +203,9 @@ it.effect("parent abort unwinds two same-flow handler waits and cancels the excl
     expect(wait.some((w) => w.session_id === session)).toBe(true)
     yield* abortParent(parent)
     yield* ThreadSupervisor.use((s) => s.settled(child))
-    expect(held.aborted).toEqual([child])
+    expect(held.aborted).toStrictEqual([child])
     expect((yield* row(child))?.run_reason).toMatch(/^aborted/)
-    expect(yield* childWaits(child)).toEqual([])
+    expect(yield* childWaits(child)).toStrictEqual([])
   }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(waitingParent(held, 2)))
 })
 
@@ -232,7 +232,7 @@ it.effect("a parent abort whose settlement rolls back cancels no served child", 
     }
     expect((yield* row(parent.id))?.run_state).toBe("running")
     expect(yield* childWaits(child)).toHaveLength(2)
-    expect(held.aborted).toEqual([])
+    expect(held.aborted).toStrictEqual([])
     expect((yield* row(child))?.run_state).toBe("running")
     yield* sql`DROP TRIGGER rollback_parent`
   }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(waitingParent(held, 2)))
@@ -262,7 +262,7 @@ it.effect("seeded other owner bound to the same session survives parent abort an
     yield* sql`UPDATE subagent_waits SET child=${child},session_id=${bound.session_id} WHERE wait_id=${survivor.wait_id}`
     yield* abortParent(owner)
     expect((yield* row(child))?.run_state).toBe("running")
-    expect(held.aborted).toEqual([])
+    expect(held.aborted).toStrictEqual([])
     expect(yield* childWaits(child)).toMatchObject([{ wait_id: survivor.wait_id, outcome: null }])
     // Observe the survivor's answer at commit while the other parent's observer still cannot acknowledge it.
     const runs = yield* RunStore
@@ -308,9 +308,9 @@ it.effect("abort of a queued continuation leaves the child's unrelated earlier l
     expect(parent.run.pollUnsafe(), "The handler must still be waiting for its queued continuation").toBeUndefined()
     expect(yield* childWaits(child)).toMatchObject([{ session_id: null }])
     yield* abortParent(parent)
-    expect(yield* childWaits(child)).toEqual([])
+    expect(yield* childWaits(child)).toStrictEqual([])
     expect(yield* row(child)).toMatchObject({ flow_id: oldFlow, run_state: "running" })
-    expect(held.aborted).toEqual([])
+    expect(held.aborted).toStrictEqual([])
     held.release.release()
     yield* Fiber.join(earlier)
   }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(waitingParent(held)))
@@ -411,7 +411,7 @@ for (const cut of ["waiting", "answered"] as const) {
         const { parent, root } = yield* s.start(cut === "answered")
         yield* parent.signal("SIGKILL")
         yield* parent.exit
-        expect(yield* readBatch(s.db, root)).toEqual([])
+        expect(yield* readBatch(s.db, root)).toStrictEqual([])
         const children = yield* query(s.db, "SELECT id FROM threads WHERE parent_id=?", [root])
         const child = children[0]?.id
         const snapshot = child
@@ -444,7 +444,7 @@ for (const cut of ["waiting", "answered"] as const) {
               result: cut === "waiting" ? null : "original child payload",
             },
           ])
-          expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+          expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toStrictEqual([])
         }
         expect(children).toHaveLength(1)
         if (cut === "waiting") {
@@ -482,7 +482,11 @@ for (const answered of [true, false]) {
           const stamp = yield* RunStore.use((r) => r.terminate(root, external)).pipe(Effect.provide(storeAt(s.db)))
           const [first] = yield* readBatch(s.db, root)
           if (answered) {
-            expect(first).toEqual({ tool_call_id: "first", tool_status: "success", content: "original child payload" })
+            expect(first).toEqual({
+              tool_call_id: "first",
+              tool_status: "success",
+              content: "original child payload",
+            })
           } else {
             expect(first).toMatchObject({
               tool_call_id: "first",
@@ -494,7 +498,7 @@ for (const answered of [true, false]) {
           expect(yield* query(s.db, "SELECT terminated_at FROM threads WHERE parent_id=?", [root])).toEqual([
             { terminated_at: stamp },
           ])
-          expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+          expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toStrictEqual([])
         } finally {
           yield* touch(s.at("release-result"))
         }
@@ -533,7 +537,7 @@ it.live(
           "parent abort to commit",
           Effect.map(query(s.db, "SELECT run_state FROM threads WHERE id=?", [root]), (r) => r[0]?.run_state === "idle")
         )
-        expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+        expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toStrictEqual([])
         expect(yield* query(s.db, "SELECT run_state,flow_id FROM threads WHERE id=?", [child.id])).toEqual([
           { run_state: "running", flow_id: serving?.flow_id },
         ])
@@ -588,9 +592,9 @@ it.effect("abort preserves a local direct run whose flow differs from the bound 
     expect(serving?.flow_id).not.toBe(serving?.session_flow)
     expect(yield* childWaits(child.id)).toMatchObject([{ session_id: serving?.session_id }])
     yield* abortParent(parent)
-    expect(held.aborted).toEqual([])
+    expect(held.aborted).toStrictEqual([])
     expect(yield* row(child.id)).toMatchObject({ run_state: "running", flow_id: serving?.flow_id })
-    expect(yield* childWaits(child.id)).toEqual([])
+    expect(yield* childWaits(child.id)).toStrictEqual([])
     held.release.release()
     expect((yield* Fiber.join(direct)).status).toBe("success")
   }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(env.layer))

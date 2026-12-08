@@ -81,20 +81,20 @@ const lint = (sources: readonly string[], folder: string) =>
 describe("relative import ban", () => {
   it.effect("rejects every relative module path, however the import spells it", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/src/probe")).toEqual(rejected)
-      expect(yield* lint(rejected, "packages/conformance/src/probe")).toEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
+      expect(yield* lint(rejected, "packages/conformance/src/probe")).toStrictEqual(rejected)
     })
   )
 
   it.effect("accepts package paths, bare packages, and a computed path held in a variable", () =>
     Effect.gen(function* () {
-      expect(yield* lint(allowed, "packages/runtime/src/probe")).toEqual([])
+      expect(yield* lint(allowed, "packages/runtime/src/probe")).toStrictEqual([])
     })
   )
 
   it.effect("leaves the conformance fixtures alone, because Spindle loads them as user code", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/conformance/fixtures/probe")).toEqual([])
+      expect(yield* lint(rejected, "packages/conformance/fixtures/probe")).toStrictEqual([])
     })
   )
 })

@@ -107,7 +107,7 @@ it.effect("C36: a classified update id is refused before the first target hook",
       await classify(writer, a.id)
       const refused = await attempt(() => live.updateMessage(a.id, { content: "changed" }))
       const accepted = await attempt(() => live.updateMessage(b.id, { content: "changed" }))
-      expect({ refused, accepted, seen }).toEqual({ refused: "SecretInValue", accepted: "done", seen: [b.id] })
+      expect({ refused, accepted, seen }).toStrictEqual({ refused: "SecretInValue", accepted: "done", seen: [b.id] })
       await expect(own.getMessage(a.id)).resolves.toMatchObject({ content: "protected" })
     })
   }).pipe(Effect.provide(makeLayer(setup)))
@@ -148,7 +148,7 @@ it.effect("C19: only a post-termination handle can inject and refused writes run
           await attempt(() => h.deleteMessage(msg.id))
         )
       }
-      expect({ old, others, seen }).toEqual({
+      expect({ old, others, seen }).toStrictEqual({
         old: "ThreadTerminated",
         others: Array(4).fill("ThreadTerminated"),
         seen: [],
@@ -156,7 +156,7 @@ it.effect("C19: only a post-termination handle can inject and refused writes run
       const inserted = await fresh.injectMessage(draft)
       await expect(own.getMessage(inserted.id)).resolves.toMatchObject(draft)
       await expect(own.getMessage(msg.id)).resolves.toMatchObject({ content: "original" })
-      expect(seen).toEqual(["postmortem"])
+      expect(seen).toStrictEqual(["postmortem"])
     })
   }).pipe(Effect.provide(makeLayer(setup)))
 })
@@ -265,7 +265,7 @@ it.effect("C27: alternating hooks stop at NestedWriteTooDeep across threads", ()
     expect(errors).toContain("NestedWriteTooDeep")
     errors.length = visits.length = 0
     yield* Effect.promise(() => live.injectMessage({ role: "user", content: "ping" }))
-    expect(visits).toEqual(Array.from({ length: localDepth }, (_, i) => (i % 2 === 0 ? ref : id)))
+    expect(visits).toStrictEqual(Array.from({ length: localDepth }, (_, i) => (i % 2 === 0 ? ref : id)))
     expect(errors).toContain("NestedWriteTooDeep")
   }).pipe(
     Effect.provideService(NestedWriteLimit, 2),
@@ -342,11 +342,11 @@ for (const phase of ["before", "after"] as const) {
         expect.assert(inserted)
         const { id } = inserted
         const stored = yield* Effect.promise(() => own.getMessage(id))
-        expect(inserted).toEqual(stored)
+        expect(inserted).toStrictEqual(stored)
         expect(yield* rows()).toEqual([{ id: inserted.id }])
       } else {
         expect(status).not.toBe("done")
-        expect(yield* rows()).toEqual([])
+        expect(yield* rows()).toStrictEqual([])
       }
       if (status !== "done") {
         yield* Effect.promise(() => live.injectMessage({ role: "user", content: "deliver" }))
@@ -412,7 +412,7 @@ it.effect("C36: a message commit redacts every text field a target hook wrote an
       prompt: "[redacted]",
       subagent_id: ref,
     })
-    expect(JSON.parse(String(stored?.metadata))).toEqual({ "[redacted]": "[redacted]", subagent_id: ref })
+    expect(JSON.parse(String(stored?.metadata))).toStrictEqual({ "[redacted]": "[redacted]", subagent_id: ref })
     expect(JSON.parse(String(stored?.attachments))).toMatchObject([
       { id: file?.id, path: "/doc", name: "[redacted]", description: "[redacted]" },
     ])
@@ -515,11 +515,13 @@ for (const member of ["injectMessage", "updateMessage"] as const) {
       } finally {
         resume.release()
       }
-      expect({ receipt: yield* Effect.promise(() => receipt), entries }).toEqual({
+      expect({ receipt: yield* Effect.promise(() => receipt), entries }).toStrictEqual({
         receipt: "ThreadTerminated",
         entries: 0,
       })
-      expect((yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content)).toEqual(["original"])
+      expect((yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content)).toStrictEqual([
+        "original",
+      ])
     }).pipe(Effect.provide(makeLayer(setup, { stores })))
   })
 }
@@ -578,7 +580,7 @@ for (const phase of ["before", "after"] as const) {
         late,
         marker: yield* Effect.promise(() => root.getValue("from-cancelled-hook")),
         stored: (yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content),
-      }).toEqual({
+      }).toStrictEqual({
         timely: expected,
         final: expected,
         late: "HandleExpired",
@@ -612,7 +614,7 @@ it.effect("C36: a hook-chosen id that only the full set classifies is refused be
     const separate = yield* stateAtRest(ref)
     yield* Effect.promise(() => separate.setEnv("FIXTURE", choice, { type: "secret" }))
     const result = yield* Effect.promise(() => attempt(() => parent.injectMessage({ role: "user", content: "hello" })))
-    expect(yield* sql`SELECT 1 FROM messages WHERE id IN (SELECT id FROM reserved_ids)`).toEqual([])
+    expect(yield* sql`SELECT 1 FROM messages WHERE id IN (SELECT id FROM reserved_ids)`).toStrictEqual([])
     expect(result).toBe("HookFailed")
   }).pipe(Effect.provide(makeLayer(setup)))
 })

@@ -50,8 +50,8 @@ describe("bootstrap routes", () => {
       let allowed = false
       const { app, headers, path } = yield* prepare({ prefix: "/svc", policy: () => allowed })
       for (const method of ["GET", "POST"]) {
-        expect(yield* reply(yield* app.send(`unknown/${path}`, { method }))).toEqual([401, unauthorized])
-        expect(yield* reply(yield* app.call(path, { method, headers }))).toEqual([
+        expect(yield* reply(yield* app.send(`unknown/${path}`, { method }))).toStrictEqual([401, unauthorized])
+        expect(yield* reply(yield* app.call(path, { method, headers }))).toStrictEqual([
           403,
           body("forbidden", "Thread access denied."),
         ])
@@ -59,13 +59,13 @@ describe("bootstrap routes", () => {
       allowed = true
       const other = yield* ThreadStore.use((s) => s.createThread({ agentId: "bootstrap_parent" }))
       for (const method of ["GET", "POST"]) {
-        expect(yield* reply(yield* app.send(`${other.id}/${path}`, { method, headers }))).toEqual([404, missing])
+        expect(yield* reply(yield* app.send(`${other.id}/${path}`, { method, headers }))).toStrictEqual([404, missing])
       }
       const get = () => Effect.flatMap(app.call(path, { headers }), reply)
-      expect(yield* get()).toEqual([200, { required: ["BOOT_VALUE"], missing: ["BOOT_VALUE"] }])
+      expect(yield* get()).toStrictEqual([200, { required: ["BOOT_VALUE"], missing: ["BOOT_VALUE"] }])
       const state = yield* stateAtRest(app.id)
       yield* Effect.promise(() => state.setEnv("BOOT_VALUE", crypto.randomUUID()))
-      expect(yield* get()).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
+      expect(yield* get()).toStrictEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
     }).pipe(Effect.provide(appLayer()))
   )
 
@@ -86,9 +86,9 @@ describe("bootstrap routes", () => {
           headers: { ...headers, "content-type": "application/json" },
           body: wire,
         })
-        expect(yield* reply(response)).toEqual([400, refusal])
+        expect(yield* reply(response)).toStrictEqual([400, refusal])
         expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
-        expect(yield* children(app.id)).toEqual([])
+        expect(yield* children(app.id)).toStrictEqual([])
       }
       expect((yield* app.call(path, posted(headers, { BOOT_VALUE: value }))).status).toBe(201)
     }).pipe(Effect.provide(appLayer()))
@@ -103,11 +103,14 @@ describe("bootstrap staged values", () => {
       const row = yield* staged(app.id, null, value)
       const { headers } = yield* credential
       const path = `variables/${row.id}`
-      expect(yield* reply(yield* app.call(path, { headers }))).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
+      expect(yield* reply(yield* app.call(path, { headers }))).toStrictEqual([
+        200,
+        { required: ["BOOT_VALUE"], missing: [] },
+      ])
       const boot = yield* app.call(path, posted(headers, {}))
       const [child] = yield* children(app.id)
       expect.assert(child, "the staged answer booted no child")
-      expect(yield* reply(boot)).toEqual([201, { reference: child.id }])
+      expect(yield* reply(boot)).toStrictEqual([201, { reference: child.id }])
       expect(yield* secretAt(child.id)).toBe(value)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer()))
@@ -128,7 +131,7 @@ describe("bootstrap transfer", () => {
       expect(created, "children added by this POST").toHaveLength(1)
       const child = created[0]
       expect.assert(child)
-      expect(yield* reply(r)).toEqual([201, { reference: child.id }])
+      expect(yield* reply(r)).toStrictEqual([201, { reference: child.id }])
       expect(yield* store.getThread(child.id)).toMatchObject({
         agentId: "bootstrap_worker",
         creationArguments: { topic: "original topic" },
@@ -136,13 +139,13 @@ describe("bootstrap transfer", () => {
       expect(yield* sql`SELECT thread_name FROM subagents WHERE reference=${child.id}`).toEqual([
         { thread_name: "original name" },
       ])
-      expect([yield* secretAt(app.id), yield* secretAt(sibling.id), yield* secretAt(child.id)]).toEqual([
+      expect([yield* secretAt(app.id), yield* secretAt(sibling.id), yield* secretAt(child.id)]).toStrictEqual([
         undefined,
         undefined,
         value,
       ])
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-      expect(yield* reply(yield* app.call(path, { headers }))).toEqual([404, missing])
+      expect(yield* reply(yield* app.call(path, { headers }))).toStrictEqual([404, missing])
     }).pipe(Effect.provide(appLayer()))
   )
 })
@@ -165,7 +168,7 @@ describe("bootstrap atomicity", () => {
       const child = made[0]
       expect.assert(child)
       const results = yield* Effect.forEach(replies, reply, { concurrency: 1 })
-      expect(results.sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
+      expect(results.sort((a, b) => Number(a[0]) - Number(b[0]))).toStrictEqual([
         [201, { reference: child.id }],
         [409, conflict],
       ])
@@ -183,13 +186,13 @@ describe("bootstrap atomicity", () => {
       yield* sql`CREATE TRIGGER abort_boot AFTER INSERT ON subagents BEGIN INSERT INTO blocked VALUES(1); END`
       const failed = yield* post()
       expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
-      expect(yield* children(app.id)).toEqual([])
-      expect(yield* sql`SELECT * FROM queue`).toEqual([])
-      expect(yield* sql`SELECT * FROM thread_env`).toEqual([])
+      expect(yield* children(app.id)).toStrictEqual([])
+      expect(yield* sql`SELECT * FROM queue`).toStrictEqual([])
+      expect(yield* sql`SELECT * FROM thread_env`).toStrictEqual([])
       yield* sql`DROP TRIGGER abort_boot`
       const retried = yield* post()
       expect(yield* children(app.id), "one committed child after removing the fault").toHaveLength(1)
-      expect(yield* reply(failed)).toEqual([500, body("internal_error", "Internal server error.")])
+      expect(yield* reply(failed)).toStrictEqual([500, body("internal_error", "Internal server error.")])
       expect(retried.status).toBe(201)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer()))
@@ -233,17 +236,17 @@ describe("bootstrap confidentiality", () => {
       const [saved] = yield* sql<{ sealed: string }>`SELECT sealed FROM observed`
       expect.assert(saved, "no request-bound ciphertext was written")
       const cipher = yield* Effect.promise(() => requestCipher(row.id, processKey))
-      expect(yield* Effect.promise(() => cipher.open(saved.sealed))).toEqual({ BOOT_VALUE: value })
+      expect(yield* Effect.promise(() => cipher.open(saved.sealed))).toStrictEqual({ BOOT_VALUE: value })
       const other = yield* Effect.promise(() => requestCipher(crypto.randomUUID(), processKey))
       yield* Effect.promise(() => expect(other.open(saved.sealed)).rejects.toThrow())
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
       const outputs = yield* Effect.forEach([before, rejected, failed, accepted, replay, after], reply, {
         concurrency: 1,
       })
-      expect(outputs.map(([status]) => status)).toEqual([200, 400, 500, 201, 409, 404])
-      expect(outputs[1]).toEqual([400, invalidValues])
-      expect(outputs[2]).toEqual([500, body("internal_error", "Internal server error.")])
-      expect(outputs[4]).toEqual([409, conflict])
+      expect(outputs.map(([status]) => status)).toStrictEqual([200, 400, 500, 201, 409, 404])
+      expect(outputs[1]).toStrictEqual([400, invalidValues])
+      expect(outputs[2]).toStrictEqual([500, body("internal_error", "Internal server error.")])
+      expect(outputs[4]).toStrictEqual([409, conflict])
       expect(logs.some((line) => line.includes("500"))).toBe(true)
       expect(JSON.stringify(outputs)).not.toContain(value)
       expect(logs.join("\n")).not.toContain(value)

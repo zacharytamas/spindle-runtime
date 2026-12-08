@@ -88,7 +88,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           toolLeave.release()
           const delivery = yield* Fiber.join(sent)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
-          expect(forwardProvider.requests[0]?.messages[0]).toEqual({
+          expect(forwardProvider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "You are a test assistant. [kept]",
           })
@@ -138,7 +138,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           backLeave.release()
           const delivery = yield* Fiber.join(sent)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
-          expect(backProvider.requests[0]?.messages[0]).toEqual({
+          expect(backProvider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "You are a test assistant.",
           })
@@ -469,7 +469,10 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             )
             childLeave.release()
             yield* Fiber.join(sent)
-            expect(invokeResult).toEqual({ status: "error", error: "Tool child timed out at its inherited deadline" })
+            expect(invokeResult).toStrictEqual({
+              status: "error",
+              error: "Tool child timed out at its inherited deadline",
+            })
             expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "before-expiry"))).toBe(true)
             expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "after-expiry"))).toBeNull()
           }).pipe(
@@ -1066,7 +1069,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
 
         const stored = (yield* storedMessages(thread.id)).messages
         const toolRows = stored.filter((m) => m.role === "tool")
-        expect(toolRows.map((row) => [row.tool_status, row.content])).toEqual(
+        expect(toolRows.map((row) => [row.tool_status, row.content])).toStrictEqual(
           ["slow_getter", "nested", "attachment"].map((name) => ["error", `Tool ${name} timed out after 50ms`])
         )
 
@@ -1125,7 +1128,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         const thread = yield* createThread("assistant")
         yield* sendMessage(thread.id, "go")
         const tool = (yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")
-        expect([tool?.tool_status, tool?.content]).toEqual(["error", "Tool exact timed out after 50ms"])
+        expect([tool?.tool_status, tool?.content]).toStrictEqual(["error", "Tool exact timed out after 50ms"])
         expect(yield* Effect.promise(() => attempt(() => toolState?.setValue("at-deadline", true)))).toBe(
           "HandleExpired"
         )

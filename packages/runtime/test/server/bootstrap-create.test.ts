@@ -109,7 +109,7 @@ const scenario = (entries: string[], changes: Partial<ExtendedSetup> = {}) => {
 
 const requestId = (r: ToolResult | undefined, missing: string[]) => {
   expect(r).toMatchObject({ status: "error", error_code: "subagent_env_required" })
-  expect(r?.error_data).toEqual({ missing, requestId: expect.any(String) })
+  expect(r?.error_data).toStrictEqual({ missing, requestId: expect.any(String) })
   const id = r?.error_data?.requestId
   expect.assert(typeof id === "string" && id.length > 0)
   return id
@@ -122,8 +122,8 @@ describe("bootstrap create", () => {
         const app = yield* open({}, "bootstrap_parent")
         const args = kind === "invalid arguments" ? { topic: 12 } : { topic: "valid", files: ["/missing"] }
         const r = yield* invoke(app.id, "subagent_create", { ...payload(), arguments: args })
-        expect(yield* requests).toEqual([])
-        expect(yield* children(app.id)).toEqual([])
+        expect(yield* requests).toStrictEqual([])
+        expect(yield* children(app.id)).toStrictEqual([])
         if (kind === "invalid arguments") {
           expect(r).toMatchObject({
             status: "error",
@@ -158,7 +158,7 @@ describe("bootstrap attachments", () => {
       const boot = yield* app.call(`variables/${id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       const [child] = yield* children(app.id)
       expect.assert(child, "the POST booted no child")
-      expect([boot.status, yield* json(boot)]).toEqual([201, { reference: child.id }])
+      expect([boot.status, yield* json(boot)]).toStrictEqual([201, { reference: child.id }])
       const target = yield* stateAtRest(child.id)
       const copies = yield* Effect.promise(() => target.readdirFile("/attachments"))
       const contents = yield* Effect.forEach(
@@ -166,7 +166,7 @@ describe("bootstrap attachments", () => {
         (entry) => Effect.promise(async () => new TextDecoder().decode(await target.readFile(entry.path))),
         { concurrency: 1 }
       )
-      expect(contents).toEqual(["meeting agenda"])
+      expect(contents).toStrictEqual(["meeting agenda"])
     }).pipe(Effect.provide(appLayer()))
   )
 
@@ -186,11 +186,11 @@ describe("bootstrap attachments", () => {
         (sql) => sql`UPDATE env_requests SET input_json = json_remove(input_json, '$.files') WHERE id = ${id}`
       )
       const boot = yield* app.call(`variables/${id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
-      expect([boot.status, yield* json(boot)]).toEqual([409, conflict])
-      expect(yield* children(app.id)).toEqual([])
+      expect([boot.status, yield* json(boot)]).toStrictEqual([409, conflict])
+      expect(yield* children(app.id)).toStrictEqual([])
       expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}" }])
       const get = yield* app.call(`variables/${id}`, { headers })
-      expect([get.status, yield* json(get)]).toEqual([404, missing])
+      expect([get.status, yield* json(get)]).toStrictEqual([404, missing])
     }).pipe(Effect.provide(appLayer()))
   )
 })
@@ -211,22 +211,22 @@ describe("bootstrap identity", () => {
       const rows = yield* requests
       expect(
         rows.map((r) => [r.id, JSON.parse(r.input_json), JSON.parse(r.validated_json), r.expires_at - r.created_at])
-      ).toEqual(
+      ).toStrictEqual(
         [
           [west, "west"],
           [east, "east"],
         ].map(([id, name]) => [id, { ...payload(`  ${name} topic  `), name }, { topic: `${name} topic` }, dayMicros])
       )
-      expect(yield* children(app.id)).toEqual([])
+      expect(yield* children(app.id)).toStrictEqual([])
       const entered = crypto.randomUUID()
-      expect(yield* json(yield* app.call(`variables/${east}`, { headers }))).toEqual({
+      expect(yield* json(yield* app.call(`variables/${east}`, { headers }))).toStrictEqual({
         required: expect.arrayContaining(["BOOT_PIN", "REGION"]),
         missing: ["BOOT_PIN"],
       })
       const post = yield* app.call(`variables/${east}`, posted(headers, { BOOT_PIN: entered }))
       const [child] = yield* children(app.id)
       expect.assert(child)
-      expect([post.status, yield* json(post)]).toEqual([201, { reference: child.id }])
+      expect([post.status, yield* json(post)]).toStrictEqual([201, { reference: child.id }])
       const store = yield* ThreadStore
       expect(yield* store.getThread(child.id)).toMatchObject({
         agentId: "worker",
@@ -234,7 +234,7 @@ describe("bootstrap identity", () => {
       })
       expect((yield* store.getEnv(child.id, "REGION"))?.value).toBe("region-for-east")
       expect((yield* store.getEnv(child.id, "BOOT_PIN"))?.value).toBe(entered)
-      expect((yield* requests).map((r) => [r.id, r.status])).toEqual([
+      expect((yield* requests).map((r) => [r.id, r.status])).toStrictEqual([
         [west, "pending"],
         [east, "consumed"],
       ])
@@ -261,20 +261,24 @@ describe("bootstrap graph", () => {
       const { headers } = yield* credential
       yield* s.run(app.id)
       const id = requestId(s.results[0], ["DEEP"])
-      expect(yield* children(app.id)).toEqual([])
+      expect(yield* children(app.id)).toStrictEqual([])
       const get = yield* app.call(`variables/${id}`, { headers })
       const names = z
         .object({ required: z.array(z.string()), missing: z.array(z.string()) })
         .strict()
         .parse(yield* json(get))
-      expect([get.status, names.required.sort(), names.missing]).toEqual([200, ["DEEP", "LOCAL", "REGION"], ["DEEP"]])
+      expect([get.status, names.required.sort(), names.missing]).toStrictEqual([
+        200,
+        ["DEEP", "LOCAL", "REGION"],
+        ["DEEP"],
+      ])
       const value = crypto.randomUUID()
       const boot = yield* app.call(`variables/${id}`, posted(headers, { DEEP: value }))
       const [middle] = yield* children(app.id)
       expect.assert(middle)
       const [grandchild] = yield* children(middle.id)
       expect.assert(grandchild)
-      expect([boot.status, yield* json(boot)]).toEqual([201, { reference: middle.id }])
+      expect([boot.status, yield* json(boot)]).toStrictEqual([201, { reference: middle.id }])
       const store = yield* ThreadStore
       expect(yield* store.getEnv(middle.id, "DEEP")).toBeUndefined()
       expect((yield* store.getEnv(grandchild.id, "DEEP"))?.value).toBe(value)
@@ -346,15 +350,15 @@ describe("bootstrap binding", () => {
   it.live("boots a recorded request after a restart with the same definitions", () =>
     Effect.gen(function* () {
       const seen = yield* restarted(one, one, ["BOOT_PIN"])
-      expect(seen.replies.map(([status]) => status)).toEqual([200, 201, 201, 404])
-      expect(seen.statuses).toEqual(["consumed", "consumed"])
+      expect(seen.replies.map(([status]) => status)).toStrictEqual([200, 201, 201, 404])
+      expect(seen.statuses).toStrictEqual(["consumed", "consumed"])
     })
   )
 
   it.live("ends a request whose relationship requires another name after a restart", () =>
     Effect.gen(function* () {
       const more = { side: { subagents: [{ ...relation, scopedEnv: ["BOOT_PIN", "LOCALE"] }] } }
-      expect(yield* restarted(one, more, ["BOOT_PIN"])).toEqual(unbound)
+      expect(yield* restarted(one, more, ["BOOT_PIN"])).toStrictEqual(unbound)
     })
   )
 
@@ -373,7 +377,7 @@ describe("bootstrap binding", () => {
         ],
         side: { subagents: [{ ...relation, scopedEnv: [] }] },
       })
-      expect(yield* restarted(graph("leaf_a"), graph("leaf_b"), ["DEEP"])).toEqual(unbound)
+      expect(yield* restarted(graph("leaf_a"), graph("leaf_b"), ["DEEP"])).toStrictEqual(unbound)
     })
   )
 
@@ -383,7 +387,7 @@ describe("bootstrap binding", () => {
       const flag = (value: string) => (parent: string) =>
         ThreadStore.use((s) => s.setEnv(parent, "WORK_ON", value, "text", external))
       const writes = { first: flag("true"), later: flag("false") }
-      expect(yield* restarted(optional, optional, ["BOOT_PIN"], writes)).toEqual(unbound)
+      expect(yield* restarted(optional, optional, ["BOOT_PIN"], writes)).toStrictEqual(unbound)
     })
   )
 })
@@ -405,28 +409,28 @@ describe("bootstrap activation", () => {
       const answer = (r: Response) => Effect.map(json(r), (value) => [r.status, value])
       const create = Effect.map(invoke(app.id, "subagent_create", payload()), (r) => requestId(r, ["ENABLE_LEAF"]))
       const path = `variables/${yield* create}`
-      expect(yield* answer(yield* app.call(path, { headers }))).toEqual([
+      expect(yield* answer(yield* app.call(path, { headers }))).toStrictEqual([
         200,
         { required: ["ENABLE_LEAF"], missing: ["ENABLE_LEAF"] },
       ])
       const enabled = yield* app.call(path, posted(headers, { ENABLE_LEAF: "yes" }))
-      expect(yield* answer(enabled)).toEqual([400, { error: { ...invalidValues.error, missing: ["LEAF_KEY"] } }])
-      expect([(yield* requests).map((row) => row.status), yield* children(app.id)]).toEqual([["pending"], []])
+      expect(yield* answer(enabled)).toStrictEqual([400, { error: { ...invalidValues.error, missing: ["LEAF_KEY"] } }])
+      expect([(yield* requests).map((row) => row.status), yield* children(app.id)]).toStrictEqual([["pending"], []])
       const key = crypto.randomUUID()
       const boot = yield* app.call(path, posted(headers, { ENABLE_LEAF: "yes", LEAF_KEY: key }))
       const [middle] = yield* children(app.id)
       expect.assert(middle, "the complete answer booted no child")
-      expect(yield* answer(boot)).toEqual([201, { reference: middle.id }])
+      expect(yield* answer(boot)).toStrictEqual([201, { reference: middle.id }])
       const [grandchild] = yield* children(middle.id)
       expect.assert(grandchild, "the answer did not switch the immediate child on")
       const store = yield* ThreadStore
       expect([
         (yield* store.getEnv(middle.id, "LEAF_KEY"))?.value,
         (yield* store.getEnv(grandchild.id, "LEAF_KEY"))?.value,
-      ]).toEqual([undefined, key])
+      ]).toStrictEqual([undefined, key])
       // The answer that leaves the child off boots at once.
       const off = yield* app.call(`variables/${yield* create}`, posted(headers, { ENABLE_LEAF: "no" }))
-      expect([off.status, (yield* requests).map((row) => row.status)]).toEqual([201, ["consumed", "consumed"]])
+      expect([off.status, (yield* requests).map((row) => row.status)]).toStrictEqual([201, ["consumed", "consumed"]])
     }).pipe(Effect.provide(layer))
   )
 })
@@ -464,8 +468,8 @@ describe("bootstrap refusal fence", () => {
       yield* RunStore.use((s) => s.terminate(app.id, external))
       release.release()
       yield* Fiber.await(call)
-      expect(yield* requests).toEqual([])
-      expect(yield* children(app.id)).toEqual([])
+      expect(yield* requests).toStrictEqual([])
+      expect(yield* children(app.id)).toStrictEqual([])
     }).pipe(Effect.provide(setup))
   })
 })
@@ -507,7 +511,7 @@ describe("bootstrap refusal redaction", () => {
         release.release()
         const id = requestId(yield* Fiber.join(call), ["BOOT_PIN", "REGION"])
         const [row] = yield* requests
-        expect([JSON.parse(row?.input_json ?? "null"), JSON.parse(row?.validated_json ?? "null")]).toEqual([
+        expect([JSON.parse(row?.input_json ?? "null"), JSON.parse(row?.validated_json ?? "null")]).toStrictEqual([
           {
             agent: "work",
             name: "name [redacted]",
@@ -577,7 +581,7 @@ describe("bootstrap confidentiality", () => {
         yield* SubagentStore.use((s) => s.expireRequests())
         expect(yield* sql`SELECT status FROM env_requests WHERE id = ${ended}`).toEqual([{ status: "expired" }])
         const after = yield* fileText(db)
-        expect([after.includes(token), after.includes(late)]).toEqual([false, false])
+        expect([after.includes(token), after.includes(late)]).toStrictEqual([false, false])
       }).pipe(Effect.provide(layer))
     })
   )
@@ -615,14 +619,17 @@ describe("bootstrap deeper values", () => {
             ThreadStore.use((s) => s.getEnv(id, "DEEP")),
             (row) => row?.value
           )
-        expect([yield* env(middle.id), yield* env(grandchild.id)]).toEqual([undefined, value])
+        expect([yield* env(middle.id), yield* env(grandchild.id)]).toStrictEqual([undefined, value])
         const rows = yield* sql<{
           text: string
         }>`SELECT thread_name AS text FROM subagents WHERE reference = ${middle.id}
           UNION ALL SELECT creation_arguments FROM threads WHERE id = ${middle.id}
           UNION ALL SELECT payload FROM queue WHERE thread_id = ${middle.id}
           UNION ALL SELECT content FROM messages WHERE thread_id = ${middle.id} AND role = 'user'`
-        expect(rows.slice(0, 2).map((row) => row.text)).toEqual(["named [redacted]", '{"topic":"use [redacted]"}'])
+        expect(rows.slice(0, 2).map((row) => row.text)).toStrictEqual([
+          "named [redacted]",
+          '{"topic":"use [redacted]"}',
+        ])
         expect(rows.map((row) => row.text).join("\n")).toContain("use [redacted]")
         expect(JSON.stringify(rows)).not.toContain(value)
         // The refusal stored the value before it was a credential. The consumed request cleared it, and VACUUM and a
@@ -650,21 +657,25 @@ describe("temporary bootstrap endpoint", () => {
         .object({ required: z.array(z.string()), missing: z.array(z.string()) })
         .strict()
         .parse(yield* json(get))
-      expect([get.status, fields.required.sort(), fields.missing]).toEqual([200, ["BOOT_PIN", "REGION"], ["BOOT_PIN"]])
+      expect([get.status, fields.required.sort(), fields.missing]).toStrictEqual([
+        200,
+        ["BOOT_PIN", "REGION"],
+        ["BOOT_PIN"],
+      ])
       const data = posted(headers, { BOOT_PIN: crypto.randomUUID() })
       const accepted = yield* app.call(path, data)
       const [child] = yield* children(app.id)
       expect.assert(child)
-      expect([accepted.status, yield* json(accepted)]).toEqual([201, { reference: child.id }])
+      expect([accepted.status, yield* json(accepted)]).toStrictEqual([201, { reference: child.id }])
       const after = yield* app.call(path, { headers })
       const replay = yield* app.call(path, data)
-      expect([after.status, yield* json(after), replay.status, yield* json(replay)]).toEqual([
+      expect([after.status, yield* json(after), replay.status, yield* json(replay)]).toStrictEqual([
         404,
         missing,
         409,
         conflict,
       ])
-      expect(yield* children(app.id)).toEqual([child])
+      expect(yield* children(app.id)).toStrictEqual([child])
     }).pipe(Effect.provide(s.layer))
   })
 })

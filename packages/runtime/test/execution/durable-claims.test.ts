@@ -57,7 +57,10 @@ describe("fix round 1, what a claim runs with", () => {
         })
       )
       const stored = yield* contents(child)
-      expect({ redacted: stored.includes("echo [redacted]"), leaked: stored.some((c) => c?.includes(value)) }).toEqual({
+      expect({
+        redacted: stored.includes("echo [redacted]"),
+        leaked: stored.some((c) => c?.includes(value)),
+      }).toStrictEqual({
         redacted: true,
         leaked: false,
       })
@@ -81,7 +84,7 @@ describe("fix round 1, what a claim runs with", () => {
       const { id } = yield* createThread("assistant")
       yield* ThreadSupervisor.use((supervisor) => supervisor.send(id, "install", { secrets: printing }))
       const retained = yield* stateAtRest(id)
-      expect(yield* Effect.promise(() => retained.invokeTool("learn", {}))).toEqual(ok("learned"))
+      expect(yield* Effect.promise(() => retained.invokeTool("learn", {}))).toStrictEqual(ok("learned"))
       expect(printing.has(learned)).toBe(false)
     }).pipe(Effect.provide(treeSetup({}, { tools: { learn } }).layer))
   })
@@ -123,7 +126,7 @@ describe("fix round 1, what a claim runs with", () => {
         replies: yield* replies(root),
         local: local.requests.length,
         pin: (yield* row(root))?.script_holder,
-      }).toEqual({ replies: ["project one", "project two"], local: 0, pin: null })
+      }).toStrictEqual({ replies: ["project one", "project two"], local: 0, pin: null })
     }).pipe(Effect.provide(makeLayer(treeSetup({ byModel: { lead } }).setup, { defaults: { provider: local } })))
   })
 
@@ -143,7 +146,7 @@ describe("fix round 1, what a claim runs with", () => {
         replies: yield* replies(child),
         installed: installed.requests.length,
         project: fixture.providers.asker.requests.length,
-      }).toEqual({ replies: ["installed child"], installed: 2, project: 0 })
+      }).toStrictEqual({ replies: ["installed child"], installed: 2, project: 0 })
     }).pipe(Effect.provide(fixture.layer))
   })
 })
@@ -190,7 +193,7 @@ describe("fix round 2, what a claim runs with", () => {
       }
       end.release()
       yield* settled(root)
-      expect(after).toEqual({ during: true, state: "running", linked: true })
+      expect(after).toStrictEqual({ during: true, state: "running", linked: true })
     }).pipe(Effect.provide(treeSetup({ byModel: { lead } }, { tools: { noop } }).layer))
   })
 })

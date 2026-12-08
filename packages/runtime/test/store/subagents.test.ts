@@ -43,7 +43,7 @@ const migrateTo12 = Migrator.make({})({
 const schema = Effect.gen(function* schema() {
   const sql = yield* SqlClient
   const cols = (table: string) => sql.unsafe<{ name: string; dflt_value: string | null }>(`PRAGMA table_info(${table})`)
-  expect((yield* cols("subagents")).map((c) => c.name).sort()).toEqual(
+  expect((yield* cols("subagents")).map((c) => c.name).sort()).toStrictEqual(
     [
       "reference",
       "side",
@@ -58,7 +58,7 @@ const schema = Effect.gen(function* schema() {
       "status_text",
     ].sort()
   )
-  expect((yield* cols("threads")).map((c) => c.name)).toEqual(
+  expect((yield* cols("threads")).map((c) => c.name)).toStrictEqual(
     expect.arrayContaining([
       "creation_arguments",
       "session_id",
@@ -157,7 +157,7 @@ it.effect("rule 17 commits one child, registry row and forwarded user wake entry
     ])
     const [entry] = yield* sql<{ payload: string }>`SELECT * FROM queue`
     expect(entry).toMatchObject({ thread_id: reference, wake: 1, kind: "message" })
-    expect(JSON.parse(entry?.payload ?? "null")).toEqual({
+    expect(JSON.parse(entry?.payload ?? "null")).toStrictEqual({
       role: "user",
       content: "tides",
       metadata: { forwarded_from: id },
@@ -225,7 +225,7 @@ it.effect("section 1 lists in creation order and resolves only direct children o
     yield* RunStore.use((s) => s.terminate(a.reference, external))
     const c = yield* create(parent.id)
     const store = yield* registryStore
-    expect((yield* store.list(parent.id)).map((r) => r.reference)).toEqual([a.reference, c.reference])
+    expect((yield* store.list(parent.id)).map((r) => r.reference)).toStrictEqual([a.reference, c.reference])
     expect(yield* store.get(parent.id, a.reference)).toMatchObject(a)
     expect(yield* store.get(parent.id, g.reference)).toBeUndefined()
     expect(yield* store.get(parent.id, b.reference)).toBeUndefined()

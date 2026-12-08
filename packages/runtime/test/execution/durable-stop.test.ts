@@ -162,7 +162,7 @@ describe("fix round 1, the durable stop", () => {
         status: delivery.status.state,
         pending: yield* pending(left),
         replies: (yield* replies(left)).at(-1),
-      }).toEqual({ beforePoll: 1, status: "idle", pending: [], replies: installed.text })
+      }).toStrictEqual({ beforePoll: 1, status: "idle", pending: [], replies: installed.text })
     }).pipe(Effect.scoped, Effect.provide(makeLayer(script.setup, { stores: counting })))
   })
 
@@ -182,7 +182,7 @@ describe("fix round 1, the durable stop", () => {
       yield* pendingWake(left, "committed elsewhere")
       yield* polls
       yield* settled(left)
-      expect({ cleared, pending: yield* pending(left), replies: yield* replies(left) }).toEqual({
+      expect({ cleared, pending: yield* pending(left), replies: yield* replies(left) }).toStrictEqual({
         cleared: 0,
         pending: [],
         replies: ["ack: committed elsewhere"],
@@ -205,7 +205,7 @@ describe("fix round 1, the durable stop", () => {
       const roots = { opened: yield* held(opened), stopped: yield* held(stopped) }
       named("stopped").leave.release()
       yield* Fiber.join(running)
-      expect(roots).toEqual({ opened: 0, stopped: 1 })
+      expect(roots).toStrictEqual({ opened: 0, stopped: 1 })
     }).pipe(Effect.provide(gatedTree(named).layer))
   })
 
@@ -247,7 +247,7 @@ describe("fix round 1, the durable stop", () => {
       )
       named("parent").leave.release()
       yield* Fiber.join(running)
-      expect(after).toEqual({ held: 1, pending: [], replies: ["child answer"] })
+      expect(after).toStrictEqual({ held: 1, pending: [], replies: ["child answer"] })
     }).pipe(Effect.provide(fixture.layer))
   })
 
@@ -325,7 +325,7 @@ describe("quality review, what a stop keeps", () => {
       const { stopped, secrets } = yield* stoppedSend(local, root, named)
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
       collectGarbage()
-      expect({ stopped, held: yield* held(root), collected: secrets.deref() === undefined }).toEqual({
+      expect({ stopped, held: yield* held(root), collected: secrets.deref() === undefined }).toStrictEqual({
         stopped: true,
         held: 1,
         collected: true,

@@ -69,7 +69,7 @@ const abandonedCliSend = Effect.fn(function* abandonedCliSend(files: Files, mark
   yield* owner.exit
   yield* fs.remove(files.at("hold-model"))
   expect(yield* admitted(files.db, id, content)).toHaveLength(1)
-  expect(yield* query(files.db, "SELECT name FROM thread_env WHERE thread_id=?", [id])).toEqual([])
+  expect(yield* query(files.db, "SELECT name FROM thread_env WHERE thread_id=?", [id])).toStrictEqual([])
   for (const suffix of ["", "-wal"]) {
     if (yield* exists(files.db + suffix)) {
       const data = yield* fs.readFile(files.db + suffix)

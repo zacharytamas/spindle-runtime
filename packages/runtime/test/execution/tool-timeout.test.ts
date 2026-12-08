@@ -130,13 +130,13 @@ it.effect("passes timeout errors through the failure, storage and done hooks and
       function: { name: "wait", arguments: JSON.stringify(call.arguments) },
     }
     const handled = { status: "error", error: "handled" }
-    expect(events).toEqual([
+    expect(events).toStrictEqual([
       ["start", call.id, undefined],
       ["failure", received, { status: "error", error: timeout }],
       ["store", received, handled],
       ["done", received, handled],
     ])
-    expect(outcome?.trace.filter((e) => e.step === 1 && ["tools", "persist-results"].includes(e.phase))).toEqual([
+    expect(outcome?.trace.filter((e) => e.step === 1 && ["tools", "persist-results"].includes(e.phase))).toStrictEqual([
       { step: 1, phase: "tools", detail: "wait first" },
       { step: 1, phase: "persist-results", detail: "first error" },
     ])
@@ -178,7 +178,7 @@ it.effect("starts each sibling deadline at execute after hooks and continues the
     yield* TestClock.adjust("9 millis")
     second.leave.release()
     expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
-    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual([
+    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toStrictEqual([
       timeout,
       "returned",
     ])
@@ -239,9 +239,9 @@ for (const late of ["return", "reject"] as const) {
         wait.leave.release()
         yield* waitFor(finished)
         yield* Effect.yieldNow
-        expect(yield* snapshot).toEqual(before)
-        expect(outcome?.trace).toEqual(trace)
-        expect(hooksSeen).toEqual([call.id])
+        expect(yield* snapshot).toStrictEqual(before)
+        expect(outcome?.trace).toStrictEqual(trace)
+        expect(hooksSeen).toStrictEqual([call.id])
       }).pipe(Effect.ensuring(Effect.sync(wait.leave.release)), Effect.provide(live))
     }
   )
@@ -349,7 +349,7 @@ it.effect("creates no tool timer without a limit and schedules one when a limit 
         expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(
           limited ? timeout : "returned"
         )
-        expect(sleeps.filter((ms) => ms !== 250)).toEqual(limited ? [10] : [])
+        expect(sleeps.filter((ms) => ms !== 250)).toStrictEqual(limited ? [10] : [])
       }).pipe(
         Effect.provide(live),
         Effect.provideService(Clock.Clock, {
@@ -385,7 +385,7 @@ it.effect("leaves the execution abort signal live for a sibling after a tool tim
     yield* elapsed
     wait.leave.release()
     yield* Fiber.join(sent)
-    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual([
+    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toStrictEqual([
       timeout,
       "true",
     ])
@@ -437,7 +437,7 @@ it.effect("refuses a write at commit when its tool times out inside the message 
     leave.release()
     yield* Effect.promise(() => expect(write).rejects.toMatchObject({ _tag: "HandleExpired" }))
     yield* Fiber.join(sent)
-    expect((yield* messages(id)).messages.filter((m) => m.role === "user").map((m) => m.content)).toEqual(["go"])
+    expect((yield* messages(id)).messages.filter((m) => m.role === "user").map((m) => m.content)).toStrictEqual(["go"])
   }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(live))
 })
 
@@ -590,7 +590,7 @@ for (const fail of [false, true]) {
       }
       return Effect.gen(function* () {
         const control = yield* snapshot(false)
-        expect(yield* snapshot(true)).toEqual(control)
+        expect(yield* snapshot(true)).toStrictEqual(control)
       })
     }
   )
@@ -623,7 +623,7 @@ it.effect("concurrent nested tools expire at their own or their parent deadline"
     yield* TestClock.adjust("4 millis")
     yield* Effect.promise(() => short.state().setValue("short", "live"))
     yield* TestClock.adjust("1 millis")
-    expect(yield* Effect.promise(() => shortResult)).toEqual({
+    expect(yield* Effect.promise(() => shortResult)).toStrictEqual({
       status: "error",
       error: "Tool short timed out after 5ms",
     })
@@ -680,7 +680,7 @@ for (const deadline of ["general", "inner", "outer"] as const) {
         inner.leave.release()
       }
       expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
-      expect(held).toEqual(["tool inner"])
+      expect(held).toStrictEqual(["tool inner"])
     }).pipe(Effect.ensuring(Effect.sync(inner.leave.release)), Effect.provide(live))
   })
 }
@@ -889,7 +889,7 @@ it.effect("holds the run for a nested tool that is still validating its argument
     yield* Effect.raceFirst(waitFor(holding), Effect.asVoid(Fiber.await(sent)))
     inner.proceed.release()
     const { outcome } = yield* Fiber.join(sent)
-    expect(held).toEqual(["tool inner"])
+    expect(held).toStrictEqual(["tool inner"])
     expect(outcome?.reason).toBe("stop_on_response")
     expect(inner.wrote()).toBe("stored")
     expect(yield* ThreadStore.use((store) => store.getValue(id, "inner-ran"))).toBe(true)
@@ -918,7 +918,7 @@ it.effect("a nested call that an abort reaches during validation resolves as not
     yield* TestClock.adjust(0)
     inner.proceed.release()
     expect((yield* Fiber.join(sent)).outcome?.reason).toBe("aborted_by_user")
-    expect(seen).toEqual({ resolved: notRun })
+    expect(seen).toStrictEqual({ resolved: notRun })
     expect(inner.wrote()).toBeUndefined()
   }).pipe(Effect.ensuring(Effect.sync(inner.proceed.release)), Effect.provide(live))
 })
@@ -965,7 +965,7 @@ it.effect("an aborted nested call gives its result while its live validator stil
     const supervisor = yield* ThreadSupervisor
     yield* waitFor(inner.validating)
     yield* supervisor.abort(id)
-    expect(yield* Effect.promise(() => resolved.promise)).toEqual(notRun)
+    expect(yield* Effect.promise(() => resolved.promise)).toStrictEqual(notRun)
     yield* TestClock.adjust(0)
     expect((yield* supervisor.status(id)).state).toBe("running")
     inner.proceed.release()

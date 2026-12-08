@@ -160,7 +160,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           const { id } = yield* createThread("assistant")
           const { outcome } = yield* sendMessage(id, "go")
           expect(outcome).toMatchObject({ status: "idle", reason: "state_stop_session", steps: 1 })
-          expect([nonObject, badResult, badNotify, badStatus]).toEqual([
+          expect([nonObject, badResult, badNotify, badStatus]).toStrictEqual([
             "InvalidArguments",
             "InvalidArguments",
             "InvalidArguments",
@@ -232,7 +232,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
               )
             )
             expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
-            expect(seen).toEqual(["live"])
+            expect(seen).toStrictEqual(["live"])
             return { totalSql, historyReads: reads.count }
           })
 
@@ -240,7 +240,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         const long = yield* measure(5000)
         expect(short.totalSql).toBeGreaterThan(0)
         expect(long.totalSql).toBe(short.totalSql)
-        expect([short.historyReads, long.historyReads]).toEqual([0, 0])
+        expect([short.historyReads, long.historyReads]).toStrictEqual([0, 0])
       })
   )
 
@@ -274,7 +274,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
-      expect(received.map((m) => [m.content, m.metadata])).toEqual([
+      expect(received.map((m) => [m.content, m.metadata])).toStrictEqual([
         ["final-1", { revised: true }],
         ["final-2", { fromPeer: true }],
       ])
@@ -319,7 +319,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           reason: "handler_idle",
           steps: 0,
         })
-        expect(received).toEqual([{ content: "edited", metadata: { fromHook: true } }])
+        expect(received).toStrictEqual([{ content: "edited", metadata: { fromHook: true } }])
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     }
   )
@@ -361,7 +361,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         yield* sendMessage(thread.id, "swap-me")
         const stored = yield* (yield* MessageStore).getMessage(thread.id, freed)
         expect(stored).toMatchObject({ role: "assistant", content: "replacement" })
-        expect(received).toEqual([])
+        expect(received).toStrictEqual([])
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     })
 
@@ -402,7 +402,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           role: "user",
           content: "replacement",
         })
-        expect(received).toEqual(["first"])
+        expect(received).toStrictEqual(["first"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => firstDone.release())),
         Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
@@ -449,7 +449,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       releaseFirst?.()
       const { outcome } = yield* Fiber.join(running)
       expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
-      expect(received).toEqual([
+      expect(received).toStrictEqual([
         { content: "first", metadata: {} },
         { content: "refreshed", metadata: { ext: true } },
       ])
@@ -483,7 +483,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
       const { messages } = yield* (yield* MessageStore).getMessages(thread.id)
-      expect(messages.map((m) => m.content)).toEqual(["out=[redacted]", "go"])
+      expect(messages.map((m) => m.content)).toStrictEqual(["out=[redacted]", "go"])
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
@@ -537,7 +537,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         releaseHook?.()
         yield* Fiber.join(second)
 
-        expect(received).toEqual([{ content: "after-ext-edit", metadata: { ext: 1 } }])
+        expect(received).toStrictEqual([{ content: "after-ext-edit", metadata: { ext: 1 } }])
       }).pipe(
         Effect.ensuring(Effect.sync(() => releaseHook?.())),
         Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
@@ -603,7 +603,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     return Effect.gen(function* () {
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
-      expect(received).toEqual(["from-unawaited-tool"])
+      expect(received).toStrictEqual(["from-unawaited-tool"])
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
@@ -694,7 +694,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
       expect(provider.requests).toHaveLength(2)
-      expect(received).toEqual([null, "second-prompt-turn"])
+      expect(received).toStrictEqual([null, "second-prompt-turn"])
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
@@ -760,8 +760,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         yield* TestClock.adjust("1 millis")
         release.release()
         yield* supervisor.settled(thread.id)
-        expect(deliveries).toEqual([{ content: "follow-up", childMessageVisible: true }])
-        expect(peerReceived).toEqual([])
+        expect(deliveries).toStrictEqual([{ content: "follow-up", childMessageVisible: true }])
+        expect(peerReceived).toStrictEqual([])
       }).pipe(
         Effect.ensuring(Effect.sync(release.release)),
         Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))

@@ -71,7 +71,7 @@ const earlyEnd = (ending: "orderly exit" | "initialization failure") => {
       attempts: [expect.any(String)],
     })
     expect(attempts[0]).not.toBe(claimed?.flow_id)
-    expect(yield* rowsOf(child)).toEqual([])
+    expect(yield* rowsOf(child)).toStrictEqual([])
   }).pipe(
     Effect.ensuring(Effect.sync(leave.release)),
     Effect.provide(
@@ -106,9 +106,9 @@ const orphanClaim = () => {
     yield* polls
     yield* settled(thread)
     yield* polls
-    expect(attempts).toEqual([expect.any(String)])
+    expect(attempts).toStrictEqual([expect.any(String)])
     expect(attempts[0]).not.toBe(flowId)
-    expect(yield* rowsOf(thread)).toEqual([])
+    expect(yield* rowsOf(thread)).toStrictEqual([])
   }).pipe(
     Effect.provide(
       worker({
@@ -142,7 +142,7 @@ const changedDefinition = (change: "target removed" | "schema changed") => {
         yield* polls
         yield* settled(thread)
         yield* polls
-        expect({ rows: yield* rowsOf(thread), calls, logs }).toEqual({
+        expect({ rows: yield* rowsOf(thread), calls, logs }).toStrictEqual({
           rows: [],
           calls: [],
           logs: [
@@ -176,7 +176,7 @@ const throwingEffect = () => {
     yield* polls
     yield* settled(threadId)
     yield* polls
-    expect({ rows: yield* rowsOf(threadId), calls, logs }).toEqual({
+    expect({ rows: yield* rowsOf(threadId), calls, logs }).toStrictEqual({
       rows: [],
       calls: ["original"],
       logs: ["Effect alarm threw."],
@@ -220,7 +220,7 @@ const failingInitializer = () => {
       rows: yield* rowsOf(child),
       waiting: (yield* RunStore.use((s) => s.subtreeBusy(child))).waiting,
       logs: logs.filter((line) => line.startsWith("Effect ")),
-    }).toEqual({
+    }).toStrictEqual({
       starts: bounded,
       calls: 0,
       notices: 1,
@@ -269,7 +269,7 @@ const validationDeadline = () => {
     const before = { checks, calls, rows: yield* rowsOf(state.threadId), logs: [...logs] }
     held.release()
     yield* polls
-    expect({ before, calls }).toEqual({
+    expect({ before, calls }).toStrictEqual({
       before: { checks: 2, calls: 0, rows: [], logs: ["Effect slow timed out."] },
       calls: 0,
     })
@@ -304,7 +304,7 @@ const sealedGiveUp = () => {
     const { flowId } = yield* lastClaim(threadId, `${sealed}_job`)
     yield* ThreadStore.use((s) => s.classify(threadId, new Set([sealed])))
     yield* settleLost(threadId, flowId)
-    expect({ rows: yield* rowsOf(threadId), logs }).toEqual({
+    expect({ rows: yield* rowsOf(threadId), logs }).toStrictEqual({
       rows: [],
       logs: ["Effect [redacted]_job was given up after 5 attempts."],
     })
@@ -324,7 +324,7 @@ const rolledBackGiveUp = () => {
     expect({ rows: yield* rowsOf(threadId), logs }).toMatchObject({ rows: [{ id, flow_id: flowId }], logs: [] })
     yield* sql`DROP TRIGGER fail_settlement`
     yield* settleLost(threadId, flowId)
-    expect({ rows: yield* rowsOf(threadId), logs }).toEqual({
+    expect({ rows: yield* rowsOf(threadId), logs }).toStrictEqual({
       rows: [],
       logs: ["Effect alarm was given up after 5 attempts."],
     })
@@ -348,7 +348,7 @@ const indexedByFlow = () =>
         ),
       { concurrency: 1 }
     )
-    expect(plans.map((plan) => plan.map((step) => step.detail).join(" | "))).toEqual([
+    expect(plans.map((plan) => plan.map((step) => step.detail).join(" | "))).toStrictEqual([
       expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
       expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
       expect.stringMatching(
@@ -372,7 +372,7 @@ const nestedRollback = () => {
     expect({ rows: yield* rowsOf(threadId), logs }).toMatchObject({ rows: [{ id, flow_id: flowId }], logs: [] })
     yield* sql`DROP TRIGGER fail_settlement`
     yield* settleLost(threadId, flowId)
-    expect(logs).toEqual(["Effect alarm was given up after 5 attempts."])
+    expect(logs).toStrictEqual(["Effect alarm was given up after 5 attempts."])
   }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
 }
 
@@ -388,7 +388,7 @@ const failedSibling = () => {
     // The settlement's savepoint yields before it settles, so the sibling starts while that savepoint is open and waits.
     const settlement = threads.transaction(Effect.andThen(Effect.yieldNow, settleLost(threadId, flowId)))
     yield* threads.transaction(Effect.all([settlement, Effect.exit(sibling)], { concurrency: "unbounded" }))
-    expect({ rows: yield* rowsOf(threadId), logs }).toEqual({
+    expect({ rows: yield* rowsOf(threadId), logs }).toStrictEqual({
       rows: [],
       logs: ["Effect alarm was given up after 5 attempts."],
     })
@@ -407,13 +407,13 @@ const staleReceipt = () =>
     const none = { values: new Set<string>(), names: new Set<string>() }
     const receipt = (flow: string) =>
       RunStore.use((s) => s.effectReceipt(threadId, id, flow, none, "Effect alarm threw."))
-    expect(yield* receipt(crypto.randomUUID())).toEqual({
+    expect(yield* receipt(crypto.randomUUID())).toStrictEqual({
       text: "Effect alarm threw. Its row was already removed or claimed by another run.",
       stale: true,
     })
     expect(yield* rowsOf(threadId)).toMatchObject([{ id, flow_id: flowId }])
-    expect(yield* receipt(flowId)).toEqual({ text: "Effect alarm threw.", stale: false })
-    expect(yield* rowsOf(threadId)).toEqual([])
+    expect(yield* receipt(flowId)).toStrictEqual({ text: "Effect alarm threw.", stale: false })
+    expect(yield* rowsOf(threadId)).toStrictEqual([])
   }).pipe(Effect.provide(worker()))
 
 describe("scheduled effect settlement", () => {

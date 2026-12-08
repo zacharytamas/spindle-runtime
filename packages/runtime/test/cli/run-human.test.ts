@@ -102,7 +102,7 @@ for (const file of [true, false]) {
           .map((l) => l.replace(/^spindle: /, ""))
         const [child] = file ? yield* query(db, "SELECT id,session_due FROM threads WHERE parent_id IS NOT NULL") : []
         const id = file ? String(child?.id) : lines[0]?.match(new RegExp(uid))?.[0]
-        expect(lines).toEqual([
+        expect(lines).toStrictEqual([
           file
             ? instruction(String(id), "asker", db)
             : `child ${id} awaits a human. The in-memory thread ends with this command.`,
@@ -213,7 +213,7 @@ scenario("a stale typed answer refreshes the same child's prompt after a remote 
       script,
     ])
     expect(yield* other.exit, output(other)).toBe(0)
-    expect(yield* query(s.db, "SELECT session_id,session_due FROM threads WHERE id=?", [id])).toEqual(before)
+    expect(yield* query(s.db, "SELECT session_id,session_due FROM threads WHERE id=?", [id])).toStrictEqual(before)
     yield* run.type("\n")
     const line = `child ${id} (approver) awaits a human:`
     yield* until(
@@ -286,7 +286,7 @@ scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat
         Effect.map(child, (rows) => rows[0]?.run_state === "idle")
       )
       expect(yield* child).toEqual([{ run_state: "idle", run_reason: "aborted_by_user" }])
-      expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+      expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toStrictEqual([])
       yield* session.signal("SIGINT")
       expect(yield* session.exit, output(session)).toBe(0)
     } finally {
@@ -337,7 +337,7 @@ scenario("a creation hook's local wait prompts for its parked grandchild before 
         s.db,
         "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND role='user' AND silent=0"
       )
-    ).toEqual([])
+    ).toStrictEqual([])
     expect(
       yield* query(s.db, "SELECT session_id,session_due,run_state FROM threads WHERE agent_id='planner'")
     ).toMatchObject([{ session_id: expect.any(String), session_due: null, run_state: "idle" }])
@@ -380,7 +380,7 @@ for (const command of ["run", "chat"] as const) {
         yield* session.type("\u0004")
       }
       expect(yield* session.exit, output(session)).toBe(0)
-      expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
+      expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toStrictEqual([])
     })
   )
 }
@@ -542,7 +542,7 @@ scenario("the first Ctrl-C during a creation hook's wait stops spindle run grace
       s.db,
       "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND content='first send'"
     )
-    expect(sent).toEqual([])
+    expect(sent).toStrictEqual([])
     expect(output(run)).toMatch(/the message was not sent/)
   })
 )

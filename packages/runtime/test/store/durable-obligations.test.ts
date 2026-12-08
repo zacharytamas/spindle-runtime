@@ -125,7 +125,7 @@ describe("database obligations", () => {
           fullScans,
         },
         details.join("\n")
-      ).toEqual({
+      ).toStrictEqual({
         ids: [root.id, child.id].sort(),
         queue: true,
         children: true,
@@ -162,7 +162,7 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
         return counts
       })
     )
-    expect({ ids, members }).toEqual({ ids: [], members: { threads_unstarted: 0, queue_woken: 0 } })
+    expect({ ids, members }).toStrictEqual({ ids: [], members: { threads_unstarted: 0, queue_woken: 0 } })
   }).pipe(Effect.provide(inMemory))
 )
 
@@ -182,6 +182,6 @@ it.effect("finding 5 a bare claimStart on a held root with a pending wake refuse
       scan: yield* runs.treeObligations(root.id),
       claimed: yield* runs.claimStart(root.id, { holder: "holder-1", flowId: "flow-1" }),
       state: yield* state,
-    }).toEqual({ scan: [], claimed: "held", state: before })
+    }).toStrictEqual({ scan: [], claimed: "held", state: before })
   }).pipe(Effect.provide(inMemory))
 )

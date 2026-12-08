@@ -35,10 +35,10 @@ const cloneSites = (source: string): readonly number[] =>
 describe("shared storeProbe path", () => {
   it("detects a relative new URL clone of scripts/store-probe.ts", () => {
     const path = `../../${script}`
-    expect(cloneSites(`const probe = new URL("${path}", import.meta.url).pathname`)).toEqual([1])
-    expect(cloneSites(`const probe = new URL('${path}', import.meta.url).pathname`)).toEqual([1])
-    expect(cloneSites(`export const storeProbe = source("../../${script}")`)).toEqual([])
-    expect(cloneSites('import { storeProbe } from "#runtime/test/cli/processes.ts"')).toEqual([])
+    expect(cloneSites(`const probe = new URL("${path}", import.meta.url).pathname`)).toStrictEqual([1])
+    expect(cloneSites(`const probe = new URL('${path}', import.meta.url).pathname`)).toStrictEqual([1])
+    expect(cloneSites(`export const storeProbe = source("../../${script}")`)).toStrictEqual([])
+    expect(cloneSites('import { storeProbe } from "#runtime/test/cli/processes.ts"')).toStrictEqual([])
   })
 
   it.effect("forbids resolving scripts/store-probe.ts outside cli/processes.ts", () =>
@@ -59,7 +59,7 @@ describe("shared storeProbe path", () => {
           }),
         { concurrency: "unbounded" }
       )
-      expect(findings.flat()).toEqual([])
+      expect(findings.flat()).toStrictEqual([])
     }).pipe(Effect.provide(PlatformLive))
   )
 })

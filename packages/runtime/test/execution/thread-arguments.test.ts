@@ -117,21 +117,21 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           tier: 2,
           extra: "kept-original",
         })
-        expect(created.arguments).toEqual({ customer: "  alice  ", tier: 2, extra: "kept-original" })
+        expect(created.arguments).toStrictEqual({ customer: "  alice  ", tier: 2, extra: "kept-original" })
         const [row] = yield* rawThreadArgs(created.id)
-        expect(JSON.parse(row?.arguments ?? "{}")).toEqual({
+        expect(JSON.parse(row?.arguments ?? "{}")).toStrictEqual({
           customer: "  alice  ",
           tier: 2,
           extra: "kept-original",
         })
         expect(createdHookCalls).toBe(1)
-        expect(createdHookArgs).toEqual({ customer: "  alice  ", tier: 2, extra: "kept-original" })
+        expect(createdHookArgs).toStrictEqual({ customer: "  alice  ", tier: 2, extra: "kept-original" })
 
         const plain = yield* createThreadWithArgs("no_schema", { freeform: [1, 2] })
-        expect(plain.arguments).toEqual({ freeform: [1, 2] })
+        expect(plain.arguments).toStrictEqual({ freeform: [1, 2] })
 
         const humanSideA = yield* createThreadWithArgs("human_a", { unvalidatedAtCreate: true })
-        expect(humanSideA.arguments).toEqual({ unvalidatedAtCreate: true })
+        expect(humanSideA.arguments).toStrictEqual({ unvalidatedAtCreate: true })
       }).pipe(Effect.provide(live))
     }
   )
@@ -228,7 +228,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
       const handlerDelivery = yield* sendMessage(handlerThread.id, "ping")
       expect(handlerDelivery.outcome).toMatchObject({ status: "idle", reason: "handler_idle" })
 
-      expect(seen).toEqual([
+      expect(seen).toStrictEqual([
         "after_thread_created",
         "at_rest",
         "direct_tool",
@@ -299,11 +299,11 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
           expect(provider.requests).toHaveLength(2)
-          expect(provider.requests[0]?.messages[0]).toEqual({
+          expect(provider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "Root=<ok-1> Child=<ok-1> Grand=<ok-1>",
           })
-          expect(provider.requests[1]?.messages[0]).toEqual({
+          expect(provider.requests[1]?.messages[0]).toStrictEqual({
             role: "system",
             content: "Root=<ok-1> Child=<ok-1> Grand=<ok-1>",
           })
@@ -317,7 +317,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           })
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
-          expect(sideBProvider.requests[0]?.messages[0]).toEqual({
+          expect(sideBProvider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "SideB=<ok-side-b>",
           })
@@ -400,7 +400,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           )
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
-          expect(noSchemaEnvFallback.requests[0]?.messages[0]).toEqual({
+          expect(noSchemaEnvFallback.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "Topic: from-env",
           })
@@ -570,7 +570,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           })
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
-          expect(provider.requests[0]?.messages[0]).toEqual({
+          expect(provider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: 'num=42 flag=true nil=null arr=[1,"a"] obj={"k":1} env=fallback empty=[]',
           })
@@ -637,7 +637,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           const thread = yield* createThread("assistant")
           const { outcome } = yield* sendMessage(thread.id, "go")
           expect(outcome?.reason).toBe("stop_on_response")
-          expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "" })
+          expect(provider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "" })
         }).pipe(
           Effect.provide(
             makeLayer({
@@ -734,7 +734,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         const thread = yield* createThreadWithArgs("assistant", { text: dirty })
         const delivery = yield* sendMessage(thread.id, "go")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
-        expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "A\n\n\t\nB" })
+        expect(provider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "A\n\n\t\nB" })
       }).pipe(Effect.provide(live))
     }
   )
@@ -772,7 +772,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
           expect(seenByAfterSystem).toBe("one=[redacted] two=[redacted]")
-          expect(beforeSanProvider.requests[0]?.messages[0]).toEqual({
+          expect(beforeSanProvider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "one=[redacted] two=[redacted]",
           })
@@ -831,9 +831,9 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
           expect(lateAfterSystem).toBe("val=password123")
           expect(lateObserved).toHaveLength(1)
-          expect(lateObserved[0]?.messages[0]).toEqual({ role: "system", content: "val=[redacted]" })
-          expect(lateProvider.requests[0]?.messages[0]).toEqual({ role: "system", content: "val=[redacted]" })
-          expect(holding([lateObserved, lateProvider.requests], "password123")).toEqual([])
+          expect(lateObserved[0]?.messages[0]).toStrictEqual({ role: "system", content: "val=[redacted]" })
+          expect(lateProvider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "val=[redacted]" })
+          expect(holding([lateObserved, lateProvider.requests], "password123")).toStrictEqual([])
         }).pipe(
           Effect.provide(
             makeLayer(

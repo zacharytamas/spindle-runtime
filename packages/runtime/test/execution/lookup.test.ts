@@ -255,7 +255,7 @@ describe("lookup", () => {
             { id: "t1", agentId: "billing", handoffEntry: { prompt: "router", tool: "billing" } },
             "billing"
           )
-          expect(env).toEqual({ QUEUE: "billing-public" })
+          expect(env).toStrictEqual({ QUEUE: "billing-public" })
         }).pipe(Effect.provide(registryLayer([targetAgent, collidingMalformedPrompt, originatingPrompt])))
       })
   )
@@ -347,7 +347,7 @@ describe("lookup", () => {
         expect(classified.secrets.values.has("nested-secret-canary")).toBe(true)
         expect(classified.secrets.values.has("provider-slot-canary")).toBe(true)
         expect(classified.secrets.values.has("agent-default-canary")).toBe(true)
-        expect(classified.env).toEqual({ AGENT_DEFAULT_SECRET: "agent-default-canary" })
+        expect(classified.env).toStrictEqual({ AGENT_DEFAULT_SECRET: "agent-default-canary" })
       }).pipe(Effect.provide(layer))
     })
   )

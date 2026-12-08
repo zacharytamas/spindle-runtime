@@ -51,7 +51,7 @@ it.effect("regression 2 rule C18 a relayed env read returns the public default t
       const handle = await childHandle(state, child.id)
       return [await own.env("RECHECK_CITY"), await handle.env("RECHECK_CITY")]
     })
-    expect(reads).toEqual(["Detroit", "Detroit"])
+    expect(reads).toStrictEqual(["Detroit", "Detroit"])
   }).pipe(Effect.provide(makeLayer({ ...base.setup, agents, prompts })))
 })
 
@@ -90,7 +90,7 @@ it.effect("regression 3 rule C1 a schema loaded through a handle keeps its descr
     const loaded = yield* Effect.promise(async () =>
       (await childHandle(state, child.id)).loadPrompt<{ requiredSchema: z.ZodType }>("researcher")
     )
-    expect(z.toJSONSchema(loaded.requiredSchema)).toEqual(z.toJSONSchema(registered))
+    expect(z.toJSONSchema(loaded.requiredSchema)).toStrictEqual(z.toJSONSchema(registered))
     expect(z.toJSONSchema(loaded.requiredSchema)).toMatchObject({ description: "A research request" })
   }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
 })
@@ -156,7 +156,7 @@ it.effect(
         initialized: child?.initialized_at !== null,
         failed: child?.start_failed_at,
         queued: yield* sql`SELECT seq FROM queue WHERE thread_id = ${ref}`,
-      }).toEqual({ initialized: true, failed: null, queued: [] })
+      }).toStrictEqual({ initialized: true, failed: null, queued: [] })
     }).pipe(Effect.provide(makeLayer({ ...base.setup, agents, hooks: [read] })))
   }
 )
@@ -196,7 +196,7 @@ it.effect(
       yield* release
       const answers = yield* Effect.promise(() => Promise.all(outcomes))
       expect(answers.length).toBeGreaterThan(30)
-      expect(answers.filter(([, message]) => message === asyncRunSync)).toEqual([])
+      expect(answers.filter(([, message]) => message === asyncRunSync)).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
 )
 
@@ -232,7 +232,7 @@ it.effect(
       yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
       yield* settled(id)
       // Server rule 23: the console stays the claiming process's. The retained handle's admission claims the run.
-      expect(warnings).toEqual(["older command"])
+      expect(warnings).toStrictEqual(["older command"])
     }).pipe(
       as("supervisor default"),
       Effect.provide(Layer.merge(routed, treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer))
@@ -268,8 +268,8 @@ it.effect(
           )
         )
       )
-      expect(errors.map((error) => error._tag)).toEqual(["ValueNotJson", "ValueNotJson"])
-      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toEqual([])
+      expect(errors.map((error) => error._tag)).toStrictEqual(["ValueNotJson", "ValueNotJson"])
+      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toStrictEqual([])
       expect(reads).toBe(2)
     }).pipe(Effect.provide(treeSetup().layer))
   }
@@ -303,8 +303,8 @@ it.effect(
           )
         )
       )
-      expect(errors.map((error) => error._tag)).toEqual(["ValueNotJson", "ValueNotJson", "ValueNotJson"])
-      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toEqual([])
+      expect(errors.map((error) => error._tag)).toStrictEqual(["ValueNotJson", "ValueNotJson", "ValueNotJson"])
+      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
   }
 )
@@ -403,6 +403,6 @@ it.effect("rule C9 a queueTool that throws while another transaction holds the c
     yield* release
     yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(thrown).toMatchObject({ message: asyncRunSync })
-    expect(yield* sql`SELECT seq FROM queued`).toEqual([])
+    expect(yield* sql`SELECT seq FROM queued`).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 )

@@ -55,7 +55,10 @@ for (const end of ["abort", "terminate"] as const) {
         yield* TestClock.adjust("1 millis")
         expect(stopped).toBe(true)
         yield* Effect.promise(() => outer)
-        expect(receipt).toEqual({ status: "error", error: end === "abort" ? CLOSING.aborted : CLOSING.terminated })
+        expect(receipt).toStrictEqual({
+          status: "error",
+          error: end === "abort" ? CLOSING.aborted : CLOSING.terminated,
+        })
         expect(yield* row(ref)).toMatchObject({
           flow_id: null,
           run_state: "idle",
@@ -101,7 +104,7 @@ it.effect("C29: an unawaited child that ignores abort retains both claims until 
       yield* Effect.promise(() => reached(returned, outer, "caller callback returning"))
       const settlement = yield* ThreadSupervisor.use((s) => s.abort(id))
       yield* TestClock.adjust("1 millis")
-      expect({ aborted, settled: settlement?.isDone() }).toEqual({ aborted: true, settled: false })
+      expect({ aborted, settled: settlement?.isDone() }).toStrictEqual({ aborted: true, settled: false })
       for (const thread of [id, ref]) {
         expect(yield* row(thread)).toMatchObject({ flow_id: expect.any(String), run_state: "running" })
       }

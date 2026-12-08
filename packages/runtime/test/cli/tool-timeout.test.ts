@@ -33,8 +33,8 @@ it.live(
       for (const { cmd, limits, issue } of cases) {
         const child = yield* spindle(gate, [...cmd, ...flags, ...limits.flatMap((v) => ["--tool-timeout", v])])
         expect(yield* child.exit).toBe(1)
-        expect(child.out).toEqual([])
-        expect(child.err).toEqual([expect.stringMatching(/^spindle: --tool-timeout /)])
+        expect(child.out).toStrictEqual([])
+        expect(child.err).toStrictEqual([expect.stringMatching(/^spindle: --tool-timeout /)])
         expect(child.err[0]).toMatch(issue)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -73,7 +73,7 @@ it.live(
       ]
       for (const { cmd, more, issue } of cases) {
         const child = yield* spindle(gate, [...cmd, ...flags, ...more])
-        expect([cmd[0], more, yield* child.exit, yield* exists(db)]).toEqual([cmd[0], more, 1, false])
+        expect([cmd[0], more, yield* child.exit, yield* exists(db)]).toStrictEqual([cmd[0], more, 1, false])
         expect(child.err.join("\n")).toMatch(issue)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -100,9 +100,9 @@ it.live(
         ["--script", at("missing.json")],
       ]) {
         const child = yield* spindle(gate, ["send", "legacy", "-m", "go", ...project, "--db", db, ...more])
-        expect([more, yield* child.exit]).toEqual([more, 1])
+        expect([more, yield* child.exit]).toStrictEqual([more, 1])
       }
-      expect(yield* schema).toEqual(before)
+      expect(yield* schema).toStrictEqual(before)
       expect(yield* query(db, "SELECT max(migration_id) AS version FROM effect_sql_migrations")).toEqual([
         { version: 16 },
       ])
@@ -138,12 +138,14 @@ it.live(
         script,
       ])
       expect(yield* child.exit).toBe(0)
-      expect(child.out).toEqual([
+      expect(child.out).toStrictEqual([
         '[tool call] hold {"name":"forever"}',
         "[tool result] hold error: Tool hold timed out after 1s",
         "finished",
       ])
-      expect(child.err).toEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /)])
+      expect(child.err).toStrictEqual([
+        expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /),
+      ])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   10_000
 )

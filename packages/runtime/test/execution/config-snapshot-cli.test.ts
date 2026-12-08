@@ -78,7 +78,7 @@ const immediateCreate = (names: Names, relationship: (typeof relationships)[keyo
         expect(child.thread_name).toBe(`startup ${names.title}`)
         const transferred = yield* ThreadStore.use((store) => store.getEnv(child.reference, names.transfer))
         expect(transferred?.value).toBe(`startup ${names.transfer}`)
-        expect(state.reads.toSorted((a, b) => a.name.localeCompare(b.name))).toEqual(
+        expect(state.reads.toSorted((a, b) => a.name.localeCompare(b.name))).toStrictEqual(
           Object.values(names)
             .sort()
             .map((name) => ({ name, phase: "startup", held: false }))
@@ -120,7 +120,7 @@ describe("the CLI's database layer", () => {
           const read = yield* Effect.exit(ThreadStore.use((store) => store.transaction(instanceEnv("UNLISTED_NAME"))))
           expect.assert(Exit.isFailure(read))
           expect(String(Cause.squash(read.cause))).toContain("UNLISTED_NAME")
-          expect(reads.slice(startup)).toEqual([])
+          expect(reads.slice(startup)).toStrictEqual([])
           expect(Exit.isFailure(yield* Effect.exit(check()))).toBe(true)
         }),
         openDatabase(filename, suiteSettings)

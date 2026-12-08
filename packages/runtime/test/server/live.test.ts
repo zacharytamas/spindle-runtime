@@ -33,7 +33,7 @@ describe("spindle serve", () => {
           ["public", headers, 200, identified],
         ] as const) {
           const r = yield* server.call(id, path, { headers: h })
-          expect([r.status, yield* json(r)]).toEqual([status, auth])
+          expect([r.status, yield* json(r)]).toStrictEqual([status, auth])
         }
         const revoked = yield* keyCommand(files, "revoke")
         expect(yield* revoked.exit, revoked.err.join("\n")).toBe(0)
@@ -42,7 +42,7 @@ describe("spindle serve", () => {
           ["public", 200, anonymous],
         ] as const) {
           const r = yield* server.call(id, path, { headers })
-          expect([r.status, yield* json(r)]).toEqual([status, auth])
+          expect([r.status, yield* json(r)]).toStrictEqual([status, auth])
         }
         yield* shutdown(server.cli, files.db)
         expect(
@@ -75,10 +75,10 @@ describe("serve flags", () => {
         expect((yield* server.call(id, "public")).status).toBe(404)
         expect((yield* call("input", { method: "POST", body: "1234" })).status).toBe(200)
         const over = yield* call("input", { method: "POST", body: "12345" })
-        expect([over.status, yield* json(over)]).toEqual([413, body("body_too_large", "Request body too large.")])
+        expect([over.status, yield* json(over)]).toStrictEqual([413, body("body_too_large", "Request body too large.")])
         const late = yield* call("fault/resolve")
         yield* touch(files.at("release"))
-        expect([late.status, yield* json(late)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
+        expect([late.status, yield* json(late)]).toStrictEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     20_000
@@ -94,10 +94,10 @@ describe("serve flags", () => {
         const id = yield* seed(files)
         const server = yield* listen(files, ["--endpoint-timeout", "1.001", "--hook-timeout", "2.0005"])
         const r = yield* server.call(id, "public")
-        expect([r.status, yield* json(r)]).toEqual([200, anonymous])
+        expect([r.status, yield* json(r)]).toStrictEqual([200, anonymous])
         const late = yield* server.call(id, "fault/resolve")
         yield* touch(files.at("release"))
-        expect([late.status, yield* json(late)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
+        expect([late.status, yield* json(late)]).toStrictEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     20_000
@@ -121,7 +121,11 @@ describe("endpoint deadline on the listener", () => {
         const runState = () => query(files.db, "SELECT run_state FROM threads WHERE id=?", [id])
         for (const path of ["direct", "tool-status"]) {
           const r = yield* server.call(id, path, { headers })
-          expect([path, r.status, yield* json(r)]).toEqual([path, 504, body("endpoint_timeout", "Endpoint timed out.")])
+          expect([path, r.status, yield* json(r)]).toStrictEqual([
+            path,
+            504,
+            body("endpoint_timeout", "Endpoint timed out."),
+          ])
           yield* until(
             "the claim to end",
             Effect.map(runState(), (rows) => rows[0]?.run_state === "idle")
@@ -162,8 +166,8 @@ describe("body limit on the listener", () => {
               }),
             (leave) => Effect.sync(() => leave.abort())
           )
-        expect(yield* declared("private")).toEqual([401, unauthorized])
-        expect(yield* declared("input")).toEqual([413, body("body_too_large", "Request body too large.")])
+        expect(yield* declared("private")).toStrictEqual([401, unauthorized])
+        expect(yield* declared("input")).toStrictEqual([413, body("body_too_large", "Request body too large.")])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000
@@ -203,8 +207,10 @@ describe("client disconnect", () => {
           yield* shutdown(server.cli, files.db)
           expect(
             yield* query(files.db, "SELECT id FROM messages WHERE thread_id=? AND content='write held in hook'", [id])
-          ).toEqual([])
-          expect(yield* query(files.db, "SELECT value FROM kv WHERE thread_id=? AND key='late'", [id])).toEqual([])
+          ).toStrictEqual([])
+          expect(yield* query(files.db, "SELECT value FROM kv WHERE thread_id=? AND key='late'", [id])).toStrictEqual(
+            []
+          )
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
       45_000
     )
@@ -238,12 +244,12 @@ describe("graceful shutdown", () => {
         expect(yield* exists(files.at("aborted"))).toBe(false)
         yield* touch(files.at("release"))
         const r = yield* Fiber.join(response)
-        expect([r.status, yield* Effect.promise(() => r.text())]).toEqual([200, "late response"])
+        expect([r.status, yield* Effect.promise(() => r.text())]).toStrictEqual([200, "late response"])
         expect(yield* server.cli.exit).toBe(0)
         expect(yield* query(files.db, "SELECT value FROM kv WHERE thread_id=? AND key='late'", [id])).toEqual([
           { value: "true" },
         ])
-        expect(yield* query(files.db, "SELECT id FROM holders WHERE pid=?", [server.cli.pid])).toEqual([])
+        expect(yield* query(files.db, "SELECT id FROM holders WHERE pid=?", [server.cli.pid])).toStrictEqual([])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     45_000
   )
@@ -261,13 +267,13 @@ describe("response streams", () => {
         const r = yield* server.call(id, "disconnect/stream", { signal: controller.signal })
         const reader = r.body?.getReader()
         expect.assert(reader)
-        expect(yield* Effect.promise(() => reader.read())).toEqual({ value: new Uint8Array([17]), done: false })
+        expect(yield* Effect.promise(() => reader.read())).toStrictEqual({ value: new Uint8Array([17]), done: false })
         yield* touch(files.at("probe-settled"))
         yield* until("the post-return write", exists(files.at("settled-token")))
         expect(yield* (yield* FileSystem.FileSystem).readFileString(files.at("settled-token"))).toBe("refused")
-        expect(yield* query(files.db, "SELECT value FROM kv WHERE key='after-return' AND thread_id=?", [id])).toEqual(
-          []
-        )
+        expect(
+          yield* query(files.db, "SELECT value FROM kv WHERE key='after-return' AND thread_id=?", [id])
+        ).toStrictEqual([])
         expect(yield* exists(files.at("cancelled"))).toBe(false)
         controller.abort()
         yield* until("transport cancellation", exists(files.at("cancelled")))
@@ -294,7 +300,7 @@ describe("package responses on the listener", () => {
           repeated: r.headers.get("x-multi"),
           type: r.headers.get("content-type"),
           body: [...new Uint8Array(yield* Effect.promise(() => r.arrayBuffer()))],
-        }).toEqual({
+        }).toStrictEqual({
           status: 200,
           cookies: ["ui=dark; Path=/", "ui=compact; Path=/settings"],
           repeated: "a, b",
@@ -325,7 +331,7 @@ describe("package response length on the listener", () => {
           date: r.headers.get("date"),
           cookies: r.headers.getSetCookie(),
           body: [...new Uint8Array(yield* Effect.promise(() => r.arrayBuffer()))],
-        }).toEqual({
+        }).toStrictEqual({
           status: 200,
           length: "1",
           chunked: null,
@@ -356,7 +362,7 @@ describe("pipelined requests on the listener", () => {
         expect({
           statuses: [...wire.matchAll(/HTTP\/1\.1 (\d{3})/g)].map((match) => match[1]),
           bodies: [...wire.matchAll(/"bytes":\[[\d,]*\]/g)].map((match) => match[0]),
-        }).toEqual({ statuses: ["200", "200"], bodies: ['"bytes":[49,50,51,52]', '"bytes":[52,51,50,49]'] })
+        }).toStrictEqual({ statuses: ["200", "200"], bodies: ['"bytes":[49,50,51,52]', '"bytes":[52,51,50,49]'] })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000
@@ -387,7 +393,7 @@ describe("ready and streamed bodies on the listener", () => {
           ["streamed", null],
         ] as const) {
           const wire = yield* pipelined(files, server.url, [request(kind, "keep-alive"), request("text", "close")])
-          expect([kind, responses(wire)]).toEqual([
+          expect([kind, responses(wire)]).toStrictEqual([
             kind,
             [{ status: "200", length, chunked: length === null, body: bytes }, text],
           ])
@@ -428,7 +434,7 @@ describe("pipelined requests behind a handler that waits across event-loop tasks
             get(id, key, `body/${kind}`, "keep-alive"),
             get(id, key, "body/text", "close"),
           ])
-          expect([kind, responses(wire)]).toEqual([
+          expect([kind, responses(wire)]).toStrictEqual([
             kind,
             [{ status: "200", length, chunked: length === null, body: bytes }, text],
           ])
@@ -461,7 +467,7 @@ describe("a package's own chunked framing on the listener", () => {
             .filter((line) => /^(content-length|transfer-encoding):/i.test(line))
             .map((line) => line.toLowerCase()),
           responses: responses(wire),
-        }).toEqual({
+        }).toStrictEqual({
           fields: ["transfer-encoding: chunked"],
           responses: [
             { status: "200", length: null, chunked: true, body: "hello world" },
@@ -492,7 +498,7 @@ describe("a large declared length on the listener", () => {
           chunked: r.headers.get("transfer-encoding"),
           size: received.byteLength,
           sevens: received.every((byte) => byte === 7),
-        }).toEqual({ status: 200, length: "17825792", chunked: null, size: 17_825_792, sevens: true })
+        }).toStrictEqual({ status: 200, length: "17825792", chunked: null, size: 17_825_792, sevens: true })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000
@@ -513,7 +519,7 @@ describe("response deadline", () => {
         const r = yield* server.call(id, "deadline")
         const reader = r.body?.getReader()
         expect.assert(reader)
-        expect([r.status, yield* Effect.promise(() => reader.read())]).toEqual([
+        expect([r.status, yield* Effect.promise(() => reader.read())]).toStrictEqual([
           200,
           { value: new TextEncoder().encode("A"), done: false },
         ])

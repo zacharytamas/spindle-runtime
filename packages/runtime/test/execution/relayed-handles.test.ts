@@ -146,12 +146,12 @@ it.effect(
           ),
           await attempt(() => expired.queueMessage({ role: "user", content: "late" })),
         ])
-        expect(outcomes).toEqual(["done", "HandleExpired"])
+        expect(outcomes).toStrictEqual(["done", "HandleExpired"])
         const messages = yield* delivered(ref)
         expect(messages.filter((m) => m.content === "down [redacted]")).toMatchObject([
           { role: "user", metadata: { note: "[redacted]", forwarded_from: id } },
         ])
-        expect(messages.filter((m) => m.content === "late" || JSON.stringify(m).includes(secret))).toEqual([])
+        expect(messages.filter((m) => m.content === "late" || JSON.stringify(m).includes(secret))).toStrictEqual([])
       })
     )
 )
@@ -166,9 +166,9 @@ it.effect("rules C7, C9 and C15 a relayed queueTool refuses a secret of the sour
         await attempt(() => expired.queueTool("keep", {})),
         await attempt(() => live.queueTool("keep", {})),
       ])
-      expect(outcomes).toEqual(["SecretInArguments", "SecretInArguments", "HandleExpired", "done"])
+      expect(outcomes).toStrictEqual(["SecretInArguments", "SecretInArguments", "HandleExpired", "done"])
       const queued = (yield* delivered(ref)).filter((m) => m.metadata?.queued === true)
-      expect(queued.map((m) => callsOf(m).map((call) => [call.function.name, call.function.arguments]))).toEqual([
+      expect(queued.map((m) => callsOf(m).map((call) => [call.function.name, call.function.arguments]))).toStrictEqual([
         [["keep", "{}"]],
       ])
     })
@@ -184,12 +184,11 @@ it.effect("rules C7 and C17 a relayed setValue refuses a secret of the source an
         await attempt(() => expired.setValue("late", "value")),
         await attempt(() => live.setValue("result", { text: "plain" })),
       ])
-      expect(outcomes).toEqual(["SecretInValue", "HandleExpired", "done"])
+      expect(outcomes).toStrictEqual(["SecretInValue", "HandleExpired", "done"])
       const own = yield* stateAtRest(ref)
-      expect(yield* Effect.promise(async () => [await own.getValue("result"), await own.getValue("late")])).toEqual([
-        { text: "plain" },
-        null,
-      ])
+      expect(
+        yield* Effect.promise(async () => [await own.getValue("result"), await own.getValue("late")])
+      ).toStrictEqual([{ text: "plain" }, null])
     })
   )
 )
@@ -246,7 +245,7 @@ async function exerciseSurface(handle: ThreadState, own: ThreadState) {
   // M4-4: the scheduling members act on the target through the handle as on its own state.
   for (const state of [own, handle]) {
     await expect(attempt(() => state.scheduleEffect("no_such_effect", {}))).resolves.toBe("QueueRefused")
-    await expect(state.getScheduledEffects()).resolves.toEqual([])
+    await expect(state.getScheduledEffects()).resolves.toStrictEqual([])
     await expect(state.removeScheduledEffect(crypto.randomUUID())).resolves.toBe(false)
   }
   for (const method of ["list", "get", "readFile", "install", "setEnabled", "remove"] as const) {
@@ -271,7 +270,7 @@ async function exerciseSurface(handle: ThreadState, own: ThreadState) {
   await handle.unlinkFile("/folder/renamed")
   await handle.rmdirFile("/folder")
   await expect(own.statFile("/folder")).resolves.toBeNull()
-  await expect(handle.invokeTool("identify", {})).resolves.toEqual(ok(own.threadId))
+  await expect(handle.invokeTool("identify", {})).resolves.toStrictEqual(ok(own.threadId))
   await handle.setStatus("available")
   await handle.notifyParent("progress")
 }

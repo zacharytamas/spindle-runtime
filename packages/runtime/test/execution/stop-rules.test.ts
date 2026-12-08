@@ -171,7 +171,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
         agent: { maxSessionTurns: 2 },
       })
       expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 2 })
-      expect([providerA.requests.length, providerB.requests.length]).toEqual([2, 0])
+      expect([providerA.requests.length, providerB.requests.length]).toStrictEqual([2, 0])
     })
   )
 
@@ -212,7 +212,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           side: { stopOnResponse: false, maxSteps: 1 },
           agent: { maxSessionTurns: 1 },
         })
-        expect([toolOut?.reason, textOut?.reason, stepsOut?.reason]).toEqual([
+        expect([toolOut?.reason, textOut?.reason, stepsOut?.reason]).toStrictEqual([
           "max_session_turns",
           "max_session_turns",
           "max_session_turns",
@@ -252,7 +252,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           },
           { stepCap: 2 }
         )
-        expect([forcedSame?.reason, forcedHuman?.reason, switchPrompt?.reason, sessionCap?.reason]).toEqual([
+        expect([forcedSame?.reason, forcedHuman?.reason, switchPrompt?.reason, sessionCap?.reason]).toStrictEqual([
           "max_total_steps",
           "forced_human_turn",
           "max_total_steps",
@@ -281,7 +281,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
         const supervisor = yield* ThreadSupervisor
         return yield* supervisor.settled(thread.id)
       })
-      expect([forced?.reason, ordinary?.reason, awaiting?.reason]).toEqual([
+      expect([forced?.reason, ordinary?.reason, awaiting?.reason]).toStrictEqual([
         "forced_human_turn",
         "stop_tool",
         "awaiting_human",

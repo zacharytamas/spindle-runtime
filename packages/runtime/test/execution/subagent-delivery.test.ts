@@ -127,7 +127,7 @@ it.effect(
           // Both flows belong to the same two-turn session.
           yield* sql`UPDATE threads SET agent_id='two_turns' WHERE id=${child}`
           yield* sendMessage(child, "first")
-          expect((yield* row(child))?.session_id).toEqual(expect.any(String))
+          expect((yield* row(child))?.session_id).toStrictEqual(expect.any(String))
         }
         if (which === "prior session") {
           yield* sendMessage(child, "first")
@@ -218,10 +218,10 @@ it.effect(
           }
           yield* sendMessage(child, "go")
         }
-        expect(yield* pending(parent.id)).toEqual([])
+        expect(yield* pending(parent.id)).toStrictEqual([])
       }
       expect((yield* row(parent.id))?.run_since).toBe(since)
-      expect((yield* storedMessages(parent.id)).messages.filter((m) => m.subagent_id)).toEqual([])
+      expect((yield* storedMessages(parent.id)).messages.filter((m) => m.subagent_id)).toStrictEqual([])
       const child = yield* childOf(parent.id, "explicit")
       yield* sendMessage(child, "notify")
       yield* verifyDelivery(parent, [delivery(child, "n")])
@@ -251,7 +251,7 @@ it.effect("rule 1 each pause keeps its session open and only the later close del
       yield* settleRun(child, { holder: "holder", flowId: reason }, { state: "idle", reason })
       expect(yield* row(child)).toMatchObject({ session_id: expect.any(String), run_reason: reason })
     }
-    expect(yield* pending(parent.id)).toEqual([])
+    expect(yield* pending(parent.id)).toStrictEqual([])
     for (const child of paused) {
       yield* sendMessage(child, "close")
     }
@@ -323,7 +323,7 @@ for (const order of [
         )
         expect(
           (yield* storedMessages(parent.id)).messages.filter((m) => m.subagent_id).map((m) => m.subagent_id)
-        ).toEqual(order.map((i) => children[i]))
+        ).toStrictEqual(order.map((i) => children[i]))
       }).pipe(Effect.provide(trial.layer))
     })
   )
@@ -340,8 +340,8 @@ it.effect("rule 39 the same close commits for live and terminated parents and de
     yield* SqlClient.use((sql) => sql`UPDATE threads SET terminated_at=1 WHERE id=${id}`)
     yield* sendMessage(child, "finish")
     expect(yield* row(child)).toMatchObject({ session_id: null, run_reason: "session_stop" })
-    expect(yield* pending(id)).toEqual([])
-    expect((yield* storedMessages(id)).messages).toEqual([])
+    expect(yield* pending(id)).toStrictEqual([])
+    expect((yield* storedMessages(id)).messages).toStrictEqual([])
     yield* sendMessage(other, "finish")
     expect(yield* row(other)).toMatchObject({ session_id: null, run_reason: "session_stop" })
     yield* verifyDelivery(live, [delivery(other, resultText(other))])
@@ -401,7 +401,7 @@ it.effect(
       const other = yield* childOf(parent.id, "explicit")
       for (const ref of [child, child, other]) {
         yield* sendMessage(ref, "try")
-        expect((yield* row(ref))?.start_failed_at).toEqual(expect.any(Number))
+        expect((yield* row(ref))?.start_failed_at).toStrictEqual(expect.any(Number))
       }
       expect((yield* row(parent.id))?.start_failed_at).toBeNull()
       const failure = delivery(
@@ -511,7 +511,7 @@ it.effect(
             yield* sql`UPDATE queue SET payload=json_set(payload,'$.metadata.subagent_id',${decoy},'$.subagent_id',${decoy}) WHERE seq=${entry.seq}`
           }
           yield* parent.resume
-          expect(env.takenBy, `side that took the ${rewrite} entry`).toEqual(["b"])
+          expect(env.takenBy, `side that took the ${rewrite} entry`).toStrictEqual(["b"])
           expect(env.received.filter((c) => c === resultText(child, "side B"))).toHaveLength(1)
           expect(
             yield* sql`SELECT role FROM messages WHERE thread_id=${parent.id} AND admission_seq=${entry.seq}`
@@ -555,7 +555,7 @@ it.effect("rule 23 relayed provenance replaces a conflicting forwarded_from befo
     )
     yield* settled(child)
     const message = (yield* storedMessages(child)).messages.find((m) => m.content === "conflict")
-    expect(message?.metadata).toEqual({ forwarded_from: parent.id })
+    expect(message?.metadata).toStrictEqual({ forwarded_from: parent.id })
   }).pipe(Effect.provide(env.layer))
 })
 
@@ -618,7 +618,7 @@ it.effect(
         expect(sessions).toHaveLength(2)
         expect(sessions[0]?.session).not.toBe(sessions[1]?.session)
         expect((yield* row(child))?.session_id).toBe(sessions[1]?.session)
-        expect((yield* storedMessages(child)).messages.slice(0, history.length).map((m) => m.id)).toEqual(history)
+        expect((yield* storedMessages(child)).messages.slice(0, history.length).map((m) => m.id)).toStrictEqual(history)
       }
       yield* verifyDelivery(parent, expected)
     }).pipe(Effect.provide(env.layer))
@@ -667,7 +667,7 @@ for (const direct of [false, true]) {
         const child = yield* childOf(id)
         const sql = yield* SqlClient
         yield* sendMessage(child, "initialize")
-        expect((yield* row(child))?.initialized_at).toEqual(expect.any(Number))
+        expect((yield* row(child))?.initialized_at).toStrictEqual(expect.any(Number))
         const running = direct ? yield* Effect.forkScoped(invoke(child, "hold")) : undefined
         if (running) {
           yield* Effect.promise(() => held.opened)
@@ -689,7 +689,7 @@ for (const direct of [false, true]) {
         for (let n = 0; n < 10; n++) {
           yield* TestClock.adjust("250 millis")
         }
-        expect((yield* row(child))?.start_failed_at).toEqual(expect.any(Number))
+        expect((yield* row(child))?.start_failed_at).toStrictEqual(expect.any(Number))
         expect(yield* sql`SELECT id FROM starts WHERE id=${child}`).toHaveLength(1)
         yield* settled(id)
         expect((yield* storedMessages(id)).messages.filter((m) => m.subagent_id === child)).toMatchObject([
@@ -977,7 +977,7 @@ it.live(
       expect(holder.out, holder.err.join("\n")).toContain("held in-settlement")
       const [child] = yield* query(db, "SELECT id FROM threads WHERE parent_id=? AND run_state='running'", [id])
       expect.assert(child)
-      expect(child.id).toEqual(expect.any(String))
+      expect(child.id).toStrictEqual(expect.any(String))
       yield* holder.signal("SIGKILL")
       yield* Fiber.join(exit)
       const status = yield* spindle(dir, ["status", String(child.id), "--db", db])
@@ -1090,7 +1090,7 @@ it.effect("review finding 5 a second run on the child does not hide its predeces
       expect(quiet.pollUnsafe()).toBeUndefined()
       release.release()
       yield* Fiber.join(quiet)
-      expect(yield* pending(id)).toEqual([])
+      expect(yield* pending(id)).toStrictEqual([])
       expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("Parent heard")
     } finally {
       release.release()
@@ -1113,7 +1113,7 @@ it.effect("review finding 3 a send that recovers a lost child wakes the parent b
     yield* orphan(child, "dead", "lost")
     expect((yield* sendMessage(child, "resume")).outcome?.reason).toBe("stop_on_response")
     yield* supervisor.awaitQuiet(child)
-    expect(yield* pending(id)).toEqual([])
+    expect(yield* pending(id)).toStrictEqual([])
     expect((yield* storedMessages(id)).messages.filter((m) => m.subagent_id === child)).toMatchObject([
       { content: lostText(child) },
     ])
@@ -1154,14 +1154,14 @@ it.effect(
       expect(yield* row(quiet)).toMatchObject({ run_reason: "session_stop", session_id: null })
       // The create's own direct call is the parent's only claim, and nothing waits on its queue.
       expect(yield* claims).toBe(1)
-      expect(yield* pending(id)).toEqual([])
+      expect(yield* pending(id)).toStrictEqual([])
       const loud = yield* create("asker")
       expect(yield* sql`SELECT parent_communication FROM subagents WHERE reference=${loud}`).toEqual([
         { parent_communication: "implicit" },
       ])
       // The second create's direct call, then the claim that the close's delivery woke.
       expect(yield* claims).toBe(3)
-      expect(yield* pending(id)).toEqual([])
+      expect(yield* pending(id)).toStrictEqual([])
       expect((yield* storedMessages(id)).messages.filter((m) => m.subagent_id)).toMatchObject([
         { subagent_id: loud, content: resultText(loud, "loud") },
       ])
@@ -1202,7 +1202,7 @@ it.effect("fix round 2 item 2 a send after an earlier stopAll still wakes the pa
     yield* Fiber.join(earlier)
     expect((yield* sendMessage(child, "resume")).outcome?.reason).toBe("stop_on_response")
     yield* supervisor.awaitQuiet(child)
-    expect(yield* pending(id)).toEqual([])
+    expect(yield* pending(id)).toStrictEqual([])
     expect((yield* storedMessages(id)).messages.filter((m) => m.subagent_id === child)).toMatchObject([
       { content: lostText(child) },
     ])

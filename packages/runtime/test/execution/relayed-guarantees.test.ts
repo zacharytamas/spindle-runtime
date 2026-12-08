@@ -52,7 +52,7 @@ it.effect("control C36: classifying the update id during its before hook preserv
       release.release()
     }
     expect(yield* Effect.promise(() => update)).toBe("SecretInValue")
-    expect(yield* Effect.promise(() => own.getMessage(protectedRow.id))).toEqual(protectedRow)
+    expect(yield* Effect.promise(() => own.getMessage(protectedRow.id))).toStrictEqual(protectedRow)
     expect(yield* Effect.promise(() => live.updateMessage(ordinaryRow.id, { content: "edited" }))).toMatchObject({
       content: "edited",
     })
@@ -90,7 +90,7 @@ for (const member of ["insert", "update"] as const) {
       expect(yield* sql`SELECT content FROM messages WHERE thread_id=${ref} AND id=${message.id}`).toEqual([
         { content: label },
       ])
-      expect(message).toEqual(yield* Effect.promise(() => own.getMessage(message.id)))
+      expect(message).toStrictEqual(yield* Effect.promise(() => own.getMessage(message.id)))
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["change"] }))))
   })
 }
@@ -136,7 +136,7 @@ for (const hooks of [true, false]) {
           const refusal = yield* Effect.promise(() =>
             attempt(() => live.updateMessage(message.id, { content: "late" }))
           )
-          expect({ refusal, defaults, entries }).toEqual({
+          expect({ refusal, defaults, entries }).toStrictEqual({
             refusal: reason === "terminated" ? "ThreadTerminated" : "SecretInValue",
             defaults: 0,
             entries: 0,
@@ -294,7 +294,7 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
         expect(yield* Effect.promise(() => live.invokeTool("recipient", accepted))).toMatchObject({ status: "success" })
         const committed = yield* row(ref)
         expect(committed?.agent_id).toBe("recipient")
-        expect(JSON.parse(String(committed?.arguments))).toEqual(accepted)
+        expect(JSON.parse(String(committed?.arguments))).toStrictEqual(accepted)
       }).pipe(
         Effect.provide(
           makeLayer(
@@ -372,17 +372,17 @@ it.effect("control C43: a publication stays redacted after its only classified r
       yield* Effect.promise(() => reached(published, pending, "result published"))
       yield* Effect.promise(() => classify(separate, "replacement value"))
       const sql = yield* SqlClient
-      expect(yield* plainSelect(sql, ["value"], (r) => r.thread_id === id && r.name === "WRITER_TOKEN")).toEqual([
+      expect(yield* plainSelect(sql, ["value"], (r) => r.thread_id === id && r.name === "WRITER_TOKEN")).toStrictEqual([
         { value: "replacement value" },
       ])
     } finally {
       publish.release()
       receive.release()
     }
-    expect(yield* Effect.promise(() => pending)).toEqual(ok("[redacted]"))
+    expect(yield* Effect.promise(() => pending)).toStrictEqual(ok("[redacted]"))
     const root = yield* stateAtRest(id)
     const child = yield* Effect.promise(() => firstChild(root))
-    expect(yield* Effect.promise(() => child.invokeTool("report", {}))).toEqual(ok(heading))
+    expect(yield* Effect.promise(() => child.invokeTool("report", {}))).toStrictEqual(ok(heading))
   }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { report } }).setup, { stores })))
 })
 
@@ -439,7 +439,7 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
     }
     expect.assert(receipt)
     const outcome = yield* Effect.promise(() => Promise.resolve(receipt))
-    expect(yield* copies).toEqual(committed)
+    expect(yield* copies).toStrictEqual(committed)
     expect(yield* row(child)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
     expect(outcome).toBe("HandleExpired")
   }).pipe(
@@ -534,7 +534,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
         const [existing] = yield* children
         expect.assert(existing)
         yield* settled(existing.reference)
-        expect(JSON.parse(existing.creation_arguments)).toEqual({ topic: "first chapter" })
+        expect(JSON.parse(existing.creation_arguments)).toStrictEqual({ topic: "first chapter" })
         destinationId = existing.reference
         armed = true
         const pending =
@@ -560,10 +560,10 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
           .map((r) => JSON.parse(r.payload))
         expect(admissions.at(-1)).toMatchObject({ content: "[redacted]" })
         if (continuation) {
-          expect(destination).toEqual(existing)
+          expect(destination).toStrictEqual(existing)
           expect(admissions).toHaveLength(2)
         } else {
-          expect(JSON.parse(destination.creation_arguments)).toEqual({ topic: "[redacted]" })
+          expect(JSON.parse(destination.creation_arguments)).toStrictEqual({ topic: "[redacted]" })
           expect(destination.title).toBe("[redacted]")
           expect(admissions).toHaveLength(1)
         }
@@ -620,7 +620,7 @@ for (const phase of ["before", "after"] as const) {
         yield* ThreadSupervisor.use((s) => s.abort(id))
         yield* TestClock.adjust("1 millis")
         const stored = yield* Effect.promise(() => own.getMessage(messageId))
-        expect({ outcome, returned, stored: stored?.content }).toEqual(
+        expect({ outcome, returned, stored: stored?.content }).toStrictEqual(
           phase === "before"
             ? { outcome: "HandleExpired", returned: undefined, stored: "old" }
             : { outcome: "done", returned: "new", stored: "new" }

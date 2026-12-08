@@ -48,7 +48,7 @@ describe("ThreadStore", () => {
           yield* appendMessages(other.id, [user("elsewhere")])
           yield* messageStore.deleteMessage(thread.id, "missing", external)
           revisions.push(yield* messageStore.revision(thread.id))
-          expect(revisions).toEqual([0, 2, 3, 4, 5, 8, 11, 11])
+          expect(revisions).toStrictEqual([0, 2, 3, 4, 5, 8, 11, 11])
           expect(inserted.revision).toBe(3)
           expect(yield* messageStore.revision(other.id)).toBe(1)
           expect((yield* Effect.flip(messageStore.revision("missing")))._tag).toBe("ThreadNotFound")
@@ -75,7 +75,7 @@ describe("ThreadStore", () => {
         for (const write of writes) {
           expect(yield* Effect.flip(threadStore.transaction(Effect.andThen(write, Effect.fail("crash"))))).toBe("crash")
         }
-        expect(yield* messageStore.history(thread.id)).toEqual({
+        expect(yield* messageStore.history(thread.id)).toStrictEqual({
           revision: 1,
           rows: [{ message: kept, seq: 1, callerSeq: null }],
         })
@@ -95,7 +95,7 @@ describe("ThreadStore", () => {
         const nested = yield* threadStore.transaction(
           messageStore.insertMessage(thread.id, { id: "nested", created_at: 2, role: "user", content: "y" }, external)
         )
-        expect([alone.revision, nested.revision, yield* messageStore.revision(thread.id)]).toEqual([1, null, 2])
+        expect([alone.revision, nested.revision, yield* messageStore.revision(thread.id)]).toStrictEqual([1, null, 2])
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -111,12 +111,15 @@ describe("ThreadStore", () => {
             const before = yield* messageStore.history(thread.id)
             yield* appendMessages(thread.id, [user("from another connection")]).pipe(Effect.provide(storeAt(filename)))
             const after = yield* messageStore.history(thread.id)
-            expect({ revision: before.revision, contents: before.rows.map((row) => row.message.content) }).toEqual({
+            expect({
+              revision: before.revision,
+              contents: before.rows.map((row) => row.message.content),
+            }).toStrictEqual({
               revision: 2,
               contents: ["first", "quiet"],
             })
             expect(yield* messageStore.revision(thread.id)).toBe(3)
-            expect({ revision: after.revision, contents: after.rows.map((row) => row.message.content) }).toEqual({
+            expect({ revision: after.revision, contents: after.rows.map((row) => row.message.content) }).toStrictEqual({
               revision: 3,
               contents: ["first", "quiet", "from another connection"],
             })
@@ -140,15 +143,23 @@ describe("ThreadStore", () => {
             total: r.total,
             hasMore: r.hasMore,
           }))
-        expect(yield* page({})).toEqual({ contents: ["m5", "m4", "m3", "m2", "m1"], total: 5, hasMore: false })
-        expect(yield* page({ order: "asc", limit: 2 })).toEqual({ contents: ["m1", "m2"], total: 5, hasMore: true })
-        expect(yield* page({ order: "asc", limit: 2, offset: 2 })).toEqual({
+        expect(yield* page({})).toStrictEqual({ contents: ["m5", "m4", "m3", "m2", "m1"], total: 5, hasMore: false })
+        expect(yield* page({ order: "asc", limit: 2 })).toStrictEqual({
+          contents: ["m1", "m2"],
+          total: 5,
+          hasMore: true,
+        })
+        expect(yield* page({ order: "asc", limit: 2, offset: 2 })).toStrictEqual({
           contents: ["m3", "m4"],
           total: 5,
           hasMore: true,
         })
-        expect(yield* page({ limit: 2, offset: 4 })).toEqual({ contents: ["m1"], total: 5, hasMore: false })
-        expect(yield* page({ order: "desc", limit: 2 })).toEqual({ contents: ["m5", "m4"], total: 5, hasMore: true })
+        expect(yield* page({ limit: 2, offset: 4 })).toStrictEqual({ contents: ["m1"], total: 5, hasMore: false })
+        expect(yield* page({ order: "desc", limit: 2 })).toStrictEqual({
+          contents: ["m5", "m4"],
+          total: 5,
+          hasMore: true,
+        })
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -178,7 +189,11 @@ describe("ThreadStore", () => {
               .pipe(Effect.provideService(Statement.CurrentTransformer, insertBeforePage))
           }).pipe(Effect.provide(storeAt(filename)))
           expect(inserted).toBe(true)
-          expect({ contents: read.messages.map((m) => m.content), total: read.total, hasMore: read.hasMore }).toEqual({
+          expect({
+            contents: read.messages.map((m) => m.content),
+            total: read.total,
+            hasMore: read.hasMore,
+          }).toStrictEqual({
             contents: ["first"],
             total: 1,
             hasMore: false,
@@ -209,7 +224,7 @@ describe("ThreadStore", () => {
             expect(error.message).toContain(option)
           }
           const empty = yield* messageStore.getMessages(thread.id, { limit: 0 })
-          expect({ count: empty.messages.length, total: empty.total, hasMore: empty.hasMore }).toEqual({
+          expect({ count: empty.messages.length, total: empty.total, hasMore: empty.hasMore }).toStrictEqual({
             count: 0,
             total: 3,
             hasMore: true,
@@ -224,12 +239,12 @@ describe("ThreadStore", () => {
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         const [visible, silent] = yield* appendMessages(thread.id, [user("visible"), user("silent", { silent: true })])
         const ordinary = yield* messageStore.getMessages(thread.id)
-        expect(ordinary.messages.map((m) => m.id)).toEqual([visible?.id])
+        expect(ordinary.messages.map((m) => m.id)).toStrictEqual([visible?.id])
         expect(ordinary.total).toBe(1)
         const all = yield* messageStore.getMessages(thread.id, { includeSilent: true, order: "asc" })
-        expect(all.messages.map((m) => m.id)).toEqual([visible?.id, silent?.id])
+        expect(all.messages.map((m) => m.id)).toStrictEqual([visible?.id, silent?.id])
         expect(all.messages[1]?.silent).toBe(true)
-        expect(yield* messageStore.getMessage(thread.id, silent?.id ?? "")).toEqual(silent)
+        expect(yield* messageStore.getMessage(thread.id, silent?.id ?? "")).toStrictEqual(silent)
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -243,12 +258,16 @@ describe("ThreadStore", () => {
           Effect.map(messageStore.getMessages(thread.id, { maxDepth, order: "asc" }), (r) =>
             r.messages.map((m) => m.content)
           )
-        expect(yield* contents(0)).toEqual(["top"])
-        expect(yield* contents(1)).toEqual(["top", "sub"])
+        expect(yield* contents(0)).toStrictEqual(["top"])
+        expect(yield* contents(1)).toStrictEqual(["top", "sub"])
         const all = yield* messageStore.getMessages(thread.id, { order: "asc" })
-        expect(all.messages.map((m) => m.content)).toEqual(["top", "sub", "subsub"])
+        expect(all.messages.map((m) => m.content)).toStrictEqual(["top", "sub", "subsub"])
         const page = yield* messageStore.getMessages(thread.id, { maxDepth: 1, limit: 1 })
-        expect({ contents: page.messages.map((m) => m.content), total: page.total, hasMore: page.hasMore }).toEqual({
+        expect({
+          contents: page.messages.map((m) => m.content),
+          total: page.total,
+          hasMore: page.hasMore,
+        }).toStrictEqual({
           contents: ["sub"],
           total: 2,
           hasMore: true,

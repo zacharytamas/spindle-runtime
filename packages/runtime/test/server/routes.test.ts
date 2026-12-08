@@ -16,7 +16,7 @@ describe("endpoint definitions", () => {
     it.effect(`rejects a duplicate route key for ${title}`, () =>
       Effect.gen(function* () {
         const { issues } = yield* validate.pipe(Effect.provide(Registry.layer(root)))
-        expect(issues.filter((i) => i.message.includes(key))).toEqual([
+        expect(issues.filter((i) => i.message.includes(key))).toStrictEqual([
           expect.objectContaining({ code: "endpoint_route_conflict", severity: "error" }),
         ])
       }).pipe(Effect.provide(PlatformLive))
@@ -42,7 +42,7 @@ describe("thread routing", () => {
       Effect.gen(function* () {
         const app = yield* open({ prefix: "/api" })
         const response = yield* app.call(path)
-        expect([response.status, yield* json(response)]).toEqual([
+        expect([response.status, yield* json(response)]).toStrictEqual([
           200,
           { label, params, method: "GET", thread: app.id },
         ])
@@ -57,9 +57,9 @@ describe("reserved runtime routes", () => {
       const app = yield* open()
       const r = yield* app.call("variables/one")
       expect([401, 404]).toContain(r.status)
-      expect(yield* json(r)).toEqual(r.status === 401 ? unauthorized : missing)
+      expect(yield* json(r)).toStrictEqual(r.status === 401 ? unauthorized : missing)
       const sibling = yield* app.call("variables/one/two")
-      expect([sibling.status, yield* json(sibling)]).toEqual([
+      expect([sibling.status, yield* json(sibling)]).toStrictEqual([
         200,
         { label: "variables", thread: app.id, params: { "*": "one/two" }, method: "GET" },
       ])
@@ -82,14 +82,14 @@ describe("reserved runtime routes before package specificity", () => {
             [headers, 404, missing],
           ] as const) {
             const r = yield* app.call("variables/fixed", { method, headers: given })
-            expect([method, r.status, yield* json(r)]).toEqual([method, status, error])
+            expect([method, r.status, yield* json(r)]).toStrictEqual([method, status, error])
           }
           for (const [path, rest] of [
             ["variables", ""],
             ["variables/fixed/more", "fixed/more"],
           ] as const) {
             const r = yield* app.call(path, { method, headers })
-            expect([r.status, yield* json(r)]).toEqual([
+            expect([r.status, yield* json(r)]).toStrictEqual([
               200,
               { label: "variables", thread: app.id, params: { "*": rest }, method },
             ])
@@ -111,7 +111,7 @@ describe("thread request paths", () => {
       Effect.gen(function* () {
         const app = yield* open()
         const r = yield* app.call(path)
-        expect([r.status, yield* json(r)]).toEqual([400, invalid])
+        expect([r.status, yield* json(r)]).toStrictEqual([400, invalid])
       }).pipe(Effect.provide(appLayer()))
     )
   }
@@ -128,7 +128,7 @@ describe("thread request paths", () => {
         ["methods/remove", "DELETE", "remove"],
       ] as const) {
         const r = yield* app.call(path, { method })
-        expect([r.status, yield* json(r)]).toEqual([200, { thread: app.id, label, method, params: {} }])
+        expect([r.status, yield* json(r)]).toStrictEqual([200, { thread: app.id, label, method, params: {} }])
       }
     }).pipe(Effect.provide(appLayer()))
   )
@@ -145,7 +145,7 @@ describe("thread request paths", () => {
         ["absent/public", "GET", 404, body("thread_not_found", "Thread not found.")],
       ] as const) {
         const r = yield* app.send(path, { method })
-        expect([r.status, yield* json(r)], path).toEqual([status, error])
+        expect([r.status, yield* json(r)], path).toStrictEqual([status, error])
       }
     }).pipe(Effect.provide(appLayer()))
   )

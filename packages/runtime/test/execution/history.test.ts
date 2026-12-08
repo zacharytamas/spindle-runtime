@@ -101,7 +101,7 @@ describe("the history an execution keeps", () => {
         }
       )
       expect(outcome.steps).toBe(21)
-      expect(perStep).toEqual([...Array.from({ length: 20 }, () => 1), 2])
+      expect(perStep).toStrictEqual([...Array.from({ length: 20 }, () => 1), 2])
       expect(last.at(-1)).toBe("from another handle")
       expect(last).toHaveLength(42)
     })
@@ -157,7 +157,7 @@ describe("the history an execution keeps", () => {
           elsewhere = state
         }
       )
-      expect(seen).toEqual({
+      expect(seen).toStrictEqual({
         quiet: {
           added: 0,
           reads: Array.from({ length: 9 }, () => ["go", null]),
@@ -215,7 +215,7 @@ describe("the history an execution keeps", () => {
       yield* runOnce({ provider, tools, hooks, prompt: { hooks: ["write_later", "count"] } }, reads, (state) => {
         elsewhere = state
       })
-      expect(seen).toEqual([
+      expect(seen).toStrictEqual([
         ["filter", 1, ["go"]],
         ["tool", 1, ["go", null]],
         ["tool", 1, ["go", null, "looked"]],
@@ -255,7 +255,7 @@ describe("the history an execution keeps", () => {
       history.inserted(result)
       expect(empty.rows).toHaveLength(0)
       expect(first.rows).toHaveLength(1)
-      expect((yield* history.read).rows.map(({ seq, callerSeq }) => [seq, callerSeq])).toEqual([
+      expect((yield* history.read).rows.map(({ seq, callerSeq }) => [seq, callerSeq])).toStrictEqual([
         [caller.seq, null],
         [result.seq, caller.seq],
       ])
@@ -268,7 +268,7 @@ describe("the history an execution keeps", () => {
       const thread = yield* store.createThread({ agentId: "assistant" })
       yield* appendMessages(thread.id, [{ role: "user", content: "first" }])
       const history = makeHistory(thread.id)
-      expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first"])
+      expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual(["first"])
       const hooks: HookScope = {
         set: { byPosition: new Map() },
         stateFor: () => {
@@ -279,7 +279,10 @@ describe("the history an execution keeps", () => {
       const own = commitMessage(write, { role: "assistant", content: "rolled back" })
       expect(yield* Effect.flip(store.transaction(Effect.andThen(own, Effect.fail("crash"))))).toBe("crash")
       yield* appendMessages(thread.id, [{ role: "user", content: "from another writer" }])
-      expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "from another writer"])
+      expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual([
+        "first",
+        "from another writer",
+      ])
     }).pipe(Effect.provide(inMemory))
   )
 
@@ -291,17 +294,20 @@ describe("the history an execution keeps", () => {
         const append = (content: string) => appendMessages(thread.id, [{ role: "user", content }])
         const history = makeHistory(thread.id)
         yield* append("first")
-        expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first"])
+        expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual(["first"])
         const inner = store.transaction(
           Effect.gen(function* inner() {
             yield* append("rolled back")
-            expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "rolled back"])
+            expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual([
+              "first",
+              "rolled back",
+            ])
             return yield* Effect.fail("crash")
           })
         )
         expect(yield* savepoint ? store.transaction(Effect.flip(inner)) : Effect.flip(inner)).toBe("crash")
         yield* append("committed")
-        expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "committed"])
+        expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual(["first", "committed"])
       }
     }).pipe(Effect.provide(inMemory))
   )
@@ -338,8 +344,8 @@ describe("the history an execution keeps", () => {
         yield* sendMessage(thread.id, "go", { observe })
         return (yield* (yield* MessageStore).history(thread.id)).rows.map((row) => row.message)
       }).pipe(Effect.provide(Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory))))
-      expect(seen).toEqual([[["go"], ["go"]]])
-      expect(contents(stored)).toEqual(["go", "gap", "done"])
+      expect(seen).toStrictEqual([[["go"], ["go"]]])
+      expect(contents(stored)).toStrictEqual(["go", "gap", "done"])
     })
   )
 
@@ -348,7 +354,7 @@ describe("the history an execution keeps", () => {
     const attachments = [{ type: "file", id: "f", path: "/f", name: "f", mimeType: "text/plain", size: 1 }]
     const message = { id: "m", role: "user", content: "x", created_at: 1, metadata, attachments } as Message
     const copy = copyMessage(message)
-    expect(Object.keys(copy.metadata ?? {})).toEqual(["__proto__", "list"])
+    expect(Object.keys(copy.metadata ?? {})).toStrictEqual(["__proto__", "list"])
     expect(JSON.stringify(copy)).toBe(JSON.stringify(message))
     expect([copy.metadata, copy.metadata?.list, copy.attachments, copy.attachments?.[0]]).not.toContain(metadata)
     expect(copy.metadata?.list).not.toBe(metadata.list)
@@ -414,7 +420,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         })
       }
     )
-    expect(historyOf(provider.requests[2]).map(sideOf)).toEqual([])
+    expect(historyOf(provider.requests[2]).map(sideOf)).toStrictEqual([])
   })
 
   it("rule 61: hands off the first peer-visible response even when the final response only calls a tool", async () => {
@@ -438,7 +444,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         await expect(session.send(thread, "write")).resolves.toMatchObject({ reason: "max_session_turns", steps: 3 })
       }
     )
-    expect(historyOf(providerB.requests[0]).map(sideOf)).toEqual([
+    expect(historyOf(providerB.requests[0]).map(sideOf)).toStrictEqual([
       ["assistant", "write", []],
       ["user", "draft"],
     ])
@@ -460,7 +466,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
       { provider, prompt: currentOnly, hooks: [hook], agent: { hooks: [hook.id] } },
       (session, thread) => session.send(thread, "question")
     )
-    expect(historyOf(provider.requests[0]).map(sideOf)).toEqual([
+    expect(historyOf(provider.requests[0]).map(sideOf)).toStrictEqual([
       ["user", "question"],
       ["user", "note"],
     ])
@@ -481,7 +487,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
       await session.settled(thread)
     })
     const messages = historyOf(provider.requests[0])
-    expect(messages.map((message) => message.role)).toEqual(["assistant", "tool", "user"])
+    expect(messages.map((message) => message.role)).toStrictEqual(["assistant", "tool", "user"])
     expect(messages[0]).toMatchObject({ toolCalls: [{ name: "annotate" }] })
     expect(messages[2]?.content).toBe("note")
   })
@@ -503,7 +509,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
       }
     )
     const messages = historyOf(provider.requests[2])
-    expect(messages.map((message) => message.role)).toEqual(["assistant", "tool"])
+    expect(messages.map((message) => message.role)).toStrictEqual(["assistant", "tool"])
     expect(messages[0]).toMatchObject({ toolCalls: [{ id: expect.stringMatching(/^queued-/), name: "work" }] })
   })
 
@@ -538,7 +544,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         },
         (session, thread) => session.send(thread, "write")
       )
-      expect(historyOf(providerB.requests[0]).map(sideOf)).toEqual([
+      expect(historyOf(providerB.requests[0]).map(sideOf)).toStrictEqual([
         ["assistant", "write", []],
         ...(delivery === "queued" ? [["user", "draft"]] : []),
         ["user", "review note"],
@@ -563,7 +569,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
       { provider, prompt: currentOnly, hooks: [prepend], agent: { hooks: [prepend.id] } },
       (session, thread) => session.send(thread, "question")
     )
-    expect(historyOf(provider.requests[0]).map(sideOf)).toEqual([
+    expect(historyOf(provider.requests[0]).map(sideOf)).toStrictEqual([
       ["user", "preamble"],
       ["user", "question"],
     ])
@@ -614,23 +620,23 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
           expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 4 })
         }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
         // Side A step 1: old history (< turnStartSeq) excluded.
-        expect(historyOf(providerA.requests[0]).map(sideOf)).toEqual([["user", "fresh start"]])
+        expect(historyOf(providerA.requests[0]).map(sideOf)).toStrictEqual([["user", "fresh start"]])
         // Side A step 2: mid-turn injection did not advance turnStartSeq past "fresh start".
-        expect(historyOf(providerA.requests[1]).map(sideOf)).toEqual([
+        expect(historyOf(providerA.requests[1]).map(sideOf)).toStrictEqual([
           ["user", "fresh start"],
           ["assistant", null, ["ca1"]],
           ["tool", "ca1"],
           ["user", "mid-turn note"],
         ])
         // B has no earlier turn in this execution. It sees the opening message and the injected note.
-        expect(historyOf(providerB.requests[0]).map(sideOf)).toEqual([
+        expect(historyOf(providerB.requests[0]).map(sideOf)).toStrictEqual([
           ["assistant", "fresh start", []],
           ["assistant", "mid-turn note", []],
           ["user", "A1"],
           ["user", "synthetic for B"],
         ])
         // Side A turn 3: past history (< turnStartSeq) excluded; only B1 is in the current turn.
-        expect(historyOf(providerA.requests[2]).map(sideOf)).toEqual([["user", "B1"]])
+        expect(historyOf(providerA.requests[2]).map(sideOf)).toStrictEqual([["user", "B1"]])
       })
   )
 
@@ -706,8 +712,8 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         const long = yield* measure(1000)
         expect(short.totalSql).toBeGreaterThan(0)
         expect(long.totalSql).toBe(short.totalSql)
-        expect(long.perStepSql).toEqual(short.perStepSql)
-        expect([short.historyReads, long.historyReads]).toEqual([1, 1])
+        expect(long.perStepSql).toStrictEqual(short.perStepSql)
+        expect([short.historyReads, long.historyReads]).toStrictEqual([1, 1])
       })
   )
 })

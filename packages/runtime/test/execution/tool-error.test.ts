@@ -60,7 +60,7 @@ test("keeps valid file references and reports malformed attachments on the store
     expect((await session.send(thread, "go")).reason).toBe("stop_on_response")
     const [result] = toolResults(await session.messages(thread))
     // The store gives a reference the id of its file's content, which no ThreadState method reports.
-    expect(result?.attachments).toEqual([{ ...ref, id: expect.any(String) }])
+    expect(result?.attachments).toStrictEqual([{ ...ref, id: expect.any(String) }])
     expect(result?.tool_status).toBe("error")
     expect(result?.content).toContain("dropped 2 attachments")
   })

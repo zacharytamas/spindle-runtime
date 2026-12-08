@@ -78,7 +78,7 @@ it.effect("finding 1 rule C9 a relayed admission applies the source's live set a
     expect(Result.isFailure(refused) && refused.failure._tag).toBe("SecretInArguments")
     const sql = yield* SqlClient
     const payloads = yield* sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id = ${child.id}`
-    expect(payloads.map((row) => JSON.parse(row.payload).content)).toEqual(["holds [redacted]"])
+    expect(payloads.map((row) => JSON.parse(row.payload).content)).toStrictEqual(["holds [redacted]"])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 
@@ -112,7 +112,7 @@ it.effect("finding 1 rule C17 a relayed setValue checks the live set as it is at
     })
     expect(written.split(":")[0]).toBe("SecretInValue")
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toEqual([])
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 
@@ -139,10 +139,10 @@ it.effect("finding 2 rule C17 a relayed setValue checks its key after encoding r
         await outcome(() => child.setValue(unencodable, learning(unencodable, 1n))),
       ]
     })
-    expect(outcomes.map((text) => text.split(":")[0])).toEqual(["SecretInValue", "SecretInValue"])
-    expect(outcomes.filter((text) => text.includes(stored) || text.includes(unencodable))).toEqual([])
+    expect(outcomes.map((text) => text.split(":")[0])).toStrictEqual(["SecretInValue", "SecretInValue"])
+    expect(outcomes.filter((text) => text.includes(stored) || text.includes(unencodable))).toStrictEqual([])
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toEqual([])
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 
@@ -165,8 +165,8 @@ it.effect(
         await outcome(async () => state.queueTool("send", { [secret]: 1n })),
         await outcome(async () => state.queueTool("send", { nested: throwing })),
       ])
-      expect(outcomes.map((text) => text.split(":")[0])).toEqual(Array(4).fill("ValueNotJson"))
-      expect(outcomes.filter((text) => text.includes(secret))).toEqual([])
+      expect(outcomes.map((text) => text.split(":")[0])).toStrictEqual(Array(4).fill("ValueNotJson"))
+      expect(outcomes.filter((text) => text.includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup({}, { tools: { send } }).layer))
   }
 )
@@ -234,7 +234,7 @@ it.effect("finding 7 rule C3 sibling sends install their tree's settings in comm
     yield* Effect.promise(() => address.queueMessage({ role: "user", content: "final marker" }))
     yield* settled(root.id)
     // Fix round 1, item 12: the claim's run retried as the newer send's settings allow.
-    expect({ claim: claimsOf(picked, root.id).at(-1), requests: marker.requests() }).toEqual({
+    expect({ claim: claimsOf(picked, root.id).at(-1), requests: marker.requests() }).toStrictEqual({
       claim: [root.id, 3],
       requests: 4,
     })
@@ -277,7 +277,7 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
     yield* Fiber.join(wake)
     yield* settled(child.id)
     // Fix round 1, item 12: the woken run retried as the newer send's settings allow.
-    expect({ claims: claimsOf(picked, child.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(picked, child.id), requests: marker.requests() }).toStrictEqual({
       claims: [[child.id, 3]],
       requests: 4,
     })
@@ -318,7 +318,10 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
     yield* Fiber.join(first)
     yield* Fiber.join(second)
     // Fix round 1, item 12: the reclaim's run retried as the newest send's settings allow.
-    expect({ claim: claimsOf(picked, id).at(-1), requests: marker.requests() }).toEqual({ claim: [id, 3], requests: 4 })
+    expect({ claim: claimsOf(picked, id).at(-1), requests: marker.requests() }).toStrictEqual({
+      claim: [id, 3],
+      requests: 4,
+    })
   }).pipe(Effect.ensuring(Effect.sync(resume.release)), Effect.provide(selecting(base.setup, picked)))
 })
 
@@ -350,7 +353,7 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
     yield* settled(id)
     const warnings = lines.filter(([, line]) => line.includes("Hook report_sample")).map(([name]) => name)
-    expect({ warnings, seen }).toEqual({ warnings: ["older command"], seen: [] })
+    expect({ warnings, seen }).toStrictEqual({ warnings: ["older command"], seen: [] })
   }).pipe(
     Effect.provide(
       Layer.merge(
@@ -376,7 +379,7 @@ it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of th
     )
     const logged = lines.filter(([, line]) => line.includes("onAdmitted"))
     expect(logged).toHaveLength(1)
-    expect(logged.filter(([, line]) => line.includes(secret))).toEqual([])
+    expect(logged.filter(([, line]) => line.includes(secret))).toStrictEqual([])
   }).pipe(Effect.provide(Layer.merge(treeSetup().layer, recording(lines, "command"))))
 })
 
@@ -433,7 +436,7 @@ it.effect(
         gatedAfterTaking = gates > before
       })
       yield* settled(ref)
-      expect({ lists, atRead, gatedAfterTaking }).toEqual({
+      expect({ lists, atRead, gatedAfterTaking }).toStrictEqual({
         lists: { getAgentNames: true, getModelNames: true, getPromptNames: true, emit: true },
         // Rule C36: queueMessage takes its arguments after the chain check this process knows and before the gate.
         atRead: { getMessages: true, queueMessage: false },
@@ -485,11 +488,11 @@ it.effect("finding 13 rule C14 a retained relayed handle reads its target's curr
     const other = yield* Effect.promise(() => childHandle(root, ref))
     expect(other.agentId).toBe("notes")
     yield* Effect.promise(() => other.terminate())
-    expect({ agentId: retained.agentId, terminated: retained.terminated }).toEqual({
+    expect({ agentId: retained.agentId, terminated: retained.terminated }).toStrictEqual({
       agentId: "notes",
       terminated: other.terminated,
     })
-    expect(other.terminated).toEqual(expect.any(Number))
+    expect(other.terminated).toStrictEqual(expect.any(Number))
   }).pipe(Effect.provide(treeSetup().layer))
 )
 
@@ -535,7 +538,10 @@ it.effect(
           expect(result, result.error).toMatchObject({ status: "success" })
         })
       )
-      expect({ printing: printing.has("earlier caller value"), caller: caller.has("earlier printing value") }).toEqual({
+      expect({
+        printing: printing.has("earlier caller value"),
+        caller: caller.has("earlier printing value"),
+      }).toStrictEqual({
         printing: true,
         caller: true,
       })
@@ -578,7 +584,7 @@ it.effect("finding 12 rule 13 a create persists its child's validated arguments 
     const child = yield* createChild(id, "researcher", "case", { topic: "  tides  " })
     yield* settled(child)
     const state = yield* stateAtRest(child)
-    expect(state.arguments).toEqual({ topic: "tides", category: "research" })
+    expect(state.arguments).toStrictEqual({ topic: "tides", category: "research" })
     const first = (yield* storedMessages(child)).messages.find((message) => message.role === "user")
     expect(first?.content).toBe("tides")
   }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
@@ -600,9 +606,9 @@ it.effect(
       const { id } = yield* createThread("assistant")
       const child = yield* createChild(id, "researcher", "case", { topic: "tides", count: "3" })
       yield* settled(child)
-      expect((yield* stateAtRest(child)).arguments).toEqual({ topic: "tides", count: 3 })
+      expect((yield* stateAtRest(child)).arguments).toStrictEqual({ topic: "tides", count: 3 })
       const replies = (yield* storedMessages(child)).messages.filter((message) => message.role === "assistant")
-      expect(replies.map((message) => message.content)).toEqual(["researcher reply"])
+      expect(replies.map((message) => message.content)).toStrictEqual(["researcher reply"])
     }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
   }
 )

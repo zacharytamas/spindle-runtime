@@ -83,14 +83,14 @@ const recovered = Effect.fn(function* recovered(test: Prepared, committed: boole
     expect.assert(child && child.id === child.reference && child.start_failed_at === null)
     expect(child.wake === 1 || child.taken === 1).toBe(true)
   } else {
-    expect(before).toEqual([])
+    expect(before).toStrictEqual([])
   }
   const path = `variables/${row.id}`
   const post = yield* restart.call(parent, path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
   expect(yield* childRows(test), "children after the retry in a fresh server").toHaveLength(1)
   expect(post.status).toBe(committed ? 409 : 201)
   if (committed) {
-    expect(yield* json(post)).toEqual(conflict)
+    expect(yield* json(post)).toStrictEqual(conflict)
   }
   // A child that already took the entry before the kill has discharged its wake. Recovery must not rerun it.
   if (before[0]?.taken !== 1) {
@@ -182,10 +182,18 @@ describe("bootstrap lifetime on disk", () => {
         expect(yield* saved(test)).toEqual([{ status: "expired", sealed_values: null }])
         expect(earlyRow).toEqual([{ status: "pending", expires_at: row.expires_at, sealed_values: sealed }])
         for (const response of [before, stillPending]) {
-          expect([response.status, yield* json(response)]).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
+          expect([response.status, yield* json(response)]).toStrictEqual([
+            200,
+            { required: ["BOOT_VALUE"], missing: [] },
+          ])
         }
-        expect([after.status, yield* json(after), post.status, yield* json(post)]).toEqual([404, missing, 410, gone])
-        expect(yield* childRows(test)).toEqual([])
+        expect([after.status, yield* json(after), post.status, yield* json(post)]).toStrictEqual([
+          404,
+          missing,
+          410,
+          gone,
+        ])
+        expect(yield* childRows(test)).toStrictEqual([])
         yield* shutdown(restart.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     45_000

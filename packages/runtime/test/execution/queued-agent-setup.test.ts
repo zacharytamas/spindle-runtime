@@ -78,9 +78,12 @@ describe("Queued agent setup", () => {
           expect(target.requests).toHaveLength(1)
           expect(owner.requests).toHaveLength(0)
           expect(target.requests[0]?.messages).toContainEqual({ role: "user", content: "next admission" })
-          expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["next admission", "helper reply"])
+          expect((yield* storedMessages(id)).messages.map((m) => m.content)).toStrictEqual([
+            "next admission",
+            "helper reply",
+          ])
           const sql = yield* SqlClient
-          expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
+          expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer(repaired, { filename })))
       })
     })

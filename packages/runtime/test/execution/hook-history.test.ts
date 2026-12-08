@@ -24,7 +24,7 @@ test.each(["messages", "attachments"] as const)("discards filter_messages edits 
   })
   const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: ["sparse"] } }, "go")
   expect(outcome?.reason).toBe("stop_on_response")
-  expect(history(provider.requests[0])).toEqual([{ role: "user", content: "go" }])
+  expect(history(provider.requests[0])).toStrictEqual([{ role: "user", content: "go" }])
 })
 
 test("dispatches the request when a hidden tool call has a malformed name", async () => {
@@ -41,7 +41,7 @@ test("dispatches the request when a hidden tool call has a malformed name", asyn
   })
   const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: ["hidden_call"] } }, "go")
   expect(outcome?.reason).toBe("stop_on_response")
-  expect(provider.requests[0]?.messages.at(-1)).toEqual({ role: "user", content: "go" })
+  expect(provider.requests[0]?.messages.at(-1)).toStrictEqual({ role: "user", content: "go" })
 })
 
 test("keeps shared call metadata shared inside a prefilter and isolates its failed edits from dispatch", async () => {
@@ -77,12 +77,12 @@ test("keeps shared call metadata shared inside a prefilter and isolates its fail
   })
   const provider = new ScriptedProvider([{ text: "done" }])
   await runTurn(spindleDriver, { provider, hooks: [filter, edit], prompt: { hooks: ["calls", "edit"] } }, "go")
-  expect(seen).toEqual(["edited"])
+  expect(seen).toStrictEqual(["edited"])
   expect(
     provider.requests[0]?.messages.flatMap((m) =>
       m.role === "assistant" ? (m.toolCalls?.map((c) => c.extraContent?.text) ?? []) : []
     )
-  ).toEqual(["original", "original"])
+  ).toStrictEqual(["original", "original"])
 })
 
 for (const defect of ["orphan", "hidden peer", "split"] as const) {
@@ -140,9 +140,9 @@ test("omits non-JSON tool metadata from a provider call", async () => {
   const provider = new ScriptedProvider([{ text: "done" }])
   const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: [filter.id] } }, "go")
   expect(outcome?.reason).toBe("stop_on_response")
-  expect(provider.requests[0]?.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []))).toEqual([
-    { id: "one", name: "sample", arguments: {} },
-  ])
+  expect(
+    provider.requests[0]?.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []))
+  ).toStrictEqual([{ id: "one", name: "sample", arguments: {} }])
 })
 
 test("projects content parts and reasoning details onto their provider types without configured secrets", async () => {
@@ -173,7 +173,7 @@ test("projects content parts and reasoning details onto their provider types wit
   const provider = new ScriptedProvider([{ text: "done" }])
   const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: [filter.id] } }, "go")
   expect(outcome?.reason).toBe("stop_on_response")
-  expect(provider.requests[0]?.messages.slice(-2)).toEqual([
+  expect(provider.requests[0]?.messages.slice(-2)).toStrictEqual([
     {
       role: "user",
       content: [

@@ -23,9 +23,9 @@ describe("platform", () => {
 
   it.effect("loads the SQLite package only when SqliteLive builds", () =>
     Effect.gen(function* () {
-      expect(loadedAtImport).toEqual([])
+      expect(loadedAtImport).toStrictEqual([])
       yield* Layer.build(SqliteLive({ filename: ":memory:" }))
-      expect(sqlitePackagesLoaded).toEqual([platformName])
+      expect(sqlitePackagesLoaded).toStrictEqual([platformName])
     })
   )
 

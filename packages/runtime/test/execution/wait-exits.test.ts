@@ -74,7 +74,7 @@ for (const [stepCap, abort] of [
         const { outcome } = yield* Fiber.join(sent)
         yield* supervisor.settled(id)
         const queued = yield* RunStore.use((store) => store.queueLength(id))
-        expect({ reason: outcome?.reason, queued, requests: provider.requests.length }).toEqual({
+        expect({ reason: outcome?.reason, queued, requests: provider.requests.length }).toStrictEqual({
           reason: "max_total_steps",
           queued: 1,
           requests: stepCap,
@@ -103,6 +103,6 @@ it.live("delivers no queued work and calls no model when the supervisor closes d
     leave.release()
     yield* Fiber.join(closed)
     const queued = yield* RunStore.use((store) => store.queueLength(id)).pipe(Effect.provideContext(stores))
-    expect({ queued, requests: provider.requests.length }).toEqual({ queued: 1, requests: 2 })
+    expect({ queued, requests: provider.requests.length }).toStrictEqual({ queued: 1, requests: 2 })
   }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.scoped, Effect.timeout("5 seconds"))
 })

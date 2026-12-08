@@ -429,7 +429,7 @@ describe("validate", () => {
       it.effect(title, () =>
         Effect.gen(function* () {
           const { issues } = yield* validateFixture(`invalid/${name}`)
-          expect(located(issues)).toEqual(expected)
+          expect(located(issues)).toStrictEqual(expected)
         }).pipe(Effect.provide(PlatformLive))
       )
     }
@@ -439,7 +439,7 @@ describe("validate", () => {
     it.effect("rejects an include part that names no defined prompt", () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture("invalid/prompt-required-fields")
-        expect(located(issues.filter((issue) => issue.file === "agents/prompts/missing_include.ts"))).toEqual([
+        expect(located(issues.filter((issue) => issue.file === "agents/prompts/missing_include.ts"))).toStrictEqual([
           error("prompt_include_undefined", "agents/prompts/missing_include.ts:prompt[0].prompt"),
         ])
       }).pipe(Effect.provide(PlatformLive))
@@ -450,8 +450,8 @@ describe("validate", () => {
     it.effect("loads one definition of every kind from agents-basic with no issues", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("agents-basic")
-        expect(issues).toEqual([])
-        expect(definitions.map((d) => `${d.kind} ${d.qualifiedName}`)).toEqual([
+        expect(issues).toStrictEqual([])
+        expect(definitions.map((d) => `${d.kind} ${d.qualifiedName}`)).toStrictEqual([
           "agent assistant",
           "agent intake",
           "agent relay",
@@ -465,7 +465,7 @@ describe("validate", () => {
           "handler relay_pipe",
           "effect send_digest",
         ])
-        expect(counts(definitions)).toEqual({
+        expect(counts(definitions)).toStrictEqual({
           agent: 3,
           prompt: 3,
           tool: 1,
@@ -488,15 +488,15 @@ describe("validate", () => {
         })
         const relay = definitions.find((d) => d.kind === "agent" && d.name === "relay")
         expect(relay?.value).not.toHaveProperty("maxSessionTurns")
-        expect(issues.filter((issue) => issue.file.startsWith("agents/agents/"))).toEqual([])
+        expect(issues.filter((issue) => issue.file.startsWith("agents/agents/"))).toStrictEqual([])
       }).pipe(Effect.provide(PlatformLive))
     )
 
     it.effect("accepts maxSessionTurns, or no maxSessionTurns, on two-prompt and handler-and-prompt agents", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("session-turns")
-        expect(issues).toEqual([])
-        expect(definitions.filter((d) => d.kind === "agent").map((d) => d.name)).toEqual([
+        expect(issues).toStrictEqual([])
+        expect(definitions.filter((d) => d.kind === "agent").map((d) => d.name)).toStrictEqual([
           "handler_and_prompt",
           "prompt_and_handler_uncapped",
           "two_prompts",
@@ -515,7 +515,7 @@ describe("validate", () => {
           author: "Spindle",
           license: "MIT",
         })
-        expect(issues).toEqual([])
+        expect(issues).toStrictEqual([])
       }).pipe(Effect.provide(PlatformLive))
     )
 
@@ -523,22 +523,25 @@ describe("validate", () => {
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("agents-basic")
         const hooks = definitions.filter((d) => d.kind === "hook").map((d) => d.value)
-        expect(hooks.map((hook) => (hook as { hook: string }).hook)).toEqual(["filter_messages", "filter_messages"])
-        expect(issues).toEqual([])
+        expect(hooks.map((hook) => (hook as { hook: string }).hook)).toStrictEqual([
+          "filter_messages",
+          "filter_messages",
+        ])
+        expect(issues).toStrictEqual([])
       }).pipe(Effect.provide(PlatformLive))
     )
 
     it.effect("accepts a prompt that names a packed entry agent", () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture("packed-entry-agent")
-        expect(located(issues)).toEqual([warning("package_name_prefix", "agents/packed/packed-a/package.json")])
+        expect(located(issues)).toStrictEqual([warning("package_name_prefix", "agents/packed/packed-a/package.json")])
       }).pipe(Effect.provide(PlatformLive))
     )
 
     it.effect("accepts parent hook disclosures whose object keys are in another order", () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture("parent-hooks-key-order")
-        expect(issues).toEqual([])
+        expect(issues).toStrictEqual([])
       }).pipe(Effect.provide(PlatformLive))
     )
 
@@ -547,8 +550,8 @@ describe("validate", () => {
       () =>
         Effect.gen(function* () {
           const { definitions, issues } = yield* validateFixture("legal-inputs")
-          expect(issues).toEqual([])
-          expect(definitions.map((d) => [d.qualifiedName, d.package?.signature.packageId])).toEqual([
+          expect(issues).toStrictEqual([])
+          expect(definitions.map((d) => [d.qualifiedName, d.package?.signature.packageId])).toStrictEqual([
             ["inherited", undefined],
             ["scalar_options", undefined],
             ["local_tools/lookup", "local_tools"],
@@ -567,15 +570,15 @@ describe("validate", () => {
     it.effect("skips declaration files next to definitions", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("declaration-files")
-        expect(issues).toEqual([])
-        expect(definitions.map((d) => d.file)).toEqual(["agents/models/conversational.ts"])
+        expect(issues).toStrictEqual([])
+        expect(definitions.map((d) => d.file)).toStrictEqual(["agents/models/conversational.ts"])
       }).pipe(Effect.provide(PlatformLive))
     )
 
     it.effect("resolves a scoped package id and name", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("scoped-name")
-        expect(issues.filter((issue) => issue.severity === "error")).toEqual([])
+        expect(issues.filter((issue) => issue.severity === "error")).toStrictEqual([])
         const agent = definitions.find((d) => d.qualifiedName === "@scope/pkg/agent")
         expect(agent?.package?.signature.packageId).toBe("@scope/pkg")
         expect(agent?.name).toBe("agent")
@@ -587,9 +590,9 @@ describe("validate", () => {
     it.effect("discovers packages in agents/packed and keeps their names apart", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("namespace-isolation")
-        expect(issues.filter((issue) => issue.severity === "error")).toEqual([])
+        expect(issues.filter((issue) => issue.severity === "error")).toStrictEqual([])
         const tools = definitions.filter((d) => d.kind === "tool")
-        expect(tools.map((d) => [d.qualifiedName, d.package?.signature.source])).toEqual([
+        expect(tools.map((d) => [d.qualifiedName, d.package?.signature.source])).toStrictEqual([
           ["packed-a/search", "local"],
           ["packed-b/search", "local"],
         ])
@@ -610,9 +613,9 @@ describe("validate", () => {
         )
         yield* fs.copy(yield* fixture("packed-a"), path.join(root, "node_modules", "packed-a"))
         const { definitions, issues } = yield* validateRoot(root)
-        expect(located(issues)).toEqual([warning("package_name_prefix", "node_modules/packed-a/package.json")])
+        expect(located(issues)).toStrictEqual([warning("package_name_prefix", "node_modules/packed-a/package.json")])
         expect(Reflect.get(globalThis, "spindleImportedPlainPackage")).toBeUndefined()
-        expect(definitions.map((d) => [d.kind, d.qualifiedName, d.package?.signature.source])).toEqual([
+        expect(definitions.map((d) => [d.kind, d.qualifiedName, d.package?.signature.source])).toStrictEqual([
           ["agent", "packed-a/researcher", "npm"],
           ["prompt", "packed-a/researcher", "npm"],
           ["tool", "packed-a/search", "npm"],
@@ -624,11 +627,11 @@ describe("validate", () => {
     it.effect("imports nothing from a package whose entry resolves outside its directory", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("invalid/package-entry-outside")
-        expect(located(issues)).toEqual([
+        expect(located(issues)).toStrictEqual([
           error("package_invalid", "agents/packed/standardagent-escape-exports/package.json"),
           error("package_invalid", "agents/packed/standardagent-escape-main/package.json"),
         ])
-        expect(definitions).toEqual([])
+        expect(definitions).toStrictEqual([])
         expect(Reflect.get(globalThis, "spindleImportedOutsideEntry")).toBeUndefined()
       }).pipe(Effect.provide(PlatformLive))
     )
@@ -636,8 +639,8 @@ describe("validate", () => {
     it.effect("loads the root entry that Node and Bun import for each exports and main shape", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("package-entries")
-        expect(issues).toEqual([])
-        expect(definitions.map((d) => d.qualifiedName)).toEqual(packageEntryNames)
+        expect(issues).toStrictEqual([])
+        expect(definitions.map((d) => d.qualifiedName)).toStrictEqual(packageEntryNames)
       }).pipe(Effect.provide(PlatformLive))
     )
 
@@ -653,7 +656,7 @@ describe("validate", () => {
         delete fields.exports
         yield* fs.writeFileString(manifest, JSON.stringify({ ...fields, main: path.join(dir, "main.js") }))
         const { definitions, issues } = yield* validateRoot(root)
-        expect(issues).toEqual([])
+        expect(issues).toStrictEqual([])
         expect(definitions.map((d) => d.qualifiedName)).toContain("standardagent-exports-string/exports_string")
       }).pipe(Effect.scoped, Effect.provide(PlatformLive))
     )
@@ -673,13 +676,13 @@ describe("validate", () => {
           "null-condition",
           "null-root",
         ]
-        expect(located(issues)).toEqual(
+        expect(located(issues)).toStrictEqual(
           shapes.map((shape) => error("package_invalid", `agents/packed/standardagent-${shape}/package.json`))
         )
-        expect(issues.map((issue) => issue.message.split(" ")[0])).toEqual(
+        expect(issues.map((issue) => issue.message.split(" ")[0])).toStrictEqual(
           shapes.map((shape) => `standardagent-${shape}`)
         )
-        expect(definitions).toEqual([])
+        expect(definitions).toStrictEqual([])
         expect(Reflect.get(globalThis, "spindleImportedRejectedEntry")).toBeUndefined()
       }).pipe(Effect.provide(PlatformLive))
     )
@@ -687,8 +690,8 @@ describe("validate", () => {
     it.effect("finds a package entry under the node export condition", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("export-conditions")
-        expect(issues).toEqual([])
-        expect(definitions.map((d) => d.qualifiedName)).toEqual(["standardagent-conditions/lookup"])
+        expect(issues).toStrictEqual([])
+        expect(definitions.map((d) => d.qualifiedName)).toStrictEqual(["standardagent-conditions/lookup"])
       }).pipe(Effect.provide(PlatformLive))
     )
 
@@ -727,10 +730,10 @@ describe("validate", () => {
           ].join("\n")
         )
         const { definitions, issues } = yield* validateRoot(root)
-        expect(located(issues)).toEqual([
+        expect(located(issues)).toStrictEqual([
           warning("definition_name_mismatch", "agents/packed/standardagent-hidden-fields/index.js:models.speedy.name"),
         ])
-        expect(definitions.filter((d) => d.kind === "model").map((d) => d.qualifiedName)).toEqual([
+        expect(definitions.filter((d) => d.kind === "model").map((d) => d.qualifiedName)).toStrictEqual([
           "standardagent-hidden-fields/fast",
         ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -739,8 +742,8 @@ describe("validate", () => {
     it.effect("attaches a package signature to each packed definition of every kind at load time", () =>
       Effect.gen(function* () {
         const { definitions, issues } = yield* validateFixture("packed-every-kind")
-        expect(issues).toEqual([])
-        expect(definitions.map((d) => d.kind)).toEqual([
+        expect(issues).toStrictEqual([])
+        expect(definitions.map((d) => d.kind)).toStrictEqual([
           "agent",
           "prompt",
           "tool",
@@ -750,7 +753,7 @@ describe("validate", () => {
           "effect",
         ])
         const signatures = definitions.map((d) => Reflect.get(Object(d.value), "__package"))
-        expect(signatures).toEqual(
+        expect(signatures).toStrictEqual(
           definitions.map(() => ({
             packageId: "standardagent-every-kind",
             version: "1.0.0",
@@ -770,7 +773,7 @@ describe("validate", () => {
         const messages = [...(yield* validateRoot(root)).issues, ...(yield* validateRoot(missing)).issues].map(
           (issue) => issue.message
         )
-        expect(messages).toEqual([
+        expect(messages).toStrictEqual([
           `The directory ${root} has no agents directory. Run spindle validate on the project directory that holds agents/.`,
           `The directory ${missing} does not exist`,
         ])
@@ -782,7 +785,7 @@ describe("validate", () => {
     it.effect("reports a package manifest that is not JSON and goes on to the other definitions", () =>
       Effect.gen(function* () {
         const { issues } = yield* validateRoot(yield* brokenManifest)
-        expect(located(issues)).toEqual([
+        expect(located(issues)).toStrictEqual([
           error("agent_both_sides_human", "agents/agents/both_human.ts:sideB"),
           error("package_invalid", "agents/packed/sample/package.json"),
         ])
@@ -805,7 +808,7 @@ describe("Registry", () => {
       const registry = yield* Effect.provide(Registry, Registry.layer(root))
       const noop = registry.definitions.find((definition) => definition.kind === "tool" && definition.name === "noop")
       const value = noop?.value
-      expect((value as { annotations?: unknown } | undefined)?.annotations).toEqual({
+      expect((value as { annotations?: unknown } | undefined)?.annotations).toStrictEqual({
         spindle_test: { sentinel: "kept as written" },
         someone_else: { codemode: { codeArgument: "x" } },
       })
@@ -817,7 +820,7 @@ describe("required parent hook definitions", () => {
   it.effect("rejects a child contract with an invalid reason, stage and user-scoped hook", () =>
     Effect.gen(function* () {
       const { issues } = yield* validateFixture("invalid/parent-hook-contract")
-      expect(located(issues)).toEqual(
+      expect(located(issues)).toStrictEqual(
         expect.arrayContaining([
           error("agent_parent_hooks_invalid", "agents/agents/child.ts:parentHooks[0].reason"),
           error("agent_parent_hooks_invalid", "agents/agents/child.ts:parentHooks[0].stage"),
@@ -829,10 +832,10 @@ describe("required parent hook definitions", () => {
 
   it.effect("accepts the live subagent fixture and rejects the installation with unloadable packed definitions", () =>
     Effect.gen(function* () {
-      expect((yield* validateFixture("subagents")).issues).toEqual([])
+      expect((yield* validateFixture("subagents")).issues).toStrictEqual([])
       const { issues } = yield* validateFixture("subagents-parent-hooks-load-failure")
       const entry = "agents/packed/standardagent-gate/index.js"
-      expect(located(issues)).toEqual(
+      expect(located(issues)).toStrictEqual(
         expect.arrayContaining([
           error("definition_load_failed", `${entry}:hooks.offline`),
           error("definition_load_failed", `${entry}:agents.unavailable`),

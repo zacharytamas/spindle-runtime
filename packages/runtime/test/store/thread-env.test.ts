@@ -59,8 +59,8 @@ describe("thread_env store and migration 0010", () => {
           expect((yield* Effect.flip(threads.listEnv(id, origin)))._tag).toBe(expected)
         }
         yield* runs.terminate(id, external)
-        expect(yield* threads.getEnv(id, "TOKEN", rest)).toEqual(row)
-        expect(yield* threads.listEnv(id, rest)).toEqual([row])
+        expect(yield* threads.getEnv(id, "TOKEN", rest)).toStrictEqual(row)
+        expect(yield* threads.listEnv(id, rest)).toStrictEqual([row])
       }).pipe(Effect.provide(inMemory))
   )
 
@@ -96,7 +96,7 @@ describe("thread_env store and migration 0010", () => {
 
             const columns = yield* sql<{ name: string; type: string; notnull: number; pk: number }>`
               PRAGMA table_info(thread_env)`
-            expect(columns.map((c) => [c.name, c.type, c.notnull, c.pk])).toEqual([
+            expect(columns.map((c) => [c.name, c.type, c.notnull, c.pk])).toStrictEqual([
               ["thread_id", "TEXT", 1, 1],
               ["name", "TEXT", 1, 2],
               ["sealed", "TEXT", 1, 0],
@@ -193,7 +193,7 @@ describe("thread_env store and migration 0010", () => {
             yield* sendMessage(threadId, "check after restart")
           }).pipe(Effect.provide(runtimeFor(provider, { probe })))
 
-          expect(fromTool).toEqual({
+          expect(fromTool).toStrictEqual({
             sharedEnv: "from-thread-env",
             sharedEnvType: "text",
             sharedKv: "from-kv",

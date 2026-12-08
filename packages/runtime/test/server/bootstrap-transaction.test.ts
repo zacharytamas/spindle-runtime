@@ -102,7 +102,7 @@ describe("blocking bootstrap", () => {
           ])
           release.release()
           const done = yield* Fiber.join(send)
-          expect([done.status, yield* json(done)]).toEqual([201, { reference: child.id }])
+          expect([done.status, yield* json(done)]).toStrictEqual([201, { reference: child.id }])
         }).pipe(Effect.provide(layer))
       }),
     15_000
@@ -156,7 +156,7 @@ describe("bootstrap deadline", () => {
       expect.assert(Option.isSome(answered), "POST waited for the creation hook")
       const [child] = yield* children(app.id)
       expect.assert(child, "the POST booted no child")
-      expect([answered.value.status, yield* json(answered.value)]).toEqual([201, { reference: child.id }])
+      expect([answered.value.status, yield* json(answered.value)]).toStrictEqual([201, { reference: child.id }])
       expect(elapsed).toBeLessThan(deadline)
       // The hook still runs, under the supervisor, after the response.
       yield* Effect.promise(() => entered.opened)
@@ -201,7 +201,7 @@ describe("bootstrap deadline", () => {
       yield* ThreadSupervisor.use((s) => s.background("any-thread", Effect.asVoid(work)))
       const seen = yield* Deferred.await(limit).pipe(Effect.timeoutOption("3 seconds"))
       yield* sql`ALTER TABLE threads_away RENAME TO threads`
-      expect(Option.map(seen, Duration.toMillis)).toEqual(Option.some(50))
+      expect(Option.map(seen, Duration.toMillis)).toStrictEqual(Option.some(50))
     }).pipe(Effect.provide(hookedLayer(hook, { defaults: { hookLimit: 50 } })))
   })
 })

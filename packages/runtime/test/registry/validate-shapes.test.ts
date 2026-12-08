@@ -142,7 +142,7 @@ describe("validate shapes", () => {
     it.effect(title, () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture(`invalid/${name}`)
-        expect(located(issues)).toEqual([...expected].sort())
+        expect(located(issues)).toStrictEqual([...expected].sort())
       }).pipe(Effect.provide(PlatformLive))
     )
   }
@@ -153,7 +153,7 @@ describe("validate shapes", () => {
   it.effect("reports a package.json entryAgents list that disagrees with __meta.entryAgents", () =>
     Effect.gen(function* () {
       const { issues } = yield* validateFixture("invalid/entry-agents-disagree")
-      expect(issues.map(location)).toEqual([
+      expect(issues.map(location)).toStrictEqual([
         "agents/packed/standardagent-disagree/package.json:standardagent.entryAgents",
       ])
     }).pipe(Effect.provide(PlatformLive))
@@ -167,7 +167,7 @@ describe("validate messages", () => {
   it.effect("reports an error message shaped like word: text as a message and not as a field path", () =>
     Effect.gen(function* () {
       const { issues } = yield* validateFixture("invalid/colon-message")
-      expect(located(issues)).toEqual(
+      expect(located(issues)).toStrictEqual(
         [
           error("agents/agents/gate.ts:maxSessionTurns"),
           error("agents/agents/gate.ts:sideB"),
@@ -200,7 +200,7 @@ describe("validate messages", () => {
       yield* fs.symlink("../shared/lookup.ts", path.join(root, "agents", "tools", "linked.ts"))
       yield* fs.symlink("./missing-target.ts", path.join(root, "agents", "tools", "dangling.ts"))
       const { issues } = yield* validateRoot(root)
-      expect(located(issues)).toEqual([error("agents/tools/dangling.ts")])
+      expect(located(issues)).toStrictEqual([error("agents/tools/dangling.ts")])
       const [broken] = issues
       expect(broken?.message).toContain("dangling.ts")
       expect(broken?.message).not.toContain(runtime)
@@ -223,7 +223,7 @@ describe("validate messages", () => {
         path.join(root, "node_modules", "@standardagents", "spec")
       )
       const report = yield* validateRoot(root)
-      expect(located(report.issues)).toEqual([
+      expect(located(report.issues)).toStrictEqual([
         error("agents/tools/json_schema_args.ts:args"),
         error("agents/tools/string_args.ts:args"),
       ])

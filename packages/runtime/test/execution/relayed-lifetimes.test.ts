@@ -24,8 +24,8 @@ it.effect("rule 43 a relayed write to the parent redacts a secret only the child
     })
     yield* settled(id)
     const contents = (yield* storedMessages(id)).messages.map((m) => m.content ?? "")
-    expect(contents.filter((c) => c.includes(secret))).toEqual([])
-    expect(contents).toEqual(expect.arrayContaining(["queued [redacted]"]))
+    expect(contents.filter((c) => c.includes(secret))).toStrictEqual([])
+    expect(contents).toStrictEqual(expect.arrayContaining(["queued [redacted]"]))
   }).pipe(Effect.provide(treeSetup().layer))
 )
 
@@ -61,7 +61,7 @@ it.effect("rule 19 each after_subagent_created hook's child handle expires when 
     yield* settled(ref)
     const child = yield* stateAtRest(ref)
     const stored = yield* Effect.promise(() => child.getValue("late"))
-    expect({ lateWrite, stored }).toEqual({ lateWrite: "HandleExpired", stored: null })
+    expect({ lateWrite, stored }).toStrictEqual({ lateWrite: "HandleExpired", stored: null })
   }).pipe(Effect.provide(layer))
 })
 
@@ -110,7 +110,7 @@ it.effect("rule 27 a lifecycle call an at-rest hook starts commits only while th
     const status = yield* Effect.promise(() => Promise.resolve(created))
     expect(status).not.toBe("success")
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${id}`).toEqual([])
+    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${id}`).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -129,8 +129,8 @@ it.effect("rule 43 a retained parent handle redacts a secret the child learns af
     })
     yield* settled(id)
     const contents = (yield* storedMessages(id)).messages.map((m) => m.content ?? "")
-    expect(contents.filter((c) => c.includes(secret))).toEqual([])
-    expect(contents).toEqual(expect.arrayContaining(["queued [redacted]"]))
+    expect(contents.filter((c) => c.includes(secret))).toStrictEqual([])
+    expect(contents).toStrictEqual(expect.arrayContaining(["queued [redacted]"]))
   }).pipe(Effect.provide(treeSetup().layer))
 )
 
@@ -168,7 +168,7 @@ it.effect("sides-and-turns rule 6 a child's initialization shares state.context 
     yield* settled(ref)
     const child = yield* stateAtRest(ref)
     yield* Effect.promise(() => child.invokeTool("peek", {}))
-    expect({ attempts, seen }).toEqual({ attempts: 2, seen: "by init" })
+    expect({ attempts, seen }).toStrictEqual({ attempts: 2, seen: "by init" })
   }).pipe(Effect.provide(layer))
 })
 
@@ -193,6 +193,6 @@ it.live("rule 13 validating a child's arguments is user code that the tool time 
     expect(result.status).toBe("error")
     expect(result.error).toContain("timed out")
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${id}`).toEqual([])
+    expect(yield* sql`SELECT id FROM threads WHERE parent_id=${id}`).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })

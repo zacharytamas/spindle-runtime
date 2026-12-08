@@ -49,7 +49,7 @@ describe("ThreadStore", () => {
           parentId: parent.id,
           arguments: { shirt_size: "L" },
         })
-        expect(yield* store.getThread(child.id)).toEqual({
+        expect(yield* store.getThread(child.id)).toStrictEqual({
           id: child.id,
           agentId: "billing",
           parentId: parent.id,
@@ -124,7 +124,7 @@ describe("ThreadStore", () => {
           yield* store.setValue(thread.id, key, value, external)
         }
         for (const [key, value] of Object.entries(values)) {
-          expect(yield* store.getValue(thread.id, key)).toEqual(value)
+          expect(yield* store.getValue(thread.id, key)).toStrictEqual(value)
         }
       }).pipe(Effect.provide(inMemory))
     )
@@ -211,7 +211,7 @@ describe("ThreadStore", () => {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "assistant" })
         yield* store.setValue(thread.id, "tagged", { a: 1, [Symbol.toStringTag]: "Sample" }, external)
-        expect(yield* store.getValue(thread.id, "tagged")).toEqual({ a: 1 })
+        expect(yield* store.getValue(thread.id, "tagged")).toStrictEqual({ a: 1 })
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -259,8 +259,8 @@ describe("ThreadStore", () => {
         const bare = Object.assign(Object.create(null), { x: 2 })
         yield* store.setValue(thread.id, "foreign", foreign, external)
         yield* store.setValue(thread.id, "bare", bare, external)
-        expect(yield* store.getValue(thread.id, "foreign")).toEqual({ x: 1, nested: [{ y: "z" }] })
-        expect(yield* store.getValue(thread.id, "bare")).toEqual({ x: 2 })
+        expect(yield* store.getValue(thread.id, "foreign")).toStrictEqual({ x: 1, nested: [{ y: "z" }] })
+        expect(yield* store.getValue(thread.id, "bare")).toStrictEqual({ x: 2 })
       }).pipe(Effect.provide(inMemory))
     )
 
@@ -330,8 +330,8 @@ describe("ThreadStore", () => {
             const store = yield* ThreadStore
             return yield* store.getValue(written.thread, written.key)
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(value).toEqual({ theme: "dark", locale: "en-US" })
-          expect(value).toEqual(written.value)
+          expect(value).toStrictEqual({ theme: "dark", locale: "en-US" })
+          expect(value).toStrictEqual(written.value)
         })
       )
     )

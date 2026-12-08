@@ -51,7 +51,7 @@ describe("Handoff entry reference", () => {
       const id = yield* transfer
       const { outcome } = yield* sendMessage(id, "Follow up")
       expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
-      expect(provider.requests[2]?.messages[0]).toEqual({ role: "system", content: "billing-public" })
+      expect(provider.requests[2]?.messages[0]).toStrictEqual({ role: "system", content: "billing-public" })
     }).pipe(Effect.provide(makeLayer(setup(provider))))
   })
 
@@ -64,7 +64,7 @@ describe("Handoff entry reference", () => {
           const thread = yield* transfer
           const { outcome } = yield* sendMessage(thread, "Second message")
           expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
-          expect(first.requests[2]?.messages[0]).toEqual({ role: "system", content: "billing-public" })
+          expect(first.requests[2]?.messages[0]).toStrictEqual({ role: "system", content: "billing-public" })
           return thread
         }).pipe(Effect.provide(makeLayer({ ...setup(first), prompts }, { filename })))
 
@@ -73,7 +73,7 @@ describe("Handoff entry reference", () => {
           Effect.provide(makeLayer({ ...setup(next, "billing-eu"), prompts }, { filename }))
         )
         expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
-        expect(next.requests[0]?.messages[0]).toEqual({ role: "system", content: "billing-eu" })
+        expect(next.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "billing-eu" })
       })
     )
   )
@@ -84,16 +84,16 @@ describe("Handoff entry reference", () => {
     return Effect.gen(function* () {
       const id = yield* transfer
       const sql = yield* SqlClient
-      expect(holding(yield* sql`SELECT * FROM threads`, token)).toEqual([])
+      expect(holding(yield* sql`SELECT * FROM threads`, token)).toStrictEqual([])
       const { outcome } = yield* sendMessage(id, "Get receipt")
       expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
       expect(provider.requests[3]?.messages).toContainEqual(
         expect.objectContaining({ role: "tool", content: "key [redacted]" })
       )
-      expect(holding(provider.requests, token)).toEqual([])
+      expect(holding(provider.requests, token)).toStrictEqual([])
       const { messages } = yield* storedMessages(id)
       expect(messages.find((m) => m.name === "receipt" && m.role === "tool")?.content).toBe("key [redacted]")
-      expect(holding(messages, token)).toEqual([])
+      expect(holding(messages, token)).toStrictEqual([])
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -122,7 +122,7 @@ describe("Handoff entry reference", () => {
       const reference = { prompt: "router", tool: "billing" }
       expect(yield* store.getThread(id)).toMatchObject({ handoffEntry: reference })
       const [before] = yield* sql<{ handoff_entry: string }>`SELECT * FROM threads WHERE id = ${id}`
-      expect(JSON.parse(before?.handoff_entry ?? "null")).toEqual(reference)
+      expect(JSON.parse(before?.handoff_entry ?? "null")).toStrictEqual(reference)
       const { outcome } = yield* sendMessage(id, "Close ticket")
       expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
       expect(yield* store.getThread(id)).toMatchObject({ agentId: "closer", handoffEntry: null })
@@ -151,7 +151,7 @@ describe("Handoff entry reference", () => {
         const { outcome } = yield* sendMessage(id, "Follow up").pipe(
           Effect.provide(makeLayer({ ...setup(next), prompt: { name: "router", tools: [] } }, { filename }))
         )
-        expect(next.requests).toEqual([])
+        expect(next.requests).toStrictEqual([])
         expect(outcome).toMatchObject({
           status: "failed",
           reason: "fatal_error",
@@ -177,7 +177,7 @@ describe("Handoff entry reference", () => {
           )
         )
         expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
-        expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "owner-default" })
+        expect(provider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "owner-default" })
       })
     )
   )
@@ -213,12 +213,12 @@ describe("Handoff entry reference", () => {
       const id = yield* transfer
       const second = yield* sendMessage(id, "Ask the helper")
       expect(second.outcome?.reason, second.outcome?.error?.message).toBe("stop_on_response")
-      expect(helper.requests[0]?.messages[0]).toEqual({ role: "system", content: "c-queue" })
+      expect(helper.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "c-queue" })
 
       const nextRequest = provider.requests.length
       const third = yield* sendMessage(id, "Back to billing")
       expect(third.outcome?.reason, third.outcome?.error?.message).toBe("stop_on_response")
-      expect(provider.requests[nextRequest]?.messages[0]).toEqual({ role: "system", content: "b-queue" })
+      expect(provider.requests[nextRequest]?.messages[0]).toStrictEqual({ role: "system", content: "b-queue" })
     }).pipe(Effect.provide(live))
   })
 })

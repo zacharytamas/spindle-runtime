@@ -66,7 +66,7 @@ it.effect("rule 40 notifyParent commits and wakes before the notifying child set
     yield* Effect.promise(() => ready.opened)
     try {
       const session = (yield* row(child))?.session_id
-      expect(session).toEqual(expect.any(String))
+      expect(session).toStrictEqual(expect.any(String))
       proceed.release()
       yield* Effect.promise(() => phase.entered.opened)
       yield* verifyDelivery(parent, [delivery(child, "halfway")])
@@ -370,7 +370,7 @@ it.effect("rule 42 recorded options become visible only when their own close com
     }
     yield* Fiber.await(run)
     expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
-    expect(yield* pending(parent.id)).toEqual([])
+    expect(yield* pending(parent.id)).toStrictEqual([])
     const survivor = yield* childOf(parent.id)
     yield* sendMessage(survivor, "close")
     expect(yield* label(parent.id, survivor)).toMatchObject({ statusText: options.status })
@@ -394,9 +394,9 @@ it.effect(
       const parent = yield* env.park
       const child = yield* childOf(parent.id)
       yield* sendMessage(child, "invalid")
-      expect(answers).toEqual(["InvalidArguments", "InvalidArguments"])
-      expect((yield* row(child))?.session_id).toEqual(expect.any(String))
-      expect(yield* pending(parent.id)).toEqual([])
+      expect(answers).toStrictEqual(["InvalidArguments", "InvalidArguments"])
+      expect((yield* row(child))?.session_id).toStrictEqual(expect.any(String))
+      expect(yield* pending(parent.id)).toStrictEqual([])
       yield* sendMessage(child, "empty result")
       yield* verifyDelivery(parent, [delivery(child, resultText(child))])
       expect((yield* invoke(parent.id, "signal", { stop: { notifyParent: "" } })).status).toBe("success")
@@ -443,8 +443,8 @@ it.effect(
         const parent = yield* env.park
         const child = yield* childOf(parent.id)
         yield* sendMessage(child, "go")
-        expect(answers).toEqual(["InvalidArguments", "InvalidArguments", "InvalidArguments", "HandleExpired"])
-        expect((yield* row(child))?.session_id).toEqual(expect.any(String))
+        expect(answers).toStrictEqual(["InvalidArguments", "InvalidArguments", "InvalidArguments", "HandleExpired"])
+        expect((yield* row(child))?.session_id).toStrictEqual(expect.any(String))
         yield* verifyDelivery(parent, [])
       }).pipe(
         Effect.provide(env.layer),
@@ -515,7 +515,7 @@ it.effect(
       const child = yield* childOf(parent.id)
       yield* sendMessage(child, "go")
       expect(before).toMatchObject({ state: "running" })
-      expect(after).toEqual(before)
+      expect(after).toStrictEqual(before)
       expect(yield* row(child)).toMatchObject({
         run_reason: "state_stop_session",
         session_id: null,
@@ -576,8 +576,8 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
     const original = { result: "original", files: ["/original"] }
     const [storedCall] = callsOf(messages.find((m) => m.tool_calls?.includes('"finish"')))
     expect.assert(storedCall)
-    expect(JSON.parse(storedCall.function.arguments)).toEqual(original)
-    expect(observed.map((v) => JSON.parse(v))).toEqual([original])
+    expect(JSON.parse(storedCall.function.arguments)).toStrictEqual(original)
+    expect(observed.map((v) => JSON.parse(v))).toStrictEqual([original])
     yield* verifyDelivery(parent, [
       delivery(
         child,

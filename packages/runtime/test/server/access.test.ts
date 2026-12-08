@@ -29,7 +29,7 @@ describe("endpoint access", () => {
         ["private", { authorization: `Basic ${key}` }, 401, unauthorized],
       ] as const) {
         const r = yield* app.call(path, { headers: h })
-        expect([r.status, yield* json(r)]).toEqual([status, result])
+        expect([r.status, yield* json(r)]).toStrictEqual([status, result])
       }
     }).pipe(Effect.provide(appLayer()))
   )
@@ -50,7 +50,7 @@ describe("endpoint access", () => {
         [`Basic  ${key}`, anonymous],
       ] as const) {
         const r = yield* app.call("public", { headers: { authorization } })
-        expect([authorization.slice(0, 10), r.status, yield* json(r)]).toEqual([
+        expect([authorization.slice(0, 10), r.status, yield* json(r)]).toStrictEqual([
           authorization.slice(0, 10),
           200,
           result,
@@ -63,7 +63,7 @@ describe("endpoint access", () => {
     Effect.gen(function* () {
       const app = yield* open()
       const r = yield* app.send("missing/private")
-      expect([r.status, yield* json(r)]).toEqual([401, unauthorized])
+      expect([r.status, yield* json(r)]).toStrictEqual([401, unauthorized])
     }).pipe(Effect.provide(appLayer()))
   )
 })
@@ -82,14 +82,14 @@ describe("thread access policy", () => {
       const { headers } = yield* credential
       for (const h of [{}, headers]) {
         const r = yield* app.call("private", { method: "POST", headers: h, body: "oversized input" })
-        expect([r.status, yield* json(r)]).toEqual(
+        expect([r.status, yield* json(r)]).toStrictEqual(
           "authorization" in h ? [403, body("forbidden", "Thread access denied.")] : [401, unauthorized]
         )
       }
       expect(yield* ThreadStore.use((s) => s.getValue(app.id, "private-called"))).toBeNull()
       const r = yield* app.call("public", { headers })
-      expect([r.status, yield* json(r)]).toEqual([200, { ...identified, threadAccess: false }])
-      expect(seen).toEqual([
+      expect([r.status, yield* json(r)]).toStrictEqual([200, { ...identified, threadAccess: false }])
+      expect(seen).toStrictEqual([
         ["key:operator", app.id],
         ["key:operator", app.id],
       ])

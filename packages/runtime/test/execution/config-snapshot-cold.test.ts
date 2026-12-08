@@ -113,12 +113,12 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
             ),
         })
       )
-      expect(resolve.mock.calls.filter(([kind]) => kind === "prompt" || kind === "model")).toEqual([])
+      expect(resolve.mock.calls.filter(([kind]) => kind === "prompt" || kind === "model")).toStrictEqual([])
     } finally {
       resolve.mockRestore()
     }
     expect(yield* store.getValue(removed.id, "committed")).toBe(true)
-    expect(classified).toEqual(
+    expect(classified).toStrictEqual(
       [
         "first-agent",
         "other-agent",
@@ -148,9 +148,9 @@ for (const entry of entries) {
           config,
           Effect.gen(function* () {
             yield* firstWrite(prior)
-            expect(births).toEqual([])
+            expect(births).toStrictEqual([])
             const root = yield* createThread("assistant")
-            expect(births).toEqual([root.id])
+            expect(births).toStrictEqual([root.id])
           }),
           Layer.succeedContext(database)
         )

@@ -97,7 +97,7 @@ const claimSiblings = () =>
       yield* settled(first)
       const pid = yield* fromPeer(gate, db, second)
       expect(yield* exists(at(`request-${pid}-1.json`))).toBe(true)
-      expect({ local: yield* resultOf(first), remote: yield* resultOf(second) }).toEqual({
+      expect({ local: yield* resultOf(first), remote: yield* resultOf(second) }).toStrictEqual({
         local: capped,
         remote: capped,
       })
@@ -137,7 +137,7 @@ describe("durable tree settings", () => {
               "SELECT q.seq,t.* FROM queue q JOIN threads t ON t.id=q.thread_id WHERE t.id=?",
               [root]
             )
-            expect(old?.seq).toEqual(expect.any(Number))
+            expect(old?.seq).toStrictEqual(expect.any(Number))
             visible = old
             yield* supervisor.send(first, "replace the cap", {
               stepCap: 1,
@@ -153,7 +153,7 @@ describe("durable tree settings", () => {
           yield* Fiber.join(older)
           const pid = yield* fromPeer(gate, db, second)
           expect(yield* exists(at(`request-${pid}-1.json`))).toBe(true)
-          expect({ claim: yield* resultOf(second), seq: (yield* row(root))?.settings_seq }).toEqual({
+          expect({ claim: yield* resultOf(second), seq: (yield* row(root))?.settings_seq }).toStrictEqual({
             claim: capped,
             seq: newerSeq,
           })

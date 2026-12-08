@@ -43,7 +43,7 @@ function threadCredentials() {
     expect({
       calls,
       routes: provider.requests.map(({ request, config }) => [request.context, config.baseUrl, config.apiKey]),
-    }).toEqual({
+    }).toStrictEqual({
       calls: ["done", "done", "done"],
       routes: [
         ["first", endpoints[0], "fixture-first-credential"],
@@ -78,7 +78,7 @@ function liveSlots() {
     expect({
       calls,
       credentials: provider.requests.map(({ config, request }) => [config.apiKey, request.context]),
-    }).toEqual({
+    }).toStrictEqual({
       calls: ["done", "done"],
       credentials: [
         ["fixture-live-one", "[redacted]"],
@@ -137,7 +137,7 @@ function mixedScopes() {
         config.apiKey,
         config.signingKey,
       ]),
-    }).toEqual({
+    }).toStrictEqual({
       calls: ["SetupError", "SetupError", "done", "SetupError"],
       configs: [
         ["https://thread.invalid", "https://thread-upload.invalid", "fixture-local-credential", "fixture-local-signer"],
@@ -159,7 +159,7 @@ function processRotation() {
       variable.set(value)
       yield* Effect.promise(() => state.decide(optionsFor(provider.factory)))
     }
-    expect(provider.requests.map(({ config }) => config.timeout)).toEqual([101, 202])
+    expect(provider.requests.map(({ config }) => config.timeout)).toStrictEqual([101, 202])
   }).pipe(
     Effect.ensuring(Effect.sync(variable.restore)),
     Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { configProvider: commandEnvironment }))
@@ -201,10 +201,12 @@ function reusedOptions() {
       resume.release()
       spy.mockRestore()
     }
-    expect({ first: first.requests.map(({ config }) => config.timeout), second: second.requests.length }).toEqual({
-      first: [100],
-      second: 0,
-    })
+    expect({ first: first.requests.map(({ config }) => config.timeout), second: second.requests.length }).toStrictEqual(
+      {
+        first: [100],
+        second: 0,
+      }
+    )
   }).pipe(Effect.provide(decisionLayer))
 }
 
@@ -229,7 +231,7 @@ function editedOptions() {
       sent,
       requests: first.requests.map(({ request }) => [request.model, request.questions.route]),
       second: second.requests.length,
-    }).toEqual({
+    }).toStrictEqual({
       sent: ["done", "done"],
       requests: Array.from({ length: 2 }, () => ["fixture-model", requestFor().questions.route]),
       second: 0,
@@ -281,7 +283,7 @@ function ancestorCopies() {
       propagated,
       transferred,
       routes: provider.requests.map(({ config }) => [config.baseUrl, config.apiKey]),
-    }).toEqual({
+    }).toStrictEqual({
       propagated: {
         allInherited: "done",
         childDestination: "SetupError",
@@ -342,7 +344,7 @@ function unknownOrigin() {
     const known = yield* Effect.promise(decide)
     const sql = yield* SqlClient
     yield* sql`UPDATE thread_env SET origin = NULL WHERE thread_id = ${state.threadId} AND name = ${KEY_NAME}`
-    expect({ known, unknown: yield* Effect.promise(decide), sent: provider.requests.length }).toEqual({
+    expect({ known, unknown: yield* Effect.promise(decide), sent: provider.requests.length }).toStrictEqual({
       known: "done",
       unknown: "SetupError",
       sent: 1,
@@ -362,7 +364,7 @@ function originPairs() {
       ancestors,
       transfers,
       routes: provider.requests.map(({ config }) => [config.baseUrl, config.apiKey]),
-    }).toEqual({
+    }).toStrictEqual({
       ancestors: {
         parentAtParent: "SetupError",
         parentAtChild: "SetupError",
@@ -428,7 +430,7 @@ describe("decision provider", () => {
           )
         )
       }
-      expect({ calls, decision: decision.requests, chat: chat.requests }).toEqual({
+      expect({ calls, decision: decision.requests, chat: chat.requests }).toStrictEqual({
         calls: ["SetupError", "SetupError", "SetupError"],
         decision: [],
         chat: [],

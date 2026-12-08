@@ -55,7 +55,7 @@ describe("a queued agent prepares with its own variable declarations", () => {
         await expect(owner.send(thread, "go")).resolves.toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(helperProvider.requests).toHaveLength(1)
         const [system, ...chat] = helperProvider.requests[0]?.messages ?? []
-        expect(system).toEqual({ role: "system", content: `Helper region: ${helperRegion}` })
+        expect(system).toStrictEqual({ role: "system", content: `Helper region: ${helperRegion}` })
         expect(chat).toContainEqual(expect.objectContaining({ role: "tool", content: "region=[redacted]" }))
         const requests = [...callerProvider.requests, ...helperProvider.requests]
         expect(requests).toHaveLength(3)

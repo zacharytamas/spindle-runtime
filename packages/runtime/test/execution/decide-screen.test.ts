@@ -64,7 +64,7 @@ describe("decision request", () => {
         observed(state.decide({ ...requestFor(`seen ${marker}`), provider: provider.factory }), marker)
       )
       const requests = provider.requests.map(({ request: { signal: _, ...request } }) => request)
-      expect({ outcome, requests }).toEqual({ outcome: "returned", requests: [requestFor("seen [redacted]")] })
+      expect({ outcome, requests }).toStrictEqual({ outcome: "returned", requests: [requestFor("seen [redacted]")] })
     }).pipe(Effect.provide(decisionLayer))
   )
 
@@ -152,7 +152,7 @@ function outOfPlaceRefusals() {
       outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
       return outcomes
     })
-    expect(seen).toEqual({
+    expect(seen).toStrictEqual({
       "option key in metadata": refused,
       "answer kind in metadata": refused,
       "option key as the provider's error": refused,
@@ -240,7 +240,7 @@ function notJsonRefusals() {
       disclosesSecret: false,
       message: "The decision provider returned a value that is not plain JSON data",
     }
-    expect(seen).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, fixed])))
+    expect(seen).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, fixed])))
   }).pipe(Effect.provide(decisionLayer))
 }
 
@@ -266,7 +266,10 @@ function otherKindFields() {
       outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
       return outcomes
     })
-    expect(seen).toEqual({ ...Object.fromEntries(Object.keys(cases).map((name) => [name, refused])), echoed: answer() })
+    expect(seen).toStrictEqual({
+      ...Object.fromEntries(Object.keys(cases).map((name) => [name, refused])),
+      echoed: answer(),
+    })
   }).pipe(Effect.provide(decisionLayer))
 }
 
@@ -294,7 +297,7 @@ function bothSides() {
         },
       ])
       const result = await observed(relay.decide(optionsFor(provider.factory)), late)
-      expect({ result, requests: provider.requests.length }, "target classified during dispatch").toEqual({
+      expect({ result, requests: provider.requests.length }, "target classified during dispatch").toStrictEqual({
         result: refused,
         requests: 1,
       })
@@ -322,7 +325,7 @@ function sourceRows() {
       const sent = await observed(relay.decide({ ...requestFor(`seen ${before}`), provider: provider.factory }), before)
       return { sent, returned: await observed(relay.decide(optionsFor(provider.factory)), during) }
     })
-    expect({ outcomes, context: provider.requests[0]?.request.context }).toEqual({
+    expect({ outcomes, context: provider.requests[0]?.request.context }).toStrictEqual({
       outcomes: { sent: "returned", returned: refused },
       context: requestFor("seen [redacted]").context,
     })
@@ -362,7 +365,7 @@ function suppliedEcho() {
         added: await observed(state.decide(optionsFor(added)), short),
       }
     })
-    expect(results).toEqual({ clean, supplied: echoed, added: refused })
+    expect(results).toStrictEqual({ clean, supplied: echoed, added: refused })
   }).pipe(Effect.provide(decisionLayer))
 }
 

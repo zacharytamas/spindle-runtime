@@ -57,7 +57,7 @@ describe("file database key settings", () => {
             expect(result.failure.message).not.toContain(key)
           }
           if (yield* fs.exists(db)) {
-            expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toEqual([])
+            expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toStrictEqual([])
           }
         })
       )
@@ -81,8 +81,8 @@ describe("key file binding", () => {
             openDatabase(db, snapshot.settings).pipe(Layer.provideMerge(ConfigProvider.layer(provider.config)))
           )
         )
-        expect(provider.startup.sort()).toEqual([direct, fromFile].sort())
-        expect(provider.late).toEqual([])
+        expect(provider.startup.sort()).toStrictEqual([direct, fromFile].sort())
+        expect(provider.late).toStrictEqual([])
         const row = yield* ThreadStore.use((s) => s.getEnv(id, "TOKEN")).pipe(Effect.provide(opened(db, key)))
         expect(row?.value).toBe("sealed fixture")
         const tables = yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='binding'`)
@@ -116,7 +116,7 @@ describe("CLI startup settings", () => {
             "--db",
             db,
           ]).pipe(Effect.provide(ConfigProvider.layer(config.config)))
-          expect(config.startup.filter((name) => [direct, fromFile].includes(name)).sort()).toEqual(
+          expect(config.startup.filter((name) => [direct, fromFile].includes(name)).sort()).toStrictEqual(
             [direct, fromFile].sort()
           )
           const tables = yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='binding'`)
@@ -139,7 +139,7 @@ const refusedBeforeSchema = (db: string, result: Effect.Success<ReturnType<typeo
     expect(result.code, result.err).not.toBe(0)
     expect(result.err).toMatch(/encryption key/i)
     if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db))) {
-      expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toEqual([])
+      expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toStrictEqual([])
     }
   })
 

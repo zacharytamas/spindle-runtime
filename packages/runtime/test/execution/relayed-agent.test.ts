@@ -37,7 +37,7 @@ it.effect("C21: runAgent wakes an idle child exactly once and preserves its assi
       release.release()
     }
     yield* settled(ref)
-    expect((yield* admissions(ref)).map((r) => [r.kind, JSON.parse(r.payload).agentName, r.wake])).toEqual([
+    expect((yield* admissions(ref)).map((r) => [r.kind, JSON.parse(r.payload).agentName, r.wake])).toStrictEqual([
       ["agent", "notes", 1],
     ])
     expect((yield* storedMessages(ref)).messages.map((m) => m.content)).toContain("notes reply")
@@ -75,19 +75,19 @@ it.effect("C21: a running child takes runAgent entries in admission order", () =
     yield* Effect.promise(() => entered.opened)
     try {
       const original = yield* row(ref)
-      expect(original?.flow_id).toEqual(expect.any(String))
+      expect(original?.flow_id).toStrictEqual(expect.any(String))
       yield* Effect.promise(async () => {
         await live.runAgent("notes")
         await live.runAgent("watcher")
       })
       expect((yield* row(ref))?.flow_id).toBe(original?.flow_id)
-      expect(order).toEqual([])
+      expect(order).toStrictEqual([])
     } finally {
       release.release()
     }
     yield* Fiber.join(send)
     yield* settled(ref)
-    expect(order).toEqual(["asker", "notes", "watcher"])
+    expect(order).toStrictEqual(["asker", "notes", "watcher"])
     expect((yield* row(ref))?.agent_id).toBe("asker")
   }).pipe(Effect.provide(env.layer))
 })
@@ -102,8 +102,8 @@ it.effect("C21: expired and terminated runAgent calls admit nothing", () => {
     yield* settled(ref)
     yield* Effect.promise(() => own.terminate())
     const dead = yield* Effect.promise(() => attempt(() => live.runAgent("notes")))
-    expect([late, accepted, dead]).toEqual(["HandleExpired", "done", "ThreadTerminated"])
-    expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).agentName)).toEqual(["notes"])
+    expect([late, accepted, dead]).toStrictEqual(["HandleExpired", "done", "ThreadTerminated"])
+    expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).agentName)).toStrictEqual(["notes"])
   }).pipe(Effect.provide(env.layer))
 })
 
@@ -181,11 +181,11 @@ for (const kind of ["tool", "hook", "handler"] as const) {
       } else {
         yield* sendMessage(id, "go")
       }
-      expect(observations).toEqual(["done"])
+      expect(observations).toStrictEqual(["done"])
       yield* settled(ref)
       expect(
         (yield* admissions(ref)).filter((r) => r.kind === "agent").map((r) => JSON.parse(r.payload).agentName)
-      ).toEqual(["writer/notes"])
+      ).toStrictEqual(["writer/notes"])
       expect((yield* storedMessages(ref)).messages.map((m) => m.content)).toContain("packed notes ran")
     }).pipe(Effect.provide(layer))
   })

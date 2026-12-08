@@ -61,19 +61,19 @@ const lint = (sources: readonly string[], folder: string) =>
 describe("unsafe cast ban", () => {
   it.effect("rejects double casts and casts to any or never under packages/runtime/src", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/src/probe")).toEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
     })
   )
 
   it.effect("allows narrowing, as const, satisfies, and single typed assertions", () =>
     Effect.gen(function* () {
-      expect(yield* lint(allowed, "packages/runtime/src/probe")).toEqual([])
+      expect(yield* lint(allowed, "packages/runtime/src/probe")).toStrictEqual([])
     })
   )
 
   it.effect("leaves tests free to construct invalid inputs", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/test/probe")).toEqual([])
+      expect(yield* lint(rejected, "packages/runtime/test/probe")).toStrictEqual([])
     })
   )
 })

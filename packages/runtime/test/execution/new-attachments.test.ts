@@ -90,7 +90,7 @@ describe("New file attachments", () => {
       const row = yield* toolRow(id)
       const ref = onlyRef(row)
       expect(row.tool_status).toBe("success")
-      expect(ref).toEqual({
+      expect(ref).toStrictEqual({
         type: "file",
         id: expect.any(String),
         path: expect.stringMatching(attachmentPath),
@@ -125,7 +125,7 @@ describe("New file attachments", () => {
       expect(row.tool_status).toBe("success")
       const ref = onlyRef(row)
       expect(ref).toMatchObject({ path: expect.stringMatching(attachmentPath), name: "empty.txt", size: 0 })
-      expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(new ArrayBuffer(0))
+      expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(new ArrayBuffer(0))
     }).pipe(Effect.provide(live(setup(async () => result({ name: "empty.txt", mimeType: "text/plain", data: "" })))))
   )
 
@@ -137,7 +137,7 @@ describe("New file attachments", () => {
       yield* sendMessage(id, "go")
       const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
       const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
-      expect(holding([messages, files], secret)).toEqual([])
+      expect(holding([messages, files], secret)).toStrictEqual([])
       const ref = onlyRef(yield* toolRow(id))
       expect(ref.name).toBe("[redacted]")
       expect(ref.path).toMatch(attachmentPath)
@@ -163,9 +163,9 @@ describe("New file attachments", () => {
       yield* sendMessage(id, "go")
       const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
       const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
-      expect(holding([messages, files], secret)).toEqual([])
+      expect(holding([messages, files], secret)).toStrictEqual([])
       const refs = (yield* toolRow(id)).attachments ?? []
-      expect(refs.map((ref) => ref.mimeType)).toEqual(["application/octet-stream", "application/octet-stream"])
+      expect(refs.map((ref) => ref.mimeType)).toStrictEqual(["application/octet-stream", "application/octet-stream"])
       expect(files).toContainEqual(
         expect.objectContaining({ path: refs[1]?.path, mime_type: "application/octet-stream" })
       )
@@ -205,8 +205,8 @@ describe("New file attachments", () => {
       const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
       const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
       const queue = yield* sql`SELECT * FROM queue WHERE thread_id = ${id}`
-      expect(holding([messages, files, queue], secret)).toEqual([])
-      expect(names).toEqual(["[redacted]"])
+      expect(holding([messages, files, queue], secret)).toStrictEqual([])
+      expect(names).toStrictEqual(["[redacted]"])
       const row = yield* toolRow(id)
       expect(onlyRef(row).path).toBe("/archive/[redacted]")
       expect(row.content).toMatch(/attachment|reference|path/i)
@@ -222,7 +222,7 @@ describe("New file attachments", () => {
       expect((yield* toolRow(id)).content).toContain("tool's own text")
       const refs = yield* sql`SELECT attachments FROM messages WHERE thread_id = ${id}`
       const files = yield* sql`SELECT path FROM files WHERE thread_id = ${id}`
-      expect(holding([refs, files], secret)).toEqual([])
+      expect(holding([refs, files], secret)).toStrictEqual([])
     }).pipe(Effect.provide(live(relativePathFixture())))
   )
 
@@ -250,9 +250,9 @@ describe("New file attachments", () => {
       yield* Effect.promise(() => state.setEnv("JOINED_NAMES", names))
       yield* Effect.promise(() => state.setEnv("JOINED_CONTENT", boundary))
       yield* sendMessage(id, "go")
-      expect((yield* toolRow(id)).attachments ?? []).toEqual([])
+      expect((yield* toolRow(id)).attachments ?? []).toStrictEqual([])
       const messages = yield* sql`SELECT * FROM messages WHERE thread_id = ${id}`
-      expect([...holding(messages, names), ...holding(messages, boundary)]).toEqual([])
+      expect([...holding(messages, names), ...holding(messages, boundary)]).toStrictEqual([])
     }).pipe(Effect.provide(live(fixture)))
   })
 
@@ -314,14 +314,14 @@ describe("New file attachments", () => {
           const row = yield* toolRow(id)
           expect(row.tool_status, mode).toBe("success")
           if (mode === "drop" || mode === "foreign") {
-            expect(row.attachments ?? []).toEqual(mode === "drop" ? [] : [foreign])
+            expect(row.attachments ?? []).toStrictEqual(mode === "drop" ? [] : [foreign])
             // The foreign file is the one row the test writes.
             const seeded = mode === "drop" ? 0 : 1
             expect(yield* counts(sql)).toEqual([{ entries: seeded, chunks: seeded }])
           } else {
             const ref = onlyRef(row)
             const image = mode === "redirect"
-            expect(ref).toEqual({
+            expect(ref).toStrictEqual({
               type: "file",
               path: selected,
               id: expect.any(String),
@@ -334,7 +334,7 @@ describe("New file attachments", () => {
             expect(yield* sql`SELECT path, content_id FROM files WHERE thread_id = ${id} AND is_directory = 0`).toEqual(
               [{ path: selected, content_id: ref.id }]
             )
-            expect(yield* Effect.promise(() => state.readFile(selected))).toEqual(
+            expect(yield* Effect.promise(() => state.readFile(selected))).toStrictEqual(
               image ? Uint8Array.of(120).buffer : hello
             )
             expect(
@@ -379,10 +379,10 @@ describe("New file attachments", () => {
       expect(row.attachments).toHaveLength(2)
       const [ref, stored] = row.attachments ?? []
       expect.assert(ref)
-      expect(stored).toEqual(added)
+      expect(stored).toStrictEqual(added)
       expect(ref.id).toMatch(/.+/)
       expect(yield* sql`SELECT path FROM files WHERE thread_id = ${id} AND content_id = ${ref.id}`).toHaveLength(1)
-      expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(hello)
+      expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(hello)
     }).pipe(Effect.provide(live(fixture)))
   })
 
@@ -401,7 +401,7 @@ describe("New file attachments", () => {
         expect(row).toMatchObject({ tool_status: "success", content: "original" })
         const ref = onlyRef(row)
         expect(ref).toMatchObject({ name: sample.name, mimeType: sample.mimeType, size: 5 })
-        await expect((await session.state(id)).readFile(ref.path)).resolves.toEqual(hello)
+        await expect((await session.state(id)).readFile(ref.path)).resolves.toStrictEqual(hello)
       }
     )
   })
@@ -444,10 +444,10 @@ describe("New file attachments", () => {
               ? /256\s*MiB|268435456/i
               : /\/attachments/
         )
-        expect(row.attachments ?? []).toEqual([])
-        expect(yield* counts(sql)).toEqual(before)
+        expect(row.attachments ?? []).toStrictEqual([])
+        expect(yield* counts(sql)).toStrictEqual(before)
         if (problem === "parent is a file") {
-          expect(yield* Effect.promise(() => state.readFile("/attachments"))).toEqual(
+          expect(yield* Effect.promise(() => state.readFile("/attachments"))).toStrictEqual(
             new TextEncoder().encode("kept").buffer
           )
         }
@@ -546,8 +546,8 @@ describe("New file attachments", () => {
         expect(count).toBeLessThanOrEqual(1)
       }
       if (row.tool_status === "error") {
-        expect(row.attachments ?? []).toEqual([])
-        expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
+        expect(row.attachments ?? []).toStrictEqual([])
+        expect(yield* counts(sql)).toStrictEqual([{ entries: 0, chunks: 0 }])
         // Refusing accessors is allowed; refusing ordinary new files is not.
         attachment = sample
         const plain = yield* thread
@@ -556,13 +556,13 @@ describe("New file attachments", () => {
         return
       }
       expect(row.tool_status).toBe("success")
-      expect(reads).toEqual({ data: 1, name: 1, mimeType: 1 })
+      expect(reads).toStrictEqual({ data: 1, name: 1, mimeType: 1 })
       const ref = onlyRef(row)
       expect(ref).toMatchObject({ name: sample.name, mimeType: sample.mimeType, size: hello.byteLength })
       expect(
         yield* sql`SELECT content_id, mime_type, size FROM files WHERE thread_id = ${id} AND path = ${ref.path}`
       ).toEqual([{ content_id: ref.id, mime_type: ref.mimeType, size: ref.size }])
-      expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(hello)
+      expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(hello)
     }).pipe(Effect.provide(live(fixture)))
   })
 
@@ -583,15 +583,15 @@ describe("New file attachments", () => {
       { provider: new ScriptedProvider([call, { text: "done" }]), tools: { make: outer, inner } },
       async (session, id) => {
         await session.send(id, "go")
-        expect(received).toEqual(result(sample))
-        expect(seen).toEqual([])
+        expect(received).toStrictEqual(result(sample))
+        expect(seen).toStrictEqual([])
         const rows = (await session.messages(id)).filter((m) => m.role === "tool")
         expect(rows).toHaveLength(1)
         expect(rows[0]).toMatchObject({ name: "make", tool_status: "success" })
         const ref = onlyRef(rows[0])
         const state = await session.state(id)
-        await expect(state.findFiles("**")).resolves.toEqual({ paths: [ref.path] })
-        await expect(state.readFile(ref.path)).resolves.toEqual(hello)
+        await expect(state.findFiles("**")).resolves.toStrictEqual({ paths: [ref.path] })
+        await expect(state.readFile(ref.path)).resolves.toStrictEqual(hello)
       }
     )
   })
@@ -620,7 +620,7 @@ describe("New file attachments", () => {
           yield* sql`CREATE TRIGGER refuse_queue BEFORE INSERT ON queue WHEN json_extract(NEW.payload, '$.content') = 'refused'
           BEGIN SELECT RAISE(ABORT, 'queue refused'); END`
           yield* Effect.promise(() => expect(queue("refused", sample)).rejects.toThrow())
-          expect(yield* sql`SELECT payload FROM queue WHERE thread_id = ${id}`).toEqual([])
+          expect(yield* sql`SELECT payload FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
           expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
           yield* Effect.promise(() => queue("enclosed", sample))
           const rows = yield* sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id = ${id}`
@@ -631,7 +631,7 @@ describe("New file attachments", () => {
           const entry = JSON.parse(payload)
           const [ref] = entry.attachments as AttachmentRef[]
           expect.assert(ref)
-          expect(entry).toEqual({
+          expect(entry).toStrictEqual({
             role: "user",
             content: "enclosed",
             attachments: [
@@ -653,9 +653,9 @@ describe("New file attachments", () => {
         yield* Fiber.join(sending)
         yield* (yield* ThreadSupervisor).settled(id)
         const delivered = (yield* storedMessages(id)).messages.find((row) => row.content === "enclosed")
-        expect(delivered?.attachments).toEqual(queued)
+        expect(delivered?.attachments).toStrictEqual(queued)
         const ref = onlyRef(delivered)
-        expect(yield* Effect.promise(() => state.readFile(ref.path))).toEqual(hello)
+        expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(hello)
       }).pipe(Effect.provide(live({ provider })))
     }
   )
@@ -674,7 +674,7 @@ describe("New file attachments", () => {
       expect.assert(row, "expected the queue row")
       const [ref] = JSON.parse(row.payload).attachments as AttachmentRef[]
       expect(ref).toMatchObject({ path: expect.stringMatching(attachmentPath), name: "empty.txt", size: 0 })
-      expect(yield* Effect.promise(() => state.readFile(ref?.path ?? ""))).toEqual(new ArrayBuffer(0))
+      expect(yield* Effect.promise(() => state.readFile(ref?.path ?? ""))).toStrictEqual(new ArrayBuffer(0))
     }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) })))
   )
 
@@ -689,7 +689,7 @@ describe("New file attachments", () => {
       )
       const queue = yield* sql`SELECT * FROM queue WHERE thread_id = ${id}`
       const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
-      expect(holding([queue, files], secret)).toEqual([])
+      expect(holding([queue, files], secret)).toStrictEqual([])
       const [ref] = JSON.parse(String(queue[0]?.payload)).attachments as AttachmentRef[]
       expect(ref?.mimeType).toBe("application/octet-stream")
       expect(files).toContainEqual(expect.objectContaining({ path: ref?.path, mime_type: "application/octet-stream" }))
@@ -714,7 +714,7 @@ describe("New file attachments", () => {
           expired: () => expired,
         })
         .pipe(Effect.provideService(Statement.CurrentTransformer, expireOnChunk), Effect.result)
-      expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
+      expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
       expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
       expect(admission).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
     }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) })))
@@ -788,7 +788,7 @@ describe("New file attachments", () => {
         attempt(() => state.queueMessage({ role: "user", content: "unreadable", attachments: [attachment] }))
       )
       expect(admission).toBe("QueueRefused")
-      expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toEqual([])
+      expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
     }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) })))
   )
 
@@ -807,10 +807,10 @@ describe("New file attachments", () => {
         await state.unlinkFile(deleted.path)
         await state.writeFile(replaced.path, "other", "text/csv")
         await expect(state.readFile(moved.path)).resolves.toBeNull()
-        await expect(state.readFile("/moved")).resolves.toEqual(hello)
+        await expect(state.readFile("/moved")).resolves.toStrictEqual(hello)
         await expect(state.readFile(deleted.path)).resolves.toBeNull()
-        await expect(state.readFile(replaced.path)).resolves.toEqual(new TextEncoder().encode("other").buffer)
-        expect(firstToolResult(await session.messages(id))?.attachments).toEqual(before)
+        await expect(state.readFile(replaced.path)).resolves.toStrictEqual(new TextEncoder().encode("other").buffer)
+        expect(firstToolResult(await session.messages(id))?.attachments).toStrictEqual(before)
       }
     )
   })
@@ -841,7 +841,7 @@ describe("New file attachments", () => {
         const retry = yield* thread
         yield* sendMessage(retry.id, "go")
         const ref = onlyRef(yield* toolRow(retry.id))
-        expect(yield* Effect.promise(() => retry.state.readFile(ref.path))).toEqual(hello)
+        expect(yield* Effect.promise(() => retry.state.readFile(ref.path))).toStrictEqual(hello)
       }).pipe(Effect.provide(live(fixture)))
     }
   )

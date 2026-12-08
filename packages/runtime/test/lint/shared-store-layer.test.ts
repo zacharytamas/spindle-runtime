@@ -44,11 +44,11 @@ describe("shared storeAt and inMemory layers", () => {
       localSites(
         "const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename }))))"
       )
-    ).toEqual(["1:storeAt"])
+    ).toStrictEqual(["1:storeAt"])
     expect(
       localSites('const inMemory = () => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))')
-    ).toEqual(["1:inMemory"])
-    expect(localSites('import { inMemory, storeAt } from "#runtime/test/store/contract-fixtures.ts"')).toEqual([])
+    ).toStrictEqual(["1:inMemory"])
+    expect(localSites('import { inMemory, storeAt } from "#runtime/test/store/contract-fixtures.ts"')).toStrictEqual([])
   })
 
   it.effect("forbids local storeAt or inMemory outside the shared fixture and the M4-2 queue suite", () =>
@@ -69,7 +69,7 @@ describe("shared storeAt and inMemory layers", () => {
           }),
         { concurrency: "unbounded" }
       )
-      expect(findings.flat()).toEqual([])
+      expect(findings.flat()).toStrictEqual([])
     }).pipe(Effect.provide(PlatformLive))
   )
 })

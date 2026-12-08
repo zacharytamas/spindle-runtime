@@ -141,7 +141,7 @@ const auditBirths = SqlClient.use((sql) =>
 
 function assertShape(owner: string, tree: Tree) {
   const direct = tree.filter((t) => t.parent_id === owner)
-  expect(direct.map((t) => [t.side, t.relationship, t.thread_name, t.description])).toEqual([
+  expect(direct.map((t) => [t.side, t.relationship, t.thread_name, t.description])).toStrictEqual([
     ["a", "branch", names.LABEL, names.ABOUT],
     ["a", "hidden_leaf", "hidden_leaf", ""],
     ["b", "last", "last", "for [redacted]"],
@@ -149,11 +149,11 @@ function assertShape(owner: string, tree: Tree) {
   const [first] = direct
   expect.assert(first)
   const group = first.spawn_group_id
-  expect(group).toEqual(expect.any(String))
-  expect(direct.map((t) => t.spawn_group_id)).toEqual([group, group, group])
+  expect(group).toStrictEqual(expect.any(String))
+  expect(direct.map((t) => t.spawn_group_id)).toStrictEqual([group, group, group])
   const nested = tree.filter((t) => t.parent_id === first.id)
   expect(nested).toMatchObject([{ side: "a", relationship: "leaf", thread_name: names.LABEL }])
-  expect(nested[0]?.spawn_group_id).toEqual(expect.any(String))
+  expect(nested[0]?.spawn_group_id).toStrictEqual(expect.any(String))
   expect(nested[0]?.spawn_group_id).not.toBe(group)
   return [...direct, ...nested]
 }
@@ -175,7 +175,7 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
         ["messages", "thread_id"],
         ["queue", "thread_id"],
       ]) {
-        expect(yield* query(filename, `SELECT * FROM ${table} WHERE ${key}=?`, [t.id])).toEqual([])
+        expect(yield* query(filename, `SELECT * FROM ${table} WHERE ${key}=?`, [t.id])).toStrictEqual([])
       }
       expect(yield* query(filename, "SELECT key,value FROM kv WHERE thread_id=? ORDER BY key", [t.id])).toEqual([
         { key: "parent_saw_me", value: JSON.stringify(t.parent_id) },
@@ -193,7 +193,7 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
         ["name", "value", "type", "transfer"],
         (r) => r.thread_id === thread?.id
       )
-      expect(values).toEqual(
+      expect(values).toStrictEqual(
         Object.entries(expected)
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([name, value]) => ({
@@ -211,10 +211,10 @@ function assertHooks(owner: string, tree: Tree, observed: ReturnType<typeof hook
   for (const id of [owner, ...spawned.map((t) => String(t.id))]) {
     const direct = tree.filter((t) => t.parent_id === id)
     const [start, ...rest] = observed.snapshots.filter((s) => s.id === id)
-    expect(rest).toEqual([])
-    expect(start?.children).toEqual(direct.map((t) => t.id))
-    expect(start?.tree.map((t) => t.id)).toEqual(tree.map((t) => t.id))
-    expect(observed.events.filter((e) => e === `start ${id}` || e.startsWith(`${id} saw `))).toEqual([
+    expect(rest).toStrictEqual([])
+    expect(start?.children).toStrictEqual(direct.map((t) => t.id))
+    expect(start?.tree.map((t) => t.id)).toStrictEqual(tree.map((t) => t.id))
+    expect(observed.events.filter((e) => e === `start ${id}` || e.startsWith(`${id} saw `))).toStrictEqual([
       `start ${id}`,
       ...direct.map((t) => `${id} saw ${t.id}`),
     ])
@@ -274,7 +274,7 @@ for (const entry of ["root", "manual"] as const) {
         }
         expect(yield* query(filename, "SELECT id FROM threads")).toEqual(root ? [{ id: root }] : [])
         for (const table of ["subagents", "thread_env", "queue"]) {
-          expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+          expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
         }
         if (entry === "manual") {
           expect(failure).toMatchObject({
@@ -300,7 +300,7 @@ it.live(
       const issues = z
         .array(z.object({ code: z.string(), message: z.string(), severity: z.string() }))
         .parse(JSON.parse(cli.out.join("\n")))
-      expect(issues.filter((i) => i.severity === "error" && i.code !== "subagent_immediate_cycle")).toEqual([])
+      expect(issues.filter((i) => i.severity === "error" && i.code !== "subagent_immediate_cycle")).toStrictEqual([])
       const errors = issues.filter((i) => i.severity === "error" && i.code === "subagent_immediate_cycle")
       expect(errors.some((i) => i.message.includes("standardagent-cycles/solo"))).toBe(true)
       expect(
@@ -332,7 +332,7 @@ for (const entry of ["root", "manual"] as const) {
         }
         expect(yield* query(filename, "SELECT id FROM threads")).toEqual(root ? [{ id: root }] : [])
         for (const table of ["subagents", "thread_env", "queue"]) {
-          expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+          expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
         }
         expect(message).toMatch(/cycl/i)
       }).pipe(
@@ -348,7 +348,7 @@ it.live(
     withDatabaseFile((filename) =>
       Effect.gen(function* () {
         const errors = (yield* validate).issues.filter((i) => i.severity === "error")
-        expect(errors).toEqual([])
+        expect(errors).toStrictEqual([])
         const { id } = yield* createThread("hub")
         yield* quiet(id)
         const leaves = yield* query(filename, "SELECT reference FROM subagents WHERE agent='leaf'")
@@ -420,7 +420,7 @@ const killAt = (s: Effect.Success<typeof crashProject>, cut: "inside" | "start",
 const integrity = (db: string) =>
   Effect.gen(function* integrity() {
     expect(yield* query(db, "PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }])
-    expect(yield* query(db, "PRAGMA foreign_key_check")).toEqual([])
+    expect(yield* query(db, "PRAGMA foreign_key_check")).toStrictEqual([])
   })
 for (const entry of ["root", "manual"] as const) {
   it.live(
@@ -438,10 +438,10 @@ for (const entry of ["root", "manual"] as const) {
         const args = root
           ? ["send", root, "-m", "create", ...s.flags("manual.json")]
           : ["run", "hub", "-m", "go", ...s.flags("normal.json")]
-        expect(yield* killAt(s, "inside", args)).toEqual([])
+        expect(yield* killAt(s, "inside", args)).toStrictEqual([])
         expect(yield* query(s.db, "SELECT id FROM threads")).toEqual(root ? [{ id: root }] : [])
-        expect(yield* rowsOf(s.db)).toEqual([])
-        expect(yield* query(s.db, "SELECT * FROM thread_env")).toEqual([])
+        expect(yield* rowsOf(s.db)).toStrictEqual([])
+        expect(yield* query(s.db, "SELECT * FROM thread_env")).toStrictEqual([])
         yield* integrity(s.db)
       }).pipe(Effect.timeout("38 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
     45_000
@@ -463,7 +463,7 @@ it.live(
     Effect.gen(function* () {
       const s = yield* crashProject
       const atCut = yield* killAt(s, "start", ["run", "hub", "-m", "go", ...s.flags("normal.json")])
-      expect(atCut.map((t) => t.relationship).sort()).toEqual(["hub_branch", "hub_leaf", "sibling"])
+      expect(atCut.map((t) => t.relationship).sort()).toStrictEqual(["hub_branch", "hub_leaf", "sibling"])
       const rows = yield* recoveryState(s.db)
       expect(rows).toHaveLength(3)
       for (const row of rows) {
@@ -483,7 +483,7 @@ it.live(
         const open = yield* spindle(s.gate, ["send", root, "-m", message, ...s.flags("normal.json")])
         expect(yield* open.exit, open.err.join("\n")).toBe(0)
         const state = yield* recoveryState(s.db)
-        expect(state.map((r) => r.id)).toEqual(rows.map((r) => r.id))
+        expect(state.map((r) => r.id)).toStrictEqual(rows.map((r) => r.id))
         for (const row of state) {
           expect(row).toMatchObject({
             starts: JSON.stringify([row.id]),
@@ -494,7 +494,7 @@ it.live(
           })
         }
         if (first) {
-          expect(state).toEqual(first)
+          expect(state).toStrictEqual(first)
         }
         first = state
       }
@@ -554,16 +554,16 @@ it.live(
           const rows = yield* query(filename, "SELECT reference,agent,spawn_group_id FROM subagents ORDER BY rowid")
           expect(rows).toMatchObject([{ agent: "responder" }, { agent: "leaf", spawn_group_id: expect.any(String) }])
           if (original) {
-            expect(rows).toEqual(original)
+            expect(rows).toStrictEqual(original)
           }
           original = rows
         }
         const handoff = yield* invoke(id, "other")
         expect(handoff, handoff.error).toMatchObject({ status: "success" })
         expect(yield* query(filename, "SELECT agent_id FROM threads WHERE id=?", [id])).toEqual([{ agent_id: "other" }])
-        expect(yield* query(filename, "SELECT reference,agent,spawn_group_id FROM subagents ORDER BY rowid")).toEqual(
-          original
-        )
+        expect(
+          yield* query(filename, "SELECT reference,agent,spawn_group_id FROM subagents ORDER BY rowid")
+        ).toStrictEqual(original)
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
     }).pipe(Effect.timeout("20 seconds")),
   25_000
@@ -584,11 +584,11 @@ it.live(
         JSON.stringify({ responses: [{ toolCalls: [createCall("asker", "one", {})] }, { text: "done" }] })
       )
       const args = ["send", String(parent.id), "-m", "create", ...s.flags("ordinary.json")]
-      expect(yield* killAt(s, "inside", args, "asker")).toEqual([])
-      expect(yield* rowsOf(s.db)).toEqual([])
+      expect(yield* killAt(s, "inside", args, "asker")).toStrictEqual([])
+      expect(yield* rowsOf(s.db)).toStrictEqual([])
       const committed = yield* killAt(s, "start", args, "asker")
       expect(committed).toMatchObject([{ relationship: "asker", initialized_at: null }])
-      expect(yield* rowsOf(s.db)).toEqual(committed)
+      expect(yield* rowsOf(s.db)).toStrictEqual(committed)
     }).pipe(Effect.timeout("45 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   50_000
 )
@@ -611,9 +611,9 @@ it.effect("a manual create fences the parent after inserting its immediate desce
         )
       )
       expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
-      expect(yield* rowsOf(filename)).toEqual([])
+      expect(yield* rowsOf(filename)).toStrictEqual([])
       for (const table of ["thread_env", "queue"]) {
-        expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+        expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
       }
       expect(problem).toMatch(/flow|superseded|expired|authority|execution.*ended|lost the execution/i)
     }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename })))
@@ -667,7 +667,7 @@ it.live(
         }).pipe(Effect.provide(layer(false)))
         const [branch] = yield* query(filename, "SELECT id,initialized_at FROM threads WHERE agent_id='branch'")
         const [leaf] = yield* query(filename, "SELECT id FROM threads WHERE agent_id='leaf'")
-        expect(branch?.initialized_at).toEqual(expect.any(Number))
+        expect(branch?.initialized_at).toStrictEqual(expect.any(Number))
         expect(yield* query(filename, "SELECT key,value FROM kv WHERE thread_id=?", [branch?.id])).toEqual([
           { key: "announced", value: JSON.stringify({ leaf: leaf?.id, initialized: null }) },
         ])

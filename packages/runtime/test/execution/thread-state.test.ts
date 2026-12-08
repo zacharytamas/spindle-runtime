@@ -178,9 +178,9 @@ describe("ThreadState", () => {
         execution: null,
         nonFunctions: [],
       }
-      expect(inspect(await session.state(thread))).toEqual(expected)
+      expect(inspect(await session.state(thread))).toStrictEqual(expected)
       await session.send(thread, "go")
-      expect(active).toEqual({
+      expect(active).toStrictEqual({
         ...expected,
         execution: [...executionMembers].sort(),
       })
@@ -190,13 +190,13 @@ describe("ThreadState", () => {
   it("returns the documented empty values on an unused root thread", async () => {
     await using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, thread) => {
       const state = await session.state(thread)
-      await expect(state.getMessages()).resolves.toEqual({ messages: [], total: 0, hasMore: false })
+      await expect(state.getMessages()).resolves.toStrictEqual({ messages: [], total: 0, hasMore: false })
       await expect(state.getMessage("missing")).resolves.toBeNull()
       await expect(state.deleteMessage("missing")).resolves.toBe(false)
       await expect(state.getValue("missing")).resolves.toBeNull()
       await expect(state.getChildThread("missing")).resolves.toBeNull()
       await expect(state.getParentThread()).resolves.toBeNull()
-      expect(state.children).toEqual([])
+      expect(state.children).toStrictEqual([])
       await expect(state.user()).resolves.toBeNull()
       await expect(state.envType("missing")).resolves.toBe("secret")
     })
@@ -236,9 +236,9 @@ describe("ThreadState", () => {
     const session = await spindleDriver.load({ agents: [], prompts: [], models: [] })
     try {
       const state = await session.state(await session.createThread("assistant"))
-      expect(state.getAgentNames()).toEqual([])
-      expect(state.getPromptNames()).toEqual([])
-      expect(state.getModelNames()).toEqual([])
+      expect(state.getAgentNames()).toStrictEqual([])
+      expect(state.getPromptNames()).toStrictEqual([])
+      expect(state.getModelNames()).toStrictEqual([])
     } finally {
       await session.close()
     }
@@ -250,8 +250,8 @@ describe("ThreadState", () => {
       await expect(state.setStatus("ready")).resolves.toBeUndefined()
       const message = await state.injectMessage({ role: "user", content: "note" })
       expect(message).toMatchObject({ silent: false, metadata: {}, prompt: null })
-      expect((await state.getMessages()).messages).toEqual([message])
-      await expect(state.updateMessage(message.id, {})).resolves.toEqual(message)
+      expect((await state.getMessages()).messages).toStrictEqual([message])
+      await expect(state.updateMessage(message.id, {})).resolves.toStrictEqual(message)
       expect(state.instanceEnv).toBeTypeOf("function")
       await expect(state.instanceEnv?.("missing")).resolves.toBeUndefined()
       await expect(state.env("missing")).rejects.toThrow("has no value")
@@ -351,7 +351,10 @@ describe("ThreadState", () => {
         const { outcome } = yield* sendMessage(id, "go", { secrets, retries: 0, stepCap: 1 })
         expect(secrets.has("prompt-marker")).toBe(true)
         expect(secrets.has("entry-marker")).toBe(true)
-        expect(providerA.requests[0]?.messages[0]).toEqual({ role: "system", content: "System text with [redacted]" })
+        expect(providerA.requests[0]?.messages[0]).toStrictEqual({
+          role: "system",
+          content: "System text with [redacted]",
+        })
         expect(outcome).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 1 })
         expect(providerB.requests).toHaveLength(0)
         expect(providerA.requests).toHaveLength(1)
@@ -371,7 +374,7 @@ describe("ThreadState", () => {
       const state = yield* stateAtRest(id)
       yield* Effect.promise(() => state.injectMessage({ role: "user", content: "marker-one" }))
       const stored = yield* Effect.promise(() => state.getMessages())
-      expect(stored.messages.map((message) => message.content)).toEqual(["[redacted]"])
+      expect(stored.messages.map((message) => message.content)).toStrictEqual(["[redacted]"])
     }).pipe(
       Effect.provide(
         Layer.mergeAll(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
@@ -426,9 +429,9 @@ describe("ThreadState", () => {
             (value) => ({ resolved: value }),
             () => ({ rejected: true })
           )
-        await expect(settle("SPINDLE_PRESENT")).resolves.toEqual({ resolved: "present value" })
-        await expect(settle("SPINDLE_ABSENT")).resolves.toEqual({ resolved: undefined })
-        await expect(settle("SPINDLE_UNREADABLE")).resolves.toEqual({ rejected: true })
+        await expect(settle("SPINDLE_PRESENT")).resolves.toStrictEqual({ resolved: "present value" })
+        await expect(settle("SPINDLE_ABSENT")).resolves.toStrictEqual({ resolved: undefined })
+        await expect(settle("SPINDLE_UNREADABLE")).resolves.toStrictEqual({ rejected: true })
         await expect(state.env("SPINDLE_UNREADABLE")).rejects.toThrow("read failed")
         await expect(state.env("SPINDLE_ABSENT")).rejects.toThrow("has no value")
       })
@@ -492,16 +495,16 @@ describe("ThreadState", () => {
       const ids = async (options?: Parameters<ThreadState["getMessages"]>[0]) =>
         (await state.getMessages(options)).messages.map((message) => message.id)
       // Messages section 2.1 (specification/threads/messages.md:98): order is 'asc' or 'desc', and 'desc' is the default.
-      await expect(ids({ order: "asc" })).resolves.toEqual([first.id, second.id])
-      await expect(ids({ order: "desc" })).resolves.toEqual([second.id, first.id])
-      await expect(ids({})).resolves.toEqual([second.id, first.id])
-      await expect(ids()).resolves.toEqual([second.id, first.id])
+      await expect(ids({ order: "asc" })).resolves.toStrictEqual([first.id, second.id])
+      await expect(ids({ order: "desc" })).resolves.toStrictEqual([second.id, first.id])
+      await expect(ids({})).resolves.toStrictEqual([second.id, first.id])
+      await expect(ids()).resolves.toStrictEqual([second.id, first.id])
       const calls = {
         sideways: () => Reflect.apply(state.getMessages, state, [{ order: "sideways" }]),
         uppercase: () => Reflect.apply(state.getMessages, state, [{ order: "ASC" }]),
         number: () => Reflect.apply(state.getMessages, state, [{ order: 1 }]),
       }
-      await expect(refusals(calls)).resolves.toEqual(allRefused(calls))
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
     })
   })
 
@@ -524,11 +527,11 @@ describe("ThreadState", () => {
         "setValue(42)": () => Reflect.apply(state.setValue, state, [42, "stored"]),
         "setValue(null)": () => Reflect.apply(state.setValue, state, [null, "stored"]),
       }
-      await expect(refusals(calls)).resolves.toEqual(allRefused(calls))
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
       // A refused write stores nothing under the key that the number or null would become as text.
       await expect(state.getValue("42")).resolves.toBeNull()
       await expect(state.getValue("null")).resolves.toBeNull()
-      await expect(state.getMessage(message.id)).resolves.toEqual(message)
+      await expect(state.getMessage(message.id)).resolves.toStrictEqual(message)
       await expect(state.deleteMessage(doomed.id)).resolves.toBe(true)
       await expect(state.getMessage(doomed.id)).resolves.toBeNull()
       await state.setValue("key", "value")
@@ -545,10 +548,10 @@ describe("ThreadState", () => {
         "injectMessage()": () => Reflect.apply(state.injectMessage, state, []),
         "injectMessage(text)": () => Reflect.apply(state.injectMessage, state, ["hello"]),
       }
-      await expect(refusals(calls)).resolves.toEqual(allRefused(calls))
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
       expect((await state.getMessages()).total).toBe(0)
       const message = await state.injectMessage({ role: "user", content: "legal" })
-      expect((await state.getMessages()).messages).toEqual([message])
+      expect((await state.getMessages()).messages).toStrictEqual([message])
     })
   })
 
@@ -581,10 +584,10 @@ describe("ThreadState", () => {
         "updateMessage(id, metadata number)": () =>
           Reflect.apply(state.updateMessage, state, [message.id, { metadata: 42 }]),
       }
-      await expect(refusals(calls)).resolves.toEqual(allRefused(calls))
-      expect((await state.getMessages({ includeSilent: true })).messages).toEqual([message])
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
+      expect((await state.getMessages({ includeSilent: true })).messages).toStrictEqual([message])
       const silent = await state.injectMessage({ role: "system", content: "s", silent: true, metadata: { b: 2 } })
-      expect((await state.getMessages({ includeSilent: false })).messages).toEqual([message])
+      expect((await state.getMessages({ includeSilent: false })).messages).toStrictEqual([message])
       expect((await state.getMessages({ includeSilent: true })).total).toBe(2)
       await expect(state.updateMessage(silent.id, { metadata: { c: 3 } })).resolves.toMatchObject({
         metadata: { b: 2, c: 3 },
@@ -609,7 +612,7 @@ describe("ThreadState", () => {
         "setStatus(42)": () => Reflect.apply(state.setStatus, state, [42]),
         "setStatus()": () => Reflect.apply(state.setStatus, state, []),
       }
-      await expect(refusals(calls)).resolves.toEqual(allRefused(calls))
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
       await expect(state.getChildThread("missing")).resolves.toBeNull()
       await expect(state.instanceEnv?.("SPINDLE_TEST_ABSENT_VARIABLE")).resolves.toBeUndefined()
       await expect(state.envType("missing")).resolves.toBe("secret")
@@ -646,7 +649,7 @@ describe("ThreadState", () => {
       { provider, tools: { caller, noop: stubTool("Do nothing", "ok") }, prompt: { tools: ["caller"] } },
       async (session, thread) => {
         await session.send(thread, "go")
-        expect(outcomes).toEqual(
+        expect(outcomes).toStrictEqual(
           allRefused({
             "invokeTool(42, {})": 0,
             "invokeTool(noop, null)": 0,
@@ -655,7 +658,7 @@ describe("ThreadState", () => {
             "invokeTool(noop, text)": 0,
           })
         )
-        expect(legal).toEqual([
+        expect(legal).toStrictEqual([
           { status: "success", result: "ok" },
           { status: "success", result: "ok" },
         ])
@@ -711,13 +714,13 @@ describe("ThreadState", () => {
         const thread = yield* threads.createThread({ agentId: "assistant", arguments: { shirt_size: "L" } })
         yield* sendMessage(thread.id, "first")
         const rest = yield* stateAtRest(thread.id)
-        expect(rest.arguments).toEqual({ shirt_size: "L" })
-        expect(rest.context).toEqual({})
+        expect(rest.arguments).toStrictEqual({ shirt_size: "L" })
+        expect(rest.context).toStrictEqual({})
         expect(yield* sql<{ arguments: string }>`SELECT arguments FROM threads WHERE id = ${thread.id}`).toEqual([
           { arguments: '{"shirt_size":"L"}' },
         ])
         yield* sendMessage(thread.id, "second")
-        expect(seen).toEqual([
+        expect(seen).toStrictEqual([
           ["delivery", { shirt_size: "L" }, { shirt_size: "XL", fromDelivery: "yes" }],
           ["prompt", { shirt_size: "L" }, { shirt_size: "XL", fromDelivery: "yes", fromPrompt: "yes" }],
           ["tool", { shirt_size: "L" }, { shirt_size: "XL", fromDelivery: "yes", fromPrompt: "yes", fromTool: "yes" }],

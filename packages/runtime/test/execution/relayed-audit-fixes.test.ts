@@ -71,7 +71,7 @@ it.effect("B1 C43: a receipt memo miss keeps the first published result and call
     }
     const receipt = yield* Effect.promise(() => result)
     const messages = yield* Effect.promise(() => own.getMessages({ order: "asc" }))
-    expect({ receipt, calls, contents: messages.messages.map((m) => m.content) }).toEqual({
+    expect({ receipt, calls, contents: messages.messages.map((m) => m.content) }).toStrictEqual({
       receipt: ok("1"),
       calls: 1,
       contents: ["1"],
@@ -119,7 +119,7 @@ it.effect("B1 C38: a crossed message commit that misses the memo retries without
       resume.release()
     }
     const reply = yield* Effect.promise(() => write)
-    expect({ calls, content: reply.content }).toEqual({ calls: 1, content: "public message" })
+    expect({ calls, content: reply.content }).toStrictEqual({ calls: 1, content: "public message" })
   }).pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, config),
     Effect.provide(makeLayer({ ...project, prompts }))
@@ -349,7 +349,11 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
           yield* TestClock.adjust("251 millis")
           yield* Effect.promise(() => pending)
         }
-        expect({ held, created, children: (yield* SubagentStore.use((store) => store.list(ref))).length }).toEqual({
+        expect({
+          held,
+          created,
+          children: (yield* SubagentStore.use((store) => store.list(ref))).length,
+        }).toStrictEqual({
           held: false,
           created: 1,
           children: 1,
@@ -453,8 +457,8 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
     return Effect.gen(function* () {
       const { root, own, ref } = yield* family
       target = ref
-      expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toEqual(ok("done"))
-      expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+      expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toStrictEqual(ok("done"))
+      expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
       const parent = root.invokeTool("relay", {})
       let snapshot: unknown
       try {
@@ -467,7 +471,7 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
         yield* Effect.promise(() => parent)
         yield* Effect.promise(() => Promise.resolve(receipt))
       }
-      expect(snapshot).toEqual({ caller: "HandleExpired", target: "idle" })
+      expect(snapshot).toStrictEqual({ caller: "HandleExpired", target: "idle" })
     }).pipe(
       Effect.provide(
         makeLayer(
@@ -555,7 +559,7 @@ for (const position of [
         rows: (yield* Effect.promise(() => own.getMessages())).messages.length,
         first: yield* Effect.promise(() => own.getValue("count")),
         second: yield* Effect.promise(() => own.getValue("finish")),
-      }).toEqual({ content: "one message", rows: 1, first: 1, second: 1 })
+      }).toStrictEqual({ content: "one message", rows: 1, first: 1, second: 1 })
     }).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, config),
       Effect.provide(makeLayer({ ...project, prompts }))
@@ -687,7 +691,7 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
     try {
       yield* Effect.promise(() => Promise.race([admitted.opened, outcome]))
       const messages = (yield* entries(child)).filter((r) => r.kind === "message")
-      expect({ attempts, admissions: messages.length }).toEqual({ attempts: 1, admissions: 1 })
+      expect({ attempts, admissions: messages.length }).toStrictEqual({ attempts: 1, admissions: 1 })
     } finally {
       yield* ThreadSupervisor.use((s) => s.abort(ref))
       yield* TestClock.adjust("251 millis")

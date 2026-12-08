@@ -17,7 +17,7 @@ describe("server keys", () => {
         const columns = yield* sql<{ name: string }>`SELECT name FROM pragma_index_info(${name}) ORDER BY seqno`
         keys.push(columns.map((c) => c.name))
       }
-      expect(keys).toEqual(expect.arrayContaining([["hash"], ["name"]]))
+      expect(keys).toStrictEqual(expect.arrayContaining([["hash"], ["name"]]))
     }).pipe(Effect.provide(inMemory))
   )
 

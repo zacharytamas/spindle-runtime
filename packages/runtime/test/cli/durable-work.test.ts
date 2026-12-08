@@ -56,7 +56,7 @@ const openProjectAliases = () =>
           version: yield* sql`PRAGMA data_version`,
           mode: (yield* sql<{ journal_mode: string }>`PRAGMA journal_mode`)[0]?.journal_mode,
           root: (yield* sql`SELECT * FROM binding`)[0]?.project_root,
-        }).toEqual({
+        }).toStrictEqual({
           code: 1,
           message: expect.stringContaining(canonical),
           version,
@@ -98,7 +98,7 @@ describe("project binding", () => {
         expect({
           root: (yield* query(db, "SELECT * FROM binding"))[0]?.project_root,
           tree: Object.fromEntries(rows.map((row) => [row.id, row.root_id])),
-        }).toEqual({
+        }).toStrictEqual({
           root: canonical,
           tree: { r: "r", c: "r", g: "r", [created]: created },
         })
@@ -130,7 +130,7 @@ describe("project binding", () => {
           failed,
           real: yield* real.exit,
           root: (yield* query(db, "SELECT * FROM binding"))[0]?.project_root,
-        }).toEqual({
+        }).toStrictEqual({
           failed: [
             { code: 1, root: null },
             { code: 1, root: null },
@@ -166,7 +166,7 @@ describe("contention at open", () => {
           yield* sql`COMMIT`
           return { code, elapsed, message: status.err.join("\n") }
         }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db, disableWAL: true }))))
-        expect({ code: outcome.code, message: outcome.message }).toEqual({
+        expect({ code: outcome.code, message: outcome.message }).toStrictEqual({
           code: Option.some(1),
           message: expect.stringContaining("database is locked"),
         })
@@ -227,7 +227,10 @@ describe("first Ctrl-C", () => {
             .split("\n")
             .find((line) => line.includes("queued work remains"))
           const hold = "The tree stays held until the next send to it."
-          expect({ first, left }).toEqual({ first: expect.stringContaining(hold), left: expect.stringContaining(hold) })
+          expect({ first, left }).toStrictEqual({
+            first: expect.stringContaining(hold),
+            left: expect.stringContaining(hold),
+          })
           expect(session.err()).not.toContain("The next command that opens this tree starts it.")
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
       30_000
@@ -270,7 +273,7 @@ describe("first Ctrl-C under a held write lock", () => {
         expect({
           first,
           held: (yield* query(db, "SELECT work_held FROM threads WHERE id=?", [id]))[0]?.work_held,
-        }).toEqual({
+        }).toStrictEqual({
           first: expect.stringContaining("Spindle could not hold the tree"),
           held: 0,
         })
@@ -319,7 +322,7 @@ describe("chat --thread", () => {
           }
           yield* session.end
           expect(yield* session.exit, session.err()).toBe(0)
-          expect(before).toEqual(held ? { replied: 0, pending: 1, held: 1 } : { replied: 1, pending: 0, held: 0 })
+          expect(before).toStrictEqual(held ? { replied: 0, pending: 1, held: 1 } : { replied: 1, pending: 0, held: 0 })
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
       45000
     )
@@ -390,7 +393,7 @@ describe("Ctrl-C at the prompt of chat --thread", () => {
         const after = yield* rootAfter(db, id)
         yield* second.end
         expect(yield* second.exit, second.err()).toBe(0)
-        expect({ atStop, code, first: first.err(), ...after }).toEqual({
+        expect({ atStop, code, first: first.err(), ...after }).toStrictEqual({
           atStop: { held: 1, exited: false },
           code: 0,
           first: expect.stringContaining("The tree stays held until the next send to it."),
@@ -439,7 +442,7 @@ describe("chat's second Ctrl-C during a typed turn", () => {
         yield* session.end
         expect(yield* session.exit, session.err()).toBe(0)
         const after = yield* rootAfter(db, id)
-        expect({ held: after.held, pending: after.pending, peer: after.replies.at(-1) }).toEqual({
+        expect({ held: after.held, pending: after.pending, peer: after.replies.at(-1) }).toStrictEqual({
           held: 0,
           pending: [],
           peer: "ack: from the peer",

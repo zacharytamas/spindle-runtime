@@ -77,7 +77,7 @@ describe("M4-3b fix round 1, F1: a running owner merges each entry's classificat
         delivered: owner.provider.requests[1]?.messages.filter((m) => m.content === "from a peer").length,
         tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
         leaked: values.some((value) => JSON.stringify(stored).includes(value)),
-      }).toEqual({ calls: 3, delivered: 2, tool: ["echo [redacted] and [redacted]"], leaked: false })
+      }).toStrictEqual({ calls: 3, delivered: 2, tool: ["echo [redacted] and [redacted]"], leaked: false })
     }).pipe(Effect.scoped, Effect.provide(owner.layer))
   })
 })
@@ -141,7 +141,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
           sealed: (yield* ThreadStore.use((store) => store.classified(id))).includes(value),
           tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
           leaked: JSON.stringify(stored).includes(value),
-        }).toEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
+        }).toStrictEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
       }).pipe(Effect.provide(treeSetup({ byModel: { lead: { responses: script } } }, { tools: { echo } }).layer))
     })
   }
@@ -163,7 +163,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
         sealed: (yield* ThreadStore.use((store) => store.classified(ref))).includes(value),
         tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
         leaked: JSON.stringify(stored).includes(value),
-      }).toEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
+      }).toStrictEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
     }).pipe(Effect.provide(treeSetup({ byModel: { asker } }, { tools: { echo } }).layer))
   })
 })
@@ -190,7 +190,7 @@ describe("M4-3b fix round 1, F9: a failed classification read settles the claim 
         const { id } = yield* createThread("assistant")
         yield* unreadable(id)
         const exit = yield* Effect.exit(claim(id))
-        expect({ failed: exit._tag === "Failure", state: yield* runState(id) }).toEqual({
+        expect({ failed: exit._tag === "Failure", state: yield* runState(id) }).toStrictEqual({
           failed: true,
           state: "failed",
         })

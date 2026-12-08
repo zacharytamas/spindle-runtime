@@ -104,7 +104,7 @@ it.effect("a manual create transfers the winning values and display types withou
       expect(provider.requests.length).toBeGreaterThan(0)
       expect(created, created?.error).toMatchObject({ status: "success" })
       const ref = JSON.parse(created?.result ?? "{}").reference
-      expect(yield* storedRows(filename, ref)).toEqual(
+      expect(yield* storedRows(filename, ref)).toStrictEqual(
         [
           ["AGENT", "agent-AGENT", "text"],
           ["ENTRY", "entry-ENTRY", "text"],
@@ -113,7 +113,7 @@ it.effect("a manual create transfers the winning values and display types withou
           ["ROW", "stored-ROW", "text"],
         ].map(([name, value, type]) => ({ name, value, type, transfer: 1 }))
       )
-      expect(yield* query(filename, "SELECT key FROM kv WHERE thread_id=?", [ref])).toEqual([])
+      expect(yield* query(filename, "SELECT key FROM kv WHERE thread_id=?", [ref])).toStrictEqual([])
     }).pipe(Effect.provide(makeLayer(setup, { filename, instanceEnv: defaults("instance", names) })))
   })
 )
@@ -127,7 +127,7 @@ it.effect("missing transfers name every absent value and leave the whole subtree
       const result = yield* invoke(id, "subagent_create", { agent: "notebook", name: "book" })
       expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
       for (const table of ["subagents", "queue"]) {
-        expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+        expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
       }
       expect(result).toMatchObject({
         status: "error",
@@ -170,14 +170,16 @@ it.effect("ordinary create fields redact transferred text while the child keeps 
         yield* query(filename, "SELECT title,description,thread_name FROM subagents WHERE reference=?", [ref])
       ).toEqual([{ title: "book [redacted]", description: "for [redacted]", thread_name: "label [redacted]" }])
       const [thread] = yield* query(filename, "SELECT creation_arguments FROM threads WHERE id=?", [ref])
-      expect(JSON.parse(String(thread?.creation_arguments))).toEqual({
+      expect(JSON.parse(String(thread?.creation_arguments))).toStrictEqual({
         topic: "read [redacted]",
         label: "label [redacted]",
       })
       expect(yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [ref])).toEqual([
         { content: "read [redacted]" },
       ])
-      expect(yield* storedRows(filename, ref)).toEqual([{ name: "WORK_ID", value: token, type: "text", transfer: 1 }])
+      expect(yield* storedRows(filename, ref)).toStrictEqual([
+        { name: "WORK_ID", value: token, type: "text", transfer: 1 },
+      ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   })
 )
@@ -275,7 +277,7 @@ for (const mode of ["immediate", "by-name caller"] as const) {
       const rows = yield* SqlClient.use((sql) =>
         plainSelect(sql, ["value", "type", "transfer"], (r) => r.thread_id !== id)
       )
-      expect(rows).toEqual([{ value: "blue", type: "text", transfer: 1 }])
+      expect(rows).toStrictEqual([{ value: "blue", type: "text", transfer: 1 }])
     }).pipe(Effect.provide(makeLayer(setup)))
   })
 }
@@ -321,7 +323,9 @@ it.effect("a manual create transfers a value the parent committed while the chil
       })
       expect(result, result.error).toMatchObject({ status: "success" })
       const ref = JSON.parse(result.result ?? "{}").reference
-      expect(yield* storedRows(filename, ref)).toEqual([{ name: "COLOR", value: "green", type: "text", transfer: 1 }])
+      expect(yield* storedRows(filename, ref)).toStrictEqual([
+        { name: "COLOR", value: "green", type: "text", transfer: 1 },
+      ])
     }).pipe(Effect.provide(makeLayer(pageSetup(schema, { scopedEnv: ["COLOR"] }), { filename })))
   })
 )
@@ -344,7 +348,7 @@ it.effect("a create refuses an argument that a transferred value redacts before 
       })
       expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
       for (const table of ["subagents", "queue"]) {
-        expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+        expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
       }
     }).pipe(
       Effect.provide(
@@ -399,7 +403,7 @@ it.effect("a blocking singleton continues at rest without the value its launcher
       expect(second, second.error).toMatchObject({ status: "success", result: "second" })
       const [worker] = yield* query(filename, "SELECT reference FROM subagents")
       expect(yield* query(filename, "SELECT reference FROM subagents")).toHaveLength(1)
-      expect(yield* storedRows(filename, String(worker?.reference))).toEqual([
+      expect(yield* storedRows(filename, String(worker?.reference))).toStrictEqual([
         { name: "COLOR", value: "blue", type: "secret", transfer: 1 },
       ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
@@ -449,7 +453,7 @@ it.effect("a blocking singleton continues with an argument equal to the parent's
       expect(provider.requests).toHaveLength(2)
       const [worker] = yield* query(filename, "SELECT reference FROM subagents")
       expect(yield* query(filename, "SELECT reference FROM subagents")).toHaveLength(1)
-      expect(yield* storedRows(filename, String(worker?.reference))).toEqual([
+      expect(yield* storedRows(filename, String(worker?.reference))).toStrictEqual([
         { name: "COLOR", value: "blue", type: "text", transfer: 1 },
       ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
@@ -520,7 +524,9 @@ it.effect("a create whose transfers hid an argument refuses a singleton another 
       expect(hidden).toMatchObject({ status: "error", error: expect.stringContaining("Call subagent_create again") })
       const [worker] = yield* query(filename, "SELECT reference FROM subagents")
       expect(yield* query(filename, "SELECT reference FROM subagents")).toHaveLength(1)
-      expect(yield* query(filename, "SELECT payload FROM queue WHERE thread_id=?", [worker?.reference])).toEqual([])
+      expect(yield* query(filename, "SELECT payload FROM queue WHERE thread_id=?", [worker?.reference])).toStrictEqual(
+        []
+      )
       expect(
         yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [worker?.reference])
       ).toEqual([{ content: JSON.stringify({ topic: "first" }) }])
@@ -544,7 +550,7 @@ it.effect(
         })
         expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
         for (const table of ["subagents", "queue", "env_requests"]) {
-          expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+          expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
         }
       }).pipe(
         Effect.provide(
@@ -696,7 +702,7 @@ it.effect("stored results, final provider requests and observed requests redact 
           }
         }),
     })
-    expect(raw).toEqual([[token, "text"]])
+    expect(raw).toStrictEqual([[token, "text"]])
     expect.soft(provider.requests).toHaveLength(2)
     expect.soft(observed).toHaveLength(2)
     expect.soft((yield* results(id))[0]?.content).toBe(`tool [redacted] ${publicSuffix} hook [redacted]`)
@@ -1086,7 +1092,7 @@ it.effect(
         for (const thread of [id, plain, grand, scoped, underScoped, dead, underDead]) {
           const live = thread !== dead && thread !== underDead
           const inherits = live && thread !== scoped && thread !== underScoped
-          expect(yield* storedRows(filename, thread), thread).toEqual([
+          expect(yield* storedRows(filename, thread), thread).toStrictEqual([
             {
               name: "MODE",
               value: live ? "fast" : "slow",
@@ -1121,10 +1127,10 @@ it.effect("setEnv switches the scoped boundary when the child hands off to a new
       expect(handoff, handoff.error).toMatchObject({ status: "success" })
       expect((yield* (yield* ThreadStore).getThread(child)).agentId).toBe("declarer")
       yield* Effect.promise(() => parent.setEnv("WORK_ID", "second", { type: "text" }))
-      expect(before.map((r) => r.thread_id)).toEqual([id, child, grand].sort())
+      expect(before.map((r) => r.thread_id)).toStrictEqual([id, child, grand].sort())
       expect(
         yield* plainSelectAt(filename, ["value"], (r) => [child, grand].includes(r.thread_id) && r.name === "WORK_ID")
-      ).toEqual([{ value: "first" }, { value: "first" }])
+      ).toStrictEqual([{ value: "first" }, { value: "first" }])
     }).pipe(Effect.provide(makeLayer(graphSetup, { filename })))
   )
 )
@@ -1145,7 +1151,7 @@ for (const bad of ["missing_agent", "missing_tool"] as const) {
             (error) => String(error)
           )
         )
-        expect(yield* plainSelectAt(filename, ["thread_id", "value"], (r) => r.name === "MODE")).toEqual([
+        expect(yield* plainSelectAt(filename, ["thread_id", "value"], (r) => r.name === "MODE")).toStrictEqual([
           { thread_id: id, value: "before" },
         ])
         expect(result).toContain(bad)
@@ -1189,7 +1195,7 @@ it.effect("setEnv rechecks an origin that expires during the write and rolls bac
           .pipe(Effect.provideService(Statement.CurrentTransformer, expireOnWrite))
       )
       expect(expired).toBe(true)
-      expect(yield* query(filename, "SELECT * FROM thread_env")).toEqual([])
+      expect(yield* query(filename, "SELECT * FROM thread_env")).toStrictEqual([])
       expect(Result.isFailure(write) && write.failure._tag).toBe("HandleExpired")
     }).pipe(Effect.provide(makeLayer(graphSetup, { filename })))
   )
@@ -1302,7 +1308,7 @@ it.effect("a rejected descendant write rolls back the ancestor and every earlier
         )
       )
       expect(status).toBe("rejected")
-      expect(yield* plainSelectAt(filename, ["value"], (r) => r.name === "MODE")).toEqual(
+      expect(yield* plainSelectAt(filename, ["value"], (r) => r.name === "MODE")).toStrictEqual(
         Array.from({ length: 3 }, () => ({ value: "before" }))
       )
     }).pipe(Effect.provide(makeLayer(graphSetup, { filename })))
@@ -1326,7 +1332,7 @@ it.effect("reopening the same tree with a different registry uses its current sc
         const child = yield* treeNode(id, "notebook")
         const owner = yield* stateAtRest(id)
         yield* Effect.promise(() => owner.setEnv("WORK_ID", "first", { type: "text" }))
-        expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === child)).toEqual([])
+        expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === child)).toStrictEqual([])
         return { id, child }
       }).pipe(Effect.provide(layer(true)))
       const assign = (value: string) =>
@@ -1336,8 +1342,10 @@ it.effect("reopening the same tree with a different registry uses its current sc
         })
       yield* assign("second").pipe(Effect.provide(layer(false)))
       yield* assign("third").pipe(Effect.provide(layer(true)))
-      expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === child)).toEqual([{ value: "second" }])
-      expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === id)).toEqual([{ value: "third" }])
+      expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === child)).toStrictEqual([
+        { value: "second" },
+      ])
+      expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === id)).toStrictEqual([{ value: "third" }])
     })
   })
 )

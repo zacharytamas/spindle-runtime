@@ -117,8 +117,8 @@ test("finishes inbound delivery on stop and runs the pending tool once on the ne
         reason: "aborted",
         steps: 0,
       })
-      expect((await session.messages(thread)).map((m) => m.content)).toEqual(["first"])
-      expect((await session.inspect(thread)).queue.map((q) => q.kind)).toEqual(["tool"])
+      expect((await session.messages(thread)).map((m) => m.content)).toStrictEqual(["first"])
+      expect((await session.inspect(thread)).queue.map((q) => q.kind)).toStrictEqual(["tool"])
       expect(ran).toBe(0)
       expect(kept?.execution?.abortSignal.aborted).toBe(false)
       const staleWrite = () => attempt(() => kept?.injectMessage({ role: "user", content: "late" }))
@@ -127,7 +127,7 @@ test("finishes inbound delivery on stop and runs the pending tool once on the ne
       expect(ran).toBe(1)
       await (await session.state(thread)).terminate()
       await expect(staleWrite()).resolves.toMatch(/^(HandleExpired|ThreadTerminated)$/)
-      expect((await session.messages(thread)).map((m) => m.content)).toEqual(["first", null, "1", "next", "done"])
+      expect((await session.messages(thread)).map((m) => m.content)).toStrictEqual(["first", null, "1", "next", "done"])
     }
   )
 })
@@ -159,7 +159,7 @@ test("holds the delivering flow until its inbound hook returns after an abort", 
       await aborted.opened
       await (await session.state(thread)).queueMessage({ role: "user", content: "next" })
       const held = await session.inspect(thread)
-      expect(held.claim).toEqual(owner)
+      expect(held.claim).toStrictEqual(owner)
       expect(held.status.state).toBe("running")
       expect(held.queue).toHaveLength(1)
       expect(provider.requests).toHaveLength(0)
@@ -169,10 +169,10 @@ test("holds the delivering flow until its inbound hook returns after an abort", 
     await first
     await session.settled(thread)
     const stored = await session.inspect(thread)
-    expect(stored.messages.map((m) => m.content)).toEqual(["first", "next", "done"])
+    expect(stored.messages.map((m) => m.content)).toStrictEqual(["first", "next", "done"])
     expect(stored.messages[0]?.flowId).toBe(owner?.flowId)
     expect(stored.messages[1]?.flowId).not.toBe(owner?.flowId)
-    expect(stored.queue).toEqual([])
+    expect(stored.queue).toStrictEqual([])
     expect(stored.claim).toBeNull()
   })
 })

@@ -32,12 +32,12 @@ test("gives create hooks the original unstorable draft and the replacement only 
     await session.send(thread, "go")
     return (await session.messages(thread)).filter((message) => message.role === "tool")
   })
-  expect(attempts).toEqual([
+  expect(attempts).toStrictEqual([
     ["repairable", "success"],
     ["fallback", "success"],
     ["fallback", "error"],
   ])
-  expect(stored.map((m) => [m.tool_call_id, m.tool_status])).toEqual([
+  expect(stored.map((m) => [m.tool_call_id, m.tool_status])).toStrictEqual([
     ["repairable", "success"],
     ["fallback", "error"],
   ])
@@ -79,7 +79,7 @@ test("gives the next create hook the last good id when the proposed id already h
     { instanceEnv: { TOKEN: token } }
   )
   expect(generated).toHaveLength(1)
-  expect(seen).toEqual(generated)
+  expect(seen).toStrictEqual(generated)
 })
 
 test("preserves the result's error code when the same literal is redacted from its error text", async () => {
@@ -131,7 +131,7 @@ test("isolates an after-create observer's edits from the next observer", async (
     { provider: new ScriptedProvider([{ text: "reply" }]), hooks: [edit, read], prompt: { hooks: ["edit", "read"] } },
     "go"
   )
-  expect(seen).toEqual(["reply"])
+  expect(seen).toStrictEqual(["reply"])
 })
 
 test("runs a repeated hook definition once at its first position in the list", async () => {
@@ -150,7 +150,7 @@ test("runs a repeated hook definition once at its first position in the list", a
     { provider: new ScriptedProvider([{ text: "reply" }]), hooks, prompt: { hooks: ["first", "second", "first"] } },
     "go"
   )
-  expect(seen).toEqual(["first", "second"])
+  expect(seen).toStrictEqual(["first", "second"])
 })
 
 test("redacts queued arguments again when the create hook learns their value", async () => {
@@ -189,5 +189,5 @@ test("redacts queued arguments again when the create hook learns their value", a
     },
     { instanceEnv: { TOKEN: token } }
   )
-  expect(before).toEqual([JSON.stringify({ text: token })])
+  expect(before).toStrictEqual([JSON.stringify({ text: token })])
 })

@@ -16,7 +16,7 @@ describe("key settings at probe startup", () => {
         Effect.gen(function* () {
           const result = yield* launch(platformName, storeProbe, ["write", "--db", db], randomKey(), "")
           expect(result.code, result.err).not.toBe(0)
-          expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema`)).toEqual([])
+          expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema`)).toStrictEqual([])
         })
       ),
     15_000

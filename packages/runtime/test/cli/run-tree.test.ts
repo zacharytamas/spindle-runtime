@@ -165,7 +165,7 @@ for (const interrupts of [1, 2, 3]) {
             )
           })
         )
-        expect(yield* entered).toEqual([true, true])
+        expect(yield* entered).toStrictEqual([true, true])
         if (interrupts === 1) {
           yield* query(
             db,
@@ -198,7 +198,7 @@ for (const interrupts of [1, 2, 3]) {
           yield* session.end
         }
         expect(yield* session.exit).toBe(0)
-        expect(yield* query(db, "SELECT id FROM threads WHERE run_state='running'")).toEqual([])
+        expect(yield* query(db, "SELECT id FROM threads WHERE run_state='running'")).toStrictEqual([])
         expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual(
           Array.from({ length: 2 }, () => ({ run_reason: "aborted_by_user" }))
         )
@@ -330,13 +330,13 @@ scenario("decision 6 a delivery after the lead's last drain takes another model 
     }
     expect(yield* send.exit, send.err.join("\n")).toBe(0)
     const [addressed] = yield* query(db, "SELECT flow_id FROM messages WHERE thread_id=? AND content='race'", [id])
-    expect(addressed?.flow_id).toEqual(expect.any(String))
+    expect(addressed?.flow_id).toStrictEqual(expect.any(String))
     const replies = yield* query(
       db,
       "SELECT content FROM messages WHERE thread_id=? AND flow_id=? AND role='assistant' AND content IS NOT NULL ORDER BY seq",
       [id, addressed?.flow_id]
     )
-    expect(replies.map((r) => r.content)).toEqual(["Lead settled.", "Lead settled."])
+    expect(replies.map((r) => r.content)).toStrictEqual(["Lead settled.", "Lead settled."])
   })
 )
 scenario(
@@ -358,7 +358,7 @@ scenario(
       expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
       const parent = yield* threadIn(seed)
       const [child] = yield* query(db, "SELECT id FROM threads WHERE parent_id=?", [parent])
-      expect(child?.id).toEqual(expect.any(String))
+      expect(child?.id).toStrictEqual(expect.any(String))
       yield* writeScript(at("finish.json"), {
         finisher: { responses: [{ toolCalls: [call("finish", { result: "done" })] }] },
         lead: { responses: [{ text: "Parent received done." }] },
@@ -377,7 +377,7 @@ scenario(
       expect(yield* send.exit, send.err.join("\n")).toBe(0)
       expect(send.out.join("\n")).toContain("Parent received done.")
       expect(yield* query(db, "SELECT run_state FROM threads WHERE id=?", [parent])).toEqual([{ run_state: "idle" }])
-      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [parent])).toEqual([])
+      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [parent])).toStrictEqual([])
       expect(
         yield* query(db, "SELECT subagent_id FROM messages WHERE thread_id=? AND subagent_id=?", [parent, child?.id])
       ).toEqual([{ subagent_id: child?.id }])

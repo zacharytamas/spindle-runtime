@@ -78,7 +78,7 @@ describe("durable CLI timeouts", () => {
               yield* Effect.promise(() => state.queueMessage({ role: "user", content: "deadline" }))
               yield* Effect.promise(() => block.entered.opened)
               yield* TestClock.adjust(kind === "tool" ? "999 millis" : "1999 millis")
-              expect(yield* result).toEqual([])
+              expect(yield* result).toStrictEqual([])
               yield* TestClock.adjust("1 milli")
               atDeadline = yield* result
             } finally {

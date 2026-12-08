@@ -184,7 +184,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         const delivery = yield* sendMessage(thread.id, "fail")
         expect(delivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(continued).toBe(false)
-        expect(failures).toEqual([])
+        expect(failures).toStrictEqual([])
         expect(provider.requests).toHaveLength(2)
       }).pipe(
         Effect.provide(
@@ -289,7 +289,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         for (const index of [0, 2]) {
           expect(provider.requests[index]?.messages[0]?.content).toBe(host)
         }
-        expect(holding(provider.requests, childDefault)).toEqual([])
+        expect(holding(provider.requests, childDefault)).toStrictEqual([])
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -340,8 +340,8 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       const thread = yield* createThread("assistant")
       yield* sendMessage(thread.id, outerSecret)
       expect(provider.requests).toHaveLength(3)
-      expect(holding(provider.requests, outerSecret)).toEqual([])
-      expect(holding(provider.requests, childSecret)).toEqual([])
+      expect(holding(provider.requests, outerSecret)).toStrictEqual([])
+      expect(holding(provider.requests, childSecret)).toStrictEqual([])
       const rows = (yield* storedMessages(thread.id)).messages
       expect(rows.find((row) => row.tool_call_id === "sub")?.content).toBe("[redacted]")
     }).pipe(
@@ -394,7 +394,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         const queued = rows.filter((m) => m.metadata?.queued)
         expect(queued).toHaveLength(2)
         expect(queued[1]?.tool_calls).toContain("[redacted]")
-        expect(holding(queued, sensitive)).toEqual([])
+        expect(holding(queued, sensitive)).toStrictEqual([])
         expect(rows.find((m) => m.name === "private_prompt" && m.role === "tool")?.tool_status).toBe("success")
       }).pipe(
         Effect.provide(
@@ -492,13 +492,13 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       yield* TestClock.adjust("20 millis")
       const rows = (yield* storedMessages(thread.id)).messages
       const results = rows.filter((m) => m.depth === 1 && m.role === "tool")
-      expect(results.map((m) => [m.tool_call_id, m.tool_status])).toEqual([
+      expect(results.map((m) => [m.tool_call_id, m.tool_status])).toStrictEqual([
         ["completed", "success"],
         ["shared", "error"],
         ["unstarted", "error"],
       ])
       expect(results.slice(1).every((m) => m.content?.includes("timed out"))).toBe(true)
-      expect(done).toEqual([
+      expect(done).toStrictEqual([
         ["completed", "success"],
         ["shared", "error"],
         ["unstarted", "error"],
@@ -506,7 +506,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       finishSibling.release()
       finishSlow.release()
       expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
-      expect(done.slice(3)).toEqual([["shared", "success"]])
+      expect(done.slice(3)).toStrictEqual([["shared", "success"]])
       expect(
         (yield* storedMessages(thread.id)).messages.filter((m) => m.depth === 1 && m.role === "tool")
       ).toHaveLength(4)
@@ -717,7 +717,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       expect(observed.filter((id) => id === init[0]?.id)).toHaveLength(1)
       expect(retained).toBe("HandleExpired")
       expect(child.requests).toHaveLength(1)
-      expect(delivery.outcome?.modelCalls.at(-1)?.metadata).toEqual({ source: "worker" })
+      expect(delivery.outcome?.modelCalls.at(-1)?.metadata).toStrictEqual({ source: "worker" })
       expect(results.find((result) => result.status === "success")?.result).toBe("child answered")
       expect(results.find((result) => result.status === "error")?.error).toContain("step limit")
     }).pipe(Effect.provide(live))
@@ -1007,9 +1007,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           for (const id of ["c_auth", "c_req_choice", "c_missing_var", "c_cycle"]) {
             const row = stored.find((m) => m.role === "tool" && m.tool_call_id === id)
             expect(row, `expected error tool result for ${id}`).toMatchObject({ tool_status: "error", depth: 0 })
-            expect(holding(row, leakedSecret)).toEqual([])
+            expect(holding(row, leakedSecret)).toStrictEqual([])
           }
-          expect(holding(resilientOuterProvider.requests, leakedSecret)).toEqual([])
+          expect(holding(resilientOuterProvider.requests, leakedSecret)).toStrictEqual([])
         }).pipe(Effect.provide(resilientLive))
       })
     }
@@ -1159,10 +1159,10 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         expect(innerToolResult?.tool_status).toBe("success")
 
         for (const s of allSecrets) {
-          expect(holding(outerSubResult, s), `outer sub result leaked ${s}`).toEqual([])
-          expect(holding(innerToolResult, s), `inner tool result leaked ${s}`).toEqual([])
-          expect(holding(outerVerifyResult, s), `outer verify result leaked ${s}`).toEqual([])
-          expect(holding(outerProvider.requests, s), `outer provider request leaked ${s}`).toEqual([])
+          expect(holding(outerSubResult, s), `outer sub result leaked ${s}`).toStrictEqual([])
+          expect(holding(innerToolResult, s), `inner tool result leaked ${s}`).toStrictEqual([])
+          expect(holding(outerVerifyResult, s), `outer verify result leaked ${s}`).toStrictEqual([])
+          expect(holding(outerProvider.requests, s), `outer provider request leaked ${s}`).toStrictEqual([])
         }
 
         expect(stored.find((m) => m.tool_call_id === "c_short_env")?.tool_status).toBe("error")
@@ -1303,7 +1303,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         expect(validReq).toBeDefined()
         expect(observedValid).toBeDefined()
         for (const req of [validReq, observedValid]) {
-          expect(req?.messages[0]).toEqual({ role: "system", content: "Nested base. sys=[redacted]" })
+          expect(req?.messages[0]).toStrictEqual({ role: "system", content: "Nested base. sys=[redacted]" })
           expect(req?.messages.find((m) => m.role === "user" && m.content === "u=[redacted]")).toBeDefined()
           const asst = req?.messages.find((m) => m.role === "assistant")
           expect(asst).toMatchObject({
@@ -1323,11 +1323,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         const brokenRow = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_broken_model")
         expect(brokenRow).toMatchObject({ tool_status: "error", depth: 0 })
         expect(brokenRow?.content ?? "").toMatch(/missing tool result|Invalid model request/i)
-        expect(holding(brokenRow, secret)).toEqual([])
+        expect(holding(brokenRow, secret)).toStrictEqual([])
 
         expect(invokedBrokenResult).toMatchObject({ status: "error" })
         expect(invokedBrokenResult?.error ?? "").toMatch(/missing tool result|Invalid model request/i)
-        expect(holding(invokedBrokenResult, secret)).toEqual([])
+        expect(holding(invokedBrokenResult, secret)).toStrictEqual([])
       }).pipe(Effect.provide(live))
     }
   )
@@ -1443,7 +1443,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           const delivery = yield* Fiber.join(sent)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
           const stored = (yield* storedMessages(thread.id)).messages
-          expect(stored.filter((m) => m.tool_call_id === "inh_inner_1").map((m) => m.content)).toEqual([
+          expect(stored.filter((m) => m.tool_call_id === "inh_inner_1").map((m) => m.content)).toStrictEqual([
             expect.stringMatching(/timed out/i),
           ])
           const parentErr = stored.find((m) => m.role === "tool" && m.tool_call_id === "c_bounded_parent")
@@ -1686,8 +1686,8 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       const result = (yield* storedMessages(thread.id)).messages.find((m) => m.tool_call_id === "outer")
       expect(result).toMatchObject({ tool_status: "success", content: expect.stringContaining("[redacted]") })
       for (const form of forms) {
-        expect(holding(result, form)).toEqual([])
-        expect(holding(outer.requests[1], form)).toEqual([])
+        expect(holding(result, form)).toStrictEqual([])
+        expect(holding(outer.requests[1], form)).toStrictEqual([])
       }
     }).pipe(
       Effect.provide(
@@ -1735,8 +1735,8 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
       release.release()
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
-      expect(first).toEqual(["inner"])
-      expect(second).toEqual([["inner", "success"]])
+      expect(first).toStrictEqual(["inner"])
+      expect(second).toStrictEqual([["inner", "success"]])
     }).pipe(
       Effect.ensuring(Effect.sync(release.release)),
       Effect.provide(
@@ -1802,7 +1802,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         expect(result?.tool_status).toBe("success")
         expect(result?.content).toContain("/attachments/report.pdf")
         expect(result?.content).toContain("report [redacted].pdf")
-        expect(holding(result, secret)).toEqual([])
+        expect(holding(result, secret)).toStrictEqual([])
       }).pipe(
         Effect.provide(
           makeLayer(
@@ -1868,7 +1868,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       expect(resultAt).toBeGreaterThanOrEqual(0)
       expect(queuedAt).toBeGreaterThan(resultAt)
       expect(rows[queuedAt]).toMatchObject({ role: "user", depth: 0, parent_id: null })
-      expect(holding(sub.requests, "queued note")).toEqual([])
+      expect(holding(sub.requests, "queued note")).toStrictEqual([])
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -1923,11 +1923,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         tool_status: "error",
         content: expect.stringContaining("timed out"),
       })
-      expect(rows.filter((m) => m.depth === 1 && m.role === "tool").map((m) => m.tool_call_id)).toEqual([
+      expect(rows.filter((m) => m.depth === 1 && m.role === "tool").map((m) => m.tool_call_id)).toStrictEqual([
         "first",
         "second",
       ])
-      expect(done).toEqual([
+      expect(done).toStrictEqual([
         ["first", "success"],
         ["second", "error"],
       ])

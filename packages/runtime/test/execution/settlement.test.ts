@@ -415,7 +415,7 @@ it.effect("an abort observing a counted session cap preserves its reason, counte
       sessionTurns: row?.session_turns,
       pending: yield* RunStore.use((store) => store.queueLength(id)),
       requests: provider.requests.length,
-    }).toEqual({
+    }).toStrictEqual({
       observed: true,
       reason: "max_session_turns",
       storedReason: "max_session_turns",
@@ -445,7 +445,7 @@ it.effect("rule 64: a setup failure returns with the message still queued after 
       stillQueued: delivery.stillQueued,
       reason: delivery.outcome?.reason,
       pending: yield* RunStore.use((store) => store.queueLength(id)),
-    }).toEqual({
+    }).toStrictEqual({
       attempts: 1,
       stillQueued: true,
       reason: "fatal_error",
@@ -569,7 +569,7 @@ it.live("rule 64: an exiting abort before the drain returns the abort and leaves
       requests,
       pending,
       attempts,
-    }).toEqual({
+    }).toStrictEqual({
       aborted: true,
       stillQueued: true,
       reason: "aborted_by_user",
@@ -630,7 +630,7 @@ it.live("rule 65: a sender behind older aborted work receives the successor's de
       status: delivery.status.state,
       statusReason: delivery.status.reason,
       outcomeReason: delivery.outcome?.reason,
-    }).toEqual({
+    }).toStrictEqual({
       status: "failed",
       statusReason: "step_error",
       outcomeReason: "step_error",
@@ -679,7 +679,7 @@ for (const [title, terminate] of [
       else expect((yield* owner.send(id, "third")).outcome?.reason).toBe("step_error")
       resumeSender.release()
       const result = yield* Fiber.join(waiting)
-      expect(result.status).toEqual(delivered.status)
+      expect(result.status).toStrictEqual(delivered.status)
       if (terminate) expect(result.stillQueued).toBeUndefined()
     }).pipe(
       Effect.ensuring(
@@ -806,7 +806,7 @@ it.effect(
       const newer = yield* Effect.forkChild(peer.send(id, "third"))
       yield* Effect.promise(() => toolEntered.opened)
       resumePeer.release()
-      expect((yield* Fiber.join(waiting)).status).toEqual(delivered.status)
+      expect((yield* Fiber.join(waiting)).status).toStrictEqual(delivered.status)
 
       releaseTool.release()
       expect((yield* Fiber.join(newer)).outcome).toMatchObject({ reason: "stop_on_response", steps: 2 })
@@ -873,7 +873,7 @@ it.live("a waiting send ignores a stale local execution whose flow_id does not m
     releaseRemote.release()
     const deliveredByB = yield* Fiber.join(remote)
     expect(deliveredByB.outcome).toMatchObject({ reason: "stop_on_response", steps: 2 })
-    expect((yield* Fiber.join(second)).status).toEqual(deliveredByB.status)
+    expect((yield* Fiber.join(second)).status).toStrictEqual(deliveredByB.status)
     expect(seenHolder).toMatchObject({ kind: "remote" })
 
     releaseMeta.release()

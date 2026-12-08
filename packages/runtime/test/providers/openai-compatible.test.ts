@@ -124,7 +124,7 @@ describe("openaiCompatible", () => {
     })
     await provider.generate(request)
     await collect(await provider.stream(request))
-    expect(sent.map((entry) => entry.url)).toEqual([
+    expect(sent.map((entry) => entry.url)).toStrictEqual([
       "http://backend.test/v1/chat/completions",
       "http://backend.test/v1/chat/completions",
     ])
@@ -132,7 +132,7 @@ describe("openaiCompatible", () => {
       expect(entry.headers.get("authorization")).toBe("Bearer key-1")
       expect(entry.headers.get("x-account")).toBe("acct-7")
     }
-    expect([sent[0]?.body.stream, sent[1]?.body.stream]).toEqual([undefined, true])
+    expect([sent[0]?.body.stream, sent[1]?.body.stream]).toStrictEqual([undefined, true])
   })
 
   it("sends no Authorization header when the key is empty", async () => {
@@ -149,7 +149,7 @@ describe("openaiCompatible", () => {
     const error = await openaiCompatible({ apiKey: "", timeout: 20, fetch })
       .generate(request)
       .catch((error_) => error_)
-    expect([error.code, error.isRetryable, error.origin]).toEqual(["timeout", true, "provider:openai_compatible"])
+    expect([error.code, error.isRetryable, error.origin]).toStrictEqual(["timeout", true, "provider:openai_compatible"])
   })
 
   it("fails a body that outlives the timeout slot after the headers arrived with a timeout ProviderError", async () => {
@@ -165,12 +165,16 @@ describe("openaiCompatible", () => {
       await collect(await provider.stream(request)).catch((error) => error),
     ]
     for (const error of failures) {
-      expect([error.code, error.isRetryable, error.origin]).toEqual(["timeout", true, "provider:openai_compatible"])
+      expect([error.code, error.isRetryable, error.origin]).toStrictEqual([
+        "timeout",
+        true,
+        "provider:openai_compatible",
+      ])
     }
     const malformed = await openaiCompatible({ apiKey: "", fetch: async () => new Response("not json") })
       .generate(request)
       .catch((error) => error)
-    expect([malformed.constructor.name, malformed.code, malformed.origin]).toEqual([
+    expect([malformed.constructor.name, malformed.code, malformed.origin]).toStrictEqual([
       "ProviderError",
       "unknown",
       "provider:openai_compatible",
@@ -231,7 +235,11 @@ describe("openaiCompatible", () => {
           .catch((error) => error),
       ]
       for (const error of failures) {
-        expect([error.code, error.isRetryable, error.origin]).toEqual(["timeout", true, "provider:openai_compatible"])
+        expect([error.code, error.isRetryable, error.origin]).toStrictEqual([
+          "timeout",
+          true,
+          "provider:openai_compatible",
+        ])
       }
     }
     const cancel = new AbortController()
@@ -244,7 +252,7 @@ describe("openaiCompatible", () => {
     })
       .generate({ ...request, signal: cancel.signal })
       .catch((error) => error)
-    expect([cancelled.code, cancelled.isRetryable]).toEqual(["unknown", false])
+    expect([cancelled.code, cancelled.isRetryable]).toStrictEqual(["unknown", false])
   })
 
   it("maps the standard request to chat completions, and a reasoning level replaces only the native effort", () => {
@@ -261,7 +269,7 @@ describe("openaiCompatible", () => {
         { type: "function", function: { name: "lookup", description: "Look up", parameters: { type: "object" } } },
       ],
     })
-    expect(body.messages).toEqual([
+    expect(body.messages).toStrictEqual([
       { role: "system", content: "Be brief." },
       { role: "user", content: "Weather?" },
       {
@@ -296,7 +304,7 @@ describe("openaiCompatible", () => {
   it("streams chunk by chunk and gives no tool-call-done to a call whose arguments are not a JSON object", async () => {
     const { fetch } = transport(() => sse(streamed))
     const chunks = await collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))
-    expect(chunks).toEqual([
+    expect(chunks).toStrictEqual([
       { type: "reasoning-delta", delta: "Thinking. " },
       { type: "content-delta", delta: "It is " },
       { type: "tool-call-start", id: "call_a", name: "lookup" },
@@ -323,7 +331,7 @@ describe("openaiCompatible", () => {
     for (const ending of ["", "\n", "\r\n", "\r"]) {
       const body = streamed.map((event) => `data: ${JSON.stringify(event)}`).join("\n\n") + ending
       const { fetch } = transport(() => new Response(body))
-      await expect(collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).resolves.toEqual(whole)
+      await expect(collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).resolves.toStrictEqual(whole)
     }
   })
 
@@ -333,15 +341,15 @@ describe("openaiCompatible", () => {
     )
     const body = `${streamed.map((event) => `data: ${JSON.stringify(event)}\n`).join("")}data: [DONE]\n`
     const { fetch } = transport(() => new Response(body))
-    await expect(collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).resolves.toEqual(whole)
+    await expect(collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).resolves.toStrictEqual(whole)
     // The endpoint keeps the connection open after the sentinel. The response is over all the same.
     const open = new ReadableStream<Uint8Array>({
       start: (controller) => controller.enqueue(new TextEncoder().encode(body)),
     })
     const held = transport(() => new Response(open))
-    await expect(collect(await openaiCompatible({ apiKey: "", fetch: held.fetch }).stream(request))).resolves.toEqual(
-      whole
-    )
+    await expect(
+      collect(await openaiCompatible({ apiKey: "", fetch: held.fetch }).stream(request))
+    ).resolves.toStrictEqual(whole)
   })
 
   it("ends a stream cut off before a finish reason with a retryable error and no tool-call-done", async () => {
@@ -354,7 +362,7 @@ describe("openaiCompatible", () => {
           seen.push(chunk.type)
         }
       })().catch((error_) => error_)
-      expect([error.code, error.isRetryable, error.origin]).toEqual([
+      expect([error.code, error.isRetryable, error.origin]).toStrictEqual([
         "server_error",
         true,
         "provider:openai_compatible",
@@ -425,7 +433,7 @@ describe("openaiCompatible", () => {
       },
       false
     )
-    expect(replayed.messages).toEqual([
+    expect(replayed.messages).toStrictEqual([
       { role: "assistant", content: "Done.", reasoning_content: "Think. ", reasoning_details: wire },
     ])
   })
@@ -444,19 +452,19 @@ describe("openaiCompatible", () => {
     const provider = openaiCompatible({ apiKey: "", fetch })
     const excluding = { ...request, reasoning: { exclude: true } }
     const generated = await provider.generate(excluding)
-    expect([generated.content, generated.reasoning, generated.reasoningDetails]).toEqual([
+    expect([generated.content, generated.reasoning, generated.reasoningDetails]).toStrictEqual([
       "Done.",
       undefined,
       undefined,
     ])
     const chunks = await collect(await provider.stream(excluding))
     expect(JSON.stringify(chunks)).not.toContain("hidden")
-    expect(chunks.map((chunk) => chunk.type)).toEqual(["content-delta", "content-done", "finish"])
+    expect(chunks.map((chunk) => chunk.type)).toStrictEqual(["content-delta", "content-done", "finish"])
   })
 
   it("returns from generate the same text, reasoning, call, and finish that stream yields", async () => {
     const { fetch } = transport(() => Response.json(generated))
-    await expect(openaiCompatible({ apiKey: "", fetch }).generate(request)).resolves.toEqual({
+    await expect(openaiCompatible({ apiKey: "", fetch }).generate(request)).resolves.toStrictEqual({
       content: "It is raining.",
       reasoning: "Thinking. ",
       toolCalls: [{ id: "call_a", name: "lookup", arguments: { q: "rain" } }],
@@ -483,7 +491,7 @@ describe("openaiCompatible", () => {
     for (let index = 0; index < 5; index++) {
       failures.push(await provider.generate(request).catch((error) => error))
     }
-    expect(failures.map((error) => [error.code, error.statusCode, error.retryAfter, error.origin])).toEqual([
+    expect(failures.map((error) => [error.code, error.statusCode, error.retryAfter, error.origin])).toStrictEqual([
       ["rate_limit", 429, 3, "provider:openai_compatible"],
       ["auth_error", 401, undefined, "provider:openai_compatible"],
       ["auth_error", 403, undefined, "provider:openai_compatible"],
@@ -549,7 +557,7 @@ describe("provider config slots", () => {
       expect(sent[0]?.headers.get("x-account")).toBe("acct-9")
       expect(sent[0]?.headers.get("x-beta")).toBe("on")
       expect(sent[0]?.headers.has("x-unset")).toBe(false)
-      expect([[...secrets.names], [...secrets.values]]).toEqual([
+      expect([[...secrets.names], [...secrets.values]]).toStrictEqual([
         ["LANE_API_KEY", "LANE_ACCOUNT", "LANE_UNSET"],
         ["lane-key", "acct-9"],
       ])
@@ -565,7 +573,7 @@ describe("provider config slots", () => {
         const fixed = defineProvider({ name: "fixed_key", baseProvider: openaiCompatible, config: { apiKey } })
         const { sent, secrets } = yield* build(fixed, {})
         expect(sent[0]?.headers.get("authorization")).toBe(`Bearer ${value}`)
-        expect([[...secrets.names], [...secrets.values]]).toEqual([[], [value]])
+        expect([[...secrets.names], [...secrets.values]]).toStrictEqual([[], [value]])
       }
     })
   )
@@ -582,7 +590,7 @@ describe("provider config slots", () => {
       expect(bare.sent[0]?.url).toBe("https://api.openai.com/v1/chat/completions")
       expect(bare.sent[0]?.headers.has("authorization")).toBe(false)
       expect(openaiCompatible.configSlots?.apiKey).toMatchObject({ type: "secret", defaultEnv: "OPENAI_API_KEY" })
-      expect([[...withEnv.secrets.names], [...withEnv.secrets.values]]).toEqual([["OPENAI_API_KEY"], ["env-key"]])
+      expect([[...withEnv.secrets.names], [...withEnv.secrets.values]]).toStrictEqual([["OPENAI_API_KEY"], ["env-key"]])
     })
   )
 
@@ -592,7 +600,7 @@ describe("provider config slots", () => {
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) {
         const error = exit.cause.reasons.find((reason) => reason._tag === "Fail")
-        expect(error?._tag === "Fail" ? error.error : undefined).toEqual(
+        expect(error?._tag === "Fail" ? error.error : undefined).toStrictEqual(
           new SetupError({ message: "The provider of model lane needs LANE_BASE_URL, which has no value" })
         )
       }
@@ -620,8 +628,8 @@ describe("provider config slots", () => {
         const instance = yield* next.build
         yield* Effect.promise(() => instance.generate(request))
       }
-      expect(states).toEqual([state, state])
-      expect(sent.map((entry) => entry.url)).toEqual([
+      expect(states).toStrictEqual([state, state])
+      expect(sent.map((entry) => entry.url)).toStrictEqual([
         "http://tunnel.test/v1/chat/completions",
         "http://tunnel.test/v1/chat/completions",
       ])
@@ -656,7 +664,7 @@ describe("provider config slots", () => {
       const instance = configured.provider
       yield* Effect.promise(() => instance.generate(request))
       yield* Effect.promise(async () => collect(await instance.stream(request)))
-      expect(seen).toEqual([
+      expect(seen).toStrictEqual([
         ["generate", state],
         ["stream", state],
       ])
@@ -679,7 +687,7 @@ describe("provider config slots", () => {
         const reason = Exit.isFailure(exit) ? exit.cause.reasons.find((r) => r._tag === "Fail") : undefined
         failures.push(reason?._tag === "Fail" ? (reason.error as SetupError).message : "succeeded")
       }
-      expect(failures).toEqual([
+      expect(failures).toStrictEqual([
         "The provider factory of model lane failed: it did not return an object with generate and stream methods",
         "The provider factory of model lane failed: no credentials",
       ])
@@ -723,7 +731,7 @@ describe("openaiCompatible event stream", () => {
         "",
         "",
       ].join(eol)
-      await expect(streamOf(() => new Response(body))).resolves.toEqual([
+      await expect(streamOf(() => new Response(body))).resolves.toStrictEqual([
         { type: "content-delta", delta: "Hel" },
         { type: "content-delta", delta: "lo" },
         { type: "content-done" },
@@ -745,14 +753,14 @@ describe("openaiCompatible event stream", () => {
       `: OPENROUTER PROCESSING\n\n${lines.map((line) => `:keep-alive\ndata: ${line}\n\n`).join("")}data: [DONE]\n\n`,
       `${lines.map((line, index) => `id: ${index}\nevent: message\ndata: ${line}\n\n`).join("")}data: [DONE]\n\n`,
     ]
-    for (const body of forms) await expect(streamOf(() => new Response(body))).resolves.toEqual(whole)
+    for (const body of forms) await expect(streamOf(() => new Response(body))).resolves.toStrictEqual(whole)
   })
 
   // An empty data field after a complete event adds nothing to it. It must not start an event of its own.
   it("ignores an empty data field that follows a complete event", async () => {
     const whole = await streamOf(() => sse(streamed))
     const body = `${streamed.map((event) => `data: ${JSON.stringify(event)}\ndata:\n\n`).join("")}data: [DONE]\n\n`
-    await expect(streamOf(() => new Response(body))).resolves.toEqual(whole)
+    await expect(streamOf(() => new Response(body))).resolves.toStrictEqual(whole)
   })
 
   // An endpoint that sends no blank lines must not make each event wait for the one after it. A chat shows a delta
@@ -766,7 +774,7 @@ describe("openaiCompatible event stream", () => {
     const chunks = (await openaiCompatible({ apiKey: "", fetch }).stream(request))[Symbol.asyncIterator]()
     const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), 500))
     const first = await Promise.race([chunks.next(), late])
-    expect(first).toEqual({ done: false, value: { type: "content-delta", delta: "now" } })
+    expect(first).toStrictEqual({ done: false, value: { type: "content-delta", delta: "now" } })
     await chunks.return?.()
   })
 
@@ -780,9 +788,9 @@ describe("openaiCompatible event stream", () => {
       { type: "finish", finishReason: "stop", usage: zero },
     ]
     for (let cut = 1; cut < bytes.length; cut++)
-      await expect(streamOf(() => chunked([bytes.slice(0, cut), bytes.slice(cut)]))).resolves.toEqual(expected)
+      await expect(streamOf(() => chunked([bytes.slice(0, cut), bytes.slice(cut)]))).resolves.toStrictEqual(expected)
     const single = Array.from(bytes, (byte) => Uint8Array.of(byte))
-    await expect(streamOf(() => chunked(single))).resolves.toEqual(expected)
+    await expect(streamOf(() => chunked(single))).resolves.toStrictEqual(expected)
   })
 })
 
@@ -802,7 +810,7 @@ describe("openaiCompatible HTTP failures", () => {
   // The test reads the error and never sleeps. A date already past means no wait.
   it("turns a Retry-After that holds an HTTP date into the seconds until that date", async () => {
     const ahead = await failure(429, { "retry-after": new Date(Date.now() + 30_000).toUTCString() })
-    expect([ahead.code, ahead.statusCode]).toEqual(["rate_limit", 429])
+    expect([ahead.code, ahead.statusCode]).toStrictEqual(["rate_limit", 429])
     expect(ahead.retryAfter).toBeGreaterThanOrEqual(25)
     expect(ahead.retryAfter).toBeLessThanOrEqual(30)
     const past = await failure(503, { "retry-after": new Date(Date.now() - 60_000).toUTCString() })
@@ -814,7 +822,7 @@ describe("openaiCompatible HTTP failures", () => {
   it("ignores a Retry-After that holds neither a number nor a date", async () => {
     for (const value of ["soon", "", "later today", "-5"]) {
       const error = await failure(429, { "retry-after": value })
-      expect([value, error.code, error.retryAfter]).toEqual([value, "rate_limit", undefined])
+      expect([value, error.code, error.retryAfter]).toStrictEqual([value, "rate_limit", undefined])
     }
   })
 
@@ -827,7 +835,7 @@ describe("openaiCompatible HTTP failures", () => {
       ["7", 7],
       ["1.5", 1.5],
     ] as const) {
-      expect([value, (await failure(429, { "retry-after": value })).retryAfter]).toEqual([value, seconds])
+      expect([value, (await failure(429, { "retry-after": value })).retryAfter]).toStrictEqual([value, seconds])
     }
   })
 
@@ -835,7 +843,7 @@ describe("openaiCompatible HTTP failures", () => {
   // may succeed. Providers section 7.1 names the timeout code "Request timed out" and marks it retryable.
   it("treats status 408 as a retryable timeout", async () => {
     const error = await failure(408)
-    expect([error.code, error.statusCode, error.isRetryable, error.origin]).toEqual([
+    expect([error.code, error.statusCode, error.isRetryable, error.origin]).toStrictEqual([
       "timeout",
       408,
       true,
@@ -884,7 +892,7 @@ describe("openaiCompatible responses", () => {
           (response) => `resolved with ${JSON.stringify(response)}`,
           (error: ProviderError) => [error.constructor.name, error.origin]
         )
-      expect([JSON.stringify(body), outcome]).toEqual([
+      expect([JSON.stringify(body), outcome]).toStrictEqual([
         JSON.stringify(body),
         ["ProviderError", "provider:openai_compatible"],
       ])
@@ -936,7 +944,7 @@ describe("openaiCompatible extra_content", () => {
         : Response.json({ choices: [{ message, finish_reason: "tool_calls" }] })
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
-    expect((await provider.generate(request)).toolCalls).toEqual([
+    expect((await provider.generate(request)).toolCalls).toStrictEqual([
       { id: "call_g", name: "noop", arguments: {}, extraContent: extra },
     ])
     // The package lets either tool-call-start or tool-call-done carry it, and callModel reads both.
@@ -965,7 +973,7 @@ describe("openaiCompatible extra_content", () => {
       },
       false
     )
-    expect(body.messages).toEqual([
+    expect(body.messages).toStrictEqual([
       {
         role: "assistant",
         content: null,
@@ -1019,7 +1027,7 @@ describe("openaiCompatible extra_content", () => {
     const replayed = ((sent[1]?.body.messages ?? []) as Record<string, unknown>[]).find(
       (message) => message.role === "assistant"
     )
-    expect(replayed?.tool_calls).toEqual([
+    expect(replayed?.tool_calls).toStrictEqual([
       { id: "call_g", type: "function", function: { name: "noop", arguments: "{}" }, extra_content: extra },
     ])
   })
@@ -1052,7 +1060,7 @@ describe("openaiCompatible request fields", () => {
       { model: "m", messages: [], providerOptions: { stream_options: { include_obfuscation: false } } },
       true
     )
-    expect(body.stream_options).toEqual({ include_obfuscation: false, include_usage: true })
+    expect(body.stream_options).toStrictEqual({ include_obfuscation: false, include_usage: true })
   })
 
   // Prompts section 6.1 lets a prompt set reasoning.maxTokens, and chat completions has no common field for a reasoning
@@ -1194,7 +1202,7 @@ describe("Images on the chat completions wire", () => {
     const body = requestBody({ model: "vision", messages }, false)
     groupsAreContiguous(body.messages)
     expect(body.messages).toEqual(expected)
-    await expect(wire({ model: "vision", messages })).resolves.toEqual(expected)
+    await expect(wire({ model: "vision", messages })).resolves.toStrictEqual(expected)
   }
 
   it("rule 29: sibling results and an error precede one labelled image at the end of the wire history", async () => {
@@ -1234,7 +1242,7 @@ describe("Images on the chat completions wire", () => {
 
   it("rule 29: a direct provider caller's tool image becomes the wire placeholder", async () => {
     const input: ProviderMessage[] = [assistant(a), { ...resultA, content: [image] }]
-    await expect(wire({ model: "vision", messages: input })).resolves.toEqual([
+    await expect(wire({ model: "vision", messages: input })).resolves.toStrictEqual([
       wireCalls(a),
       wireResult(a.id, "[image content]"),
     ])

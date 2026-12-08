@@ -82,16 +82,15 @@ it.effect(
           release.release()
         }
         yield* Fiber.await(run)
-        expect(yield* files()).toEqual(before)
-        expect(yield* admissions(ref)).toEqual([])
-        expect(yield* admissions(id)).toEqual([])
+        expect(yield* files()).toStrictEqual(before)
+        expect(yield* admissions(ref)).toStrictEqual([])
+        expect(yield* admissions(id)).toStrictEqual([])
         expect(yield* sql`SELECT status_text FROM subagents WHERE reference=${ref}`).toEqual([{ status_text: null }])
-        expect(yield* sql`SELECT name FROM thread_env WHERE thread_id=${ref}`).toEqual([])
+        expect(yield* sql`SELECT name FROM thread_env WHERE thread_id=${ref}`).toStrictEqual([])
         expect(yield* Effect.promise(() => own.getMessage(message.id))).toMatchObject({ content: "original" })
-        expect(yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("after")])).toEqual([
-          1,
-          null,
-        ])
+        expect(
+          yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("after")])
+        ).toStrictEqual([1, null])
         expect(yield* row(ref)).toMatchObject({ run_state: "idle" })
       }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { hold } }).setup, { filename })))
     }),
@@ -129,9 +128,11 @@ for (const files of [false, true]) {
           } finally {
             finish.release()
           }
-          expect(yield* Effect.promise(() => pending)).toEqual(failed(CLOSING.lost))
+          expect(yield* Effect.promise(() => pending)).toStrictEqual(failed(CLOSING.lost))
           const sql = yield* SqlClient
-          expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toEqual([])
+          expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toStrictEqual(
+            []
+          )
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { filename })))
       }),
     15000

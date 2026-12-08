@@ -79,7 +79,7 @@ it.effect("C44: a message query spanning two snapshots never supplies the expire
       }
       const outcome = yield* Effect.promise(() => query)
       expect(["done", "HandleExpired"]).toContain(outcome)
-      expect(ids).toEqual([])
+      expect(ids).toStrictEqual([])
     }).pipe(Effect.provide(makeLayer(treeSetup().setup, { stores })))
   })
 )
@@ -114,7 +114,7 @@ for (const peer of ["second store", "second process"] as const) {
           expect(yield* child.exit, child.err.join("\n")).toBe(0)
         }
         const current = yield* ThreadStore.use((s) => s.getThread(guard.id))
-        expect(current.terminated).toEqual(expect.any(Number))
+        expect(current.terminated).toStrictEqual(expect.any(Number))
         const verdict = yield* Effect.result(runs.readGate(guard.id, origin))
         expect(verdict).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
         expect(yield* Effect.promise(() => attempt(() => state.getValue("empty fixture")))).toBe("HandleExpired")
@@ -158,7 +158,7 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
               await chunks.return?.()
             }
           } else {
-            expect((await state.getMessages()).messages).toEqual([])
+            expect((await state.getMessages()).messages).toStrictEqual([])
             await checkNext(async () => {
               const { messages } = await state.getMessages()
               sawFixture = messages.some((message) => message.id === "fixture-message")
@@ -230,7 +230,7 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
           restore.release()
         }
         yield* Effect.promise(() => operation)
-        expect({ outcome, sawFixture }).toEqual({ outcome: "HandleExpired", sawFixture: false })
+        expect({ outcome, sawFixture }).toStrictEqual({ outcome: "HandleExpired", sawFixture: false })
       }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }))))
     }
   )

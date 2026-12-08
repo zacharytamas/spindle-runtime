@@ -60,7 +60,7 @@ describe("server supervisor", () => {
       const [row] = yield* SqlClient.use(
         (sql) => sql<{ settings_json: string }>`SELECT settings_json FROM threads WHERE id=${id}`
       )
-      expect(JSON.parse(row?.settings_json ?? "null")).toEqual({ retries: 1 })
+      expect(JSON.parse(row?.settings_json ?? "null")).toStrictEqual({ retries: 1 })
     }).pipe(Effect.provide(treeSetup().layer))
   )
 

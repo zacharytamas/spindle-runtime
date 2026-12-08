@@ -59,7 +59,7 @@ it.effect(
       const { requests } = providers.lead
       expect(requests).toHaveLength(5)
       for (const [index, request] of requests.entries()) {
-        expect(request.tools?.map((t) => t.function.name)).toEqual(["flag", ...lifecycle])
+        expect(request.tools?.map((t) => t.function.name)).toStrictEqual(["flag", ...lifecycle])
         for (const name of ["subagent_create", "subagent_message"]) {
           expect(request.tools?.find((t) => t.function.name === name)?.function.parameters).toMatchObject({
             properties: { agent: { enum: index === 0 || index === 4 ? visible : [...visible, "helper"] } },
@@ -69,7 +69,7 @@ it.effect(
           /watcher|researcher|work_notes/
         )
       }
-      expect(yield* empty).toEqual([])
+      expect(yield* empty).toStrictEqual([])
       expect((yield* results(id)).find((r) => r.name === "subagent_create")).toMatchObject({
         tool_status: "error",
         content: expect.stringContaining("relationship"),
@@ -83,7 +83,7 @@ it.effect("rules 8 and 11 a hidden-only side offers no lifecycle tools but code 
   return Effect.gen(function* () {
     const { id } = yield* parent()
     yield* sendMessage(id, "go")
-    expect(providers.lead.requests[0]?.tools?.map((t) => t.function.name) ?? []).toEqual([])
+    expect(providers.lead.requests[0]?.tools?.map((t) => t.function.name) ?? []).toStrictEqual([])
     yield* createChild(id, "watcher")
   }).pipe(Effect.provide(layer))
 })
@@ -117,7 +117,7 @@ it.effect("rules 10 and 11 refuse undeclared, disabled and hidden model creates 
         content: expect.stringContaining(`${n} is not a relationship this side can use`),
       }))
     )
-    expect(yield* empty).toEqual([])
+    expect(yield* empty).toStrictEqual([])
     yield* createChild(id, "watcher")
   }).pipe(Effect.provide(layer))
 })
@@ -148,7 +148,7 @@ it.effect(
           createdAt: expect.any(Number),
         })
       }
-      expect(yield* registry(id)).toEqual(children)
+      expect(yield* registry(id)).toStrictEqual(children)
       yield* sendMessage(id, "list")
       for (const request of providers.lead.requests) {
         const system = request.messages.filter((message) => message.role === "system")
@@ -158,7 +158,7 @@ it.effect(
         }
       }
       const list = (yield* results(id)).find((m) => m.name === "subagents")
-      expect(JSON.parse(list?.content ?? "null")).toEqual([children[0], children[2]])
+      expect(JSON.parse(list?.content ?? "null")).toStrictEqual([children[0], children[2]])
     }).pipe(Effect.provide(layer))
   }
 )
@@ -183,7 +183,7 @@ it.effect("rule 13 missing or empty names and missing or invalid child arguments
         metadata: { error_code: "subagent_arguments_required", error_data: { [key]: ["topic"] } },
       })),
     ])
-    expect(yield* empty).toEqual([])
+    expect(yield* empty).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -204,7 +204,7 @@ it.effect(
       const { id } = yield* parent()
       yield* sendMessage(id, "go")
       const messages = yield* results(id)
-      expect(messages.map((m) => m.tool_status).sort()).toEqual(["error", "success"])
+      expect(messages.map((m) => m.tool_status).sort()).toStrictEqual(["error", "success"])
       const created = messages.find((m) => m.tool_status === "success")
       expect.assert(created?.content)
       const ref = JSON.parse(created.content).reference
@@ -268,9 +268,9 @@ it.effect("rule 14 messages only a live child of the specified relationship, usi
     }
     yield* RunStore.use((s) => s.terminate(ref, external))
     expect((yield* send("work_notes", "terminated")).status).toBe("error")
-    expect((yield* storedMessages(ref)).messages).toEqual(before)
+    expect((yield* storedMessages(ref)).messages).toStrictEqual(before)
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref}`).toEqual([])
+    expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref}`).toStrictEqual([])
   }).pipe(
     Effect.provide(treeSetup({ byModel: { notes: { responses: [{ text: "first" }, { text: "second" }] } } }).layer)
   )
@@ -292,8 +292,8 @@ test("rule 19 a throwing after_subagent_created sees the committed child with an
     expect(result).toMatchObject({ status: "success" })
     expect.assert(result.result)
     const ref = JSON.parse(result.result).reference
-    expect(observations).toEqual([[id, ref, null, ref]])
-    expect((await session.state(id)).children.map((c) => c.reference)).toEqual([ref])
+    expect(observations).toStrictEqual([[id, ref, null, ref]])
+    expect((await session.state(id)).children.map((c) => c.reference)).toStrictEqual([ref])
     expect(session.logs().join("\n")).toMatch(/observe \(after_subagent_created.*threw an error\. Spindle went on\./s)
   })
 })
@@ -464,9 +464,9 @@ it.effect(
         creation_arguments: string
       }>`SELECT arguments, creation_arguments FROM threads WHERE id=${ref}`
       const expected = { topic: "about [redacted]", label: "[redacted]", note: ["[redacted]"] }
-      expect(JSON.parse(stored?.arguments ?? "null")).toEqual(expected)
-      expect(JSON.parse(stored?.creation_arguments ?? "null")).toEqual(expected)
-      expect((yield* registry(id))[0]?.initialArguments).toEqual(expected)
+      expect(JSON.parse(stored?.arguments ?? "null")).toStrictEqual(expected)
+      expect(JSON.parse(stored?.creation_arguments ?? "null")).toStrictEqual(expected)
+      expect((yield* registry(id))[0]?.initialArguments).toStrictEqual(expected)
       const request = base.providers.researcher.requests[0]
       expect(JSON.stringify(request)).not.toContain(secret)
       expect(request?.messages.find((m) => m.role === "system")?.content).toContain("A=about [redacted]")
@@ -509,7 +509,7 @@ it.effect("rule 9 a required tool choice counts the lifecycle tools its request 
     expect(delivery.outcome?.status).not.toBe("failed")
     const [request] = providers.lead.requests
     expect(request?.toolChoice).toBe("required")
-    expect(request?.tools?.map((t) => t.function.name)).toEqual(lifecycle)
+    expect(request?.tools?.map((t) => t.function.name)).toStrictEqual(lifecycle)
   }).pipe(Effect.provide(layer))
 })
 
@@ -525,7 +525,7 @@ it.effect("rule 9 a required tool choice whose request offers no tool fails the 
       status: "failed",
       error: { message: expect.stringContaining("toolChoice") },
     })
-    expect(providers.lead.requests).toEqual([])
+    expect(providers.lead.requests).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -559,7 +559,7 @@ it.effect("rule 9 a request offers the lifecycle tools its relationships allow a
     yield* sendMessage(id, "go")
     const [request] = providers.lead.requests
     expect.assert(request, "expected one request")
-    expect(request.tools?.map((t) => t.function.name) ?? []).toEqual([])
+    expect(request.tools?.map((t) => t.function.name) ?? []).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -573,7 +573,7 @@ it.effect("rule 9 a required tool choice reads the lifecycle tools its request o
       status: "failed",
       error: { message: expect.stringContaining("toolChoice") },
     })
-    expect(providers.lead.requests).toEqual([])
+    expect(providers.lead.requests).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -596,7 +596,7 @@ it.effect(
         { run_state: "failed", run_reason: "fatal_error", start_failed_at: expect.any(Number) },
       ])
       expect(yield* sql`SELECT disposition FROM queue WHERE thread_id=${ref}`).toEqual([{ disposition: "pending" }])
-      expect(yield* sql`SELECT content FROM messages WHERE thread_id=${ref} AND role='user'`).toEqual([])
+      expect(yield* sql`SELECT content FROM messages WHERE thread_id=${ref} AND role='user'`).toStrictEqual([])
     }).pipe(Effect.provide(layer))
   }
 )

@@ -85,7 +85,7 @@ it.effect("rule 26 handles navigate direct parent and child edges only and have 
     const grandchild = yield* createChild(child, "notes")
     const root = yield* stateAtRest(id)
     const rest = yield* Effect.promise(() => childHandle(root, child))
-    expect([rest.threadId, rest.execution]).toEqual([child, null])
+    expect([rest.threadId, rest.execution]).toStrictEqual([child, null])
     expect(yield* Effect.promise(() => rest.getParentThread())).toMatchObject({ threadId: id, execution: null })
     expect(yield* Effect.promise(() => root.getParentThread())).toBeNull()
     for (const invalid of [foreign, grandchild, crypto.randomUUID()]) {
@@ -336,17 +336,17 @@ it.effect(
             .map((m) => m.content)
             .join(" ")
         )
-      expect(system("researcher")).toEqual([
+      expect(system("researcher")).toStrictEqual([
         expect.stringContaining("A=tides included=tides"),
         expect.stringContaining("A=tides included=tides"),
       ])
       expect(system("phase_worker")[0]).toContain("phase=review topic=tides included=tides")
-      expect(seen).toEqual([args, args])
+      expect(seen).toStrictEqual([args, args])
       const stored = yield* row(child)
-      expect(JSON.parse(String(stored?.arguments))).toEqual({ phase: "review", topic: "handoff" })
-      expect(JSON.parse(String(stored?.creation_arguments))).toEqual(args)
+      expect(JSON.parse(String(stored?.arguments))).toStrictEqual({ phase: "review", topic: "handoff" })
+      expect(JSON.parse(String(stored?.creation_arguments))).toStrictEqual(args)
       const root = yield* stateAtRest(id)
-      expect((yield* Effect.promise(() => childHandle(root, child))).arguments).toEqual(args)
+      expect((yield* Effect.promise(() => childHandle(root, child))).arguments).toStrictEqual(args)
     }).pipe(Effect.provide(layer))
   }
 )
@@ -529,7 +529,7 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
       subagent_relationship: "asker",
       subagent_status: "awaiting_human",
     })
-    expect(hooked).toEqual([[ref, "asker"]])
+    expect(hooked).toStrictEqual([[ref, "asker"]])
     const run = yield* Effect.forkScoped(sendMessage(id, "go"))
     yield* Effect.promise(() => entered.opened)
     try {
@@ -538,7 +538,7 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
       release.release()
     }
     yield* Fiber.join(run)
-    expect(observed).toEqual(["awaiting_human", "terminated"])
+    expect(observed).toStrictEqual(["awaiting_human", "terminated"])
   }).pipe(Effect.provide(layer))
 })
 
@@ -639,7 +639,7 @@ it.effect(
       yield* Effect.yieldNow
       expect(completed).toBe(initial)
       for (const state of [local, remote]) {
-        expect(state.children.map((c) => c.reference)).toEqual([child.id])
+        expect(state.children.map((c) => c.reference)).toStrictEqual([child.id])
       }
       expect(completed).toBe(initial + 2)
     }).pipe(Effect.provide(makeLayer(treeSetup().setup, { stores })))

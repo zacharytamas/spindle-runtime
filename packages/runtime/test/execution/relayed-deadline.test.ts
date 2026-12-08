@@ -75,7 +75,7 @@ for (const boundary of ["message hook", "argument schema"] as const) {
       expect(executions).toBe(0)
       expect((yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content)).not.toContain("late")
       const onTime = yield* Effect.promise(() => root.invokeTool("relay", {}))
-      expect(onTime).toEqual(ok(boundary === "message hook" ? "inserted" : "success"))
+      expect(onTime).toStrictEqual(ok(boundary === "message hook" ? "inserted" : "success"))
       expect(executions).toBe(boundary === "argument schema" ? 1 : 0)
     }).pipe(
       Effect.provide(
@@ -144,7 +144,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
     const outer = root.invokeTool("relay", {})
     try {
       yield* Effect.promise(() => reached(entered, outer, "required variable"))
-      expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+      expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
       yield* TestClock.adjust("99 millis")
       expect((yield* row(ref))?.run_state).toBe("running")
       yield* TestClock.adjust("2 millis")
@@ -204,8 +204,8 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { ref, root, own } = yield* family
-    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("received"))
-    expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toStrictEqual(ok("received"))
+    expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
     target = ref
     const pending = root.invokeTool("relay", {})
     try {
@@ -214,7 +214,7 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
       const state = (yield* row(ref))?.run_state
       target = ""
       const retry = yield* Effect.promise(() => attempt(() => own.invokeTool("work", {})))
-      expect({ state, retry, executions }).toEqual({ state: "idle", retry: "done", executions: 2 })
+      expect({ state, retry, executions }).toStrictEqual({ state: "idle", retry: "done", executions: 2 })
     } finally {
       finish.release()
       yield* Effect.promise(() => pending)

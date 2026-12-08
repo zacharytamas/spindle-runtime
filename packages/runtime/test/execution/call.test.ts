@@ -70,7 +70,7 @@ it.effect("a slow or failing iterator finalizer cannot replace the provider fail
     )
     try {
       expect((yield* callModel(call, request))?.content).toBe("recovered")
-      expect(call.calls.map((log) => log.error?.message)).toEqual(["busy", undefined])
+      expect(call.calls.map((log) => log.error?.message)).toStrictEqual(["busy", undefined])
     } finally {
       release.resolve()
     }
@@ -94,7 +94,7 @@ it.effect("a provider's request signal fires after an attempt that failed and no
     }
     expect((yield* callModel(context(Effect.succeed(provider), new Execution("flow")), request))?.content).toBe("ok")
     yield* Effect.yieldNow
-    expect(signals.map((signal) => signal?.aborted)).toEqual([true, false])
+    expect(signals.map((signal) => signal?.aborted)).toStrictEqual([true, false])
   })
 )
 
@@ -121,9 +121,9 @@ it.effect("aborts a failed request while its iterator is waiting for that signal
     const call = context(Effect.succeed(provider), new Execution("flow"))
     try {
       yield* Effect.result(callModel(call, request))
-      expect(call.calls.map((log) => log.error?.code)).toEqual(["invalid_request"])
+      expect(call.calls.map((log) => log.error?.code)).toStrictEqual(["invalid_request"])
       yield* Effect.yieldNow
-      expect([...events]).toEqual(["return", "closed"])
+      expect([...events]).toStrictEqual(["return", "closed"])
     } finally {
       release.resolve()
     }

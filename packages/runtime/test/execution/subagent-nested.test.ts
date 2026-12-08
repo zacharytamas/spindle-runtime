@@ -101,7 +101,7 @@ it.effect("row 27 the nested model cannot create a child that its own tool code 
     yield* sendMessage(id, "go")
     expect(env.p.requests).toHaveLength(3)
     for (const req of env.p.requests) {
-      expect(req.tools?.map((t) => t.function.name)).toEqual(["probe"])
+      expect(req.tools?.map((t) => t.function.name)).toStrictEqual(["probe"])
     }
     expect(
       (yield* storedMessages(id)).messages.find((m) => m.depth === 1 && m.name === "subagent_create")
@@ -217,7 +217,7 @@ it.effect("section 9 nested code resolves subagents exactly when its owning side
             ? { status: "success" }
             : { status: "error", error: expect.stringContaining("No tool named subagents is defined") }
         )
-        expect(yield* children(id)).toEqual([])
+        expect(yield* children(id)).toStrictEqual([])
       }).pipe(Effect.provide(env.layer))
     }
   })

@@ -58,7 +58,7 @@ describe("spindle ownership across processes", () => {
     Effect.gen(function* () {
       const { gate, db } = yield* setup
       const child = yield* spindle(gate, ["recover", "absent", "--db", db])
-      expect([yield* child.exit, child.out, child.err]).toEqual([1, [], [`spindle: no thread absent in ${db}`]])
+      expect([yield* child.exit, child.out, child.err]).toStrictEqual([1, [], [`spindle: no thread absent in ${db}`]])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   )
 
@@ -77,10 +77,13 @@ describe("spindle ownership across processes", () => {
         yield* lost.signal("SIGKILL")
         yield* lost.exit
         const read = yield* status(gate, db, thread, -DAY_MS)
-        expect([read.exit, read.out]).toEqual([0, [expect.stringMatching(/^failed execution_lost since /), "queued 0"]])
+        expect([read.exit, read.out]).toStrictEqual([
+          0,
+          [expect.stringMatching(/^failed execution_lost since /), "queued 0"],
+        ])
         yield* touch(at("release-model"))
         const again = yield* spindle(gate, ["send", thread, "-m", "again", ...project, "--db", db])
-        expect([yield* again.exit, again.out]).toEqual([0, ["ack: first | again"]])
+        expect([yield* again.exit, again.out]).toStrictEqual([0, ["ack: first | again"]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -100,7 +103,7 @@ describe("spindle ownership across processes", () => {
         yield* lost.signal("SIGKILL")
         yield* lost.exit
         const read = yield* spindle(gate, ["recover", thread, "--db", db])
-        expect([yield* read.exit, read.out]).toEqual([
+        expect([yield* read.exit, read.out]).toStrictEqual([
           0,
           [
             `thread ${thread} was running in process ${lost.pid}, which is gone. Settled it as failed (execution_lost).`,
@@ -108,7 +111,7 @@ describe("spindle ownership across processes", () => {
         ])
         yield* touch(at("release-model"))
         const again = yield* spindle(gate, ["send", thread, "-m", "again", ...project, "--db", db])
-        expect([yield* again.exit, again.out]).toEqual([0, ["ack: first | again"]])
+        expect([yield* again.exit, again.out]).toStrictEqual([0, ["ack: first | again"]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -129,12 +132,12 @@ describe("spindle ownership across processes", () => {
         // Process 1 belongs to the system, so a probe of it from a test gets a permission error or finds it alive.
         yield* query(db, "UPDATE holders SET pid = 1")
         const foreign = yield* status(gate, db, thread, DAY_MS)
-        expect([alive.out.slice(0, 2), foreign.out.slice(0, 2)]).toEqual([
+        expect([alive.out.slice(0, 2), foreign.out.slice(0, 2)]).toStrictEqual([
           [expect.stringMatching(/^running none since /), `held by process ${run.pid}`],
           [expect.stringMatching(/^running none since /), "held by process 1"],
         ])
         yield* touch(at("release-model"))
-        expect([yield* run.exit, run.out]).toEqual([0, ["ack: first"]])
+        expect([yield* run.exit, run.out]).toStrictEqual([0, ["ack: first"]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -156,20 +159,20 @@ describe("spindle ownership across processes", () => {
         const thread = yield* threadIn(run)
         yield* until("the tool to start", exists(at("tool-entered-a")))
         const before = yield* stored(db, thread)
-        expect(before.status).toEqual(["running", null])
+        expect(before.status).toStrictEqual(["running", null])
         const dry = yield* spindle(gate, ["recover", thread, "--db", db])
-        expect([yield* dry.exit, dry.out]).toEqual([0, [wouldRecover(thread, run.pid)]])
-        expect(yield* stored(db, thread)).toEqual(before)
+        expect([yield* dry.exit, dry.out]).toStrictEqual([0, [wouldRecover(thread, run.pid)]])
+        expect(yield* stored(db, thread)).toStrictEqual(before)
         const forced = yield* spindle(gate, ["recover", thread, "--force", "--db", db])
-        expect([yield* forced.exit, forced.out]).toEqual([0, [recovered(thread, run.pid)]])
+        expect([yield* forced.exit, forced.out]).toStrictEqual([0, [recovered(thread, run.pid)]])
         const after = yield* stored(db, thread)
-        expect([after.status, after.flow, after.messages.map((message) => message[0])]).toEqual([
+        expect([after.status, after.flow, after.messages.map((message) => message[0])]).toStrictEqual([
           ["failed", "execution_lost"],
           null,
           ["user", "assistant", "tool"],
         ])
         const again = yield* spindle(gate, ["recover", thread, "--force", "--db", db])
-        expect([yield* again.exit, again.out]).toEqual([0, [notRunning(thread, "failed execution_lost")]])
+        expect([yield* again.exit, again.out]).toStrictEqual([0, [notRunning(thread, "failed execution_lost")]])
         yield* touch(at("release-a"))
         yield* run.exit
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -187,9 +190,9 @@ describe("spindle ownership across processes", () => {
         const before = yield* stored(db, thread)
         for (const flags of [[], ["--force"]]) {
           const recover = yield* spindle(gate, ["recover", thread, ...flags, "--db", db])
-          expect([yield* recover.exit, recover.out]).toEqual([0, [notRunning(thread, "idle stop_on_response")]])
+          expect([yield* recover.exit, recover.out]).toStrictEqual([0, [notRunning(thread, "idle stop_on_response")]])
         }
-        expect(yield* stored(db, thread)).toEqual(before)
+        expect(yield* stored(db, thread)).toStrictEqual(before)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -215,7 +218,7 @@ describe("spindle ownership across processes", () => {
           Effect.gen(function* before() {
             yield* takeFromLiveProcess(gate, db, thread)
             const successor = yield* spindle(gate, ["send", thread, "-m", "second", ...project, "--db", db])
-            expect([yield* successor.exit, successor.out]).toEqual([0, ["ack: second"]])
+            expect([yield* successor.exit, successor.out]).toStrictEqual([0, ["ack: second"]])
             const snapshot = yield* stored(db, thread)
             yield* touch(at("release-l"))
             return snapshot
@@ -233,7 +236,7 @@ describe("spindle ownership across processes", () => {
           failed: code !== 0,
           lastLine: old.err.at(-1),
           reportedAnOutcome: old.err.filter((line) => /^spindle: (idle|failed) \(/.test(line)),
-        }).toEqual({
+        }).toStrictEqual({
           outcomes: writes.slice(0, outcomes.length).map(refused),
           stored: before,
           failed: true,
@@ -270,7 +273,7 @@ describe("spindle ownership across processes", () => {
         yield* run.signal("SIGKILL")
         yield* run.exit
         const cut = yield* stored(db, thread)
-        expect([cut.messages, cut.queue.map((entry) => entry[0])]).toEqual([
+        expect([cut.messages, cut.queue.map((entry) => entry[0])]).toStrictEqual([
           [
             ["user", "first"],
             ["assistant", "ack: first"],
@@ -290,12 +293,12 @@ describe("spindle ownership across processes", () => {
           })
         )
         const after = yield* spindle(gate, ["send", thread, "-m", "after", ...project, "--db", db])
-        expect([yield* after.exit, after.out]).toEqual([
+        expect([yield* after.exit, after.out]).toStrictEqual([
           0,
           ['[tool call] echo {"text":"durable"}', "[tool result] echo success: durable", "ack: M2 | after"],
         ])
         const end = yield* stored(db, thread)
-        expect([end.messages, end.queue]).toEqual([
+        expect([end.messages, end.queue]).toStrictEqual([
           [
             ["user", "first"],
             ["assistant", "ack: first"],
@@ -310,7 +313,7 @@ describe("spindle ownership across processes", () => {
           ],
           [],
         ])
-        expect(yield* lines(at("tool-log"))).toEqual(["k", "echo durable"])
+        expect(yield* lines(at("tool-log"))).toStrictEqual(["k", "echo durable"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -338,13 +341,17 @@ describe("spindle ownership across processes", () => {
         )
         const terminate = yield* spawn(gate, probe, ["terminate", "--thread", thread, ...project, "--db", db])
         expect(yield* terminate.exit).toBe(0)
-        expect([yield* waiting.exit, waiting.err.at(-1)]).toEqual([
+        expect([yield* waiting.exit, waiting.err.at(-1)]).toStrictEqual([
           1,
           `spindle: thread ${thread} is terminated, so it takes no new message, queued work, or execution`,
         ])
-        expect(waiting.out).toEqual([])
+        expect(waiting.out).toStrictEqual([])
         yield* run.exit
-        expect((yield* stored(db, thread)).messages.map((message) => message[0])).toEqual(["user", "assistant", "tool"])
+        expect((yield* stored(db, thread)).messages.map((message) => message[0])).toStrictEqual([
+          "user",
+          "assistant",
+          "tool",
+        ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -380,7 +387,7 @@ describe("spindle ownership across processes", () => {
         yield* run.exit
 
         const afterKill = yield* status(gate, db, thread)
-        expect([afterKill.exit, afterKill.out]).toEqual([
+        expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
           [expect.stringMatching(/^failed execution_lost since /), "queued 1"],
         ])
@@ -389,7 +396,7 @@ describe("spindle ownership across processes", () => {
 
         const after = yield* spindle(gate, ["send", thread, "-m", "third", ...handlerFixture, "--db", db])
         expect(yield* after.exit).toBe(0)
-        expect(yield* lines(at("handler-log"))).toEqual(["first", "second", "third"])
+        expect(yield* lines(at("handler-log"))).toStrictEqual(["first", "second", "third"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -444,15 +451,15 @@ describe("spindle ownership across processes", () => {
         yield* direct.exit
 
         const afterKill = yield* status(gate, db, thread)
-        expect([afterKill.exit, afterKill.out]).toEqual([
+        expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
           [expect.stringMatching(/^failed execution_lost since /), "queued 1"],
         ])
 
         const after = yield* spindle(gate, ["send", thread, "-m", "next", ...project, "--db", db])
-        expect([yield* after.exit, after.out]).toEqual([0, ["ack: queued-during-direct | next"]])
+        expect([yield* after.exit, after.out]).toStrictEqual([0, ["ack: queued-during-direct | next"]])
         // The lost direct tool ran once and was never replayed.
-        expect(yield* lines(at("tool-log"))).toEqual(["direct-kill"])
+        expect(yield* lines(at("tool-log"))).toStrictEqual(["direct-kill"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -494,20 +501,20 @@ describe("spindle ownership across processes", () => {
         yield* triggered.exit
 
         const afterKill = yield* status(gate, db, thread)
-        expect([afterKill.exit, afterKill.out]).toEqual([
+        expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
           [expect.stringMatching(/^failed execution_lost since /), "queued 0"],
         ])
 
         yield* touch(at("release-model"))
         const after = yield* spindle(gate, ["send", thread, "-m", "after-kill", ...project, "--db", db])
-        expect([yield* after.exit, after.out]).toEqual([0, ["ack: after-kill"]])
+        expect([yield* after.exit, after.out]).toStrictEqual([0, ["ack: after-kill"]])
         const replies = yield* query(
           db,
           "SELECT content, prompt FROM messages WHERE thread_id = ? AND role = 'assistant' ORDER BY seq",
           [thread]
         )
-        expect(replies.map((r) => [r.content, r.prompt])).toEqual([
+        expect(replies.map((r) => [r.content, r.prompt])).toStrictEqual([
           ["ack: seed", "assistant"],
           ["ack: after-kill", "assistant"],
         ])
@@ -548,7 +555,7 @@ describe("spindle ownership across processes", () => {
         yield* run.exit
 
         const afterKill = yield* status(gate, db, thread)
-        expect([afterKill.exit, afterKill.out]).toEqual([
+        expect([afterKill.exit, afterKill.out]).toStrictEqual([
           0,
           [expect.stringMatching(/^failed execution_lost since /), "queued 1"],
         ])
@@ -602,7 +609,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
       Effect.gen(function* () {
         const { gate, db, thread, message, tool } = yield* withFailedEntries
         const read = yield* status(gate, db, thread)
-        expect([read.exit, read.out]).toEqual([
+        expect([read.exit, read.out]).toStrictEqual([
           0,
           [
             expect.stringMatching(/^idle stop_on_response since /),
@@ -624,12 +631,12 @@ describe("spindle and a queue entry that could not be delivered", () => {
         const { gate, db, thread, message, tool } = yield* withFailedEntries
         const before = yield* stored(db, thread)
         const discard = yield* spindle(gate, ["recover", thread, "--discard-failed", String(message), "--db", db])
-        expect([yield* discard.exit, discard.out, discard.err]).toEqual([
+        expect([yield* discard.exit, discard.out, discard.err]).toStrictEqual([
           0,
           [`thread ${thread}: removed failed delivery ${message} (message). Nothing else changed.`],
           [],
         ])
-        expect(yield* stored(db, thread)).toEqual({ ...before, queue: [["tool", "{not json"]] })
+        expect(yield* stored(db, thread)).toStrictEqual({ ...before, queue: [["tool", "{not json"]] })
         const remaining = yield* query(db, "SELECT seq, disposition FROM queue WHERE thread_id = ?", [thread])
         expect(remaining).toEqual([{ seq: tool, disposition: "failed_delivery" }])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -655,21 +662,21 @@ describe("spindle and a queue entry that could not be delivered", () => {
           "--db",
           db,
         ])
-        expect([yield* notFailed.exit, notFailed.out, notFailed.err]).toEqual([
+        expect([yield* notFailed.exit, notFailed.out, notFailed.err]).toStrictEqual([
           1,
           [],
           [`spindle: thread ${thread} has no failed delivery ${pending?.seq}`],
         ])
-        expect(yield* stored(db, thread)).toEqual(before)
+        expect(yield* stored(db, thread)).toStrictEqual(before)
         yield* query(db, "UPDATE threads SET terminated_at = ? WHERE id = ?", [queuedAt, thread])
         const terminated = yield* stored(db, thread)
         const kept = yield* spindle(gate, ["recover", thread, "--discard-failed", String(message), "--db", db])
-        expect([yield* kept.exit, kept.out, kept.err]).toEqual([
+        expect([yield* kept.exit, kept.out, kept.err]).toStrictEqual([
           1,
           [],
           [`spindle: thread ${thread} is terminated, so its queue is kept`],
         ])
-        expect(yield* stored(db, thread)).toEqual(terminated)
+        expect(yield* stored(db, thread)).toStrictEqual(terminated)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000
   )
@@ -690,7 +697,7 @@ describe("spindle status and recover on an in-memory database", () => {
           const child = yield* spindle(gate, [command, "missing", "--db", ":memory:"], { cwd })
           results.push({ exit: yield* child.exit, err: child.err })
         }
-        expect({ results, files: yield* fs.readDirectory(cwd) }).toEqual({
+        expect({ results, files: yield* fs.readDirectory(cwd) }).toStrictEqual({
           results: [
             { exit: 1, err: ["spindle: no thread missing in :memory:"] },
             { exit: 1, err: ["spindle: no thread missing in :memory:"] },

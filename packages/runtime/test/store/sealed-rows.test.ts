@@ -64,7 +64,7 @@ describe("specification:threads:274ed7a7", () => {
           return id
         }).pipe(Effect.provide(runtime(db, key, setup)))
         const rows = yield* ThreadStore.use((s) => s.listEnv(id)).pipe(Effect.provide(opened(db, key)))
-        expect(rows).toEqual([
+        expect(rows).toStrictEqual([
           { name: "LABEL", type: "text", value, transfer: false, origin: id },
           { name: "TOKEN", type: "secret", value, transfer: false, origin: id },
         ])
@@ -98,7 +98,7 @@ describe("specification:tools:462ec47b", () => {
         const state = yield* stateAtRest(id)
         yield* Effect.promise(() => state.setEnv("TOKEN", fixture, { type: "secret" }))
         yield* sendMessage(id, "use probe")
-        expect(seen).toEqual([fixture, "secret"])
+        expect(seen).toStrictEqual([fixture, "secret"])
         expect(yield* readRaw(db, key)).toMatchObject([{ id, name: "TOKEN", value: fixture, type: "secret" }])
       }).pipe(Effect.provide(runtime(db, key, { provider, tools: { probe: tool } })))
     })
@@ -192,7 +192,7 @@ describe("row-specific sealing", () => {
         for (const name of ["TOKEN", "ALIAS", "TOKEN"]) {
           yield* store.setEnv(id, name, fixture, "text", external, { declarers: [], problem: () => undefined })
           const written = (yield* raw(db, rawRows)).filter((r) => r.name === name)
-          expect(written.map((r) => r.thread_id).sort()).toEqual([id, child.reference, grandchild.id].sort())
+          expect(written.map((r) => r.thread_id).sort()).toStrictEqual([id, child.reference, grandchild.id].sort())
           snapshots.push(...written)
         }
         const decoded = yield* decodeRows(snapshots, key)
@@ -262,7 +262,7 @@ describe("transferred names", () => {
         if (Exit.isFailure(created)) {
           expect(Cause.squash(created.cause)).toMatchObject({ _tag: "KeyNotWellFormed" })
         }
-        expect(yield* tables(db)).toEqual([[], [], []])
+        expect(yield* tables(db)).toStrictEqual([[], [], []])
       }).pipe(Effect.provide(runtime(db, key, setup({ immediate: { scopedEnv: [lone] } }))))
     })
   )
@@ -275,7 +275,7 @@ describe("transferred names", () => {
         const result = yield* invoke(id, "subagent_create", { agent: "worker", name: "w1" })
         expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/lone surrogate/) })
         expect(yield* tables(db)).toEqual([[{ id }], [], []])
-        expect(yield* ThreadStore.use((s) => s.listEnv(id))).toEqual([])
+        expect(yield* ThreadStore.use((s) => s.listEnv(id))).toStrictEqual([])
       }).pipe(Effect.provide(runtime(db, key, setup({ scopedEnv: [lone] }))))
     })
   )
