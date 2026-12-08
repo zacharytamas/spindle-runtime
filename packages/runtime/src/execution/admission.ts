@@ -20,7 +20,10 @@ export class SecretInArguments extends Data.TaggedError("SecretInArguments") {
 }
 
 // Rules 23 and 44: the runtime's own account of where a message from code came from. It never comes from input.
-export type Provenance = { readonly subagent_id?: string; readonly forwarded_from?: string }
+export interface Provenance {
+  readonly subagent_id?: string
+  readonly forwarded_from?: string
+}
 
 // Rule 50 and decision D2: the writer of a message that crosses to another thread. Its tree supplies the attachments,
 // and its live set with the rows it classifies at commit, by type or by these declared names, redacts the message.

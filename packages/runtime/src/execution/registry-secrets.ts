@@ -70,7 +70,10 @@ const learnEntries = Effect.fnUntraced(function* (
   }
 })
 
-type Caller = { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" }
+interface Caller {
+  readonly agent: Loaded<AgentDefinition>
+  readonly side: "a" | "b"
+}
 
 const learnUnowned = Effect.fnUntraced(function* (
   caller: Caller,

@@ -3,6 +3,7 @@ import { describeCause } from "#runtime/untrusted.ts"
 
 export type JsonPrimitive = string | number | boolean | null
 export type JsonValue = JsonPrimitive | readonly JsonValue[] | JsonObject
+// oxlint-disable-next-line spindle/consistent-type-definitions -- Predicate.isObject narrows a JsonValue to JsonObject only through the implicit symbol and number index signatures an interface lacks.
 export type JsonObject = { readonly [key: string]: JsonValue }
 
 export const parseJson = (text: string | undefined): JsonValue | undefined => {

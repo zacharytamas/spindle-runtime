@@ -3,7 +3,10 @@ import { setTimeout as delay } from "node:timers/promises"
 import { Context, Duration, Effect, Semaphore } from "effect"
 
 type Read = <A, E>(file: string, load: () => Promise<A>, failure: (cause: unknown) => E) => Effect.Effect<A, E>
-type Fault = { file: string; cause: unknown }
+interface Fault {
+  file: string
+  cause: unknown
+}
 
 const read: Read = (_, load, failure) => Effect.tryPromise({ try: load, catch: failure })
 const DefinitionLoad = Context.Reference<Read>("spindle/DefinitionLoad", { defaultValue: () => read })

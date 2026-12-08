@@ -120,7 +120,7 @@ export const toFileRecord = (row: FileRow): FileRecord => ({
   updatedAt: row.updated_at,
 })
 
-export type MessageRow = {
+export interface MessageRow {
   readonly id: string
   readonly role: Message["role"]
   readonly content: Text | null

@@ -96,7 +96,10 @@ const answer = (terminal: Terminal, identify: typeof note, row: Parked, options:
     return "gone" as const
   })
 
-type Terminal = { readonly isTerminal: boolean; readonly readLine: Effect.Effect<string | null> }
+interface Terminal {
+  readonly isTerminal: boolean
+  readonly readLine: Effect.Effect<string | null>
+}
 type Asked = Effect.Success<ReturnType<typeof answer>>
 
 // The parked descendants of the addressed thread, which a command asks for once its subtree is quiet.

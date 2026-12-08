@@ -180,7 +180,7 @@ export const isFunctionTool = (definition: Definition | undefined): definition i
   )
 }
 
-type Values = {
+interface Values {
   readonly agent: AgentDefinition
   readonly prompt: PromptDefinition
   readonly model: ModelDefinition

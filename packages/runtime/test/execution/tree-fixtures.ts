@@ -24,7 +24,9 @@ export const relationships: SubagentRelationship[] = [
   { agent: "watcher", hidden: true },
   { agent: "helper", optional: "HELPER_ON" },
 ]
-type ModelScript = { responses: readonly ScriptStep[] }
+interface ModelScript {
+  responses: readonly ScriptStep[]
+}
 export function treeSetup(
   script: { byModel?: Readonly<Record<string, ModelScript>> } = {},
   options: Partial<ExtendedSetup> = {}

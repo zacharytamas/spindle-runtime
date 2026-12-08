@@ -557,7 +557,10 @@ function messageMethods(
 // write toward a parent names the child it came from. A value that is not an object is left for the check to refuse.
 // Recheck finding 10: the metadata is read once into plain data. Review R6: the provenance stays apart from it, so the
 // policy writes it after redacting the caller's metadata.
-type Relayed = { readonly metadata?: Record<string, unknown>; readonly provenance: Provenance }
+interface Relayed {
+  readonly metadata?: Record<string, unknown>
+  readonly provenance: Provenance
+}
 const relayProvenance =
   (state: StateContext) =>
   (metadata: unknown): Result.Result<Relayed, ValueNotJson> => {

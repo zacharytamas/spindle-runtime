@@ -66,7 +66,11 @@ const rowsOf = (db: string) =>
   FROM subagents s JOIN threads t ON t.id=s.reference ORDER BY s.rowid`
   )
 type Tree = Effect.Success<ReturnType<typeof rowsOf>>
-type Snapshot = { id: string; children: string[]; tree: Tree }
+interface Snapshot {
+  id: string
+  children: string[]
+  tree: Tree
+}
 const hooksFor = (db: string) => {
   const snapshots: Snapshot[] = []
   const handles = new Map<string, ThreadState>()

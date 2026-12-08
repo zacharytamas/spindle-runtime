@@ -60,7 +60,10 @@ import type { ChildSecrets } from "#runtime/store/SubagentStore.ts"
 import { upward } from "#runtime/store/upward.ts"
 import { failedDeliveryText, waits } from "#runtime/store/waits.ts"
 
-type DirectSettlement = { readonly watermark: number; readonly wakeSenders: boolean }
+interface DirectSettlement {
+  readonly watermark: number
+  readonly wakeSenders: boolean
+}
 
 type Recovery =
   | { readonly kind: "atRest"; readonly thread: Thread }
@@ -642,7 +645,10 @@ export const makeRunStore = (db: Database) => {
       return next
     })
 
-  type HolderRow = { holder_id: string | null; pid: number | null }
+  interface HolderRow {
+    holder_id: string | null
+    pid: number | null
+  }
   const running = sql`run_state = 'running'`
   const heldRows = <A extends object>(columns: string, where: ReturnType<typeof sql.and>) => sql<A & HolderRow>`
     SELECT t.*, h.pid FROM (SELECT ${sql.literal(columns)}, holder_id FROM threads WHERE ${where}) t
@@ -780,7 +786,11 @@ export const makeRunStore = (db: Database) => {
     subtreeBusy: Effect.fn("RunStore.subtreeBusy")(
       function* (threadId: string) {
         const now = yield* nowMicros
-        type Busy = { running: number; waiting: number; held: number | null }
+        interface Busy {
+          running: number
+          waiting: number
+          held: number | null
+        }
         const [row] = yield* sql<Busy>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
             UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
           SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,

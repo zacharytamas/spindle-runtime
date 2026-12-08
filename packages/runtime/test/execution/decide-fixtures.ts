@@ -20,6 +20,7 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 export const resting = Effect.flatMap(createThread("assistant"), ({ id }) => stateAtRest(id))
 export const decisionLayer = makeLayer({ provider: new ScriptedProvider([]) })
 
+// oxlint-disable-next-line spindle/consistent-type-definitions -- DecisionRequest needs Questions to satisfy DecisionQuestions, a Record<string, DecisionQuestion>, which takes an implicit index signature an interface lacks.
 type Questions = {
   route: Extract<DecisionQuestion, { type: "choice" }>
   grade: Extract<DecisionQuestion, { type: "score" }>

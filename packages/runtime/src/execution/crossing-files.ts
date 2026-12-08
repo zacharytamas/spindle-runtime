@@ -60,7 +60,10 @@ interface Named {
   readonly description?: string | undefined
 }
 
-type Problem = { readonly label: string; readonly reason: string }
+interface Problem {
+  readonly label: string
+  readonly reason: string
+}
 type Redact = (text: string) => string
 type Resolved = Named & { readonly row: FileRow }
 type Crossed = Result.Result<AttachmentRef[], Refusal>
