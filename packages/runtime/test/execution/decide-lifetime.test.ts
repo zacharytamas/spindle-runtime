@@ -281,6 +281,92 @@ function finalReadAbort() {
   }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
 }
 
+// Final check, F6: a relayed call whose provider throws ends at the caller's abort while the relay screens that error,
+// and nothing of the diagnostic comes back.
+function errorScreenAbort() {
+  const hold = heldFlow()
+  const screening = gate()
+  const resume = gate()
+  const caller = new AbortController()
+  let thrown = false
+  const provider = new ScriptedDecisionProvider([
+    () => {
+      thrown = true
+      throw new Error("public provider diagnostic")
+    },
+  ])
+  return Effect.gen(function* () {
+    const { root, ref } = yield* family
+    const runs = yield* RunStore
+    const refuse = runs.refuseHeld.bind(runs)
+    const held = () =>
+      Effect.promise(() => {
+        screening.release()
+        return resume.opened
+      })
+    const spy = vi
+      .spyOn(runs, "refuseHeld")
+      .mockImplementation((...args) => (thrown ? Effect.andThen(held(), refuse(...args)) : refuse(...args)))
+    const flow = yield* Effect.promise(() => hold.open(root))
+    try {
+      const relay = yield* Effect.promise(() => childHandle(flow.state, ref))
+      const outcome = relay
+        .decide({ ...optionsFor(provider.factory), signal: caller.signal })
+        .catch((error: unknown) => error)
+      yield* Effect.promise(() => reached(screening, outcome, "relay error screen"))
+      caller.abort()
+      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the screen"))
+      const settled = yield* Effect.promise(() => Promise.race([outcome, waiting]))
+      expect(Reflect.get(Object(settled), "_tag")).toBe("DecisionAborted")
+      expect(disclosed(settled)).not.toContain("public provider diagnostic")
+    } finally {
+      resume.release()
+      spy.mockRestore()
+      flow.release()
+      yield* Effect.promise(() => flow.done)
+    }
+  }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
+}
+
+// Final check, F6: a signal that aborted before the call fires no event again. A relayed call with one rejects at once,
+// dispatches nothing, and does not wait for the handle's liveness read.
+function spentSignal() {
+  const hold = heldFlow()
+  const resume = gate()
+  const caller = new AbortController()
+  caller.abort()
+  const provider = new ScriptedDecisionProvider([() => answer()])
+  return Effect.gen(function* () {
+    const { root, ref } = yield* family
+    const runs = yield* RunStore
+    const live = runs.live.bind(runs)
+    let armed = false
+    const spy = vi.spyOn(runs, "live").mockImplementation((id, origin) =>
+      armed
+        ? Effect.andThen(
+            Effect.promise(() => resume.opened),
+            live(id, origin),
+          )
+        : live(id, origin),
+    )
+    const flow = yield* Effect.promise(() => hold.open(root))
+    try {
+      const relay = yield* Effect.promise(() => childHandle(flow.state, ref))
+      armed = true
+      const outcome = attempt(() => relay.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
+      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the read"))
+      expect(yield* Effect.promise(() => Promise.race([outcome, waiting]))).toBe("DecisionAborted")
+      expect(provider.requests).toHaveLength(0)
+    } finally {
+      armed = false
+      resume.release()
+      spy.mockRestore()
+      flow.release()
+      yield* Effect.promise(() => flow.done)
+    }
+  }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
+}
+
 // Fix round 2, F6: a provider's signal belongs to its call. A caller that reuses one signal for 32 decisions and aborts
 // it after they all settled reaches none of the providers' abort callbacks.
 function reusedSignal() {
@@ -383,6 +469,13 @@ describe("decision lifetime", () => {
     "rejects a caller abort during a relayed handle's final liveness read without waiting for it",
     finalReadAbort,
   )
+
+  it.effect(
+    "rejects a caller abort during a relayed handle's error screen with nothing of the diagnostic",
+    errorScreenAbort,
+  )
+
+  it.effect("rejects a relayed call on an already aborted signal at once, without dispatching", spentSignal)
 
   it.effect("rejects both a provider's answer and its diagnostic once another process recovers the source flow", () =>
     recoveredSource(),

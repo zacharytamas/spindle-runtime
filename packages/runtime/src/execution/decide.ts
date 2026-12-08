@@ -278,17 +278,23 @@ const taken = <Q extends DecisionQuestions>(options: DecideOptions<Q>): DecideOp
 }
 
 // Fix round 3, F6: the caller's abort also ends the wait for the handle's final liveness read, which runs after the
-// call's own race. That path returns nothing of the provider's, and the read's outcome is dropped.
-const untilAborted = <A>(pending: Promise<A>, signal: AbortSignal | undefined) =>
-  signal === undefined
-    ? pending
-    : new Promise<A>((resolve, reject) => {
-        const abort = () => reject(new DecisionAborted())
-        signal.addEventListener("abort", abort, { once: true })
-        const settle = () => signal.removeEventListener("abort", abort)
-        pending.then(resolve, reject)
-        pending.then(settle, settle)
-      })
+// call's own race. That path returns nothing of the provider's, and the read's outcome is dropped. A relayed handle wraps
+// its whole public call in it, its error screen included. A signal that already fired never fires its event again, so
+// it rejects at once.
+export const untilAborted = <A>(pending: Promise<A>, signal: AbortSignal | undefined) => {
+  if (signal === undefined) return pending
+  if (signal.aborted) {
+    pending.catch(() => undefined)
+    return Promise.reject(new DecisionAborted())
+  }
+  return new Promise<A>((resolve, reject) => {
+    const abort = () => reject(new DecisionAborted())
+    signal.addEventListener("abort", abort, { once: true })
+    const settle = () => signal.removeEventListener("abort", abort)
+    pending.then(resolve, reject)
+    pending.then(settle, settle)
+  })
+}
 
 // Fix round 2: the one entry of every handle kind. F7: a relayed handle calls it before its gate, so its options are
 // taken at the call. F6: the caller's signal can end the call until it returns, the receipt's screen included, and is
