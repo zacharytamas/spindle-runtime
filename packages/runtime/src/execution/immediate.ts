@@ -172,7 +172,12 @@ const childRows = Effect.fnUntraced(function* (
   { scope, secrets, side }: { readonly scope: EnvScope; readonly secrets: Secrets; readonly side: "a" | "b" },
   parent: Parent,
 ) {
-  const at = parent.gaps && { gaps: parent.gaps, path: [...(parent.path ?? []), name], side }
+  const at = parent.gaps && {
+    gaps: parent.gaps,
+    path: [...(parent.path ?? []), name],
+    side,
+    target: child.qualifiedName,
+  }
   const transfers = yield* resolveTransfers(name, declared, scope, secrets, parent.id, at)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
   const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])

@@ -358,10 +358,11 @@ export const transfersAt = Effect.fnUntraced(function* (
   sql: SqlClient,
   frame: CreateFrame,
   { name, declared }: Relationship,
+  target: string,
 ) {
   const rows = new Map((yield* envRowsAt(sql, frame.parentId)).map((row) => [row.name, row]))
   const secrets = { ...frame.secrets, threadEnv: (variable: string) => Effect.succeed(rows.get(variable)) }
-  const at = { gaps: frame.gaps, path: [name], side: frame.side }
+  const at = { gaps: frame.gaps, path: [name], side: frame.side, target }
   return yield* resolveTransfers(name, declared, frame.scope, secrets, frame.parentId, at)
 })
 
@@ -430,7 +431,7 @@ const rowPolicy = (
       const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(full), names: frame.secrets.names })
       // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
       // validated arguments as they are too.
-      const transfers = singleton === undefined ? yield* transfersAt(sql, frame, relationship) : []
+      const transfers = singleton === undefined ? yield* transfersAt(sql, frame, relationship, child.qualifiedName) : []
       const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
       const changed = JSON.stringify(mapStrings(made.validated, redact, redact)) !== JSON.stringify(made.validated)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.

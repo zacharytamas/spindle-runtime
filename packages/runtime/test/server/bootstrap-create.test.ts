@@ -245,6 +245,111 @@ describe("bootstrap graph", () => {
   })
 })
 
+type ParentWrite = (parent: string) => Effect.Effect<unknown, unknown, ThreadStore>
+
+// Two refused creates under one set of definitions, then a server on the same database with another set, after an
+// optional write to the parent. Request a is read before it is posted, and request b is posted first.
+const restarted = (
+  before: Partial<ExtendedSetup>,
+  after: Partial<ExtendedSetup>,
+  missing: string[],
+  writes: { readonly first?: ParentWrite; readonly later?: ParentWrite } = {},
+) =>
+  withDatabaseFile((db) => {
+    const layerOf = (changes: Partial<ExtendedSetup>) =>
+      makeLayer(
+        {
+          provider: new ScriptedProvider([]),
+          agents: [worker],
+          prompts: [notes],
+          side: { subagents: [relation] },
+          ...changes,
+        },
+        { filename: db },
+      )
+    const refuse = Effect.gen(function* () {
+      const app = yield* open()
+      yield* writes.first?.(app.id) ?? Effect.void
+      const create = Effect.map(invoke(app.id, "subagent_create", payload()), (r) => requestId(r, missing))
+      return { parent: app.id, a: yield* create, b: yield* create }
+    })
+    return Effect.gen(function* () {
+      const { parent, a, b } = yield* Effect.provide(refuse, layerOf(before))
+      return yield* Effect.gen(function* () {
+        yield* writes.later?.(parent) ?? Effect.void
+        const app = yield* open()
+        const { headers } = yield* credential
+        const answer = (r: Response) => Effect.map(json(r), (value) => [r.status, value])
+        const get = (id: string) => Effect.flatMap(app.send(`${parent}/variables/${id}`, { headers }), answer)
+        const values = Object.fromEntries(missing.map((name) => [name, crypto.randomUUID()]))
+        const post = (id: string) =>
+          Effect.flatMap(app.send(`${parent}/variables/${id}`, posted(headers, values)), answer)
+        const replies = [yield* get(a), yield* post(a), yield* post(b), yield* get(b)]
+        const rows = yield* requests
+        return { replies, statuses: rows.map((row) => row.status), children: yield* children(parent) }
+      }).pipe(Effect.provide(layerOf(after)))
+    })
+  })
+
+const unbound = {
+  replies: [
+    [404, missing],
+    [409, conflict],
+    [409, conflict],
+    [404, missing],
+  ],
+  statuses: ["expired", "expired"],
+  children: [],
+}
+
+describe("bootstrap binding", () => {
+  const one = { side: { subagents: [{ ...relation, scopedEnv: ["BOOT_PIN"] }] } }
+
+  it.live("boots a recorded request after a restart with the same definitions", () =>
+    Effect.gen(function* () {
+      const seen = yield* restarted(one, one, ["BOOT_PIN"])
+      expect(seen.replies.map(([status]) => status)).toEqual([200, 201, 201, 404])
+      expect(seen.statuses).toEqual(["consumed", "consumed"])
+    }),
+  )
+
+  it.live("ends a request whose relationship requires another name after a restart", () =>
+    Effect.gen(function* () {
+      const more = { side: { subagents: [{ ...relation, scopedEnv: ["BOOT_PIN", "LOCALE"] }] } }
+      expect(yield* restarted(one, more, ["BOOT_PIN"])).toEqual(unbound)
+    }),
+  )
+
+  it.live("ends a request whose immediate descendant changed target with the same names after a restart", () =>
+    Effect.gen(function* () {
+      const leaves = ["leaf_a", "leaf_b"].map((name) =>
+        defineAgent({ name, sideA: { prompt: "notes" }, sideB: { human: true } }),
+      )
+      const graph = (leaf: string): Partial<ExtendedSetup> => ({
+        agents: [
+          defineAgent({
+            ...worker,
+            sideA: { prompt: "notes", subagents: [{ agent: leaf, as: "deep", immediate: { scopedEnv: ["DEEP"] } }] },
+          }),
+          ...leaves,
+        ],
+        side: { subagents: [{ ...relation, scopedEnv: [] }] },
+      })
+      expect(yield* restarted(graph("leaf_a"), graph("leaf_b"), ["DEEP"])).toEqual(unbound)
+    }),
+  )
+
+  it.live("ends a request whose relationship was switched off", () =>
+    Effect.gen(function* () {
+      const optional = { side: { subagents: [{ ...relation, scopedEnv: ["BOOT_PIN"], optional: "WORK_ON" }] } }
+      const flag = (value: string) => (parent: string) =>
+        ThreadStore.use((s) => s.setEnv(parent, "WORK_ON", value, "text", external))
+      const writes = { first: flag("true"), later: flag("false") }
+      expect(yield* restarted(optional, optional, ["BOOT_PIN"], writes)).toEqual(unbound)
+    }),
+  )
+})
+
 describe("bootstrap refusal fence", () => {
   it.live("a parent terminated while its child arguments are being validated leaves no request", () => {
     const entered = gate(),

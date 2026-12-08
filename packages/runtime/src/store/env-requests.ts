@@ -20,10 +20,11 @@ import {
 export const EnvRequestTtl = Context.Reference<number>("spindle/EnvRequestTtl", { defaultValue: () => 86_400_000 })
 
 // One edge of a create's graph: its relationship names from the creating parent, the side that declares the last one,
-// and the names it transfers.
+// the qualified agent it creates, and the names it transfers.
 export interface RequestEdge {
   readonly path: ReadonlyArray<string>
   readonly side: "a" | "b"
+  readonly target: string
   readonly names: ReadonlyArray<string>
 }
 
@@ -113,8 +114,12 @@ export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequ
     return id
   })
 
+// The brief's one-edge seed names no target, and the row's target is the direct edge's.
+const edgesOf = (row: RequestRow, edges: ReadonlyArray<Omit<RequestEdge, "target"> & { target?: string }>) =>
+  edges.map((edge) => ({ ...edge, target: edge.target ?? (edge.path.length === 1 ? row.target : "") }))
+
 const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
-  const stored: Record<Part, string | null> & { edges: ReadonlyArray<RequestEdge> } = JSON.parse(row.scope_json)
+  const stored: Record<Part, string | null> & { edges: Parameters<typeof edgesOf>[1] } = JSON.parse(row.scope_json)
   const part = (name: Part) => {
     const envelope = stored[name]
     return envelope === null ? undefined : openRequestScope(sql, row.id, name, envelope)
@@ -127,7 +132,7 @@ const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
     side: row.side,
     relationship: row.relationship,
     target: row.target,
-    scope: { handoff: part("handoff"), prompt: part("prompt"), tool: part("tool"), edges: stored.edges },
+    scope: { handoff: part("handoff"), prompt: part("prompt"), tool: part("tool"), edges: edgesOf(row, stored.edges) },
     input,
     validated: JSON.parse(row.validated_json),
     files: typeof files === "string" ? openRequestFiles(sql, row.id, files) : [],
@@ -179,17 +184,31 @@ const standing = (sql: SqlClient, parentId: string, id: string) =>
   })
 
 // What a POST's create needs from its caller: the policy that writes the child with the staged values, the wait of a
-// blocking relationship whose asking flow still holds the parent, and whether every posted name is in the graph.
+// blocking relationship whose asking flow still holds the parent, and whether every posted name is in the graph. Fix
+// round 1, F1: bound is a dry run of the same create, true while the request's binding still holds.
 export interface BootPlan<E, R> {
   readonly policy: (singleton: string | undefined, sql: SqlClient) => Effect.Effect<NewChild, E, R>
   readonly wait?: NewWait | undefined
   readonly accepts: () => boolean
+  readonly bound: (sql: SqlClient) => Effect.Effect<boolean, E, R>
 }
 
 class InvalidValues extends Data.TaggedError("InvalidValues") {}
 
 const ended = (sql: SqlClient, id: string) => Effect.as(end(sql, sql.and([sql`id = ${id}`])), "conflict" as Ended)
 class RolledBack extends Data.TaggedError("RolledBack") {}
+
+// A dry run under a savepoint that always rolls back, and its value.
+const rolledBack = <A, E, R>(sql: SqlClient, dry: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    let value: A | undefined
+    const run = Effect.flatMap(dry, (found) => {
+      value = found
+      return Effect.fail(new RolledBack())
+    })
+    yield* sql.withTransaction(run).pipe(Effect.catchTag("RolledBack", () => Effect.void))
+    return value as A
+  })
 
 const readRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.readRequest")(function* (parentId: string, id: string) {
@@ -198,24 +217,18 @@ const readRequest = ({ sql }: Database) =>
   }, unyielding)
 
 // Rule 45: what GET answers. A standing request's names come from a dry run of its create, which a savepoint undoes.
-// Without one, the parent no longer declares the create, and the request ends.
+// Without one, or with no names because its binding no longer holds, the request ends.
 const describeRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.describeRequest")(
     function* <A, E, R>(
       parentId: string,
       id: string,
-      dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A, E, R>) | undefined,
+      dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A | undefined, E, R>) | undefined,
     ) {
       const found = yield* standing(sql, parentId, id)
       if (typeof found === "string") return found
-      if (dry === undefined) return yield* ended(sql, id)
-      let names: A | undefined
-      const run = Effect.flatMap(dry(found, sql), (value) => {
-        names = value
-        return Effect.fail(new RolledBack())
-      })
-      yield* sql.withTransaction(run).pipe(Effect.catchTag("RolledBack", () => Effect.void))
-      return names as A
+      const names = dry && (yield* rolledBack(sql, dry(found, sql)))
+      return names ?? (yield* ended(sql, id))
     },
     sql.withTransaction,
     unyielding,
@@ -223,7 +236,8 @@ const describeRequest = ({ sql }: Database) =>
 
 // Rule 46 and defect 18: one transaction rechecks the request, stages its values sealed, creates the child with its
 // start obligation and any wait, and consumes the request. A refusal rolls back all of it, the staged values included.
-// A body that holds no value map is refused once the request stands, and a create the parent no longer declares ends.
+// A body that holds no value map is refused once the request stands, and a create the parent no longer declares, or
+// one whose binding no longer holds, ends.
 const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
   Effect.fn("SubagentStore.bootRequest")(
     function* <E, R>(
@@ -244,7 +258,8 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       // The transfer reads the values back from the staged envelope, so only what was sealed reaches the child.
       const [staged] = yield* sql<{ sealed_values: string }>`SELECT sealed_values FROM env_requests WHERE id = ${id}`
       const given = staged === undefined ? new Map<string, string>() : openRequestValues(sql, id, staged.sealed_values)
-      const { policy, wait, accepts } = plan(found, given, (yield* selectRun(parentId)).flow_id)
+      const { policy, wait, accepts, bound } = plan(found, given, (yield* selectRun(parentId)).flow_id)
+      if (!(yield* rolledBack(sql, bound(sql)))) return yield* ended(sql, id)
       const created = yield* create(parentId, policy, external, wait)
       if (!accepts()) return yield* new InvalidValues()
       yield* sql`UPDATE env_requests SET status = 'consumed', ${sql.literal(cleared)} WHERE id = ${id}`

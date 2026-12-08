@@ -203,6 +203,7 @@ export interface GapEdge {
   readonly gaps: Gaps
   readonly path: ReadonlyArray<string>
   readonly side: Side
+  readonly target: string
 }
 
 // The present transfers of a relationship, which redact the arguments its schema sees before the create's graph runs.
@@ -222,7 +223,7 @@ export const resolveTransfers = Effect.fnUntraced(function* (
     if (missing.length > 0) return yield* new SubagentEnvRequired({ relationship, missing })
     return transfers
   }
-  at.gaps.edges.push({ path: at.path, side: at.side, names: transferredNames(declared) })
+  at.gaps.edges.push({ path: at.path, side: at.side, target: at.target, names: transferredNames(declared) })
   for (const name of missing) {
     // A posted value is a credential, and the scope that resolved it is the edge's parent (M4-5 fix round 2, F1).
     const value = at.gaps.values.get(name)

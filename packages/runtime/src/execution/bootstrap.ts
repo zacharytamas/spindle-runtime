@@ -1,6 +1,7 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { type EnvScope, flagEnabled } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren } from "#runtime/execution/immediate.ts"
 import { newGaps, requiredOf } from "#runtime/execution/scoped-env.ts"
@@ -9,8 +10,8 @@ import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import { assignedAgent, type Loaded, lookup, type Relationship, relationshipsOf } from "#runtime/execution/turn.ts"
 import { nowMicros } from "#runtime/store/database.ts"
-import type { EnvRequest } from "#runtime/store/env-requests.ts"
-import { classifiedAt, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
+import type { EnvRequest, RequestEdge } from "#runtime/store/env-requests.ts"
+import { classifiedAt, envRowsAt, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
@@ -25,6 +26,8 @@ interface Prepared {
   readonly hooks: HookScope
   readonly control: ThreadControl
   readonly frameFor: (values: ReadonlyMap<string, string>) => CreateFrame
+  // Rule 7: the scope the refused call's view read the relationship's flag in.
+  readonly view: EnvScope
 }
 
 // The parent's current agent must still declare the relationship and its target. Undefined when it does not, and the
@@ -53,7 +56,8 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
     creatorAgent: agent.qualifiedName,
     gaps: newGaps(values),
   })
-  return { relationship, child, files: request.files, hooks, control, frameFor } satisfies Prepared
+  const view = { agent: agent.value.env, toolEntry: handoff, prompt }
+  return { relationship, child, files: request.files, hooks, control, frameFor, view } satisfies Prepared
 })
 
 // Rule 17 and decision D4: the rows of the request's child, redacted with what the parent classifies when the
@@ -63,7 +67,7 @@ const policyOf =
   (_singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
       const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(), names: frame.secrets.names })
-      const transfers = yield* transfersAt(sql, frame, prepared.relationship)
+      const transfers = yield* transfersAt(sql, frame, prepared.relationship, prepared.child.qualifiedName)
       const secrets = new Set([...classified, ...frame.secrets.values, ...transfers.map((row) => row.value)])
       const { relationship, child } = prepared
       return yield* childRow(
@@ -78,18 +82,44 @@ const policyOf =
       )
     })
 
-// Rule 45: GET's names, from a dry run of the child's rows and immediate tree, which the store's savepoint undoes. A
-// staged value counts as given.
-const dryRun = (prepared: Prepared) => (request: EnvRequest, sql: SqlClient) =>
+// Fix round 1, F1: the direct relationship is still switched on, read in the refused call's view with the parent's rows
+// as the transaction reads them.
+const enabledAt = (sql: SqlClient, prepared: Prepared, frame: CreateFrame) => {
+  const flag = prepared.relationship.declared.optional
+  if (typeof flag !== "string") return Effect.succeed(true)
+  return Effect.flatMap(envRowsAt(sql, frame.parentId), (rows) => {
+    const found = new Map(rows.map((row) => [row.name, row]))
+    return flagEnabled(prepared.view, flag, { ...frame.secrets, threadEnv: (name) => Effect.succeed(found.get(name)) })
+  })
+}
+
+// Fix round 1, F1: a graph is the recorded one when it has the same edges, each with its path, side, target and names.
+const graphKey = (edges: ReadonlyArray<RequestEdge>) =>
+  JSON.stringify(
+    edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].sort()])).sort(),
+  )
+
+// Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint
+// undoes. Fix round 1, F1: undefined when the request's binding no longer holds, because the relationship was switched
+// off or the graph is not the one the refusal recorded, so nothing boots against declarations the request never saw.
+const walk = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>) => (sql: SqlClient) =>
   Effect.gen(function* () {
-    const frame = prepared.frameFor(request.staged ?? new Map())
+    const frame = prepared.frameFor(values)
+    if (!(yield* enabledAt(sql, prepared, frame))) return undefined
     const child = yield* policyOf(prepared, frame, request, [])(undefined, sql)
     const { reference } = yield* insertChild(sql, request.parentId, child, yield* nowMicros)
     yield* (child.immediate?.(sql, reference) ?? Effect.void).pipe(
       Effect.catchTag("SubagentEnvRequired", () => Effect.void),
     )
-    return { required: requiredOf(frame.gaps), missing: [...frame.gaps.missing] }
+    return graphKey(frame.gaps.edges) === graphKey(request.scope.edges) ? frame.gaps : undefined
   })
+
+// Rule 45: GET's names. A staged value counts as given.
+const dryRun = (prepared: Prepared) => (request: EnvRequest, sql: SqlClient) =>
+  Effect.map(
+    walk(prepared, request, request.staged ?? new Map())(sql),
+    (gaps) => gaps && { required: requiredOf(gaps), missing: [...gaps.missing] },
+  )
 
 export const describeRequest = Effect.fnUntraced(function* (parentId: string, id: string) {
   const store = yield* SubagentStore
@@ -107,6 +137,7 @@ const planOf =
     const asking = prepared.relationship.declared.blocking === true && flowId !== null && flowId === request.ownerFlow
     return {
       policy: policyOf(prepared, frame, request, prepared.files),
+      bound: (sql: SqlClient) => Effect.map(walk(prepared, request, staged)(sql), (gaps) => gaps !== undefined),
       wait: asking
         ? { waitId: crypto.randomUUID(), origin: { flowId, waiters: [flowId] }, secretNames: frame.secrets.names }
         : undefined,
