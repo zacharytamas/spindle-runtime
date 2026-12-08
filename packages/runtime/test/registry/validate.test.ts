@@ -32,7 +32,7 @@ const located = (issues: readonly Issue[]) =>
 const error = (code: string, location: string) => [code, location, "error"]
 const warning = (code: string, location: string) => [code, location, "warning"]
 
-type Case = readonly [title: string, fixture: string, expected: readonly ReadonlyArray<string>[]]
+type Case = readonly [title: string, fixture: string, expected: readonly (readonly string[])[]]
 
 const invalid: readonly Case[] = [
   [

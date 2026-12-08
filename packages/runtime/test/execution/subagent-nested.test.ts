@@ -231,7 +231,8 @@ it.effect(
     const onB = gate()
     const queued = gate()
     const resumeB = gate()
-    let queueError: unknown, side: string | undefined
+    let queueError: unknown
+    let side: string | undefined
     const env = nested(async (s) => {
       entered.release()
       await release.opened

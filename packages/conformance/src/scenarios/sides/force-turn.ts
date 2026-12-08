@@ -188,7 +188,7 @@ export const T11: Scenario = {
       id: "bad_force_hook",
       execute: async (state, message) => {
         if (message.role === "assistant" && message.content === "final") {
-          Reflect.apply(state.execution?.forceTurn as (...a: Array<unknown>) => void, state.execution, ["invalid"])
+          Reflect.apply(state.execution?.forceTurn as (...a: unknown[]) => void, state.execution, ["invalid"])
         }
       },
     })
@@ -200,7 +200,7 @@ export const T11: Scenario = {
           for (const bad of ["c", "", null, 1]) {
             caught.push(
               syncTag(() =>
-                Reflect.apply(state.execution?.forceTurn as (...a: Array<unknown>) => void, state.execution, [bad])
+                Reflect.apply(state.execution?.forceTurn as (...a: unknown[]) => void, state.execution, [bad])
               )
             )
           }

@@ -315,7 +315,7 @@ export const Q09: Scenario = {
   run: async (driver) => {
     const held = gate()
     const release = gate()
-    const seen: Array<unknown>[] = []
+    const seen: unknown[][] = []
     const look = defineTool({
       description: "Read the live history",
       execute: async (state: ThreadState) => {

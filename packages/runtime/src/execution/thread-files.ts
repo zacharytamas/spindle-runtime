@@ -303,7 +303,7 @@ function fileSearches(
 const checkedFirst = <T extends object>(check: () => void, methods: T): T => {
   const checked: Record<string, unknown> = {}
   for (const [key, method] of Object.entries(methods)) {
-    checked[key] = async (...args: Array<unknown>) => {
+    checked[key] = async (...args: unknown[]) => {
       check()
       return method(...args)
     }

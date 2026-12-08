@@ -63,9 +63,9 @@ it.effect("C38: terminating a thread in a backup ends no relayed hook of the ori
 for (const phase of ["before", "after"] as const) {
   it.effect(`C38: a peer process's termination ends a suspended ${phase} hook with the member's own receipt`, () =>
     withDatabaseFile((filename) => {
-      const entered = gate(),
-        finish = gate(),
-        readBack = gate()
+      const entered = gate()
+      const finish = gate()
+      const readBack = gate()
       let localRead: string | undefined
       const pause = async (state: ThreadState) => {
         entered.release()

@@ -548,7 +548,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           content: "ok",
         })
 
-        const prefilterCases: readonly (readonly [string, (base: Array<LLMMessage>) => Array<LLMMessage>])[] = [
+        const prefilterCases: readonly (readonly [string, (base: LLMMessage[]) => LLMMessage[]])[] = [
           ["unanswered call in multi-call group", (base) => [...base, assistantCall(["a", "b"]), toolMsg("a")]],
           ["trailing assistant tool call with no result", (base) => [...base, assistantCall(["a"])]],
           ["orphan tool result", (base) => [...base, toolMsg("orphan")]],

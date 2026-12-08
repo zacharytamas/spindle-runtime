@@ -326,7 +326,7 @@ describe("chat --thread", () => {
           expect(yield* session.exit, session.err()).toBe(0)
           expect(before).toStrictEqual(held ? { replied: 0, pending: 1, held: 1 } : { replied: 1, pending: 0, held: 0 })
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      45000
+      45_000
     )
   }
 })

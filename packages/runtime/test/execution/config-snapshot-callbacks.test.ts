@@ -71,7 +71,7 @@ for (const entry of entries) {
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
           const locked = yield* lockProbe(filename)
-          const observations: Array<{ kind: string; held: boolean }> = []
+          const observations: { kind: string; held: boolean }[] = []
           const input = callbacks((kind) => observations.push({ kind, held: locked() }))
           const config = ConfigProvider.fromEnvRecord({ DISPLAY: "child title" })
           yield* fromRegistry(

@@ -265,7 +265,7 @@ describe("fix round 1, the durable stop", () => {
           RunStore.use((store) =>
             Effect.succeed({
               ...store,
-              holdTrees: (threadIds: ReadonlyArray<string>) =>
+              holdTrees: (threadIds: readonly string[]) =>
                 Effect.suspend(() => (busy-- > 0 ? Effect.fail(lockTimeout) : store.holdTrees(threadIds))),
             })
           )

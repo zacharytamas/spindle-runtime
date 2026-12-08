@@ -63,9 +63,9 @@ type Shape = Record<string, unknown>
 
 const isNonEmptyString = (value: unknown): value is string => typeof value === "string" && value !== ""
 
-const isOneOf = (allowed: ReadonlyArray<string>, value: unknown) => typeof value === "string" && allowed.includes(value)
+const isOneOf = (allowed: readonly string[], value: unknown) => typeof value === "string" && allowed.includes(value)
 
-const isStringArray = (value: unknown): value is Array<string> =>
+const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && everyIndex(value, (item) => typeof item === "string")
 
 const hasName = <K extends string>(object: Shape, key: K): object is Shape & Record<K, string> =>
@@ -81,7 +81,7 @@ export interface Edge {
   readonly path: string
 }
 
-export const site = (registry: Registry["Service"], issues: Array<Issue>, definition: Definition) => {
+export const site = (registry: Registry["Service"], issues: Issue[], definition: Definition) => {
   const report = (code: Issue["code"], path: string, message: string, severity: Issue["severity"] = "error"): void => {
     const location =
       definition.path && path && !path.startsWith("[") ? `${definition.path}.${path}` : definition.path + path
@@ -147,7 +147,7 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
     }
     return match
   }
-  const edgesTo = (targets: ReadonlyArray<readonly [name: unknown, path: string]>): ReadonlyArray<Edge> =>
+  const edgesTo = (targets: readonly (readonly [name: unknown, path: string])[]): readonly Edge[] =>
     targets.flatMap(([name, path]) => {
       if (!isNonEmptyString(name)) {
         return []
@@ -173,7 +173,7 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
 
 type Site = ReturnType<typeof site>
 
-const toolNames = (prompt: unknown): Array<string> =>
+const toolNames = (prompt: unknown): string[] =>
   Predicate.isObject(prompt) && Array.isArray(prompt.tools)
     ? prompt.tools.flatMap((entry) => {
         const name = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
@@ -209,7 +209,7 @@ const checkRelationshipOptions = (at: Site, relationship: Shape, path: string) =
   if (relationship.scopedEnv !== undefined && !isStringArray(relationship.scopedEnv)) {
     invalid("scopedEnv", "an array of strings")
   }
-  const immediate = relationship.immediate
+  const { immediate } = relationship
   if (immediate === undefined || typeof immediate === "boolean") {
     return
   }
@@ -303,7 +303,7 @@ const checkAgent = (at: Site, agent: unknown) => {
         )
       }
     }
-    let toolsOfSide: Array<string> = []
+    let toolsOfSide: string[] = []
     if (backing === "prompt" && hasName(side, "prompt")) {
       const prompt = at.reference("prompt", () => side.prompt, "agent_prompt_undefined", `${sideKey}.prompt`)
       toolsOfSide = toolNames(prompt?.value)
@@ -354,7 +354,7 @@ const immediateEdges = (at: Site, agent: Shape) =>
       if (!Predicate.isObject(side) || side.human === true || !Array.isArray(side.subagents)) {
         return []
       }
-      return Array.from(side.subagents as Array<unknown>).flatMap((relationship, index) =>
+      return Array.from(side.subagents as unknown[]).flatMap((relationship, index) =>
         Predicate.isObject(relationship) && relationship.immediate !== undefined && relationship.immediate !== false
           ? [[relationship.agent, `${sideKey}.subagents[${index}].agent`] as const]
           : []
@@ -368,7 +368,7 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
   const spellings = new Map<Definition, string>()
   const required: unknown = agent.parentHooks
   if (Array.isArray(required)) {
-    for (const [index, requirement] of Array.from(required as Array<unknown>).entries()) {
+    for (const [index, requirement] of Array.from(required as unknown[]).entries()) {
       // validateAgentDefinition uses forEach, which skips a missing element, so this check reports it.
       if (!(index in required)) {
         at.report("agent_parent_hooks_invalid", `parentHooks[${index}]`, "parentHooks entries must be objects")
@@ -403,7 +403,7 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
 
 const checkPromptContent = (at: Site, prompt: Shape) => {
   if (Array.isArray(prompt.prompt)) {
-    for (const [index, part] of (prompt.prompt as Array<unknown>).entries()) {
+    for (const [index, part] of (prompt.prompt as unknown[]).entries()) {
       const path = `prompt[${index}]`
       const valid =
         Predicate.isObject(part) &&
@@ -463,7 +463,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
     at.report("prompt_tool_undefined", "tools", "tools must be an array")
   }
   if (Array.isArray(prompt.tools)) {
-    for (const [index, entry] of (prompt.tools as Array<unknown>).entries()) {
+    for (const [index, entry] of (prompt.tools as unknown[]).entries()) {
       const path = `tools[${index}]`
       if (Predicate.isObject(entry)) {
         const keys = Object.keys(entry).filter((key) => RELATIONSHIP_ONLY_KEYS.has(key))

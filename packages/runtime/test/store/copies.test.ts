@@ -102,14 +102,14 @@ it.effect("a regular file at the target /attachments refuses the copy and remain
 // Observe the real store transaction. The handle expires as soon as both the copy and its admission
 // (or blocking wait) have reached SQL, whichever statement runs last.
 function cutAtCommit(operation: "create" | "relay") {
-  let admitted = false,
-    copied = false
+  let admitted = false
+  let copied = false
   let refusedByFence = false
   const recordRefusal = (error: unknown) =>
     Effect.sync(() => {
       refusedByFence ||= error instanceof HandleExpired
     })
-  const inserts: { sql: string; params: ReadonlyArray<unknown> }[] = []
+  const inserts: { sql: string; params: readonly unknown[] }[] = []
   const observe: Statement.Transformer = (statement) => {
     const [text, params] = statement.compile()
     const sql = text.replaceAll('"', "").replaceAll(/\s+/g, " ").trim()

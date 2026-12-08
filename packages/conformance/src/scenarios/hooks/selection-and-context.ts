@@ -141,7 +141,7 @@ export const H21: Scenario = {
         ])
         return give?.(args.slice(1, -1))
       }
-    const positions: [string, ((args: Array<unknown>) => unknown) | undefined][] = [
+    const positions: [string, ((args: unknown[]) => unknown) | undefined][] = [
       ["after_thread_created", undefined],
       ["after_system_message", () => null],
       ["filter_messages", (args) => args[0]],

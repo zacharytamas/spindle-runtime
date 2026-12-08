@@ -15,8 +15,8 @@ for (const end of ["abort", "terminate"] as const) {
   it.effect(`C29: parent ${end} signals an awaiting child tool and releases its claim`, () => {
     const entered = gate()
     const finish = gate()
-    let receipt: ToolResult | undefined,
-      stopped = false
+    let receipt: ToolResult | undefined
+    let stopped = false
     const wait = defineTool({
       description: "Wait for the run signal",
       execute: async (s) => {

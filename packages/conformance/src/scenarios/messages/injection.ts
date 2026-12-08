@@ -14,8 +14,8 @@ export const M1: Scenario = {
     for (const humanOn of SIDES) {
       const before: Message[] = []
       const after: Message[] = []
-      const filtered: Array<string>[] = []
-      const live: Array<string>[] = []
+      const filtered: string[][] = []
+      const live: string[][] = []
       const seen: unknown[] = []
       const liveIds = (state: ThreadState) => (state.execution?.messageHistory ?? []).map((message) => message.id)
       const hooks = [
@@ -282,8 +282,8 @@ export const M3: Scenario = {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
       const created: (string | null)[] = []
-      const filtered: Array<unknown>[] = []
-      const prefiltered: Array<unknown>[] = []
+      const filtered: unknown[][] = []
+      const prefiltered: unknown[][] = []
       const reads: unknown[] = []
       const hooks = [
         defineHook({

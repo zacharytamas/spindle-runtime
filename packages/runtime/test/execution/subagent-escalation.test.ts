@@ -132,8 +132,8 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
   const phase = heldTool(async (s) => {
     retained.push(s)
   })
-  let armed = false,
-    offset = 0n
+  let armed = false
+  let offset = 0n
   const observations: unknown[] = []
   const write = fnTool(async (s) => {
     armed = true
@@ -502,7 +502,8 @@ it.effect("rules 28 and C25 a relayed handle refuses stopSession and signals the
 it.effect(
   "specification:threads/execution-state:d0569ee5 and threads:6a8e34ca child status remains its run state and closing leaves the thread alive",
   () => {
-    let after: unknown, before: unknown
+    let after: unknown
+    let before: unknown
     const probe = fnTool(async (s) => {
       before = await s.status()
       await s.setStatus("label")
@@ -590,8 +591,8 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
 it.effect("N3 abort settles before validation returns and only a later entered sessionStatus call writes a label", () =>
   Effect.gen(function* () {
     for (const name of ["noop", "update_status"]) {
-      const validating = gate(),
-        release = gate()
+      const validating = gate()
+      const release = gate()
       const tool = defineTool({
         description: "Wait in validation",
         args: z.object({ status: z.string() }).refine(async () => {
@@ -606,8 +607,8 @@ it.effect("N3 abort settles before validation returns and only a later entered s
         { tools: { [name]: tool } }
       )
       yield* Effect.gen(function* () {
-        const parent = yield* env.park,
-          child = yield* childOf(parent.id)
+        const parent = yield* env.park
+        const child = yield* childOf(parent.id)
         const run = yield* Effect.forkScoped(sendMessage(child, "go"))
         yield* Effect.promise(() => validating.opened)
         try {

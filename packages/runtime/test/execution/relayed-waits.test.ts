@@ -131,9 +131,9 @@ it.effect(
       const grandEntered = gate()
       const continueGrand = gate()
       const finish = gate()
-      let delegated: ToolResult | undefined,
-        grandId = "",
-        refusal: ToolResult | undefined
+      let delegated: ToolResult | undefined
+      let grandId = ""
+      let refusal: ToolResult | undefined
       const ask = defineHandler({
         execute: async (s, m) => {
           if (m.content === "delegate") {
@@ -241,9 +241,9 @@ it.effect("C29: abort of a caller removes the blocking wait owned by the child's
 // that caller's chain are waiters of a blocking call the initialization makes. Here the grandchild's tool calls its
 // uninitialized parent, whose birth hook would wait on the grandchild's own flow.
 it.effect("C34: initialization cannot wait on the caller of its direct claim", () => {
-  let attempts = 0,
-    parentId = "",
-    receipt: ToolResult | undefined
+  let attempts = 0
+  let parentId = ""
+  let receipt: ToolResult | undefined
   const birth = defineHook({
     id: "birth",
     hook: "after_thread_created",

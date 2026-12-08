@@ -104,8 +104,8 @@ for (const files of [false, true]) {
     `C37: a displaced producer's ${files ? "file" : "text-only"} return publishes nothing`,
     () =>
       withDatabaseFile((filename) => {
-        const entered = gate(),
-          finish = gate()
+        const entered = gate()
+        const finish = gate()
         let file: AttachmentRef | undefined
         const give = defineTool({
           description: "Return the report",
@@ -135,6 +135,6 @@ for (const files of [false, true]) {
           )
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { filename })))
       }),
-    15000
+    15_000
   )
 }

@@ -671,7 +671,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
   it.effect(
     "durable parentage uses renamed final caller ID, tracks multi-level depth and promptPath, enforces maxDepth, blocks open-caller deletion, locks nested parent_id/depth against hook tampering, and preserves nested messages after post-completion caller deletion",
     () => {
-      const promptPaths: (readonly [string, ReadonlyArray<string>])[] = []
+      const promptPaths: (readonly [string, readonly string[]])[] = []
       const deleteWhileOpen: string[] = []
       const tamperInjectOutcomes: string[] = []
       const logs: string[] = []

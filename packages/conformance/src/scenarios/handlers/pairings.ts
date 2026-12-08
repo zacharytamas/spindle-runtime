@@ -128,7 +128,7 @@ export const HD02: Scenario = {
     const seenB: {
       readonly role: string
       readonly content: string | null
-      readonly callIds: ReadonlyArray<string>
+      readonly callIds: readonly string[]
       readonly execution: ReturnType<typeof executionSnapshot>
     }[] = []
     const side_b_handler = handlerOf(async (state, message) => {
@@ -233,7 +233,7 @@ export const HD02: Scenario = {
     const seenA: {
       readonly role: string
       readonly content: string | null
-      readonly callIds: ReadonlyArray<string>
+      readonly callIds: readonly string[]
       readonly execution: ReturnType<typeof executionSnapshot>
     }[] = []
     const side_a_handler = handlerOf(async (state, message) => {

@@ -123,7 +123,7 @@ const piece = (token: string): string => {
 // comma is literal. Returns the expression for each token index that an alternation turns into syntax.
 const alternations = (tokens: readonly string[]) => {
   const found = new Map<number, string>()
-  const open: { at: number; commas: Array<number> }[] = []
+  const open: { at: number; commas: number[] }[] = []
   tokens.forEach((token, at) => {
     if (token === "{") {
       open.push({ at, commas: [] })

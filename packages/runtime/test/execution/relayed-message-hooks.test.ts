@@ -456,10 +456,10 @@ it.effect("C36: a message commit redacts a classification made while its target 
 // after the write's precheck and before its first hook runs no hook and decides the call.
 for (const member of ["injectMessage", "updateMessage"] as const) {
   it.effect(`C38: a termination stored after the ${member} precheck runs no target hook`, () => {
-    const read = gate(),
-      resume = gate()
-    let entries = 0,
-      pause = false
+    const read = gate()
+    const resume = gate()
+    let entries = 0
+    let pause = false
     const observe =
       member === "injectMessage"
         ? defineHook({
@@ -530,9 +530,9 @@ for (const member of ["injectMessage", "updateMessage"] as const) {
 // member's own commit decides its receipt, and the hook's handles authorize no later write.
 for (const phase of ["before", "after"] as const) {
   it.effect(`C38: target termination ends the running ${phase} hook and fences its later writes`, () => {
-    const entered = gate(),
-      finish = gate(),
-      lateWrite = gate()
+    const entered = gate()
+    const finish = gate()
+    const lateWrite = gate()
     let late: string | undefined
     const hold = async (s: ThreadState) => {
       const parent = await s.getParentThread()

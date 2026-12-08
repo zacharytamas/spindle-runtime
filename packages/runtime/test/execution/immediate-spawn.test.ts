@@ -680,9 +680,9 @@ it.live(
 
 it.effect("immediate display fields redact the parent's other transfers and the caller's and registry's secrets", () =>
   withDatabaseFile((filename) => {
-    const callerSecret = "caller-secret-77",
-      registrySecret = "registry91key",
-      workId = "ledger-48152-x"
+    const callerSecret = "caller-secret-77"
+    const registrySecret = "registry91key"
+    const workId = "ledger-48152-x"
     const text = (name: string) => ({ name, type: "text" as const, required: false, description: name })
     const page = (name: string, extra: object = {}) =>
       definePrompt({ name, model: "scripted", prompt: "Hold.", toolDescription: name, ...extra })

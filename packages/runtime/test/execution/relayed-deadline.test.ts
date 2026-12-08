@@ -15,8 +15,8 @@ for (const boundary of ["message hook", "argument schema"] as const) {
   it.effect(`C26: the relayed ${boundary} times out at the caller deadline`, () => {
     const entered = gate()
     const release = gate()
-    let executions = 0,
-      receipt: Promise<string> | undefined
+    let executions = 0
+    let receipt: Promise<string> | undefined
     const hold = async () => {
       entered.release()
       await release.opened
@@ -92,9 +92,9 @@ for (const boundary of ["message hook", "argument schema"] as const) {
 it.effect("C26: the required-variable read ends the claim at the caller deadline", () => {
   const entered = gate()
   const finish = gate()
-  let childId = "",
-    executions = 0,
-    receipt: string | undefined
+  let childId = ""
+  let executions = 0
+  let receipt: string | undefined
   const reader = defineTool({
     description: "Use a required setting",
     variables: [{ name: "REQUIRED_LABEL", type: "text", description: "fixture", required: true }],
@@ -170,8 +170,8 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
 it.effect("C26: the direct run's setup releases the claim at the caller deadline", () => {
   const entered = gate()
   const finish = gate()
-  let executions = 0,
-    target = ""
+  let executions = 0
+  let target = ""
   const work = defineTool({
     description: "Answer",
     execute: async () => {

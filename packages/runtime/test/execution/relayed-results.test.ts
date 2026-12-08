@@ -270,9 +270,10 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
 // returned without awaiting the call has ended its link, so the return is refused and copies nothing.
 for (const files of [false, true]) {
   it.effect(`C37: a ${files ? "file" : "text-only"} return after the calling hook returns is refused`, () => {
-    const entered = gate(),
-      finish = gate()
-    let receipt: Promise<string> | undefined, file: AttachmentRef | undefined
+    const entered = gate()
+    const finish = gate()
+    let receipt: Promise<string> | undefined
+    let file: AttachmentRef | undefined
     const work = defineTool({
       description: "Finish the receipt",
       execute: async () => {

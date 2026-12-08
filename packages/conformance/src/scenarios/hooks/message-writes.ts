@@ -176,7 +176,7 @@ export const H9b: Scenario = {
         id: "ident",
         execute: async (_state, message) => {
           if (message.content === "own id") {
-            return { ...message, id: "chosen_id", created_at: 12345 }
+            return { ...message, id: "chosen_id", created_at: 12_345 }
           }
           if (message.content === "json metadata") {
             return { ...message, metadata: JSON.stringify({ flow: "x" }) as unknown as Record<string, unknown> }

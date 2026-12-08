@@ -13,8 +13,8 @@ for (const path of ["local", "relayed"] as const) {
   it.effect(`C35: ${path} direct initialization finishes after its at-rest caller hook returns`, () => {
     const entered = gate()
     const release = gate()
-    let births = 0,
-      direct: Promise<string> | undefined
+    let births = 0
+    let direct: Promise<string> | undefined
     const birth = defineHook({
       id: "birth",
       hook: "after_thread_created",

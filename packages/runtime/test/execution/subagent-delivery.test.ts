@@ -628,12 +628,12 @@ it.effect(
 it.effect("decision 6 only a close which enqueues a delivery wakes a parent with pre-existing work", () =>
   Effect.gen(function* () {
     for (const mode of ["explicit", "implicit"] as const) {
-      const lead = new ScriptedProvider([{ text: "parent ran" }]),
-        env = upwardSetup([calls("finish")], { setup: { provider: lead } })
+      const lead = new ScriptedProvider([{ text: "parent ran" }])
+      const env = upwardSetup([calls("finish")], { setup: { provider: lead } })
       yield* Effect.gen(function* () {
-        const { id } = yield* createThread("assistant"),
-          child = yield* childOf(id, mode),
-          sql = yield* SqlClient
+        const { id } = yield* createThread("assistant")
+        const child = yield* childOf(id, mode)
+        const sql = yield* SqlClient
         yield* sql`CREATE TEMP TABLE parent_claims(id TEXT)`
         yield* sql`CREATE TEMP TRIGGER count_claims AFTER UPDATE OF flow_id ON threads WHEN OLD.flow_id IS NULL AND NEW.flow_id IS NOT NULL BEGIN INSERT INTO parent_claims VALUES (NEW.id); END`
         yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${id},'message','{"role":"user","content":"earlier"}',0,1)`
@@ -703,9 +703,9 @@ for (const direct of [false, true]) {
 it.effect(
   "decision 7 direct setup failure reports a failed start while dispatched failure and a missing peer do not",
   () => {
-    let dispatchChild = "",
-      initialized = "",
-      setupChild = ""
+    let dispatchChild = ""
+    let initialized = ""
+    let setupChild = ""
     const failure = new SqlError({
       reason: new UnknownError({ cause: new Error("read failed"), message: "read failed" }),
     })
@@ -788,8 +788,8 @@ it.effect(
 )
 
 it.effect("decision 5 awaitQuiet stays behind orphan settlement and takeover and status alone starts no parent", () => {
-  let waiting = false,
-    watched = ""
+  let waiting = false
+  let watched = ""
   const release = gate()
   const answering = gate()
   const finish = gate()

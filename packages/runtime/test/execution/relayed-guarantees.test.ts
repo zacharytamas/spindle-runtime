@@ -100,8 +100,8 @@ for (const hooks of [true, false]) {
     it.effect(
       `control C40: an update refused for ${reason} skips setup ${hooks ? "with" : "without"} message hooks`,
       () => {
-        let defaults = 0,
-          entries = 0
+        let defaults = 0
+        let entries = 0
         const sibling = defineTool({
           description: "Has an authored default",
           args: z.object({
@@ -218,8 +218,8 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
     () => {
       const reading = gate()
       const proceed = gate()
-      let armed = false,
-        child = ""
+      let armed = false
+      let child = ""
       const args = z.object({ heading: z.string(), note: z.string().optional() })
       const recipient = defineAgent({
         name: "recipient",
@@ -392,7 +392,8 @@ it.effect("control C43: a publication stays redacted after its only classified r
 it.effect("C43: expiring the caller after publication keeps exactly one committed copy", () => {
   const copied = gate()
   const receive = gate()
-  let receipt: Promise<string> | undefined, ref: AttachmentRef
+  let receipt: Promise<string> | undefined
+  let ref: AttachmentRef
   const report = defineTool({
     description: "Return a versioned report",
     execute: async () => ({ ...ok("done"), attachments: [ref] }),
@@ -577,11 +578,11 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
 
 for (const phase of ["before", "after"] as const) {
   it.effect(`control C38: reports the durable update when the caller aborts in the ${phase} hook`, () => {
-    const entered = gate(),
-      finish = gate()
-    let messageId = "",
-      outcome: string | undefined,
-      returned: string | null | undefined
+    const entered = gate()
+    const finish = gate()
+    let messageId = ""
+    let outcome: string | undefined
+    let returned: string | null | undefined
     const pause = async () => {
       entered.release()
       await finish.opened

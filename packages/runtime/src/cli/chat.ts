@@ -44,7 +44,10 @@ const shellWord = (word: string) =>
 const escapeControls = (text: string) =>
   text
     // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
-    .replaceAll(/[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
+    .replaceAll(
+      /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g,
+      (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`
+    )
     .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
 
 // A reply prints its content and its tool calls. Any other message prints as one line from elsewhere.

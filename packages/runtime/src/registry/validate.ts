@@ -9,7 +9,7 @@ import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 type Edges = ReadonlyMap<Definition, readonly Edge[]>
 
 const cyclesOf = (edges: Edges) => {
-  const cycles: { definition: Definition; cycle: ReadonlyArray<Definition>; path: string }[] = []
+  const cycles: { definition: Definition; cycle: readonly Definition[]; path: string }[] = []
   const done = new Set<Definition>()
   const visit = (definition: Definition, trail: readonly Definition[]) => {
     if (done.has(definition)) {

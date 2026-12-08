@@ -37,7 +37,7 @@ const typeOf = (event: RunEvent): EventType => (event.type === "settle" ? `settl
 
 // Execution State section 4.3. A run starts from idle or failed, and only a running run settles or is lost. Every
 // other pair is illegal, so a second start of a running thread is refused.
-const TRANSITIONS: Readonly<Record<ThreadRunState, ReadonlyArray<EventType>>> = {
+const TRANSITIONS: Readonly<Record<ThreadRunState, readonly EventType[]>> = {
   idle: ["start"],
   failed: ["start"],
   running: ["settle idle", "settle failed", "lose"],

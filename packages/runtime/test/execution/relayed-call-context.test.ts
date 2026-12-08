@@ -301,10 +301,10 @@ for (const stage of [
     const start = gate()
     const reading = gate()
     const resume = gate()
-    let armed = false,
-      calls = 0,
-      childId = "",
-      receipt = "pending"
+    let armed = false
+    let calls = 0
+    let childId = ""
+    let receipt = "pending"
     let childCall: Promise<string> | undefined
     function holdOnce<A, E, R>(read: Effect.Effect<A, E, R>) {
       return Effect.suspend(() => {
@@ -522,10 +522,10 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
     () => {
       const entered = gate()
       const release = gate()
-      let childId = "",
-        delayed = true,
-        hooks = 0,
-        once = false
+      let childId = ""
+      let delayed = true
+      let hooks = 0
+      let once = false
       let acknowledgment: string | undefined
       const suspend = () =>
         Effect.promise(() => {
@@ -858,10 +858,10 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
       const reachedExit = gate()
       const resume = gate()
       const callerDone = gate()
-      let armed = false,
-        calls = 0,
-        receipt: ReturnType<typeof promiseExit> | undefined,
-        target = ""
+      let armed = false
+      let calls = 0
+      let receipt: ReturnType<typeof promiseExit> | undefined
+      let target = ""
       const wait = () =>
         Effect.promise(() => {
           reachedExit.release()

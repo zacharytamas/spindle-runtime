@@ -438,7 +438,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
     it.effect(`§3: releases a blocked handler callback on ${mode} before it returns`, () => {
       const entered = Latch.makeUnsafe()
       const leave = gate()
-      const received: Array<string | null> = []
+      const received: (string | null)[] = []
       const wait_handler = handlerOf(async (_state, message) => {
         received.push(message.content)
         if (message.content === "go") {

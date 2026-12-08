@@ -146,7 +146,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
           }
 
           // Rule 5: InvalidArguments for non-empty string propertyName, string value, and valid options.type.
-          const invalidCases: readonly ReadonlyArray<unknown>[] = [
+          const invalidCases: readonly (readonly unknown[])[] = [
             ["", "value"],
             [42, "value"],
             [null, "value"],

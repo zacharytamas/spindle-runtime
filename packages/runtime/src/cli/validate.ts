@@ -24,7 +24,7 @@ const listRow = (definition: Definition) => [
       : "internal",
 ]
 
-const table = (rows: readonly ReadonlyArray<string>[]) => {
+const table = (rows: readonly (readonly string[])[]) => {
   const widths = rows.reduce<number[]>(
     (max, row) => row.map((cell, index) => Math.max(max[index] ?? 0, cell.length)),
     []

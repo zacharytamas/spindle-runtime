@@ -810,7 +810,7 @@ describe("spindle run", () => {
       const details = [
         { type: "reasoning.text", text: "save first", signature: "sig-7", format: "anthropic-claude-v1" },
       ]
-      const bodies: { messages: Array<Record<string, unknown>> }[] = []
+      const bodies: { messages: Record<string, unknown>[] }[] = []
       const answers = [
         {
           delta: {

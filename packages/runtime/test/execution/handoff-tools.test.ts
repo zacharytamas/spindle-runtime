@@ -927,7 +927,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     it.effect(`stores the handoff initial message once without starting the target handler at the ${cap} cap`, () => {
       const received: string[] = []
       const seen: string[][] = []
-      const initial = (messages: ReadonlyArray<{ content: string | null; role: string }>) =>
+      const initial = (messages: readonly { content: string | null; role: string }[]) =>
         messages.filter((m) => m.content === "hello").map((m) => m.role)
       const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: { note: "hello" } }] }])
       return Effect.gen(function* () {
@@ -1533,7 +1533,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     () => {
       const billingObservations: {
         agentId: string
-        promptPath: ReadonlyArray<string>
+        promptPath: readonly string[]
         historyLength: number
         args: Record<string, unknown>
       }[] = []
@@ -1709,7 +1709,7 @@ describe("Agent handoff tools (M2b-4)", () => {
   it.effect(
     "supports packed entry agent handoffs, multi-hop chained handoffs with promptPath reset at each hop, and human-on-side-A handoffs",
     () => {
-      const seenPaths: ReadonlyArray<string>[] = []
+      const seenPaths: (readonly string[])[] = []
       const seenSides: (string | undefined)[] = []
 
       const triageProvider = new ScriptedProvider([
@@ -2675,10 +2675,10 @@ describe("Agent handoff tools (M2b-4)", () => {
         handler: string
         agentId: string
         side: string | undefined
-        promptPath: ReadonlyArray<string>
+        promptPath: readonly string[]
         role: string
         content: string | null
-        attachmentPaths: ReadonlyArray<string>
+        attachmentPaths: readonly string[]
         frozenArgs: boolean
       }[] = []
 

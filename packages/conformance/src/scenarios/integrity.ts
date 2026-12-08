@@ -121,7 +121,7 @@ export const integrityScenarios: readonly Scenario[] = [
             return "pre\u0000post"
           }
           case "delete": {
-            return "pre\u007fpost"
+            return "pre\u007Fpost"
           }
           case "long": {
             return "x".repeat(256)
@@ -285,7 +285,7 @@ export const integrityScenarios: readonly Scenario[] = [
     name: "I7 counts a prefilter_llm_history return with a hole or a reasoning detail of no provider shape as a failed hook",
     requirements: [],
     run: async (driver) => {
-      const returns: ((messages: Array<LLMMessage>) => Array<LLMMessage>)[] = [
+      const returns: ((messages: LLMMessage[]) => LLMMessage[])[] = [
         (messages) => {
           const holed = [...messages]
           holed.length += 1

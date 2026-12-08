@@ -67,7 +67,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
       )
     }
     if (response.chunks !== undefined) {
-      return response.chunks as ReadonlyArray<ProviderStreamChunk>
+      return response.chunks as readonly ProviderStreamChunk[]
     }
     const chunks: ProviderStreamChunk[] = []
     if (response.reasoning !== undefined) {

@@ -10,7 +10,8 @@ it.effect("C33: after_subagent_created tracks the child and initializes state it
   const first = gate()
   const release = gate()
   const written = gate()
-  let seen: unknown, write: string | undefined
+  let seen: unknown
+  let write: string | undefined
   const hold = defineTool({
     description: "Hold the first turn",
     execute: async () => {
