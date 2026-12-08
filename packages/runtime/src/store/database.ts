@@ -84,11 +84,15 @@ export const afterCommit = (report: Effect.Effect<void>) =>
     mark?.open ? Effect.sync(() => void mark.committed.push(report)) : report,
   )
 
-// The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark.
+// The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark, and fix
+// round 3, F4: one that rolls back drops the reports it added, so only what commits is reported.
 export const marked = (sql: SqlClient): SqlClient => {
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(StoreTransaction, (mark) => {
-      if (mark?.open) return sql.withTransaction(effect)
+      if (mark?.open) {
+        const before = mark.committed.length
+        return Effect.onError(sql.withTransaction(effect), () => Effect.sync(() => void mark.committed.splice(before)))
+      }
       const opened: Mark = { open: true, committed: [] }
       return Effect.ensuring(
         sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),

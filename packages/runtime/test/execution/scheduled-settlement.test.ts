@@ -347,6 +347,25 @@ const indexedByFlow = () =>
     ])
   }).pipe(Effect.provide(worker()))
 
+// Fix round 3, F4: a nested settlement that rolls back inside a transaction that commits gives nothing up and logs
+// nothing. The retry that commits logs once.
+const nestedRollback = () => {
+  const logs: string[] = []
+  return Effect.gen(function* () {
+    const { threadId } = yield* own
+    const sql = yield* SqlClient
+    const { id, flowId } = yield* lastClaim(threadId, "alarm")
+    yield* sql`CREATE TEMP TRIGGER fail_settlement BEFORE UPDATE OF run_state ON threads
+      WHEN NEW.run_state <> 'running' BEGIN SELECT RAISE(ABORT, 'rolled back'); END`
+    const inner = yield* ThreadStore.use((s) => s.transaction(Effect.exit(settleLost(threadId, flowId))))
+    expect(inner._tag).toBe("Failure")
+    expect({ rows: yield* rowsOf(threadId), logs }).toMatchObject({ rows: [{ id, flow_id: flowId }], logs: [] })
+    yield* sql`DROP TRIGGER fail_settlement`
+    yield* settleLost(threadId, flowId)
+    expect(logs).toEqual(["Effect alarm was given up after 5 attempts."])
+  }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
+}
+
 describe("scheduled effect settlement", () => {
   it.effect("a settlement and a claim search their thread's effects by flow", indexedByFlow)
 
@@ -373,4 +392,6 @@ describe("scheduled effect settlement", () => {
   it.effect("a settlement with no run redacts its give-up warning with the tree's classifications", sealedGiveUp)
 
   it.effect("a settlement that rolls back logs no give-up warning until one commits", rolledBackGiveUp)
+
+  it.effect("a nested settlement that rolls back inside a committed transaction logs nothing", nestedRollback)
 })
