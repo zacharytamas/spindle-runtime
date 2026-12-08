@@ -190,11 +190,13 @@ const openRow = (key: Uint8Array, row: SealedRow): Result.Result<ThreadEnv, Inva
 const columns = `thread_id, ${textColumn("name")}, ${textColumn("sealed")}, type, transfer, origin`
 
 // Rule 32: every read of thread_env, which selects thread_id with sealed so that each row opens in place.
+// Follow-up M4-15: it orders by the table's name, not the read column's alias, so the primary key gives the order and
+// no read sorts in a temporary B-tree.
 export const envRows = (sql: SqlClient, threadId: string, name?: string) =>
   Effect.flatMap(
     sql<SealedRow>`SELECT ${sql.literal(columns)} FROM thread_env
       WHERE ${name === undefined ? sql`thread_id = ${threadId}` : sql`thread_id = ${threadId} AND name = ${name}`}
-      ORDER BY name`,
+      ORDER BY thread_env.name`,
     (rows) => Effect.forEach(rows, (row) => Effect.fromResult(openRow(keyOf(sql), row)), { concurrency: 1 }),
   )
 
