@@ -11,6 +11,7 @@ import { outputLabel, withInitialization } from "#runtime/execution/child-start.
 import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
+import { effectExecution } from "#runtime/execution/effects.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import {
   crossedLabel,
@@ -407,6 +408,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         isClosing: () => closing,
         claimStart: (threadId) =>
           claimWith(threadId, (claim) => orFalse(runStore.claimStart(threadId, startClaim(claim)))),
+        claimEffect: (threadId) => claimEffect(threadId),
       })
       const startClaim = tree.startClaim
       const recover = recoverWaking(runStore, tree.wake)
@@ -492,6 +494,16 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           dropFlow(flows, flow.id)
           return value || undefined
         }).pipe(Effect.uninterruptible)
+
+      // Server rule 37: the poll's direct claim of a thread's earliest due effect, which runs as a direct tool.
+      const claimEffect = (threadId: string) =>
+        Effect.gen(function* () {
+          const take = (claim: Claim) => runStore.claimEffect(threadId, startClaim(claim))
+          const { flow, value, settings } = yield* reserve(threadId, take)
+          if (value === undefined) return dropFlow(flows, flow.id)
+          const attachment = { watermark: value.watermark, classified: yield* classifiedFor(flow) }
+          yield* attach(flow, settings, effectExecution(value.effect).prepare, attachment)
+        }).pipe(Effect.uninterruptible, Effect.ignore)
 
       // Runtime sections 2 and 9: the entry is durable when admission returns. An idle thread starts an execution in
       // this process, and an active one takes the entry before its next model call. Rule C9 and review finding 1: the

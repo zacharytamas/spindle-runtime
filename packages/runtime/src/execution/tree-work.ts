@@ -68,6 +68,8 @@ export interface TreeDeps {
   readonly stores: Context.Context<Stores>
   readonly isClosing: () => boolean
   readonly claimStart: (threadId: string) => Effect.Effect<unknown, never, Registry | Stores>
+  // Server rule 37: the direct claim of a thread's earliest due effect.
+  readonly claimEffect: (threadId: string) => Effect.Effect<unknown, never, Registry | Stores>
   // The services the control poll starts a run with. A supervisor built without a registry cannot take over a tree.
   readonly ambient: Option.Option<Context.Context<Registry | Stores>>
 }
@@ -182,10 +184,14 @@ export const treeMethods = (deps: TreeDeps) => {
   const opened = new Set<string>()
   const wake = (threadId: string) =>
     Effect.suspend(() => (isClosing() ? Effect.void : Effect.asVoid(claimStart(threadId))))
+  const claimEffect = (threadId: string) =>
+    Effect.suspend(() => (isClosing() ? Effect.void : Effect.asVoid(deps.claimEffect(threadId))))
   const running = () => runs().find((run) => !run.settlement.isDone())
   const scans = () => (deps.scanScope === "database" ? [null] : [...opened])
-  const each = (ids: Iterable<string>) => (context: Context.Context<Registry | Stores>) =>
-    Effect.forEach(ids, (id) => Effect.provideContext(wake(id), context), { concurrency: 1, discard: true })
+  const each =
+    (ids: Iterable<string>, claim = wake) =>
+    (context: Context.Context<Registry | Stores>) =>
+      Effect.forEach(ids, (id) => Effect.provideContext(claim(id), context), { concurrency: 1, discard: true })
   const exempt = exemptOf(stop)
   return {
     wake,
@@ -205,11 +211,14 @@ export const treeMethods = (deps: TreeDeps) => {
     // died after an earlier poll still starts. Fix round 1, item 5: the scan leaves out held trees, so while a stop's
     // permit lives, the stopping process also retries the children of its own live waits, which each claim checks
     // under the write lock. Fix round 2, item B: a run that accepted the stop keeps its permit until it settles, so a
-    // blocking wait it makes after the stop still starts its child.
+    // blocking wait it makes after the stop still starts its child. Server rule 37: then each thread at rest in the scope
+    // with a due effect.
     takeover: Effect.gen(function* () {
       if (Option.isNone(ambient)) return
-      for (const threadId of scans())
+      for (const threadId of scans()) {
         yield* each(yield* runStore.treeObligations(threadId, deps.holderId))(ambient.value)
+        yield* each(yield* runStore.dueEffects(threadId, deps.holderId), claimEffect)(ambient.value)
+      }
       if (stop.permits.size > 0) yield* each(localWaits())(ambient.value)
     }),
     awaitQuiet: quietWait(runStore, running, poll),
