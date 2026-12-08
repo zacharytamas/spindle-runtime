@@ -145,6 +145,17 @@ export const sealRequestScope = (
 export const openRequestScope = (sql: SqlClient, requestId: string, part: string, envelope: string) =>
   stringsOf(openFor(keyOf(sql), requestScope(requestId, part), envelope), requestId)
 
+// Fix round 1, F8: the attachment selector of a refused create as its caller named it, which may hold a classified
+// value, so a POST resolves the files the caller named and never a redacted spelling.
+const requestFiles = (requestId: string) => ["spindle/env-request-files/v1", requestId]
+export const sealRequestFiles = (sql: SqlClient, requestId: string, files: ReadonlyArray<unknown>) =>
+  sealFor(keyOf(sql), requestFiles(requestId), JSON.stringify(files))
+export const openRequestFiles = (sql: SqlClient, requestId: string, envelope: string): ReadonlyArray<unknown> => {
+  const files: unknown = JSON.parse(openFor(keyOf(sql), requestFiles(requestId), envelope))
+  if (!Array.isArray(files)) throw new Error(`the sealed files of request ${requestId} are not an array`)
+  return files
+}
+
 // An envelope that opens to anything but an object of strings is a defect, so no partial map reaches a transfer.
 const stringsOf = (plaintext: string, requestId: string): Readonly<Record<string, string>> => {
   const values: unknown = JSON.parse(plaintext)

@@ -391,12 +391,30 @@ const recordsOf = ({ context: { turn }, scope, entry }: LifecycleCall) => ({
   tool: entry?.env,
 })
 
+// Server rule 44: a fresh child's graph that misses names records the create's request, its input and validated
+// arguments apart. Fix round 1, F3: each is redacted with the set the child's rows are, keys and dropped fields
+// included. F8: the attachment selector goes as the caller named it, which the request seals.
+const requestOf =
+  (call: LifecycleCall, frame: CreateFrame, target: string, made: Made, secrets: ReadonlySet<string>) =>
+  (sql: SqlClient, { relationship, missing }: SubagentEnvRequired) => {
+    const redact = redactor(secrets)
+    return insertRequest(sql, frame.parentId, {
+      side: call.side,
+      relationship,
+      target,
+      ownerFlow: originFlow(call.origin),
+      scope: { ...recordsOf(call), edges: frame.gaps.edges },
+      input: mapStrings({ agent: relationship, name: made.name, arguments: made.input }, redact, redact),
+      validated: mapStrings(made.validated, redact, redact),
+      files: made.files,
+    }).pipe(Effect.map((requestId) => new SubagentEnvRequired({ relationship, missing, requestId })))
+  }
+
 // Fix round 2: the rows of the caller classified when the create commits, which the live set may never learn, must
 // leave the validated arguments as they are. Rule C5: then a continuation's message redacts what subagent_message's
 // crossing would, so the target's classification joins the caller's live set before the message is built. Rules C40
 // and C41: a create a relayed invokeTool runs reads the call's full set in its own transaction, and redacts every row it
-// derives with it instead of refusing what was classified while it ran. Server rule 44: a fresh child's graph that
-// misses names records the create's request, its input and validated arguments apart.
+// derives with it instead of refusing what was classified while it ran.
 const rowPolicy = (
   call: LifecycleCall,
   relationship: Relationship,
@@ -406,16 +424,6 @@ const rowPolicy = (
   const { context } = call
   const crossed = context.crossing?.call
   const frame = frameOf(call)
-  const request = (sql: SqlClient, { relationship: name, missing }: SubagentEnvRequired) =>
-    insertRequest(sql, frame.parentId, {
-      side: call.side,
-      relationship: relationship.name,
-      target: child.qualifiedName,
-      ownerFlow: originFlow(call.origin),
-      scope: { ...recordsOf(call), edges: frame.gaps.edges },
-      input: { agent: relationship.name, name: made.name, arguments: made.input },
-      validated: made.validated,
-    }).pipe(Effect.map((requestId) => new SubagentEnvRequired({ relationship: name, missing, requestId })))
   return (singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
       const full = crossed ? yield* fullSetAt(crossed, sql) : []
@@ -434,6 +442,7 @@ const rowPolicy = (
       // Decision D4: an ordinary field never shows a transferred value, whatever its display type.
       const secrets = new Set([...classified, ...context.secrets.values, ...transfers.map((row) => row.value)])
       const { name, validated, files } = made
+      const request = requestOf(call, frame, child.qualifiedName, made, secrets)
       return { ...(yield* childRow(frame, relationship, child, name, validated, files, secrets, transfers)), request }
     })
 }

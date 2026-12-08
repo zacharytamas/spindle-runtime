@@ -4,7 +4,14 @@ import { type Database, json, nowMicros, unyielding } from "#runtime/store/datab
 import { external } from "#runtime/store/model.ts"
 import type { CreateChild, NewChild, NewWait } from "#runtime/store/SubagentStore.ts"
 import { type Text, text, textColumn } from "#runtime/store/schema.ts"
-import { openRequestScope, openRequestValues, sealRequestScope, sealRequestValues } from "#runtime/store/sealed.ts"
+import {
+  openRequestFiles,
+  openRequestScope,
+  openRequestValues,
+  sealRequestFiles,
+  sealRequestScope,
+  sealRequestValues,
+} from "#runtime/store/sealed.ts"
 
 // Server design note section 11, rules 44 to 46: the requests that refused creates leave, the transaction that boots
 // one, and the sweeps that end them. Migration 0023 holds the rows.
@@ -35,15 +42,17 @@ export interface NewRequest {
   readonly target: string
   readonly ownerFlow: string | null
   readonly scope: RequestScope
-  readonly input: unknown
-  readonly validated: unknown
+  // Fix round 1, F3: the input and the validated arguments, redacted with the create transaction's full set.
+  readonly input: Readonly<Record<string, unknown>>
+  readonly validated: Readonly<Record<string, unknown>>
+  // Fix round 1, F8: the attachment selector as the caller named it, which the row keeps sealed.
+  readonly files: ReadonlyArray<unknown>
 }
 
-export interface EnvRequest extends Omit<NewRequest, "input" | "validated"> {
+export interface EnvRequest extends Omit<NewRequest, "input"> {
   readonly id: string
   readonly parentId: string
   readonly input: { readonly name: string; readonly arguments: Readonly<Record<string, unknown>> }
-  readonly validated: Readonly<Record<string, unknown>>
   // Values a transaction staged and left, which GET reads as given.
   readonly staged: ReadonlyMap<string, string> | undefined
 }
@@ -65,7 +74,7 @@ interface RequestRow {
 }
 
 // Rule 44: the row of one refused create, in that create's transaction, with the parent's agent as the transaction
-// reads it. Its scope's records are sealed. Its values are null until a POST stages them.
+// reads it. Its scope's records and its attachment selector are sealed. Its values are null until a POST stages them.
 export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequest) =>
   Effect.gen(function* () {
     const id = crypto.randomUUID()
@@ -91,7 +100,10 @@ export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequ
       relationship: request.relationship,
       target: request.target,
       scope_json: yield* json("the request scope", scope),
-      input_json: yield* json("the create input", request.input),
+      input_json: yield* json("the create input", {
+        ...request.input,
+        ...(request.files.length > 0 && { files: sealRequestFiles(sql, id, request.files) }),
+      }),
       validated_json: yield* json("the validated arguments", request.validated),
       status: "pending",
       created_at: now,
@@ -107,6 +119,7 @@ const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
     const envelope = stored[name]
     return envelope === null ? undefined : openRequestScope(sql, row.id, name, envelope)
   }
+  const { files, ...input } = JSON.parse(row.input_json)
   return {
     id: row.id,
     parentId: row.parent_id,
@@ -115,8 +128,9 @@ const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
     relationship: row.relationship,
     target: row.target,
     scope: { handoff: part("handoff"), prompt: part("prompt"), tool: part("tool"), edges: stored.edges },
-    input: JSON.parse(row.input_json),
+    input,
     validated: JSON.parse(row.validated_json),
+    files: typeof files === "string" ? openRequestFiles(sql, row.id, files) : [],
     staged: row.sealed_values === null ? undefined : openRequestValues(sql, row.id, row.sealed_values),
   }
 }
@@ -127,9 +141,11 @@ const rowOf = (sql: SqlClient, parentId: string, id: string) =>
     (rows) => rows[0],
   )
 
-// Defect 19: an ended request keeps its row, so a POST can tell a replay from an unknown id, and loses its values.
+// Defect 19: an ended request keeps its row, so a POST can tell a replay from an unknown id, and loses its values. Fix
+// round 1, F3: it loses its input too, which redaction cannot clear of a short classified value.
+const cleared = "input_json = '{}', validated_json = '{}', sealed_values = NULL"
 const end = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
-  sql`UPDATE env_requests SET status = 'expired', sealed_values = NULL WHERE status = 'pending' AND ${where}`
+  sql`UPDATE env_requests SET status = 'expired', ${sql.literal(cleared)} WHERE status = 'pending' AND ${where}`
 
 // A handoff, a replacement, a terminal settlement or a termination of the parent ends its requests. A lost flow ends
 // only the requests it made. An idle yield ends none, because a parent at rest may still wait for a human's values.
@@ -231,7 +247,7 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       const { policy, wait, accepts } = plan(found, given, (yield* selectRun(parentId)).flow_id)
       const created = yield* create(parentId, policy, external, wait)
       if (!accepts()) return yield* new InvalidValues()
-      yield* sql`UPDATE env_requests SET status = 'consumed', sealed_values = NULL WHERE id = ${id}`
+      yield* sql`UPDATE env_requests SET status = 'consumed', ${sql.literal(cleared)} WHERE id = ${id}`
       return created
     },
     sql.withTransaction,

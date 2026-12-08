@@ -1,7 +1,6 @@
 import type { AgentDefinition } from "@standardagents/spec"
-import { Effect, Result } from "effect"
+import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { createSelector } from "#runtime/execution/crossing-files.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren } from "#runtime/execution/immediate.ts"
 import { newGaps, requiredOf } from "#runtime/execution/scoped-env.ts"
@@ -29,7 +28,8 @@ interface Prepared {
 }
 
 // The parent's current agent must still declare the relationship and its target. Undefined when it does not, and the
-// request can no longer be completed. The files come from the stored input, which the refusal redacted.
+// request can no longer be completed. Fix round 1, F8: the files are the selector the caller named, which the request
+// kept sealed, so a path resolves at boot as a create's does and a reference keeps its version.
 const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
   const threads = yield* ThreadStore
   const thread = yield* threads.getThread(request.parentId)
@@ -38,9 +38,6 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
   const relationship = relationshipsOf(config).find((found) => found.name === request.relationship)
   const child = relationship && (yield* lookup("agent", relationship.declared.agent, agent))
   if (agent === undefined || relationship === undefined || child?.qualifiedName !== request.target) return undefined
-  const { arguments: given } = request.input
-  const files = createSelector(relationship.declared.initAttachmentsProperty, given, given, request.validated)
-  if (Result.isFailure(files)) return undefined
   const control = (yield* ThreadSupervisor).control(thread.id)
   const known = new Set(yield* threads.classified(thread.id))
   const { hooks, secrets } = yield* atRest(thread, control, { learn: true, secrets: known })
@@ -56,7 +53,7 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
     creatorAgent: agent.qualifiedName,
     gaps: newGaps(values),
   })
-  return { relationship, child, files: files.success, hooks, control, frameFor } satisfies Prepared
+  return { relationship, child, files: request.files, hooks, control, frameFor } satisfies Prepared
 })
 
 // Rule 17 and decision D4: the rows of the request's child, redacted with what the parent classifies when the

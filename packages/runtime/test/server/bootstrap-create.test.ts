@@ -5,7 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
-import { sendMessage } from "#runtime/execution/trigger.ts"
+import { sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -121,6 +121,38 @@ describe("bootstrap create", () => {
       }).pipe(Effect.provide(appLayer())),
     )
   }
+})
+
+describe("bootstrap attachments", () => {
+  it.live("POST copies the file the caller named even when redaction changed the stored selector", () =>
+    Effect.gen(function* () {
+      const app = yield* open({}, "bootstrap_parent")
+      const { headers } = yield* credential
+      const folder = crypto.randomUUID()
+      yield* ThreadStore.use((s) => s.setEnv(app.id, "FOLDER", folder, "secret", external))
+      const parent = yield* stateAtRest(app.id)
+      yield* Effect.promise(() => parent.writeFile(`/${folder}/agenda.txt`, "meeting agenda", "text/plain"))
+      // What the redacted spelling of the selector names.
+      yield* Effect.promise(() => parent.writeFile("/[redacted]/agenda.txt", "decoy", "text/plain"))
+      const files = [`/${folder}/agenda.txt`]
+      const r = yield* invoke(app.id, "subagent_create", { ...payload(), arguments: { topic: "t", files } })
+      const id = requestId(r, ["BOOT_VALUE"])
+      const [row] = yield* requests
+      expect(row?.input_json).not.toContain(folder)
+      const boot = yield* app.call(`variables/${id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
+      const [child] = yield* children(app.id)
+      expect.assert(child, "the POST booted no child")
+      expect([boot.status, yield* json(boot)]).toEqual([201, { reference: child.id }])
+      const target = yield* stateAtRest(child.id)
+      const copies = yield* Effect.promise(() => target.readdirFile("/attachments"))
+      const contents = yield* Effect.forEach(
+        copies.entries,
+        (entry) => Effect.promise(async () => new TextDecoder().decode(await target.readFile(entry.path))),
+        { concurrency: 1 },
+      )
+      expect(contents).toEqual(["meeting agenda"])
+    }).pipe(Effect.provide(appLayer())),
+  )
 })
 
 describe("bootstrap identity", () => {
@@ -248,6 +280,58 @@ describe("bootstrap refusal fence", () => {
       expect(yield* children(app.id)).toEqual([])
     }).pipe(Effect.provide(setup))
   })
+})
+
+describe("bootstrap refusal redaction", () => {
+  it.live(
+    "stores the name and every input field redacted with the create's full set and clears them at the end",
+    () => {
+      const entered = gate(),
+        release = gate()
+      const validating = definePrompt({
+        ...notes,
+        requiredSchema: z.object({ topic: z.string() }).refine(async () => {
+          entered.release()
+          await release.opened
+          return true
+        }),
+      })
+      const setup = makeLayer({
+        provider: new ScriptedProvider([]),
+        agents: [worker],
+        prompts: [validating],
+        side: { subagents: [relation] },
+      })
+      return Effect.gen(function* () {
+        const app = yield* open()
+        const threads = yield* ThreadStore
+        const early = crypto.randomUUID(),
+          late = crypto.randomUUID()
+        yield* threads.setEnv(app.id, "EARLY", early, "secret", external)
+        const args = { topic: "plain", note: `note ${late}`, [late]: "key" }
+        const call = yield* Effect.forkScoped(
+          invoke(app.id, "subagent_create", { agent: "work", name: `name ${early}`, arguments: args }),
+        )
+        yield* Effect.addFinalizer(() => Effect.sync(release.release))
+        yield* Effect.promise(() => entered.opened)
+        // Classified while the schema runs, so only the create's transaction knows it. The schema drops the field.
+        yield* threads.setEnv(app.id, "LATE", late, "secret", external)
+        release.release()
+        const id = requestId(yield* Fiber.join(call), ["BOOT_PIN", "REGION"])
+        const [row] = yield* requests
+        expect([JSON.parse(row?.input_json ?? "null"), JSON.parse(row?.validated_json ?? "null")]).toEqual([
+          {
+            agent: "work",
+            name: "name [redacted]",
+            arguments: { topic: "plain", note: "note [redacted]", "[redacted]": "key" },
+          },
+          { topic: "plain" },
+        ])
+        yield* RunStore.use((s) => s.terminate(app.id, external))
+        expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}", validated_json: "{}" }])
+      }).pipe(Effect.provide(setup))
+    },
+  )
 })
 
 describe("temporary bootstrap endpoint", () => {
