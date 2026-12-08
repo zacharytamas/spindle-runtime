@@ -109,8 +109,8 @@ export class ThreadSupervisor extends Context.Service<
     readonly stopAll: Effect.Effect<boolean, HoldFailed>
     readonly abortAll: (exiting: boolean) => Effect.Effect<boolean>
     // Server design note rule 46: work that outlives the request that started it, such as a bootstrap child's start and
-    // its parent's hooks, in this supervisor's scope.
-    readonly background: <R>(work: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>
+    // its parent's hooks, in this supervisor's scope with the settings of the thread's tree.
+    readonly background: <R>(threadId: string, work: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>
   }
 >()("spindle/ThreadSupervisor") {}
 
@@ -383,6 +383,21 @@ const deliveryResult = Effect.fnUntraced(function* (
   if (terminated !== null) return yield* new ThreadTerminated({ threadId, terminated })
   if (settlement && !senderMayResume(settlement)) return { ...result, stillQueued: true }
 })
+
+// Server design note rule 46 and bootstrap fix round 2, F6: work outside a claim runs in the supervisor's scope with
+// what a claim of its thread's tree would select (rule 23), so a hook it runs keeps the configured time limit. A root
+// that cannot be read leaves the defaults.
+const backgroundIn =
+  (scope: Scope.Scope, runStore: RunStore["Service"], selection: ReturnType<typeof claimSelection>) =>
+  <R>(threadId: string, work: Effect.Effect<void, never, R>) =>
+    Effect.gen(function* () {
+      const root = yield* Effect.orElseSucceed(runStore.treeRoot(threadId), () => undefined)
+      const chosen = root && selection.select(root)
+      const settled = chosen
+        ? work.pipe(withRunContext(chosen.settings), Effect.ensuring(Effect.sync(chosen.release)))
+        : work
+      yield* Effect.forkIn(settled, scope)
+    })
 
 // Server rules 22 and 24: a server scans the whole file, and its sends store only their own options (follow-up item 11).
 interface LayerOptions {
@@ -749,7 +764,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         awaitQuiet: tree.awaitQuiet,
         stopAll: tree.stopAll,
         abortAll: tree.abortAll,
-        background: (work) => Effect.asVoid(Effect.forkIn(work, scope)),
+        background: backgroundIn(scope, runStore, selection),
       })
     }),
   )

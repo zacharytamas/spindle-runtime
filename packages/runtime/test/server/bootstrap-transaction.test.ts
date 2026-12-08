@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook } from "@standardagents/spec"
-import { Clock, Effect, Fiber, Option } from "effect"
+import { Clock, Duration, Effect, Fiber, Option } from "effect"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { processId } from "#platform"
@@ -106,6 +106,25 @@ describe("blocking bootstrap", () => {
   )
 })
 
+// A parent whose one creation hook is the given hook, over a worker whose handler returns at once.
+const hookedLayer = (hook: ReturnType<typeof defineHook>, options?: Parameters<typeof makeLayer>[1]) => {
+  const parent = defineAgent({
+    name: "bootstrap_parent",
+    hooks: [hook.id],
+    sideA: {
+      prompt: "assistant",
+      subagents: [
+        { agent: "bootstrap_worker", as: "work", scopedEnv: ["BOOT_VALUE"], parentCommunication: "explicit" },
+      ],
+    },
+    sideB: { human: true },
+  })
+  const worker = defineAgent({ name: "bootstrap_worker", sideA: { handler: "handle" }, sideB: { human: true } })
+  const handle = defineHandler({ execute: async () => {} })
+  const setup = { provider: new ScriptedProvider([]), agents: [parent, worker], hooks: [hook], handlers: { handle } }
+  return makeLayer(setup, options)
+}
+
 describe("bootstrap deadline", () => {
   it.live("answers at the commit within the request deadline while the creation hook still runs", () => {
     const entered = gate(),
@@ -120,25 +139,7 @@ describe("bootstrap deadline", () => {
         finished.release()
       },
     })
-    const parent = defineAgent({
-      name: "bootstrap_parent",
-      hooks: ["slow"],
-      sideA: {
-        prompt: "assistant",
-        subagents: [
-          { agent: "bootstrap_worker", as: "work", scopedEnv: ["BOOT_VALUE"], parentCommunication: "explicit" },
-        ],
-      },
-      sideB: { human: true },
-    })
-    const worker = defineAgent({ name: "bootstrap_worker", sideA: { handler: "handle" }, sideB: { human: true } })
-    const handle = defineHandler({ execute: async () => {} })
-    const layer = makeLayer({
-      provider: new ScriptedProvider([]),
-      agents: [parent, worker],
-      hooks: [hook],
-      handlers: { handle },
-    })
+    const layer = hookedLayer(hook)
     return Effect.gen(function* () {
       const deadline = 1000
       const app = yield* open({ endpointTimeoutMs: deadline }, "bootstrap_parent")
@@ -158,6 +159,29 @@ describe("bootstrap deadline", () => {
       yield* Effect.promise(() => entered.opened)
       release.release()
       yield* Effect.promise(() => finished.opened)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("cuts the creation hook it runs after the commit at the server's hook limit", () => {
+    const release = gate()
+    const hook = defineHook({ id: "stuck", hook: "after_subagent_created", execute: () => release.opened })
+    const logs: string[] = []
+    const layer = hookedLayer(hook, { defaults: { hookLimit: 50 }, logs })
+    return Effect.gen(function* () {
+      const app = yield* open({}, "bootstrap_parent")
+      const row = yield* seedPending(app.id)
+      const { headers } = yield* credential
+      yield* Effect.addFinalizer(() => Effect.sync(release.release))
+      const boot = yield* app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
+      expect(boot.status).toBe(201)
+      const limit = `did not settle within ${Duration.format(Duration.millis(50))}`
+      const cut = Effect.gen(function* () {
+        while (!logs.some((line) => line.includes("Hook stuck") && line.includes(limit)))
+          yield* Effect.sleep("20 millis")
+      })
+      // The default limit is 30 seconds, so a hook cut well before that ran under the configured one.
+      const seen = yield* Effect.timeoutOption(cut, "3 seconds")
+      expect.assert(Option.isSome(seen), `the hook was not cut at 50 ms:\n${logs.join("\n")}`)
     }).pipe(Effect.provide(layer))
   })
 })

@@ -187,6 +187,6 @@ export const bootRequest = Effect.fnUntraced(function* (
       Effect.logWarning(`bootstrap thread ${parentId} after_subagent_created refused`),
     ),
   )
-  yield* (yield* ThreadSupervisor).background(Effect.andThen(wakes, announced))
+  yield* (yield* ThreadSupervisor).background(parentId, Effect.andThen(wakes, announced))
   return { reference }
 })
