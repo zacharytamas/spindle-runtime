@@ -23,6 +23,10 @@ export default defineConfig({
     ],
     // Effect.gen, Effect.fn and the helpers that take a generator run an anonymous function*, so only generators skip names.
     "func-names": ["error", "always", { generators: "never" }],
+    // Off: an async function with no await still turns a synchronous throw into a rejection, which the spec's
+    // Promise-returning ThreadState methods and definition callbacks rely on. The preset's own
+    // typescript/promise-function-async asks for async on these functions, the opposite of this rule.
+    "require-await": "off",
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",
