@@ -1,6 +1,6 @@
 # Milestones
 
-Spindle runs Standard Agents projects outside Standard Agents Hosting, on Node and on Bun, and keeps every thread durable in SQLite. Version 1 is M1 through M4. When M4 closes, Spindle runs as a long-lived server. M5 to M7, and the Users page, come after version 1.
+Spindle runs Standard Agents projects outside Standard Agents Hosting, on Node and on Bun, and keeps every thread durable in SQLite. Version 1 is M1 through M4, and it closed with M4 on 2026-12-08: Spindle runs as a long-lived server. M5 to M7, and the Users page, come after version 1.
 
 This file says where the work stands, what is left, and who owes it. `docs/plans/history.md` records what each closed milestone cost and how it was first planned.
 
@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-6, the ledger has 1024 statements: 655 covered, 27 partial, 256 planned, 58 deferred, and 28 not testable. M4-1 and M4-3a change no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. M4-3b covers 11 planned and 4 partial entries, and adds 7 Endpoints and Packaging statements with no keyword, all covered. M4-4 covers 6 planned and 2 partial entries, adds 4 Threads and Effects statements with no keyword, all covered, and marks handler idempotency not testable. It leaves the definition-time check of an effect schedule partial with no milestone, and the empty-results statement partial for M7. M4-4's first fix round changes no ledger entry and strengthens the two default-delay witnesses. Its second fix round changes no ledger entry and adds seven tests, and its third adds eleven. M4-6 covers the 5 planned scoped-variable bootstrap statements, its fix round 1 adds 10 tests, its fix round 2 adds 4, and the review after its rebase adds 1. None of them changes a ledger entry. 2298 tests in 180 files run on Node and on Bun, and all pass.
+M4 closed on 2026-12-08, and with it version 1. The ledger has 1024 statements: 655 covered, 27 partial, 256 planned, 58 deferred, and 28 not testable. Over M4's seven pull requests covered statements went from 601 to 655: the Effects, Decisions and Endpoints pages, the scoped-variable bootstrap that M3b handed on, and encryption at rest. M4 left four statements partial for M7: three `scopedEnv` statements, where a short scoped value echoed by a child's own tool sits under the redaction floor, and the skills half of empty effect schedules. It left three partial with no milestone: a decision provider's two duties, and the definition-time check of an effect schedule, which no definition declares. `docs/plans/history.md` records what M4 cost. 2300 tests in 180 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -29,7 +29,7 @@ M3b closed on 2026-12-05. With M4-6, the ledger has 1024 statements: 655 covered
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
 | M3b, subagents | Closed on 2026-12-05 | 113 | none |
-| M4, a server | Version 1 ends here | 56 | none |
+| M4, a server | Closed on 2026-12-08, ending version 1 | 56 | none |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
 | M7, models and the rest | | 0 | 9 partial, 55 planned |
@@ -42,8 +42,8 @@ Not-testable entries are left out of the last column.
 
 This section checks the work against the list the operator accepted on 2026-11-27, which `docs/plans/history.md` keeps.
 
-- **The order held.** M1c, M2a, M2b, M3a and M3b closed in the accepted order. No milestone was dropped, reordered or added after 2026-11-27.
-- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, and 1006 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 114.
+- **The order held.** M1c, M2a, M2b, M3a, M3b and M4 closed in the accepted order. No milestone was dropped, reordered or added after 2026-11-27.
+- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, and 1024 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
 - **Work moved between milestones only in these cases:**
   - Direct execution, which is `invokeTool` from a hook, and `invokeTool` and `runAgent` on a handle at rest, moved from M1c to M2a. The operator decided it on 2026-11-27, and M2a built it.
   - Provider hardening moved from M7 to M1c. The operator decided it on 2026-11-27, and M1c built it.
@@ -54,17 +54,6 @@ This section checks the work against the list the operator accepted on 2026-11-2
 - **Two things Spindle did less of than the spec, on purpose, had no milestone.** These were the items that could drift without anyone noticing. On 2026-12-04 the operator gave both a milestone. M3b-6 widens relayed handles, and M4 adds encryption at rest. The operator's rule is to match the spec as closely as possible. "Owed by no milestone" now lists only what the spec or its package keeps Spindle from doing.
 
 ## What is left
-
-### M4, a server, which ends version 1
-
-- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` over `node:http` on Node and on Bun, and the runtime statements that the server needs. M4-5 covered the Decisions page, M4-3b the Endpoints page and M4-6 the scoped-variable bootstrap, and 7 statements are still planned.
-- **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`. M4-6 covered them.
-- **Partial statements to finish (4):** M4-3b covered the four that endpoints finish.
-  - The handler check for effect schedules: `specification:handlers:54c3a9d8` and `specification:handlers:16efc360`.
-  - Scheduled effects as a source of work: `infrastructure:runtime:cca93b6d`.
-  - Empty effect schedules: `specification:threads:a22d57c1`. Its missing-skills half waits on M7.
-- **Design and plan.** `docs/design/server.md` holds the rules, and `docs/plans/m4-server.md` splits the work into seven pull requests. The note covers authentication for the HTTP and WebSocket endpoints, what the runtime redacts, who owns a thread in a process that runs for weeks, and where the encryption key comes from.
-- **Encryption at rest (3 deferred statements).** Thread environment values, transferred `scopedEnv` values included, are stored as plain text in local SQLite. M4 encrypts them in `ThreadStore` and `SubagentStore`, with the key source above. The entries are `specification:threads:274ed7a7`, `specification:tools:462ec47b`, and `infrastructure:runtime:021cec7c`, which is a MUST. Before version 1 ships, no user database holds plain-text values, so no data migration is needed.
 
 ### M5, the client API
 
@@ -124,7 +113,7 @@ Two things are outside the ledger, and no milestone owes them either. Neither on
 
 ## Follow-up list
 
-These are notes that rule 4 does not let block a merge. The cleanup pull request at a milestone's close takes the ones worth doing. M3b's cleanup (#76) ran before M3b-6, so the M3b items below carry into M4's cleanup, unless the operator takes one sooner.
+These are notes that rule 4 does not let block a merge. The cleanup pull request at a milestone's close takes the ones worth doing. M4's cleanup took M4 items 15, 17 and 18, and found M3b item 6 already closed. On 2026-12-08 the operator approved leaving the rest open. Each open item is one of four kinds: only buggy in-process code or an unreachable path reaches it; M7 or a later design owns it; it is test or tooling polish; or it is rare and harmless. They carry into M5's cleanup, unless the operator takes one sooner.
 
 Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b that the trail did not record are lost. The items below come from the M3b decision log, which #77 deleted and git history keeps, and the reviews of #73.
 
@@ -138,7 +127,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
    - the two races of #73 findings 7 and 17;
    - a root's birth hooks reread flags after commit;
    - declared package entries are indexed by manifest name instead of `__meta.packageId` (#73, Copilot thread).
-6. A child's implicit result entry (`execution/upward.ts`) enters the parent's queue without D1's existence check. Its references get the secret-path check at delivery, but not the check that the file exists (#76, fix round 1).
+6. ~~A child's implicit result entry skips D1's existence check.~~ Closed before M4's cleanup found it. Since M3b-4a (#67), a close's implicit entry references only the copies that `closeFiles` in `execution/crossing-files.ts` makes in the parent's tree in the settlement's transaction. A refused copy copies nothing, and the close's text names every attachment, so every reference names a file that exists.
 7. R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
 8. The M3b-6 brief's 16 MiB relayed `writeFile` and three-link `setValue` benchmarks were never run. The thread-length guard passed (#79).
 9. ~~A memo keyed on a provider snapshot.~~ Closed by M4-1. The memo is gone. Configuration is read once at startup into a snapshot, and each identity's declarations are facts computed then, so a provider that changes a value in place is seen at the next start (design note `server.md`, rules 27 to 29).
@@ -160,14 +149,16 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 12. Startup searches a prompt's handoff list again for each entry it just found, through a synthetic thread and `handoffEntryEnv`, so a prompt with n object-form handoffs costs about n²/2 entry checks (#87, quality review, finding 5).
 13. A handoff entry that points at a nested prompt tool prepares that tool once per owner of the listing prompt, which runs its schema defaults again. The nested turn names the owner's side, so this may be intended (#87, quality review).
 14. The probes and their tests open a database in 21 places, each pairing a filename for the key with one for the connection. A probe also opens SQLite before it reads the key, so a refused probe leaves an empty file, and on Bun its error output loses the message. One store fixture in `scripts/store-fixtures.ts` would fix all three (#88, quality review, finding 3).
-15. Secret classification shares `envRows` with `listEnv`, so it sorts by name in a temporary B-tree it never uses (#88, quality review, finding 5).
+15. ~~Secret classification sorts by name in a temporary B-tree it never uses.~~ Closed by M4's cleanup. `ORDER BY name` sorted by the column's decoding expression, which the select list also names `name`, so the primary key could not give the order. Naming the table's column lets the key give it to every caller, with no sort.
 16. ~~A refused send that passes a fresh provider object leaves it in the supervisor's provider maps.~~ Closed by M4-3b. A local provider joins the token maps only once its send's admission commits.
-17. `RunStore.ts` is 1,039 lines and `makeRunStore` 573. `ThreadSupervisor.layer` is 335 and chat's `converse` 186. Moving the tree queries and claims out of `RunStore.ts` (about 150 lines) is the first split (#93, quality review).
-18. Receipt copying and screening in `decide` recurse, so a provider result nested deeply enough to overflow the stack fails that decision with a raw `RangeError` defect instead of `DecisionFailed`. The next decision on the handle runs (#95, final check).
+17. ~~`RunStore.ts` is over 1,000 lines.~~ Closed by M4's cleanup. The tree queries and claims moved to `store/trees.ts`, and `RunStore.ts` went from 1,060 lines to 839. `ThreadSupervisor.layer` and chat's `converse` are still long.
+18. ~~A decision result nested deeply enough overflows the stack.~~ Closed by M4's cleanup. `plainJson` copies at most 64 levels, and a deeper result is not plain JSON data, so it fails as `DecisionFailed`.
 19. A tree's sealed classifications only grow. A value no source classifies any more stays redacted for that tree, which over-redacts, and the root's envelope grows with every distinct value its admissions carried (M4-3b, build).
 20. A claim adds its tree's classifications to the set its run redacts with. When that set is the supervisor's default printing set, the values join it for the process's life. `serve` passes no default set, and a command's set ends with the command, but an embedder's long-lived supervisor with a default set would grow it, against server rule 24 (M4-3b, build).
 21. Removing `Effect.interruptible` from `requestApp` fails no test on either runtime, so the disconnect tests do not witness it on its own. They do fail when the token never expires or the signal never aborts (M4-3b, build).
 22. A request's scope aborts `req.signal` whenever it closes, after a response that completed normally too, not only on a disconnect, the deadline or shutdown (M4-3b, build).
+23. A refused bootstrap create's input, written and then removed in its own transaction, can stay in a free page of the database file until SQLite reuses the page or the file is vacuumed. The values are never in a live row (M4-6, fix round 2).
+24. A settlement with no run behind it, an orphan's or a forced recovery's, cannot read the names a definition declares secret, because the store has no registry. Its give-up warning is redacted with the thread's rows and the tree's classifications only. It needs a definition that names an effect after a secret (M4-4, fix round 2).
 
 ## Rules for the next milestones
 

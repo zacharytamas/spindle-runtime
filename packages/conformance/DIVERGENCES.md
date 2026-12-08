@@ -478,6 +478,13 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Disagreement.** None between the two. These statements bind provider code, and Spindle ships no decision provider in M4 (decision 5 of `docs/design/server.md`).
 - **Spindle.** The ledger does not claim a provider's duty (note rule 43). `specification:threads/decisions:101d5668` is not testable here. `specification:threads/decisions:c9e5fbf1` and `specification:threads/decisions:7957b9cc` are partial with no milestone: Spindle returns a provider's result unchanged, with no rounding, renormalizing or threshold, after its receipt screen, and the provider owes the rest. `packages/runtime/test/execution/decide-result.test.ts > decision result > returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged` shows the runtime's half with the scripted fixture in `packages/conformance/src/ScriptedDecisionProvider.ts`.
 
+## A decision result nests at most 64 containers
+
+- **Spec.** Decisions section 4.1 says providers MUST preserve complete probability distributions, score legends and available confidence values (`specification:threads/decisions:c9e5fbf1`). A legend entry may be any JSON value, so a structured rubric may nest without limit.
+- **Package.** `DecisionResult` and `DecisionContext` in `@standardagents/spec` 0.45.13 put no bound on nesting.
+- **Disagreement.** None between the two. Neither says how deep a result may nest, and a recursive copy of an unbounded result overflows the stack.
+- **Spindle.** `plainJson` in `execution/decide-receipt.ts` copies at most 64 nested containers, the result itself included (`PLAIN_DEPTH`). A deeper result is not plain JSON data, so `decide` rejects it with `DecisionFailed`, not a raw stack overflow, and the handle's next decision runs (M4 cleanup, follow-up M4-18). Real answers sit two or three levels deep, and a legend rubric past 60 levels is refused though the spec's types allow it. `packages/runtime/test/execution/decide-result.test.ts > decision result > refuses a result nested past the depth limit as not plain JSON data, and keeps deciding` shows the bound.
+
 ## A packed Controller's bindings and return conversion
 
 - **Spec.** Packaging, "Packed Thread Endpoints", exports packed endpoints under `threadEndpoints` (`distribution:packaging:f67bcce1`). Endpoints sections 1 and 3 define only handlers made with `defineThreadEndpoint`.
