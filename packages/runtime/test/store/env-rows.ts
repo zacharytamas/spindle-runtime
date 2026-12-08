@@ -35,7 +35,7 @@ export interface PlainRow {
 
 // Every row, opened in place, in primary key order.
 const plainRows = (sql: SqlClient) =>
-  Effect.gen(function* plainRows() {
+  Effect.gen(function* () {
     const key = yield* keyFor(sql)
     const rows = yield* sql<Omit<PlainRow, "name" | "value"> & { name: Text; sealed: Text }>`
       SELECT thread_id, ${sql.literal(textColumn("name"))}, ${sql.literal(textColumn("sealed"))}, type, transfer

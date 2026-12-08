@@ -41,7 +41,7 @@ const endedCode = (ended: "unknown" | "conflict" | "expired", method: string): B
       : "env_request_conflict"
 
 export const variables = (method: string, parentId: string, requestId: string, bytes: Uint8Array) =>
-  Effect.gen(function* variables() {
+  Effect.gen(function* () {
     if (method === "GET") {
       const described = yield* describeRequest(parentId, requestId)
       if (typeof described === "string") {

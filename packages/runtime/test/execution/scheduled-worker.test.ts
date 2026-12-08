@@ -14,7 +14,7 @@ import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.t
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const migration = () =>
-  Effect.gen(function* migration() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=22`).toEqual([{ name: "effects" }])
     const cols = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('effects')`
@@ -48,7 +48,7 @@ const directAlarm = () => {
     observed.push({ label, thread: state.threadId, flow: state.execution?.flowId, steps: state.execution?.stepCount })
     await release.opened
   })
-  return Effect.gen(function* directAlarm() {
+  return Effect.gen(function* () {
     const state = yield* own
     const id = yield* seedEffect(state.threadId)
     yield* polls
@@ -90,7 +90,7 @@ const modelStep = () => {
       return { text: "completed" }
     },
   ])
-  return Effect.gen(function* modelStep() {
+  return Effect.gen(function* () {
     const state = yield* own
     const supervisor = yield* ThreadSupervisor
     yield* seedSchema
@@ -135,7 +135,7 @@ const busyAlarm = () => {
       return { text: "done" }
     },
   ])
-  return Effect.gen(function* busyAlarm() {
+  return Effect.gen(function* () {
     const state = yield* own
     const send = yield* Effect.forkChild(ThreadSupervisor.use((s) => s.send(state.threadId, "busy")))
     yield* Effect.promise(() => entered.opened)
@@ -181,7 +181,7 @@ const queuedMessage = () => {
     await s.queueMessage({ role: "user", content: "from the alarm" })
     await release.opened
   })
-  return Effect.gen(function* queuedMessage() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* seedEffect(state.threadId)
     yield* polls
@@ -210,7 +210,7 @@ const queuedMessage = () => {
 
 const heldTree = () => {
   const seen: string[] = []
-  return Effect.gen(function* heldTree() {
+  return Effect.gen(function* () {
     const root = yield* own
     const { id } = yield* seedChild(root.threadId, "assistant")
     yield* SqlClient.use((sql) => sql`UPDATE threads SET initialized_at=1 WHERE id=${id}`)
@@ -238,7 +238,7 @@ const heldTree = () => {
 
 const terminatedTree = () => {
   const seen: string[] = []
-  return Effect.gen(function* terminatedTree() {
+  return Effect.gen(function* () {
     const root = yield* own
     const other = yield* own
     const { id } = yield* seedChild(root.threadId, "assistant")
@@ -262,7 +262,7 @@ const terminatedTree = () => {
 }
 
 const quietDeadline = () =>
-  Effect.gen(function* quietDeadline() {
+  Effect.gen(function* () {
     const state = yield* own
     const busy = RunStore.use((s) => s.subtreeBusy(state.threadId))
     const now = yield* nowMicros
@@ -291,7 +291,7 @@ const durableAdmission = () => {
     s.invokeTool("hold", {}).catch(() => undefined)
     await entered.opened
   })
-  return Effect.gen(function* durableAdmission() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* seedEffect(state.threadId)
     yield* polls
@@ -316,7 +316,7 @@ const durableAdmission = () => {
 // Fix round 1, F12: a tree's due scan starts from the partial due index and walks no thread of the tree, so its cost
 // follows the due rows. The plan is SQLite's for the very statement the store ran, read from its span.
 const treeScanPlan = () =>
-  Effect.gen(function* treeScanPlan() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     const state = yield* own
     yield* seedEffect(state.threadId)

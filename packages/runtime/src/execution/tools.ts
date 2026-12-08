@@ -173,7 +173,7 @@ const toolSecrets = (tool: Loaded<FunctionTool> | Loaded<PromptDefinition>, secr
   return local
 }
 
-export const learnToolVariables = Effect.fnUntraced(function* learnToolVariables(
+export const learnToolVariables = Effect.fnUntraced(function* (
   scope: EnvScope,
   tool: Loaded<FunctionTool> | Loaded<PromptDefinition>,
   secrets: Secrets
@@ -185,11 +185,7 @@ export const learnToolVariables = Effect.fnUntraced(function* learnToolVariables
   return local
 })
 
-const missingVariable = Effect.fnUntraced(function* missingVariable(
-  tool: Loaded<FunctionTool>,
-  scope: EnvScope,
-  secrets: Secrets
-) {
+const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>, scope: EnvScope, secrets: Secrets) {
   for (const variable of tool.value.variables ?? []) {
     if (!variable.required) {
       continue
@@ -237,7 +233,7 @@ const preparing = <A, E, R>(
 
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.
-export const executeTool = Effect.fn("executeTool")(function* executeTool(
+export const executeTool = Effect.fn("executeTool")(function* (
   context: ToolContext,
   tool: Callable,
   entry: ToolEntry | undefined,
@@ -282,7 +278,7 @@ export const executeTool = Effect.fn("executeTool")(function* executeTool(
     preparing(
       context,
       name,
-      Effect.gen(function* setup() {
+      Effect.gen(function* () {
         const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
         const missing = yield* missingVariable(tool, scope, localSecrets)
         return { localSecrets, missing }
@@ -415,10 +411,7 @@ const modelLifecycle = (context: ToolContext<PromptSideValue>, name: string) =>
       )
     : Effect.undefined
 
-export const runToolCall = Effect.fn("runToolCall")(function* runToolCall(
-  context: ToolContext<PromptSideValue>,
-  call: ToolCall
-) {
+export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolContext<PromptSideValue>, call: ToolCall) {
   if (call.problem !== undefined) {
     return toolFailure(call.problem)
   }
@@ -441,7 +434,7 @@ export const runToolCall = Effect.fn("runToolCall")(function* runToolCall(
 // and must name the very callable the target resolved to, because one spelling can name a different tool in another
 // package. A lifecycle tool is the runtime's and is named only by its own name. A name that resolves to nothing is
 // compared as spelled, so the refusal says that nothing has that name.
-const outsideUses = Effect.fnUntraced(function* outsideUses(
+const outsideUses = Effect.fnUntraced(function* (
   caller: Loaded<FunctionTool>,
   name: string,
   target: Loaded<unknown> | LifecycleTool | undefined
@@ -465,7 +458,7 @@ export class QueueRefused extends Data.TaggedError("QueueRefused")<{ readonly me
 
 // Tools section 2.1: queueTool throws for a target outside a supplied uses list. It also throws for a name that
 // resolves to no callable definition, so that nothing is queued that could never run.
-export const queueTarget = Effect.fn("queueTarget")(function* queueTarget(
+export const queueTarget = Effect.fn("queueTarget")(function* (
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
   name: string,
@@ -497,7 +490,7 @@ export const queueTarget = Effect.fn("queueTarget")(function* queueTarget(
 
 // Tools section 2.1: a call by name resolves to its callable, or to the error that a target outside a supplied uses list
 // or a name that resolves to nothing gives. Design note rule C15 reads it before a relayed claim too.
-export const callTarget = Effect.fnUntraced(function* callTarget(
+export const callTarget = Effect.fnUntraced(function* (
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
   name: string,
@@ -515,7 +508,7 @@ export const callTarget = Effect.fnUntraced(function* callTarget(
 })
 
 // Tools section 2.1: invokeTool returns an error result for a target outside a supplied uses list.
-export const invokeTool = Effect.fn("invokeTool")(function* invokeTool(
+export const invokeTool = Effect.fn("invokeTool")(function* (
   context: ToolContext,
   from: Definition | undefined,
   caller: Loaded<FunctionTool> | undefined,

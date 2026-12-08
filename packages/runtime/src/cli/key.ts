@@ -11,7 +11,7 @@ const keyArgs = {
 }
 
 const withKeys = <A, E>(db: string, body: (sql: SqlClient) => Effect.Effect<A, E>) =>
-  Effect.gen(function* withKeys() {
+  Effect.gen(function* () {
     const path = yield* Path.Path
     const filename = db === ":memory:" ? db : path.resolve(db)
     return yield* Effect.flatMap(SqlClient, body).pipe(Effect.provide(openKeyedDatabase(filename)))

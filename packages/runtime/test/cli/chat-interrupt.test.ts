@@ -34,7 +34,7 @@ const toolRows = (db: string, thread: string) =>
 
 // Starts a chat, asks for one call of the hold tool, and waits until the tool runs.
 const holding = (gate: string, db: string, at: (name: string) => string, args: Record<string, unknown>) =>
-  Effect.gen(function* holding() {
+  Effect.gen(function* () {
     const session = yield* chat(gate, ["assistant", "--dir", queue, "--db", db])
     const line = call("hold", args)
     yield* session.type(`${line}\n`)
@@ -44,7 +44,7 @@ const holding = (gate: string, db: string, at: (name: string) => string, args: R
 
 // Two Ctrl-C in one run. The second is sent only after the command answered the first.
 const abort = (session: Session) =>
-  Effect.gen(function* abort() {
+  Effect.gen(function* () {
     yield* session.signal("SIGINT")
     yield* printed("that answers the first Ctrl-C", session.err, note.stopping)
     yield* session.signal("SIGINT")

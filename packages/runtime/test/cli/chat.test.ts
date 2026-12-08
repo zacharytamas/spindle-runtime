@@ -42,7 +42,7 @@ const write = (file: string, text: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.writeFileString(file, text))
 
 const threadsIn = (db: string) =>
-  Effect.gen(function* threadsIn() {
+  Effect.gen(function* () {
     return (yield* exists(db)) ? yield* query(db, "SELECT id FROM threads") : []
   })
 
@@ -520,7 +520,7 @@ describe("spindle chat", () => {
         expect(yield* made.exit).toBe(0)
         const thread = yield* threadOf(made)
         const refused = (args: readonly string[]) =>
-          Effect.gen(function* refused() {
+          Effect.gen(function* () {
             const session = yield* chat(gate, ["assistant", "--dir", queue, ...args])
             yield* session.end
             return [yield* session.exit, session.out(), linesOf(session.err())]

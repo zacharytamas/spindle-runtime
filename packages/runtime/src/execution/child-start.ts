@@ -23,7 +23,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 // Ownership decision 7: a child's first run runs after_thread_created under its own flow, then after_subagent_created for
 // its immediate children (R2), then records it. Design note rule C35: it belongs to the child, whatever claimed it, so
 // it borrows no chain, deadline, or depth of a direct call. Its hooks keep their own limit at write depth 0.
-const initialize = Effect.fnUntraced(function* initialize(
+const initialize = Effect.fnUntraced(function* (
   threadId: string,
   run: Execution,
   control: ThreadControl,
@@ -109,7 +109,7 @@ const labelWith =
 // Reads the run's label from the store and returns the step that applies it, so a claim can label the settings it
 // selects as it commits, with no read between them (design note rule C2, review finding 7).
 export const outputLabel = (threadId: string) =>
-  Effect.gen(function* outputLabel() {
+  Effect.gen(function* () {
     const thread = yield* (yield* ThreadStore).getThread(threadId)
     const row = thread.parentId === null ? undefined : yield* (yield* SubagentStore).get(thread.parentId, threadId)
     return row === undefined ? unlabelled : labelWith(`[${row.thread_name}] `)

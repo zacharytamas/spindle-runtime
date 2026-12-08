@@ -23,7 +23,7 @@ import { pending, pendingWake, polls, server } from "#runtime/test/execution/dur
 import { row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
-const stoppedTree = Effect.gen(function* stoppedTree() {
+const stoppedTree = Effect.gen(function* () {
   const { gate, db, at } = yield* setup
   const run = yield* spindle(gate, [
     "run",
@@ -54,7 +54,7 @@ const stoppedTree = Effect.gen(function* stoppedTree() {
   return { id, db, child, holdAtStop }
 })
 
-const scriptOwner = Effect.gen(function* scriptOwner() {
+const scriptOwner = Effect.gen(function* () {
   const { gate, db, at } = yield* setup
   yield* (yield* FileSystem.FileSystem).writeFileString(
     at("local.json"),
@@ -73,12 +73,12 @@ const scriptOwner = Effect.gen(function* scriptOwner() {
 })
 
 const resumeStoppedChild = () =>
-  Effect.gen(function* resumeStoppedChild() {
+  Effect.gen(function* () {
     const { id, db, child, holdAtStop } = yield* stoppedTree
     const fixture = treeSetup({
       byModel: { asker: { responses: [{ text: "child reply" }] }, lead: { responses: [{ text: "root reply" }] } },
     })
-    yield* Effect.gen(function* resumeStoppedChild() {
+    yield* Effect.gen(function* () {
       const supervisor = yield* ThreadSupervisor
       const sql = yield* SqlClient
       supervisor.control(id)
@@ -116,10 +116,10 @@ const resumeStoppedChild = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const checkScriptOwner = (ending: "orderly exit" | "process death") =>
-  Effect.gen(function* checkScriptOwner() {
+  Effect.gen(function* () {
     const { db, owner, id } = yield* scriptOwner
     const foreign = new ScriptedProvider(Array.from({ length: 4 }, () => ({ text: "foreign reply" })))
-    yield* Effect.gen(function* checkScriptOwner() {
+    yield* Effect.gen(function* () {
       const supervisor = yield* ThreadSupervisor
       const { child, whileLive } = yield* whileFrozen(
         owner,

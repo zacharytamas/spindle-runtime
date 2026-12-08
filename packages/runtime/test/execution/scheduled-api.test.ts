@@ -32,7 +32,7 @@ const snapshotArgs = () => {
   const capture = defineEffect("Capture args", z.object({ names: z.array(z.string()) }), (_s: ThreadState, a) => {
     received.push(a.names)
   })
-  return Effect.gen(function* snapshotArgs() {
+  return Effect.gen(function* () {
     const state = yield* own
     const input = { names: ["at call"] }
     yield* seedSchema
@@ -60,7 +60,7 @@ const snapshotArgs = () => {
 
 const asynchronousAdmission = () => {
   const seen: string[] = []
-  return Effect.gen(function* asynchronousAdmission() {
+  return Effect.gen(function* () {
     const state = yield* own
     const id = yield* Effect.promise(() => state.scheduleEffect("alarm", { label: "due" }).catch(String))
     expect({ id, seen: [...seen] }).toStrictEqual({ id: expect.stringMatching(uuid), seen: [] })
@@ -96,7 +96,7 @@ const packedNames = () => {
     },
   }
   const target = "standardagent-clock/alarm"
-  return Effect.gen(function* packedNames() {
+  return Effect.gen(function* () {
     const { id } = yield* createThread("standardagent-clock/assistant")
     const local = yield* stateAtRest(id)
     const global = yield* own
@@ -132,7 +132,7 @@ const packedNames = () => {
 
 const handlerName = () => {
   const relay = defineHandler({ execute: async () => {} })
-  return Effect.gen(function* handlerName() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* seedSchema
     expect(yield* Effect.promise(() => attempt(() => state.scheduleEffect(["re", "lay"].join(""), {})))).toBe(
@@ -149,7 +149,7 @@ const effectDispatch = () => {
       calls.push("handler")
     },
   })
-  return Effect.gen(function* effectDispatch() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* seedEffect(state.threadId, { name: "relay" })
     yield* polls
@@ -170,7 +170,7 @@ const effectDispatch = () => {
 }
 
 const invalidArgs = () =>
-  Effect.gen(function* invalidArgs() {
+  Effect.gen(function* () {
     const state = yield* own
     yield* seedSchema
     const bad = (label: unknown) => attempt(() => state.scheduleEffect("alarm", { label }))
@@ -182,7 +182,7 @@ const invalidArgs = () =>
   }).pipe(Effect.provide(worker()))
 
 const secretArgs = () =>
-  Effect.gen(function* secretArgs() {
+  Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const secrets = new Set<string>()
     const { state } = yield* atRest(thread, (yield* ThreadSupervisor).control(thread.id), { learn: true, secrets })
@@ -201,7 +201,7 @@ const secretArgs = () =>
   }).pipe(Effect.provide(worker()))
 
 const expiredOrigin = () =>
-  Effect.gen(function* expiredOrigin() {
+  Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const callback = new Callback()
     const { state } = yield* atRest(thread, (yield* ThreadSupervisor).control(thread.id), { learn: true, callback })
@@ -219,7 +219,7 @@ const expiredOrigin = () =>
 
 // Fix round 3, F3: a delay whose time SQLite cannot return as a safe integer is refused, so the schedule stays readable.
 const unstorableDelay = () =>
-  Effect.gen(function* unstorableDelay() {
+  Effect.gen(function* () {
     const state = yield* own
     yield* Effect.promise(async () => {
       const id = await state.scheduleEffect("alarm", { label: "soon" }, 1000)
@@ -231,7 +231,7 @@ const unstorableDelay = () =>
   }).pipe(Effect.provide(worker()))
 
 const delayUnits = () =>
-  Effect.gen(function* delayUnits() {
+  Effect.gen(function* () {
     yield* TestClock.adjust("123 millis")
     const state = yield* own
     const createdAt = yield* nowMicros
@@ -254,7 +254,7 @@ const delayUnits = () =>
   }).pipe(Effect.provide(worker()))
 
 const inspectAndCancel = () =>
-  Effect.gen(function* inspectAndCancel() {
+  Effect.gen(function* () {
     const state = yield* own
     const peer = yield* own
     const first = yield* seedEffect(state.threadId, { due: 100, created: 20 })
@@ -287,7 +287,7 @@ const inspectAndCancel = () =>
   }).pipe(Effect.provide(worker()))
 
 const emptySchedule = () =>
-  Effect.gen(function* emptySchedule() {
+  Effect.gen(function* () {
     const state = yield* own
     yield* Effect.promise(() => expect(state.getScheduledEffects()).resolves.toStrictEqual([]))
     yield* seedEffect(state.threadId)
@@ -309,7 +309,7 @@ const writerNamespace = () => {
     },
   }
   const qualified = "standardagent-clock/ring"
-  return Effect.gen(function* writerNamespace() {
+  return Effect.gen(function* () {
     const root = yield* own
     const child = yield* seedChild(root.threadId, "standardagent-clock/assistant")
     const handle = yield* Effect.promise(() => childHandle(root, child.id))
@@ -346,7 +346,7 @@ const writerNamespace = () => {
 
 // Fix round 1, F5: a relayed handle takes its arguments in the call, before the gate it waits for.
 const relayedSnapshot = () =>
-  Effect.gen(function* relayedSnapshot() {
+  Effect.gen(function* () {
     const root = yield* own
     const child = yield* seedChild(root.threadId, "assistant")
     const handle = yield* Effect.promise(() => childHandle(root, child.id))
@@ -365,7 +365,7 @@ const relayedSnapshot = () =>
 const relayedStuckSchema = () => {
   const never = z.object({ label: z.string() }).refine(() => new Promise<boolean>(() => {}))
   const stuck = defineEffect("Never validates", never, () => {})
-  return Effect.gen(function* relayedStuckSchema() {
+  return Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const clock = yield* Clock.Clock
     const callback = new Callback(clock.monotonicTimeNanosUnsafe() + 250_000_000n, undefined, clock)
@@ -394,7 +394,7 @@ const relayedHeldInsert = () => {
     return true
   })
   const waiting = defineEffect("Waits to validate", waits, () => {})
-  return Effect.gen(function* relayedHeldInsert() {
+  return Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const clock = yield* Clock.Clock
     const callback = new Callback(clock.monotonicTimeNanosUnsafe() + 250_000_000n, undefined, clock)
@@ -405,7 +405,7 @@ const relayedHeldInsert = () => {
     const receipt = attempt(() => handle.scheduleEffect("waiting", { label: "late" }))
     yield* Effect.promise(() => entered.opened)
     const held = yield* holdingConnection(
-      Effect.gen(function* held() {
+      Effect.gen(function* () {
         go.release()
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
         yield* TestClock.adjust("251 millis")
@@ -439,7 +439,7 @@ const endedDuringSchema = (ending: SchemaEnding) => {
     },
   })
   const provider = new ScriptedProvider([{ toolCalls: [{ name: "schedule", arguments: {} }] }, { text: "done" }])
-  return Effect.gen(function* endedDuringSchema() {
+  return Effect.gen(function* () {
     const state = yield* own
     const supervisor = yield* ThreadSupervisor
     const run =
@@ -482,7 +482,7 @@ const preprocessedArgs = () => {
   const capture = defineEffect("Normalize names", z.object({ names }), (_s: ThreadState, args) => {
     seen.push(args.names)
   })
-  return Effect.gen(function* preprocessedArgs() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* Effect.promise(() => state.scheduleEffect("capture", { names: ["primary"] }))
     expect((yield* rowsOf(state.threadId)).map((r) => JSON.parse(String(r.args)))).toStrictEqual([
@@ -497,7 +497,7 @@ const preprocessedArgs = () => {
 // Fix round 1, F7: the insert reads what the thread classifies at commit, so a handle made before another handle
 // classified a value refuses it too.
 const olderHandle = () =>
-  Effect.gen(function* olderHandle() {
+  Effect.gen(function* () {
     const state = yield* own
     const older = yield* stateAtRest(state.threadId)
     const marker = crypto.randomUUID()
@@ -512,7 +512,7 @@ const olderHandle = () =>
 // Fix round 2, F7: the insert also reads what the tree's admissions sealed, so a handle older than the seal refuses a
 // value that only a sibling's environment and the tree's classifications hold.
 const sealedForTree = () =>
-  Effect.gen(function* sealedForTree() {
+  Effect.gen(function* () {
     const root = yield* own
     const child = yield* stateAtRest((yield* seedChild(root.threadId, "assistant")).id)
     const sealed = crypto.randomUUID()
@@ -526,7 +526,7 @@ const sealedForTree = () =>
 // Fix round 3, F1: a schedule seals its caller's set on the tree as a queued message does, so the effect's later run,
 // which has no caller, still redacts a value only the scheduling handle knew.
 const sealsCallerSet = () =>
-  Effect.gen(function* sealsCallerSet() {
+  Effect.gen(function* () {
     const root = yield* own
     const child = yield* stateAtRest((yield* seedChild(root.threadId, "assistant")).id)
     const sealed = crypto.randomUUID()
@@ -546,7 +546,7 @@ const rejection = (call: () => Promise<unknown>) =>
 // Fix round 1, F8: a classified value in the name is refused like one in the arguments, through every handle and at
 // commit, and an unknown name or a validator's throw reaches the caller as fixed text.
 const classifiedName = () =>
-  Effect.gen(function* classifiedName() {
+  Effect.gen(function* () {
     const root = yield* own
     const child = yield* seedChild(root.threadId, "assistant")
     const older = yield* stateAtRest(root.threadId)
@@ -591,7 +591,7 @@ const classifiedName = () =>
 // Fix round 1, F8: a warning names the effect with the classifications that apply when it is logged.
 const classifiedWarning = () => {
   const logs: string[] = []
-  return Effect.gen(function* classifiedWarning() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* Effect.promise(() => state.scheduleEffect(`${marker}_job`, { label: "ordinary" }))
     yield* Effect.promise(() => state.setEnv("KEY", marker, { type: "secret" }))
@@ -616,7 +616,7 @@ const classifiedWarning = () => {
 // and a relayed handle, for a value in the thread's classified rows and one only the tree's classifications hold. The
 // row keeps what it stored.
 const classifiedLater = () =>
-  Effect.gen(function* classifiedLater() {
+  Effect.gen(function* () {
     const root = yield* own
     const childId = (yield* seedChild(root.threadId, "assistant")).id
     const state = yield* stateAtRest(childId)
@@ -642,7 +642,7 @@ const classifiedDuringRun = () => {
   const logs: string[] = []
   const entered = gate()
   const leave = gate()
-  return Effect.gen(function* classifiedDuringRun() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* Effect.promise(() => state.scheduleEffect(`${marker}_job`, { label: "ordinary" }))
     yield* polls
@@ -671,7 +671,7 @@ const classifiedDuringRun = () => {
 // Fix round 2, F8: arguments JSON cannot hold are refused with fixed text, so neither a key nor a thrown message that
 // another handle classified reaches the caller of an older handle.
 const notJsonText = () =>
-  Effect.gen(function* notJsonText() {
+  Effect.gen(function* () {
     const state = yield* own
     const older = yield* stateAtRest(state.threadId)
     yield* Effect.promise(() => state.setEnv("KEY", marker, { type: "secret" }))

@@ -40,7 +40,7 @@ const setup = {
 
 // The full set a relayed receipt reads for a thread that holds an inert text row its agent declares secret.
 const receiptSet = (thread: Thread) =>
-  Effect.gen(function* receiptSet() {
+  Effect.gen(function* () {
     const store = yield* ThreadStore
     yield* store.setEnv(thread.id, "PROJECT_LABEL", "inert-project-label", "text", external)
     const caller = yield* store.createThread({ agentId: "assistant" })
@@ -57,7 +57,7 @@ const receiptSet = (thread: Thread) =>
 
 // A handoff thread already stored with these spellings of its agent and its entry's prompt.
 const handedOff = (agentId: string, prompt: string) =>
-  Effect.gen(function* handedOff() {
+  Effect.gen(function* () {
     const store = yield* ThreadStore
     const thread = yield* store.createThread({ agentId })
     yield* store.setAgent(thread.id, agentId, {}, external, { prompt, tool: "recipient" })

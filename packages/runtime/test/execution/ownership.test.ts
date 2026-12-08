@@ -513,7 +513,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
   const delayClaimDirect = (entered: Latch.Latch, release: Latch.Latch) =>
     Layer.effect(
       RunStore,
-      Effect.gen(function* delayClaimDirect() {
+      Effect.gen(function* () {
         const store = yield* RunStore
         const wrapped = { ...store } as Record<string, unknown>
         const original = wrapped.claimDirect

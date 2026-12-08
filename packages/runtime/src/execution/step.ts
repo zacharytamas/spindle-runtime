@@ -176,7 +176,7 @@ function stepLog(threadId: string, run: Execution, secrets: Secrets, options: Ex
   }
 
   const report = (end: End, brief: boolean) =>
-    Effect.gen(function* report() {
+    Effect.gen(function* () {
       if (!brief) {
         yield* Effect.forEach(pending, Fiber.join, { concurrency: 1, discard: true })
       }
@@ -209,7 +209,7 @@ const idle = (reason: string, continueIfQueued = false): End => ({ status: "idle
 
 // A completed prompt turn advances the durable counter. A human destination goes
 // through the store's atomic queue check so admission racing settlement cannot lose a wakeup.
-const afterStep = Effect.fnUntraced(function* afterStep(
+const afterStep = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   step: Exclude<Effect.Success<ReturnType<typeof promptStep>>, undefined | string>,
@@ -261,7 +261,7 @@ const afterStep = Effect.fnUntraced(function* afterStep(
   return { next, reason }
 })
 
-const promptTurn = Effect.fnUntraced(function* promptTurn(
+const promptTurn = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   options: ExecutionOptions,
@@ -323,7 +323,7 @@ const promptTurn = Effect.fnUntraced(function* promptTurn(
   return idle("handoff")
 })
 
-const prepareHandler = Effect.fnUntraced(function* prepareHandler(
+const prepareHandler = Effect.fnUntraced(function* (
   thread: ThreadScope,
   turn: HandlerSideValue,
   options: ExecutionOptions
@@ -342,7 +342,7 @@ const prepareHandler = Effect.fnUntraced(function* prepareHandler(
 })
 
 // A prompt side is prepared once per run, with the secrets that promptSecrets gives its scope.
-const preparedSide = Effect.fnUntraced(function* preparedSide(
+const preparedSide = Effect.fnUntraced(function* (
   scoped: ThreadScope,
   active: PromptSideValue,
   options: ExecutionOptions
@@ -356,7 +356,7 @@ const preparedSide = Effect.fnUntraced(function* preparedSide(
   return side
 })
 
-const takeTurn = Effect.fnUntraced(function* takeTurn(
+const takeTurn = Effect.fnUntraced(function* (
   thread: ThreadScope,
   active: SideValue,
   reason: string,
@@ -380,7 +380,7 @@ const takeTurn = Effect.fnUntraced(function* takeTurn(
 
 // A new run takes the destination of its FIFO head. Work addressed to a human
 // is delivered by the automated peer, which can then park without calling a model.
-const advance = Effect.fnUntraced(function* advance(
+const advance = Effect.fnUntraced(function* (
   thread: ThreadScope,
   options: ExecutionOptions,
   head: Queued | undefined,
@@ -432,7 +432,7 @@ const advance = Effect.fnUntraced(function* advance(
   }
 })
 
-const transferredScope = Effect.fnUntraced(function* transferredScope(
+const transferredScope = Effect.fnUntraced(function* (
   source: ThreadScope,
   transfer: NonNullable<Execution["turns"]["handoff"]>,
   options: ExecutionOptions
@@ -475,7 +475,7 @@ const transferredScope = Effect.fnUntraced(function* transferredScope(
   return thread
 })
 
-const prepareAgentScope = Effect.fnUntraced(function* prepareAgentScope(
+const prepareAgentScope = Effect.fnUntraced(function* (
   base: Omit<ThreadScope, "delivery" | "sides">,
   name: string,
   options: ExecutionOptions
@@ -503,7 +503,7 @@ const prepareAgentScope = Effect.fnUntraced(function* prepareAgentScope(
   return yield* agentScope(scoped, sides, options)
 })
 
-const agentScope = Effect.fnUntraced(function* agentScope(
+const agentScope = Effect.fnUntraced(function* (
   scoped: Omit<ThreadScope, "delivery" | "sides">,
   sides: AgentSides,
   options: ExecutionOptions
@@ -525,7 +525,7 @@ const agentScope = Effect.fnUntraced(function* agentScope(
   return { ...scoped, delivery, sides }
 })
 
-export const prepareSteps = Effect.fnUntraced(function* prepareSteps(
+export const prepareSteps = Effect.fnUntraced(function* (
   threadId: string,
   run: Execution,
   control: ThreadControl,
@@ -535,7 +535,7 @@ export const prepareSteps = Effect.fnUntraced(function* prepareSteps(
   const log = stepLog(threadId, run, secrets, options)
   const stepCap = options.stepCap ?? 1000
   const setup = yield* Effect.cached(
-    Effect.gen(function* setup() {
+    Effect.gen(function* () {
       const executionStartSeq = (yield* (yield* MessageStore).latestMessageSeq(threadId)) + 1
       const thread = yield* (yield* ThreadStore).getThread(threadId)
       const services = yield* Effect.context<Registry | Stores>()
@@ -565,7 +565,7 @@ export const prepareSteps = Effect.fnUntraced(function* prepareSteps(
       }
     })
   )
-  const dispatch = Effect.gen(function* dispatch() {
+  const dispatch = Effect.gen(function* () {
     if (run.stopAtBoundary()) {
       return run.abortEnd
     }

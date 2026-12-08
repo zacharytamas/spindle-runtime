@@ -540,7 +540,7 @@ it.live("rule 64: an exiting abort before the drain returns the abort and leaves
         Effect.succeed({
           ...store,
           nextQueued: (...args: Parameters<typeof store.nextQueued>) =>
-            Effect.gen(function* nextQueued() {
+            Effect.gen(function* () {
               if (++attempts === 1) {
                 enteredSetup.release()
                 yield* Effect.promise(() => releaseSetup.opened)
@@ -614,7 +614,7 @@ it.live("rule 65: a sender behind older aborted work receives the successor's de
       sideA: { stopTool: "park" },
       agent: { maxSessionTurns: 1 },
     })
-    const delivery = yield* Effect.gen(function* delivery() {
+    const delivery = yield* Effect.gen(function* () {
       const thread = yield* createThread("pair")
       const supervisor = yield* ThreadSupervisor
       const first = yield* sendMessage(thread.id, "first")

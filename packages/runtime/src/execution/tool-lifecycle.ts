@@ -99,7 +99,7 @@ export const completeCall = (
   outcome: Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>,
   done?: Progress
 ) =>
-  Effect.gen(function* completeCall() {
+  Effect.gen(function* () {
     const { hooks } = write
     const result = run.stopAtBoundary() || run.turns.handoff ? undefined : yield* outcome
     const skipped = result === undefined

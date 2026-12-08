@@ -113,7 +113,7 @@ const queueRefused = (problem: string) => new QueueRefused({ message: `queueMess
 // with the full set that the transaction read for a crossing (rule C36).
 // A create's first entry, which commits in the create's own transaction, applies it too (rule 17).
 const codeSnapshot = (input: unknown, secrets: ReadonlySet<string>) =>
-  Effect.gen(function* codeSnapshot() {
+  Effect.gen(function* () {
     if (!Predicate.isObject(input)) {
       return yield* queueRefused("takes an object with a role and content")
     }
@@ -240,7 +240,7 @@ const codePolicy = (
 // Ownership decision 10 of the M1-6 round: queued tool arguments are data the tool acts on, so a secret refuses them.
 // The arguments are read once here, and the returned policy checks that data when the queue's transaction runs it.
 const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: ReadonlySet<string>) =>
-  Effect.gen(function* toolEntry() {
+  Effect.gen(function* () {
     const plain = toPlainObject(admission.args === undefined ? {} : admission.args)
     if (Result.isFailure(plain)) {
       return yield* notJson("queued arguments", plain.failure, secrets)

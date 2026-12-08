@@ -45,7 +45,7 @@ export interface HistoryListeners {
 // Design note rule 24: the copy holds messages as stored, and every read fills the projected fields from the registry as
 // of that read, so a child's later status is never served from the copy.
 const projectRows = (rows: readonly HistoryRow[]) =>
-  Effect.gen(function* projectRows() {
+  Effect.gen(function* () {
     const messages = yield* (yield* MessageStore).project(rows.map((row) => row.message))
     return rows.map((row, index) => {
       const message = messages[index] ?? row.message
@@ -55,7 +55,7 @@ const projectRows = (rows: readonly HistoryRow[]) =>
 
 export const makeHistory = (threadId: string, listeners?: HistoryListeners): History => {
   let copy: { rows: Chunk.Chunk<HistoryRow>; revision: number } | undefined
-  const snapshot = Effect.gen(function* snapshot() {
+  const snapshot = Effect.gen(function* () {
     const store = yield* MessageStore
     if (copy !== undefined && copy.revision === (yield* store.revision(threadId))) {
       return copy

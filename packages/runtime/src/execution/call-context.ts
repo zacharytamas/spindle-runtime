@@ -163,7 +163,7 @@ export const currentCall = Effect.filterOrElse(
 // classifies then. Rule C41: each thread classifies with the call's names and the declarations of the identity the
 // transaction reads for it.
 export const fullSetAt = (call: Call, sql: SqlClient) =>
-  Effect.gen(function* fullSetAt() {
+  Effect.gen(function* () {
     const threads = threadsOf(call.authority)
     yield* declare(call, yield* identitiesAt(sql, threads))
     const values = call.authority.secrets
@@ -229,7 +229,7 @@ export const afterRead = <A, E, R>(threadId: string, origin: WriteOrigin, effect
 
 // Rule C18: an env read through the handle classifies with the declarations of the agent its call's gate identified.
 export const classification = (authority: Authority) =>
-  Effect.gen(function* classification() {
+  Effect.gen(function* () {
     const call = yield* Current
     const { target } = authority
     const identity = call?.identities.get(target.id) ?? target

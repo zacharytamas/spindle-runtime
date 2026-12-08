@@ -180,7 +180,7 @@ const release = (sql: SqlClient) => ({
   // Ownership decision 2 and review R8: the local child runs that serve only this flow's bound waits, read before the
   // settlement deletes every wait the flow owns.
   releaseFlow: (flowId: string) =>
-    Effect.gen(function* releaseFlow() {
+    Effect.gen(function* () {
       const served = yield* sql<{ id: string; flow_id: string }>`SELECT DISTINCT t.id, t.flow_id
         FROM subagent_waits w JOIN threads t ON t.id = w.child
         WHERE w.origin_flow = ${flowId} AND w.session_id IS NOT NULL AND w.session_id = t.session_id

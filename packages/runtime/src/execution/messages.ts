@@ -37,7 +37,7 @@ export interface WriteContext {
 }
 
 // A write from a hook is one level deeper than the write or the step that called the hook.
-const depthOf = Effect.fnUntraced(function* depthOf(write: WriteContext) {
+const depthOf = Effect.fnUntraced(function* (write: WriteContext) {
   const { call } = write
   if (call === undefined) {
     return 0
@@ -166,7 +166,7 @@ const subagentProblem = (threadId: string, next: Message, current: Message) =>
         Effect.orElseSucceed(() => "returned a subagent_id that Spindle could not check")
       )
 
-const prepareWrite = Effect.fnUntraced(function* prepareWrite<E>(
+const prepareWrite = Effect.fnUntraced(function* <E>(
   write: WriteContext,
   draft: NewMessage,
   policy: WritePolicy,
@@ -181,7 +181,7 @@ const prepareWrite = Effect.fnUntraced(function* prepareWrite<E>(
   const original = messageOf({ ...draft, ...write.parent, attachments }, crypto.randomUUID(), yield* nowMicros)
   let owner: string | undefined
   const registry = yield* SubagentStore
-  const check = Effect.fnUntraced(function* check(next: Message, current: Message, hook: string) {
+  const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
     const problem = yield* subagentProblem(write.threadId, next, current).pipe(
       Effect.provideService(SubagentStore, registry)
     )
@@ -239,7 +239,7 @@ const prepareWrite = Effect.fnUntraced(function* prepareWrite<E>(
       atCommit: policy.atCommit,
       chosenId: id === hooked.id && chooser !== undefined,
     })
-  const after = Effect.fnUntraced(function* after(inserted: Parameters<History["inserted"]>[0]) {
+  const after = Effect.fnUntraced(function* (inserted: Parameters<History["inserted"]>[0]) {
     write.history?.inserted(inserted)
     yield* observeHooks(write.hooks, "after_create_message", [inserted.message], { depth })
     return inserted
@@ -247,7 +247,7 @@ const prepareWrite = Effect.fnUntraced(function* prepareWrite<E>(
   return { original, message, unsafeId, chooser, insert, after, redact, files: typed }
 })
 
-export const injectMessage = Effect.fn("injectMessage")(function* injectMessage(
+export const injectMessage = Effect.fn("injectMessage")(function* (
   write: WriteContext,
   draft: NewMessage,
   crossed: CrossedWrite<IdentifiedMessage> = {}
@@ -286,7 +286,7 @@ const committed = <A, E, R>(
   return Effect.uninterruptible(Effect.tap(write, (row) => Effect.sync(() => onCommitted(message(row)))))
 }
 
-export const commitMessage = Effect.fn("commitMessage")(function* commitMessage(
+export const commitMessage = Effect.fn("commitMessage")(function* (
   write: WriteContext,
   draft: NewMessage,
   policy: WritePolicy = {}
@@ -343,7 +343,7 @@ export const redactUpdates = (updates: Record<string, unknown>, redact: (text: s
 
 // Hooks sections 4.3 and 4.4. A failed before_update_message hook refuses the update. The patch is redacted once,
 // after the hooks.
-export const updateMessage = Effect.fn("updateMessage")(function* updateMessage(
+export const updateMessage = Effect.fn("updateMessage")(function* (
   write: WriteContext,
   messageId: string,
   updates: MessageUpdates,

@@ -56,7 +56,7 @@ const broken = (flag: string | undefined, scope: EnvScope, failure: string): Sou
 
 // Rules 55, 56, and 59: each requirement resolves in the child's namespace as its own invocation, and a requirement
 // without a stage runs after the parent's hooks. A child that requires nothing contributes no source.
-const childSource = Effect.fnUntraced(function* childSource(
+const childSource = Effect.fnUntraced(function* (
   label: string,
   name: string,
   child: Loaded<AgentDefinition> | undefined,
@@ -100,10 +100,7 @@ const childSource = Effect.fnUntraced(function* childSource(
 })
 
 // Rule 54: the relationships of side A, then of side B, in declaration order, hidden ones included.
-const relationshipSources = Effect.fnUntraced(function* relationshipSources(
-  agent: Loaded<AgentDefinition>,
-  sides: readonly Side[]
-) {
+const relationshipSources = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, sides: readonly Side[]) {
   const registry = yield* Registry
   const sources: Source[] = []
   for (const { config, scope } of sides) {
@@ -126,7 +123,7 @@ const relationshipSources = Effect.fnUntraced(function* relationshipSources(
 })
 
 // Rule 54: then the active prompt's handoffs, in prompt tool order.
-const handoffSources = Effect.fnUntraced(function* handoffSources(turn: AutomatedSide) {
+const handoffSources = Effect.fnUntraced(function* (turn: AutomatedSide) {
   const sources: Source[] = []
   if (turn.kind !== "prompt") {
     return sources
@@ -146,7 +143,7 @@ const handoffSources = Effect.fnUntraced(function* handoffSources(turn: Automate
 // Decision D1: a flag is read when a position runs, as the lifecycle tools read it, and an enabled source that cannot
 // resolve refuses the position before any of its hooks runs (decision D3). Fix rule F4: the refusal first reloads what
 // the thread classifies, which another handle may have changed during the step. A creation has no stored thread yet.
-const enabled = Effect.fnUntraced(function* enabled<R>(
+const enabled = Effect.fnUntraced(function* <R>(
   sources: readonly Source[],
   secrets: Secrets,
   reload: Effect.Effect<void, never, R>
@@ -209,7 +206,7 @@ const composition = (
 // Fix rule F4: the classified rows of the thread a refusal reloads. A failed read leaves the values the run knows.
 const reloadRows = (threadId: string, secrets: Secrets) => Effect.ignore(loadThreadSecrets(threadId, secrets))
 
-const withSources = Effect.fnUntraced(function* withSources(
+const withSources = Effect.fnUntraced(function* (
   set: HookSet,
   sources: readonly Source[],
   secrets: Secrets,
@@ -230,7 +227,7 @@ const preparedSides = (sides: AgentSides): readonly Side[] =>
   )
 
 // A side that no run prepared yet reads its flags with the environment its definitions declare.
-const definedSides = Effect.fnUntraced(function* definedSides(agent: Loaded<AgentDefinition>) {
+const definedSides = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>) {
   const sides: Side[] = []
   for (const config of [agent.value.sideA, agent.value.sideB]) {
     const prompt = typeof config?.prompt === "string" ? yield* lookup("prompt", config.prompt, agent) : undefined
@@ -240,7 +237,7 @@ const definedSides = Effect.fnUntraced(function* definedSides(agent: Loaded<Agen
 })
 
 // Decision D2: a prompt's writes compose its own base set, both sides' relationships, and its handoffs.
-export const promptParentHooks = Effect.fnUntraced(function* promptParentHooks(
+export const promptParentHooks = Effect.fnUntraced(function* (
   thread: { readonly sides: AgentSides; readonly secrets: Secrets; readonly thread: { readonly id: string } },
   turn: PromptSideValue
 ) {
@@ -252,17 +249,13 @@ export const promptParentHooks = Effect.fnUntraced(function* promptParentHooks(
 })
 
 // Decision D2: inbound delivery and a handler's writes compose the agent's base set with both sides' relationships.
-export const agentParentHooks = Effect.fnUntraced(function* agentParentHooks(
-  sides: AgentSides,
-  secrets: Secrets,
-  threadId: string
-) {
+export const agentParentHooks = Effect.fnUntraced(function* (sides: AgentSides, secrets: Secrets, threadId: string) {
   const sources = yield* relationshipSources(sides.agent, preparedSides(sides))
   return yield* withSources(yield* agentHooks(sides.agent), sources, secrets, threadId)
 })
 
 // Rule 58: a child's first run composes after_thread_created before any side is prepared.
-export const initialParentHooks = Effect.fnUntraced(function* initialParentHooks(
+export const initialParentHooks = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition>,
   secrets: Secrets,
   threadId: string
@@ -273,7 +266,7 @@ export const initialParentHooks = Effect.fnUntraced(function* initialParentHooks
 
 // Rule 58, decision D5 and fix rule F4: a root's birth hooks run at rest with its relationships' requirements. A scope
 // that runs any prepares the agent's secrets as one with hooks of its own does, its prompts' declarations included.
-export const rootParentHooks = Effect.fnUntraced(function* rootParentHooks(
+export const rootParentHooks = Effect.fnUntraced(function* (
   thread: Thread,
   control: ThreadControl,
   agent: Loaded<AgentDefinition> | undefined,
@@ -288,7 +281,7 @@ export const rootParentHooks = Effect.fnUntraced(function* rootParentHooks(
 })
 
 // Decision D4: each thread a creation writes resolves its enabled requirements in the creation's transaction.
-export const requireParentHooks = Effect.fnUntraced(function* requireParentHooks(
+export const requireParentHooks = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition>,
   config: SideConfig | undefined,
   scope: EnvScope,
@@ -298,7 +291,7 @@ export const requireParentHooks = Effect.fnUntraced(function* requireParentHooks
 })
 
 // Decision D8: a handoff target's relationships and its entry prompt's handoffs resolve before the owner changes.
-export const preflightParentHooks = Effect.fnUntraced(function* preflightParentHooks(
+export const preflightParentHooks = Effect.fnUntraced(function* (
   sides: AgentSides,
   active: AutomatedSide,
   secrets: Secrets,

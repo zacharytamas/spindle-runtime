@@ -83,7 +83,7 @@ const settledQuietly = (run: Execution) => Effect.exit(run.settlement.await)
 const quietWait =
   (runStore: RunStore["Service"], running: () => Execution | undefined, poll: Semaphore.Semaphore) =>
   (threadId: string) =>
-    Effect.gen(function* quietWait() {
+    Effect.gen(function* () {
       const quiet = poll.withPermits(1)(
         Effect.map(runStore.subtreeBusy(threadId), (busy) =>
           busy.running === 0 && (busy.held || busy.waiting === 0) && running() === undefined ? busy.waiting : undefined
@@ -150,7 +150,7 @@ const exemptOf =
 // the children this process's live blocking waits observe. The hold commits before the stop is acknowledged. Quality
 // review, finding 6: each accepting run's flow and each observed wait then holds its own permit for its root.
 const stopping = (deps: TreeDeps, stop: StopState) =>
-  Effect.gen(function* stopping() {
+  Effect.gen(function* () {
     stop.writing = true
     const { aborts } = stop
     const accepted = [...deps.flows.values()].filter((flow) => flow.run?.requestStop() === true)
@@ -225,7 +225,7 @@ export const treeMethods = (deps: TreeDeps) => {
     // under the write lock. Fix round 2, item B: a run that accepted the stop keeps its permit until it settles, so a
     // blocking wait it makes after the stop still starts its child. Server rule 37: then each thread at rest in the scope
     // with a due effect.
-    takeover: Effect.gen(function* takeover() {
+    takeover: Effect.gen(function* () {
       if (Option.isNone(ambient)) {
         return
       }

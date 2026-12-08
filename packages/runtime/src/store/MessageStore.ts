@@ -37,7 +37,7 @@ export const makeMessageStore = (db: Database) => {
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
 
   const guardWrite = (threadId: string, origin: WriteOrigin) =>
-    Effect.gen(function* guardWrite() {
+    Effect.gen(function* () {
       const [row] = yield* runRows(threadId)
       if (row) {
         const refusal = yield* fence(threadId, row, origin)
@@ -52,7 +52,7 @@ export const makeMessageStore = (db: Database) => {
     sql<MessageRow>`SELECT ${sql.literal(messageColumns)} FROM messages WHERE ${where}`
 
   return {
-    insertMessage: Effect.fn("MessageStore.insertMessage")(function* insertMessage(
+    insertMessage: Effect.fn("MessageStore.insertMessage")(function* (
       threadId: string,
       given: IdentifiedMessage,
       origin: WriteOrigin,
@@ -77,7 +77,7 @@ export const makeMessageStore = (db: Database) => {
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
       return yield* sql.withTransaction(
-        Effect.gen(function* insertMessage() {
+        Effect.gen(function* () {
           const thread = yield* selectRun(threadId)
           const flowId = originFlow(origin)
           const { callerSeq, dequeue, resultPrompt, deliveredTo } = flowId === null ? {} : link
@@ -155,7 +155,7 @@ export const makeMessageStore = (db: Database) => {
     // child's change does not move, so its reader projects each read with project.
     history: Effect.fn("MessageStore.history")(
       (threadId: string) =>
-        Effect.gen(function* history() {
+        Effect.gen(function* () {
           const current = yield* revision(threadId)
           const rows = yield* sql<
             MessageRow & { seq: number; caller_seq: number | null }
@@ -181,7 +181,7 @@ export const makeMessageStore = (db: Database) => {
       unyielding
     ),
 
-    messagesAfter: Effect.fn("MessageStore.messagesAfter")(function* messagesAfter(threadId: string, seq: number) {
+    messagesAfter: Effect.fn("MessageStore.messagesAfter")(function* (threadId: string, seq: number) {
       const rows = yield* sql<MessageRow & { seq: number; admission_seq: number | null }>`
           SELECT ${sql.literal(messageColumns)}, admission_seq FROM messages
           WHERE thread_id = ${threadId} AND seq > ${seq} ORDER BY seq`
@@ -195,7 +195,7 @@ export const makeMessageStore = (db: Database) => {
 
     getMessages: Effect.fn("MessageStore.getMessages")(
       (threadId: string, options: GetMessagesOptions = {}) =>
-        Effect.gen(function* getMessages() {
+        Effect.gen(function* () {
           const { limit, offset = 0, order = "desc", includeSilent = false, maxDepth } = options
           if (limit !== undefined && !isCount(limit)) {
             return yield* new InvalidMessagesQuery({ option: "limit", value: limit })
@@ -237,7 +237,7 @@ export const makeMessageStore = (db: Database) => {
     ),
 
     updateMessage: Effect.fn("MessageStore.updateMessage")(
-      function* updateMessage(
+      function* (
         threadId: string,
         messageId: string,
         given: MessageUpdates,
@@ -278,7 +278,7 @@ export const makeMessageStore = (db: Database) => {
     ),
 
     deleteMessage: Effect.fn("MessageStore.deleteMessage")(
-      function* deleteMessage(threadId: string, messageId: string, origin: WriteOrigin) {
+      function* (threadId: string, messageId: string, origin: WriteOrigin) {
         const run = yield* guardWrite(threadId, origin)
         // Design note rule C36: a crossing's message id is an identifier.
         yield* refuseHeld(sql, origin, Effect.succeed([messageId]))

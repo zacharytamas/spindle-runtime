@@ -13,7 +13,7 @@ type Boundary = "before-commit" | "after-commit" | "hook-entry"
 const preload = decodeURIComponent(
   new URL("../../../conformance/fixtures/endpoints/bootstrap-crash.mjs", import.meta.url).pathname
 )
-const prepare = Effect.fn(function* prepare() {
+const prepare = Effect.fn(function* () {
   const files = yield* setup
   const parent = yield* seed(files, "bootstrap_parent")
   const key = yield* keyCommand(files, "add")
@@ -37,7 +37,7 @@ const childRows = ({ files, parent }: Prepared) =>
 const saved = ({ files, row }: Prepared) =>
   query(files.db, "SELECT status,sealed_values FROM env_requests WHERE id=?", [row.id])
 
-const killAt = Effect.fn(function* killAt(test: Prepared, boundary: Boundary) {
+const killAt = Effect.fn(function* (test: Prepared, boundary: Boundary) {
   const { files, parent, row, headers } = test
   const server = yield* listen(files, [], {
     ...(boundary === "hook-entry" ? {} : { preload }),
@@ -71,7 +71,7 @@ const killAt = Effect.fn(function* killAt(test: Prepared, boundary: Boundary) {
   return { reached, outcome }
 })
 
-const recovered = Effect.fn(function* recovered(test: Prepared, committed: boolean) {
+const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
   const { files, parent, row, headers } = test
   const atDeath = yield* saved(test)
   const before = yield* childRows(test)

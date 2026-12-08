@@ -9,7 +9,7 @@ import { boundId, sealEnv } from "#runtime/store/sealed.ts"
 // Rule 35 and fix round 2, item A: created says that this migrator run applied 0001 under the write lock its transaction
 // holds, so the file never held a legacy row and needs no scrub. Every other run leaves the scrub to the open.
 export const sealEnvironment = (created: boolean) =>
-  Effect.gen(function* sealEnvironment() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     yield* sql`ALTER TABLE thread_env RENAME COLUMN value TO sealed`
     const rows = yield* sql<{ thread_id: string; name: Text; sealed: Text }>`

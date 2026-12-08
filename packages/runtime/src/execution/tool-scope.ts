@@ -33,7 +33,7 @@ const ownerOf = (thread: Shared) => (error: SetupError) =>
   thread.refused ? Deferred.doneUnsafe(thread.refused, Effect.fail(error)) : thread.run.failPrompt(error)
 
 // A hook and the tools it invokes share their environment and flow, but each callback owns its own lifetime.
-export const makeToolScope = Effect.fnUntraced(function* makeToolScope<T extends ToolEnvironment>(
+export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironment>(
   thread: Shared,
   turn: T,
   set: HookSet,
@@ -49,7 +49,7 @@ export const makeToolScope = Effect.fnUntraced(function* makeToolScope<T extends
     execution: thread.run,
     ...(thread.promptCallback && {
       onInterrupt: (call: Callback) =>
-        Effect.gen(function* onInterrupt() {
+        Effect.gen(function* () {
           if (!generation.retired.isOpen() || call.finished || call.deadlineNanos === undefined) {
             return
           }

@@ -145,7 +145,7 @@ describe("thread_env store and migration 0010", () => {
             )
 
           // Session 1: write thread_env rows and a same-named kv entry, then close the DB layer.
-          const threadId = yield* Effect.gen(function* threadId() {
+          const threadId = yield* Effect.gen(function* () {
             const thread = yield* createThread("assistant")
             const state = yield* stateAtRest(thread.id)
             yield* Effect.promise(async () => {

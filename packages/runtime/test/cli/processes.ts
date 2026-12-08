@@ -46,7 +46,7 @@ export const startCommand = (
   read: (channel: "out" | "err", text: Stream.Stream<string, unknown>) => Effect.Effect<void, unknown>,
   options: Pick<ChildProcess.CommandOptions, "env" | "stdin" | "cwd"> = {}
 ) =>
-  Effect.gen(function* startCommand() {
+  Effect.gen(function* () {
     const [name = "", ...args] = words
     const handle = yield* ChildProcess.make(name, args, {
       ...options,
@@ -71,7 +71,7 @@ export const startCommand = (
   })
 
 export const spawn = (gate: string, script: string, args: readonly string[], options: SpawnOptions = {}) =>
-  Effect.gen(function* spawn() {
+  Effect.gen(function* () {
     const shifted = options.clockShiftMs !== undefined
     const words = [
       platformName,
@@ -94,7 +94,7 @@ export const spindle = (gate: string, args: readonly string[], options?: SpawnOp
 
 // Runs a system command to its end and returns what it printed.
 const command = (name: string, args: readonly string[]) =>
-  Effect.gen(function* command() {
+  Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner
     const handle = yield* spawner
       .spawn(ChildProcess.make(name, [...args]))
@@ -116,7 +116,7 @@ const command = (name: string, args: readonly string[]) =>
 
 // Waits for a condition that the processes make true. The deadline only bounds a failure.
 export const until = <E, R>(what: string, check: Effect.Effect<boolean, E, R>) =>
-  Effect.gen(function* until() {
+  Effect.gen(function* () {
     for (let tries = 0; tries < 1500; tries++) {
       if (yield* check) {
         return
@@ -140,7 +140,7 @@ const processState = (pid: number) =>
 
 export const whileFrozen = <A, E, R>(child: Pick<Child, "pid">, body: Effect.Effect<A, E, R>) => {
   const resume = command("kill", ["-CONT", String(child.pid)])
-  return Effect.gen(function* whileFrozen() {
+  return Effect.gen(function* () {
     yield* command("kill", ["-STOP", String(child.pid)]).pipe(Effect.uninterruptible)
     yield* until(
       `process ${child.pid} to stop`,
@@ -164,7 +164,7 @@ export const lines = (file: string) =>
   )
 
 export const threadIn = (child: Child) =>
-  Effect.gen(function* threadIn() {
+  Effect.gen(function* () {
     yield* until(
       "the thread id",
       Effect.sync(() => child.err.some((line) => line.startsWith("spindle: thread ")))
@@ -173,7 +173,7 @@ export const threadIn = (child: Child) =>
   })
 
 export const setupWithPrefix = (prefix: string) =>
-  Effect.gen(function* setupWithPrefix() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const gate = yield* fs.makeTempDirectoryScoped({ prefix })
@@ -186,14 +186,14 @@ type Row = Record<string, unknown>
 
 // One statement on a connection of the test's own, which no command uses.
 export const query = (db: string, statement: string, parameters: readonly unknown[] = []) =>
-  Effect.gen(function* query() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     return yield* sql.unsafe<Row>(statement, parameters)
   }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
 
 // What the thread stores, row by row, for a comparison before and after a process that must change nothing.
 export const stored = (db: string, thread: string) =>
-  Effect.gen(function* stored() {
+  Effect.gen(function* () {
     const [row] = yield* query(db, "SELECT * FROM threads WHERE id = ?", [thread])
     const messages = yield* query(db, "SELECT * FROM messages WHERE thread_id = ? ORDER BY seq", [thread])
     const queue = yield* query(db, "SELECT * FROM queue WHERE thread_id = ? ORDER BY seq", [thread])

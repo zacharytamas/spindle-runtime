@@ -8,7 +8,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 // classifications join every set the run redacts with before the entry's delivery, hooks or tool dispatch see it. A
 // handoff copies its set, so each agent scope and a pending transfer get them as well as the run's own set.
 export const nextDelivery = (threadId: string, run: Execution) =>
-  Effect.gen(function* nextDelivery() {
+  Effect.gen(function* () {
     const entry = yield* (yield* RunStore).nextQueued(threadId, run)
     if (entry === undefined) {
       return undefined

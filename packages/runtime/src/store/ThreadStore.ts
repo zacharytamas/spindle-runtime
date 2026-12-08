@@ -15,12 +15,12 @@ import { envRows, sealEnv } from "#runtime/store/sealed.ts"
 const valueWrite =
   ({ sql, selectRun, fence }: Database) =>
   (threadId: string, key: string, value: unknown, origin: WriteOrigin) =>
-    Effect.gen(function* valueWrite() {
+    Effect.gen(function* () {
       if (loneSurrogate.test(key)) {
         return yield* new KeyNotWellFormed({ key })
       }
       return yield* sql.withTransaction(
-        Effect.gen(function* valueWrite() {
+        Effect.gen(function* () {
           const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
           const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
           if (refusal) {
@@ -57,7 +57,7 @@ type Written = Pick<ThreadEnv, "name" | "value" | "type"> & { readonly transfer:
 // T's own type wins, and a transferred mark on either side stays, so setEnv never strips the protection of rule 47. M4-5
 // fix round 2, F1: each descendant's row takes T's id as its origin, since T chose its value.
 const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritance) =>
-  Effect.gen(function* inherit() {
+  Effect.gen(function* () {
     const reached = yield* sql<{ id: string; agent_id: string | Uint8Array }>`
       WITH RECURSIVE walk(id) AS (SELECT ${threadId} UNION ALL SELECT t.id FROM threads t JOIN walk ON t.parent_id = walk.id
         WHERE t.terminated_at IS NULL AND t.agent_id NOT IN (SELECT value FROM json_each(${JSON.stringify(walk.declarers)})))
@@ -81,7 +81,7 @@ const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritan
 // all.
 const threadInsert = ({ sql, selectRun }: Database) =>
   Effect.fn("ThreadStore.createThread")(
-    function* threadInsert<E = never, R = never>(
+    function* <E = never, R = never>(
       thread: NewThread,
       within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>
     ) {
@@ -110,7 +110,7 @@ const threadInsert = ({ sql, selectRun }: Database) =>
 // Rule 48: a write of the thread's own row, then of every live descendant the walk reaches, in one transaction.
 const envWrite = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("ThreadStore.setEnv")(
-    function* envWrite(
+    function* (
       threadId: string,
       name: string,
       input: string,
@@ -168,7 +168,7 @@ export const makeThreadStore = (db: Database) => {
     origin === undefined
       ? read
       : sql.withTransaction(
-          Effect.gen(function* readEnv() {
+          Effect.gen(function* () {
             const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
             // A terminated thread remains readable at rest. Expired handles and displaced flows cannot read through it.
             if (refusal && refusal._tag !== "ThreadTerminated") {
@@ -184,7 +184,7 @@ export const makeThreadStore = (db: Database) => {
     createThread: threadInsert(db),
 
     setAgent: Effect.fn("ThreadStore.setAgent")(
-      function* setAgent(
+      function* (
         threadId: string,
         agentId: string,
         args: Record<string, unknown>,
@@ -211,11 +211,11 @@ export const makeThreadStore = (db: Database) => {
       unyielding
     ),
 
-    getThread: Effect.fn("ThreadStore.getThread")(function* getThread(threadId: string) {
+    getThread: Effect.fn("ThreadStore.getThread")(function* (threadId: string) {
       return toThread(yield* requireThread(threadId, yield* threadRows<ThreadRow>(threadId, threadColumns)))
     }, unyielding),
 
-    getEnv: Effect.fn("ThreadStore.getEnv")(function* getEnv(threadId: string, name: string, origin?: WriteOrigin) {
+    getEnv: Effect.fn("ThreadStore.getEnv")(function* (threadId: string, name: string, origin?: WriteOrigin) {
       if (loneSurrogate.test(name)) {
         return yield* new KeyNotWellFormed({ key: name })
       }
@@ -223,13 +223,13 @@ export const makeThreadStore = (db: Database) => {
       return row
     }, unyielding),
 
-    listEnv: Effect.fn("ThreadStore.listEnv")(function* listEnv(threadId: string, origin?: WriteOrigin) {
+    listEnv: Effect.fn("ThreadStore.listEnv")(function* (threadId: string, origin?: WriteOrigin) {
       return yield* readEnv(threadId, origin, envRows(sql, threadId))
     }, unyielding),
 
     setEnv: envWrite(db),
 
-    getValue: Effect.fn("ThreadStore.getValue")(function* getValue(threadId: string, key: string) {
+    getValue: Effect.fn("ThreadStore.getValue")(function* (threadId: string, key: string) {
       if (loneSurrogate.test(key)) {
         return yield* new KeyNotWellFormed({ key })
       }

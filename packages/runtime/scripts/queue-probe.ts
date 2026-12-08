@@ -80,7 +80,7 @@ const act = (state: ThreadState): Promise<unknown> => {
 
 // The perf probe of the M1-6 plan: each thread gets its messages through queueMessage at rest, so the first starts an
 // execution and the rest wait in its queue. A scripted provider answers every request at once.
-const bench = Effect.gen(function* bench() {
+const bench = Effect.gen(function* () {
   const threads = Number(option("threads") ?? 100)
   const messages = Number(option("messages") ?? 10)
   const messageStore = yield* MessageStore
@@ -93,7 +93,7 @@ const bench = Effect.gen(function* bench() {
   const states = yield* Effect.forEach(ids, stateAtRest, { concurrency: 1 })
   const sequential = args.includes("--sequential")
   const rest = (id: string) =>
-    Effect.gen(function* rest() {
+    Effect.gen(function* () {
       yield* supervisor.settled(id)
       while ((yield* supervisor.status(id)).state === "running") {
         yield* Effect.sleep("1 millis")
@@ -103,7 +103,7 @@ const bench = Effect.gen(function* bench() {
   yield* Effect.forEach(
     states,
     (state) =>
-      Effect.gen(function* bench() {
+      Effect.gen(function* () {
         for (let index = 0; index < messages; index++) {
           yield* Effect.promise(() => state.queueMessage({ role: "user", content: `message ${index}` }))
           if (sequential) {
@@ -145,7 +145,7 @@ const bench = Effect.gen(function* bench() {
   }
 })
 
-const main = Effect.gen(function* main() {
+const main = Effect.gen(function* () {
   if (command === "create") {
     const thread = yield* createThread(required("agent"))
     console.log(`thread ${thread.id}`)

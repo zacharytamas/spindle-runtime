@@ -249,7 +249,7 @@ const startCalls = (
   started: StreamedCall[],
   watchers: Map<string, (delta: string) => { readonly value: unknown } | undefined>
 ) =>
-  Effect.gen(function* startCalls() {
+  Effect.gen(function* () {
     const start = (call: StreamedCall, progress: unknown) => {
       started.push(call)
       return hooks.started(call, typeof progress === "string" ? progress : undefined)
@@ -296,7 +296,7 @@ const streamResponse = (
   hooks: StreamedCalls | undefined,
   started: StreamedCall[]
 ) =>
-  Effect.gen(function* streamResponse() {
+  Effect.gen(function* () {
     // Start closing the iterator first, but let the failed attempt abort even if return() is still pending.
     const attempt = yield* Effect.acquireRelease(
       Effect.sync(() => new AbortController()),
@@ -416,8 +416,8 @@ const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary,
   )
 }
 
-export const callModel = Effect.fn("callModel")(function* callModel(context: CallContext, request: ProviderRequest) {
-  const requestOnce = Effect.gen(function* requestOnce() {
+export const callModel = Effect.fn("callModel")(function* (context: CallContext, request: ProviderRequest) {
+  const requestOnce = Effect.gen(function* () {
     const attempt = (yield* Schedule.CurrentMetadata).attempt + 1
     if (context.stopped()) {
       return undefined
@@ -435,7 +435,7 @@ export const callModel = Effect.fn("callModel")(function* callModel(context: Cal
     const response = yield* streamResponse(provider, request, context.streamed, started).pipe(
       Effect.onInterrupt(abandon),
       Effect.tapError((failure) =>
-        Effect.gen(function* response() {
+        Effect.gen(function* () {
           yield* abandon()
           const { message, code, statusCode, origin, upstream } = failure
           log.error = {

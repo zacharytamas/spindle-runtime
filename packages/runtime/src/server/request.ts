@@ -69,7 +69,7 @@ const urlOf = (request: HttpServerRequest.HttpServerRequest) => {
 
 // Rule 3 (a) and (b): the path, then the route for the method.
 const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
-  Effect.gen(function* locate() {
+  Effect.gen(function* () {
     const url = urlOf(request)
     if (url === undefined) {
       return yield* new Refused({ code: "invalid_path" })
@@ -98,7 +98,7 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
 // Rule 3 (c) to (e): an authenticated route answers 401 before the thread lookup, so an anonymous caller learns nothing
 // about thread ids. Rule 9: the policy decides thread access for a caller.
 const admit = (route: Endpoint | Runtime, threadId: string, authorization: string | undefined, policy: Policy) =>
-  Effect.gen(function* admit() {
+  Effect.gen(function* () {
     const caller = yield* callerOf(authorization)
     if (route.access === "authenticated" && caller === null) {
       return yield* new Refused({ code: "unauthenticated" })
@@ -116,7 +116,7 @@ const admit = (route: Endpoint | Runtime, threadId: string, authorization: strin
 // Rule 5: the whole body is read and counted against the cap before any package code runs. A declared length over the
 // cap is refused without reading, and a body that grows past it is no longer read.
 const intake = (request: HttpServerRequest.HttpServerRequest, max: number) =>
-  Effect.gen(function* intake() {
+  Effect.gen(function* () {
     const declared = request.headers["content-length"]
     if (declared !== undefined && Number(declared) > max) {
       return yield* new Refused({ code: "body_too_large" })
@@ -146,7 +146,7 @@ const intake = (request: HttpServerRequest.HttpServerRequest, max: number) =>
 // carries the request's absolute deadline and its signal, so a direct run the handle starts ends with the request.
 // M4-3b fix round 3: and the clock, so the token is live only while the clock is before that deadline.
 const owner = (deadlineNanos: bigint) =>
-  Effect.gen(function* owner() {
+  Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
     const signal = yield* Scope.provide(Effect.abortSignal, scope)
     const token = new Callback(deadlineNanos, signal, yield* Clock.Clock)
@@ -226,7 +226,7 @@ const logged = (label: string, code: Code) =>
 // when the result is accepted, so a handler or controller that a timer settled after it, such as a direct tool's
 // inherited timer that fired before the request's own, answers 504, and its Response's body is cancelled unread. M4-3b
 // fix round 3: the wait ends when the monotonic clock reaches the deadline, never at an early platform alarm.
-const respond = Effect.fnUntraced(function* respond(
+const respond = Effect.fnUntraced(function* (
   invocation: Omit<Parameters<typeof invoke>[0], "token">,
   own: Effect.Success<ReturnType<typeof owner>>,
   deadline: bigint
@@ -266,7 +266,7 @@ const respond = Effect.fnUntraced(function* respond(
     () => Deferred.doneUnsafe(overdue, Exit.void)
   )
   const expiry = yield* Effect.forkScoped(
-    Effect.gen(function* expiry() {
+    Effect.gen(function* () {
       yield* Effect.raceFirst(sleepUntil(deadline), Deferred.await(overdue))
       yield* own.close
       yield* Effect.logWarning(`${label} status ${response.status} endpoint_timeout`)
@@ -287,7 +287,7 @@ export const requestApp = (options: RequestOptions = {}) => {
   // M4-3b fix round 2: Duration rounds a fractional number of milliseconds to whole nanoseconds before any bigint holds it.
   const timeout = Duration.toNanosUnsafe(Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS))
   const policy = options.policy ?? everyThread
-  return Effect.gen(function* requestApp() {
+  return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     // Rule 20: one monotonic deadline from the request's arrival covers the intake, the handler and the response body.
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout

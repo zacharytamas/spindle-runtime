@@ -33,7 +33,7 @@ const namesOf = (entries: unknown) =>
 
 // The definitions one prompt or function tool names. An agent named in tools or uses is a handoff, which is a separate
 // boundary, and a lifecycle name declares nothing.
-const edgesOf = Effect.fnUntraced(function* edgesOf(definition: Definition) {
+const edgesOf = Effect.fnUntraced(function* (definition: Definition) {
   const value: Record<string, unknown> = Predicate.isObject(definition.value) ? definition.value : {}
   const included = Array.isArray(value.prompt)
     ? value.prompt.flatMap((part: unknown) =>
@@ -64,7 +64,7 @@ const edgesOf = Effect.fnUntraced(function* edgesOf(definition: Definition) {
   return edges
 })
 
-const declarationsOf = Effect.fnUntraced(function* declarationsOf(agent: Loaded<AgentDefinition>) {
+const declarationsOf = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>) {
   const pending: Definition[] = []
   for (const side of [agent.value.sideA, agent.value.sideB]) {
     if (!Predicate.isObject(side) || typeof side.prompt !== "string") {
@@ -99,7 +99,7 @@ const declarationsOf = Effect.fnUntraced(function* declarationsOf(agent: Loaded<
 
 // Decision D7: built once per loaded registry, outside the write lock, so a reopened tree uses its current definitions.
 const indexes = new WeakMap<object, ReadonlyMap<string, Declarations>>()
-const declarationIndex = Effect.fnUntraced(function* declarationIndex() {
+const declarationIndex = Effect.fnUntraced(function* () {
   const registry = yield* Registry
   const cached = indexes.get(registry)
   if (cached) {
@@ -127,7 +127,7 @@ const inheritance = (index: ReadonlyMap<string, Declarations>, name: string): In
 })
 
 // Rule 48: thread-state's setEnv, written to the thread and to each live descendant that inherits it in one transaction.
-export const setEnvInherited = Effect.fnUntraced(function* setEnvInherited(
+export const setEnvInherited = Effect.fnUntraced(function* (
   threadId: string,
   name: string,
   value: string,
@@ -140,7 +140,7 @@ export const setEnvInherited = Effect.fnUntraced(function* setEnvInherited(
 
 // Rule 47 and decision D6: interpolation refuses a transferred name at any length, before any argument of the same name
 // is used. A fresh read also catches a mark that another connection wrote after the execution learned its rows.
-export const refuseTransferred = Effect.fnUntraced(function* refuseTransferred(
+export const refuseTransferred = Effect.fnUntraced(function* (
   prompt: string,
   name: string,
   secrets: Secrets,
@@ -161,7 +161,7 @@ export const refuseTransferred = Effect.fnUntraced(function* refuseTransferred(
 
 // Review finding 1 and Copilot T1: refresh stored rows before the final request check, and refuse dispatch if any
 // variable interpolated during renderSystemPrompt gained a transfer mark during a request hook.
-export const refreshTransferred = Effect.fnUntraced(function* refreshTransferred(
+export const refreshTransferred = Effect.fnUntraced(function* (
   threadId: string,
   prompt: string,
   used: ReadonlySet<string>,
@@ -193,7 +193,7 @@ export type Transfer = Omit<ThreadEnv, "transfer">
 // R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
 // instance environment, and the names that resolve to nothing. M4-5 fix round 2, F1: each keeps its value's origin, and
 // a definition's value takes the parent's, since the parent's scope resolved it.
-const lookupTransfers = Effect.fnUntraced(function* lookupTransfers(
+const lookupTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
@@ -235,7 +235,7 @@ export interface GapEdge {
 export const presentTransfers = (declared: SubagentRelationship, scope: EnvScope, secrets: Secrets, parentId: string) =>
   Effect.map(lookupTransfers(declared, scope, secrets, parentId), ({ transfers }) => transfers)
 
-export const resolveTransfers = Effect.fnUntraced(function* resolveTransfers(
+export const resolveTransfers = Effect.fnUntraced(function* (
   relationship: string,
   declared: SubagentRelationship,
   scope: EnvScope,

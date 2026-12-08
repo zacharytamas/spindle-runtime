@@ -29,7 +29,7 @@ export const SpanDeadline = Context.Reference<bigint | undefined>("spindle/SpanD
   defaultValue: () => undefined,
 })
 
-export const pastSpan = Effect.gen(function* pastSpan() {
+export const pastSpan = Effect.gen(function* () {
   const deadline = yield* SpanDeadline
   if (deadline === undefined) {
     return
@@ -201,7 +201,7 @@ export const untilChainAbort = <A, E, R>(
   if (runsOf(chain).length === 0 && guard === undefined && deadline === undefined) {
     return work
   }
-  return Effect.gen(function* untilChainAbort() {
+  return Effect.gen(function* () {
     let aborted = false
     const fiber = yield* Effect.forkChild(work, { startImmediately: true })
     const abort = () => {

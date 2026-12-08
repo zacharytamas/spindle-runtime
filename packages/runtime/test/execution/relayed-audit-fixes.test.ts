@@ -46,7 +46,7 @@ it.effect("B1 C43: a receipt memo miss keeps the first published result and call
   )
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const runs = yield* RunStore
       return {
         ...runs,
@@ -302,7 +302,7 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
       let created = 0
       const stores = Layer.effect(
         SubagentStore,
-        Effect.gen(function* stores() {
+        Effect.gen(function* () {
           const children = yield* SubagentStore
           return {
             ...children,
@@ -402,7 +402,7 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
     const stores = Layer.mergeAll(
       Layer.effect(
         RunStore,
-        Effect.gen(function* stores() {
+        Effect.gen(function* () {
           const runs = yield* RunStore
           return {
             ...runs,
@@ -427,7 +427,7 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
       ),
       Layer.effect(
         ThreadStore,
-        Effect.gen(function* stores() {
+        Effect.gen(function* () {
           const threads = yield* ThreadStore
           return {
             ...threads,
@@ -441,7 +441,7 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
       ),
       Layer.effect(
         SubagentStore,
-        Effect.gen(function* stores() {
+        Effect.gen(function* () {
           const children = yield* SubagentStore
           return {
             ...children,
@@ -592,11 +592,11 @@ for (const exit of ["success", "rejection", "publication"] as const) {
     )
     const stores = Layer.effect(
       RunStore,
-      Effect.gen(function* stores() {
+      Effect.gen(function* () {
         const runs = yield* RunStore
         const threads = yield* ThreadStore
         const rotate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.gen(function* rotate() {
+          Effect.gen(function* () {
             const name = identities[reads++]
             if (name) {
               yield* Effect.orDie(threads.setAgent(caller, name, {}, external, null))
@@ -664,13 +664,13 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
   )
   const stores = Layer.effect(
     SubagentStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const subagents = yield* SubagentStore
       const threads = yield* ThreadStore
       return {
         ...subagents,
         create: <E, R>(...args: Parameters<typeof subagents.create<E, R>>) =>
-          Effect.gen(function* create() {
+          Effect.gen(function* () {
             const next = identities[attempts++]
             if (next) {
               yield* Effect.orDie(threads.setAgent(child, next, {}, external, null))

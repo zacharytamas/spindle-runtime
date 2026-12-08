@@ -17,7 +17,7 @@ import { createCall, row, seedChild } from "#runtime/test/execution/tree-fixture
 import { calls, fnTool, upwardSetup } from "#runtime/test/execution/upward-fixtures.ts"
 import { inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
-const tree = Effect.gen(function* tree() {
+const tree = Effect.gen(function* () {
   const { id: root } = yield* ThreadStore.use((s) => s.createThread({ agentId: "lead" }))
   const branch = (yield* seedChild(root)).id
   const grand = (yield* seedChild(branch)).id
@@ -150,7 +150,7 @@ const waitingParent = (hold: ReturnType<typeof heldChild>, count = 1) => {
   })
   return layer
 }
-const startParent = Effect.gen(function* startParent() {
+const startParent = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   const run = yield* Effect.forkScoped(sendMessage(id, "go"))
   return { id, run }
@@ -164,13 +164,13 @@ const childWaits = (child: string) =>
   SELECT wait_id,session_id,outcome,result FROM subagent_waits WHERE child=${child} ORDER BY entry_seq`
   )
 const waitUntil = <E, R>(parent: Parent, check: Effect.Effect<boolean, E, R>) =>
-  Effect.gen(function* waitUntil() {
+  Effect.gen(function* () {
     while (!(yield* check) && !parent.run.pollUnsafe()) {
       yield* Effect.yieldNow
     }
   })
 const enteredChild = (parent: Parent, hold: ReturnType<typeof heldChild>) =>
-  Effect.gen(function* enteredChild() {
+  Effect.gen(function* () {
     yield* Effect.raceFirst(
       Effect.promise(() => hold.entered.opened),
       Fiber.join(parent.run)
@@ -180,7 +180,7 @@ const enteredChild = (parent: Parent, hold: ReturnType<typeof heldChild>) =>
     return child.id
   })
 const abortParent = (p: Parent) =>
-  Effect.gen(function* abortParent() {
+  Effect.gen(function* () {
     const supervisor = yield* ThreadSupervisor
     const settled = yield* supervisor.abort(p.id)
     expect.assert(settled, "Parent settled before abort reached it")
@@ -316,7 +316,7 @@ it.effect("abort of a queued continuation leaves the child's unrelated earlier l
   }).pipe(Effect.ensuring(Effect.sync(held.release.release)), Effect.provide(waitingParent(held)))
 })
 
-const crashTree = Effect.gen(function* crashTree() {
+const crashTree = Effect.gen(function* () {
   const s = yield* setupWithPrefix("spindle-wait-recovery-")
   const fs = yield* FileSystem.FileSystem
   const project = s.at("subagents")
@@ -347,7 +347,7 @@ const crashTree = Effect.gen(function* crashTree() {
   const flags = (name: string) => ["--db", s.db, "--dir", project, "--script", s.at(name)]
   const call = (id: string) => ({ ...createCall("approver", id), id })
   const start = (answered: boolean) =>
-    Effect.gen(function* start() {
+    Effect.gen(function* () {
       yield* script("start.json", {
         lead: [{ toolCalls: [call("first"), call("sibling")] }, { text: "resumed" }],
         approver: answered ? [calls("finish", { result: "original child payload" })] : [{ text: "Approve?" }],
@@ -357,7 +357,7 @@ const crashTree = Effect.gen(function* crashTree() {
       const exit = yield* Effect.forkScoped(parent.exit)
       yield* until(
         "the chosen cut or an early tool result",
-        Effect.gen(function* start() {
+        Effect.gen(function* () {
           if ((yield* exists(s.at("tool-entered-result"))) || exit.pollUnsafe()) {
             return true
           }
@@ -384,7 +384,7 @@ const readBatch = (db: string, root: string) =>
 const observeRepair = (db: string, root: string, child: unknown) =>
   SqlClient.use((sql) =>
     sql.withTransaction(
-      Effect.gen(function* observeRepair() {
+      Effect.gen(function* () {
         yield* sql`CREATE TABLE repair_target(parent TEXT, child TEXT)`
         yield* sql`INSERT INTO repair_target VALUES (${root},${child})`
         yield* sql`CREATE TABLE repair_phase(n INTEGER PRIMARY KEY)`

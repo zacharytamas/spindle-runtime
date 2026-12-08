@@ -89,7 +89,7 @@ const relaySetup = (created: string[]) => {
 const quiet = (id: string) => ThreadSupervisor.use((s) => s.awaitQuiet(id))
 
 const createChildren = (handle: ThreadState) =>
-  Effect.gen(function* createChildren() {
+  Effect.gen(function* () {
     const create = (agent: string) => handle.invokeTool("subagent_create", { agent, name: agent, arguments: {} })
     expect(yield* Effect.promise(() => create("notes"))).toMatchObject({ status: "success" })
     yield* quiet(handle.threadId)
@@ -103,7 +103,7 @@ const createChildren = (handle: ThreadState) =>
   })
 
 const runRelays = (created: string[]) =>
-  Effect.gen(function* runRelays() {
+  Effect.gen(function* () {
     const { id, ref, live, own } = yield* family
     const admissions = yield* recordAdmissions
     yield* Effect.promise(() => publicWrites(live, own))
@@ -190,7 +190,7 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
     entry,
     handoffSetup(pause),
     config,
-    Effect.gen(function* handoffBetweenGateAndCommit() {
+    Effect.gen(function* () {
       const { live, own, ref } = yield* family
       const value = "sample-4227"
       yield* Effect.promise(() => own.setEnv("POLICY", value, { type: "text" }))

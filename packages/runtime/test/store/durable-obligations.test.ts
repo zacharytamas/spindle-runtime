@@ -10,7 +10,7 @@ import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const seedIdle = SqlClient.use((sql) =>
-  Effect.gen(function* seedIdle() {
+  Effect.gen(function* () {
     // Both the 0017 baseline and the migrated schema can run the identical workload.
     const rooted = (yield* sql`PRAGMA table_info(threads)`).some((column) => column.name === "root_id")
     const id = "'idle-' || n"
@@ -30,7 +30,7 @@ const seedIdle = SqlClient.use((sql) =>
 // covering every pending entry or every child is still proportional to idle threads.
 const sparseIndexes = (table: "threads" | "queue", members: number) =>
   SqlClient.use((sql) =>
-    Effect.gen(function* sparseIndexes() {
+    Effect.gen(function* () {
       const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema
     WHERE type='index' AND tbl_name=${table} AND sql IS NOT NULL`
       const names: string[] = []
@@ -52,7 +52,7 @@ const sparseIndexes = (table: "threads" | "queue", members: number) =>
 // The bytecode identifies the physical b-tree. Temporary cursors have no sqlite_schema root page.
 const plansFor = (statements: readonly ReturnType<Statement.Statement<unknown>["compile"]>[]) =>
   SqlClient.use((sql) =>
-    Effect.gen(function* plansFor() {
+    Effect.gen(function* () {
       const schema = yield* sql<{
         rootpage: number
         name: string
@@ -149,7 +149,7 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
     yield* sql`ANALYZE`
     const ids = yield* runs.treeObligations(null)
     const members = yield* SqlClient.use((sql) =>
-      Effect.gen(function* members() {
+      Effect.gen(function* () {
         const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema
           WHERE type='index' AND name IN ('threads_unstarted','queue_woken')`
         const counts: Record<string, number> = {}

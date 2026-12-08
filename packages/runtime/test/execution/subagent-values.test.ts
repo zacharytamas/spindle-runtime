@@ -36,7 +36,7 @@ const prompt = (name: string, options: Partial<PromptDefinition> = {}) =>
 
 // Seed the durable input independently of the writer that these disclosure and propagation tests exercise.
 const seedMarkColumn = SqlClient.use((sql) =>
-  Effect.gen(function* seedMarkColumn() {
+  Effect.gen(function* () {
     const columns = yield* sql<{ name: string }>`PRAGMA table_info(thread_env)`
     if (!columns.find((c) => c.name === "transfer")) {
       yield* sql`ALTER TABLE thread_env ADD COLUMN transfer INTEGER NOT NULL DEFAULT 0 CHECK (transfer IN (0,1))`
@@ -946,7 +946,7 @@ it.effect("upward writes classify a marked text row added after the sending hand
 it.effect("a fresh connection repairing a wait treats the parent's transferred text as secret", () =>
   withDatabaseFile((filename) =>
     Effect.gen(function* () {
-      const parent = yield* Effect.gen(function* parent() {
+      const parent = yield* Effect.gen(function* () {
         const sql = yield* SqlClient
         const store = yield* ThreadStore
         const { id } = yield* store.createThread({ agentId: "assistant" })
@@ -1338,7 +1338,7 @@ it.effect("reopening the same tree with a different registry uses its current sc
         return { id, child }
       }).pipe(Effect.provide(layer(true)))
       const assign = (value: string) =>
-        Effect.gen(function* assign() {
+        Effect.gen(function* () {
           const owner = yield* stateAtRest(id)
           yield* Effect.promise(() => owner.setEnv("WORK_ID", value, { type: "text" }))
         })

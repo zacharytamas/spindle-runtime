@@ -74,7 +74,7 @@ const secretScopes = (turn: DeclaredTurn, shared: Secrets) => {
 
 const readable = <A, E, R>(read: Effect.Effect<A | undefined, E, R>) => Effect.orElseSucceed(read, () => undefined)
 
-const learnPromptSecrets = Effect.fnUntraced(function* learnPromptSecrets(
+const learnPromptSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
   agent: Loaded<DeclaredAgent>,
@@ -100,7 +100,7 @@ const learnPromptSecrets = Effect.fnUntraced(function* learnPromptSecrets(
 
 // Brief section 9: a nested prompt prepared for a side value names that side as its owner, so its code reaches the
 // owning side's relationships. A prompt nested in a nested prompt names the side, never the outer prompt.
-export const preparePromptTool = Effect.fnUntraced(function* preparePromptTool(
+export const preparePromptTool = Effect.fnUntraced(function* (
   owner: Pick<AutomatedSide, "agent" | "side"> | AutomatedSide,
   prompt: PromptSideValue["prompt"],
   shared: Secrets,
@@ -119,7 +119,7 @@ export const preparePromptTool = Effect.fnUntraced(function* preparePromptTool(
 })
 
 // Learns the secrets a side's prompts declare, for a run's preparation and for classification alike.
-export const learnSideSecrets = Effect.fnUntraced(function* learnSideSecrets(
+export const learnSideSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
   agent: Loaded<DeclaredAgent>,
@@ -133,10 +133,7 @@ export const learnSideSecrets = Effect.fnUntraced(function* learnSideSecrets(
   yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
 })
 
-const lookupDeclaredCallable = Effect.fnUntraced(function* lookupDeclaredCallable(
-  name: string,
-  from: Loaded<DeclaredPrompt>
-) {
+const lookupDeclaredCallable = Effect.fnUntraced(function* (name: string, from: Loaded<DeclaredPrompt>) {
   const tool = yield* lookup("tool", name, from)
   if (isFunctionTool(tool)) {
     return tool
@@ -149,7 +146,7 @@ const lookupDeclaredCallable = Effect.fnUntraced(function* lookupDeclaredCallabl
   return agent !== undefined && isDeclaredAgent(agent) ? agent : undefined
 })
 
-export const declaredPromptTurn = Effect.fnUntraced(function* declaredPromptTurn(
+export const declaredPromptTurn = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent>,
   prompt: Loaded<DeclaredPrompt>,
   entryEnv?: PromptSideValue["entryEnv"]
@@ -171,7 +168,7 @@ export const declaredPromptTurn = Effect.fnUntraced(function* declaredPromptTurn
 // Design note rule C4 and review finding 3: the prompt sides an agent declares, read from its definitions as loaded
 // without preparing either side, so no schema is converted, and a tool or a model that no longer resolves leaves the
 // rest of the prompt's declarations in place. A definition's getter runs here as it does in a run, as module code.
-export const declaredSides = Effect.fnUntraced(function* declaredSides(
+export const declaredSides = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent, "agent">,
   entryEnv?: PromptSideValue["entryEnv"]
 ) {
@@ -189,7 +186,7 @@ export const declaredSides = Effect.fnUntraced(function* declaredSides(
   return turns
 })
 
-export const prepareSides = Effect.fn("prepareSides")(function* prepareSides(
+export const prepareSides = Effect.fn("prepareSides")(function* (
   agent: AgentSides["agent"],
   secrets: Secrets,
   entryEnv?: PromptSideValue["entryEnv"]
@@ -210,7 +207,7 @@ export const prepareSides = Effect.fn("prepareSides")(function* prepareSides(
 })
 
 // A handoff stores where its entry env came from. Each run that prepares the persisted owner re-reads that entry.
-export const handoffEntryEnv = Effect.fnUntraced(function* handoffEntryEnv(
+export const handoffEntryEnv = Effect.fnUntraced(function* (
   thread: Pick<Thread, "id" | "agentId" | "handoffEntry">,
   name: string
 ) {

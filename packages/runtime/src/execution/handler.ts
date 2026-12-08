@@ -80,7 +80,7 @@ export interface HandlerCall {
   readonly error?: { readonly origin: "runtime"; readonly message: string }
 }
 
-const nextPeerMessage = Effect.fnUntraced(function* nextPeerMessage(thread: ThreadScope, side: Side) {
+const nextPeerMessage = Effect.fnUntraced(function* (thread: ThreadScope, side: Side) {
   const store = yield* RunStore
   for (let row = thread.deliveries.take(side); row !== undefined; row = thread.deliveries.take(side)) {
     const current = yield* store.advanceDelivery(thread.thread.id, thread.run.flowId, side, row.seq)
@@ -90,11 +90,7 @@ const nextPeerMessage = Effect.fnUntraced(function* nextPeerMessage(thread: Thre
   }
 })
 
-const receive = Effect.fnUntraced(function* receive(
-  scope: ToolScope<HandlerSideValue>,
-  thread: ThreadScope,
-  forced: boolean
-) {
+const receive = Effect.fnUntraced(function* (scope: ToolScope<HandlerSideValue>, thread: ThreadScope, forced: boolean) {
   const { turn } = scope
   const peerMessage = yield* nextPeerMessage(thread, turn.side)
   if (peerMessage) {
@@ -133,7 +129,7 @@ const humanPeer = (thread: ThreadScope, turn: HandlerSideValue) => {
   return peer.kind === "human" ? peer.side : null
 }
 
-const executeHandler = Effect.fnUntraced(function* executeHandler(
+const executeHandler = Effect.fnUntraced(function* (
   scope: ToolScope<HandlerSideValue>,
   thread: ThreadScope,
   message: Message
@@ -203,7 +199,7 @@ function handlerHandoff(
   return { next: remaining, reason: "handler_delivery" }
 }
 
-export const handlerTurn = Effect.fnUntraced(function* handlerTurn(
+export const handlerTurn = Effect.fnUntraced(function* (
   scope: ToolScope<HandlerSideValue>,
   thread: ThreadScope,
   forced: boolean,

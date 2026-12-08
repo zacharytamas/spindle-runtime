@@ -15,7 +15,7 @@ import { fixture } from "#runtime/test/server/app.ts"
 import { listen, seed, shutdown } from "#runtime/test/server/live.ts"
 
 const commandQuiet = () =>
-  Effect.gen(function* commandQuiet() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const other = yield* seed(f)
     yield* touch(f.at("hold-model"))
@@ -54,7 +54,7 @@ const commandQuiet = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const namedTimeout = () =>
-  Effect.gen(function* namedTimeout() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const id = yield* schedule(f, { target: "replies/alarm", hold: "forever" })
     const cmd = yield* spindle(f.gate, [
@@ -86,14 +86,14 @@ const namedTimeout = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const cancel = (server: Effect.Success<ReturnType<typeof listen>>, thread: string, id: string, gated = false) =>
-  Effect.gen(function* cancel() {
+  Effect.gen(function* () {
     const r = yield* server.call(thread, gated ? "cancel-alarm?wait" : "cancel-alarm", { method: "POST", body: id })
     const body: unknown = yield* Effect.promise(() => r.json())
     return { status: r.status, body }
   })
 
 const cancelAtBoundary = () =>
-  Effect.gen(function* cancelAtBoundary() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const scanner = yield* listen(f)
     const later = ((yield* Clock.currentTimeMillis) + 86_400_000) * 1000
@@ -111,7 +111,7 @@ const cancelAtBoundary = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const raceRemoval = () =>
-  Effect.gen(function* raceRemoval() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const scanner = yield* listen(f)
     const remover = yield* listen(f)
@@ -123,7 +123,7 @@ const raceRemoval = () =>
       scanner.cli,
       whileFrozen(
         remover.cli,
-        Effect.gen(function* raceRemoval() {
+        Effect.gen(function* () {
           yield* query(f.db, "UPDATE effects SET scheduled_at=0 WHERE id=?", [id])
           yield* touch(f.at("cancel-go"))
           yield* Effect.sleep("300 millis") // Leave a control tick ready in both processes.

@@ -131,7 +131,7 @@ function project(hooks: ExtendedSetup["hooks"]): ExtendedSetup {
   }
 }
 const auditBirths = SqlClient.use((sql) =>
-  Effect.gen(function* auditBirths() {
+  Effect.gen(function* () {
     yield* sql`CREATE TABLE births(id TEXT,initialized_at INTEGER)`
     yield* sql`CREATE TRIGGER record_birth AFTER INSERT ON threads BEGIN INSERT INTO births VALUES(NEW.id,NEW.initialized_at); END`
     yield* sql`CREATE TABLE admissions(id TEXT)`
@@ -158,7 +158,7 @@ function assertShape(owner: string, tree: Tree) {
   return [...direct, ...nested]
 }
 const assertChildren = (filename: string, owner: string, tree: Tree) =>
-  Effect.gen(function* assertChildren() {
+  Effect.gen(function* () {
     const spawned = assertShape(owner, tree)
     for (const t of spawned) {
       expect(t).toMatchObject({
@@ -385,7 +385,7 @@ Command.runWith(spindle, {version:"test"})(args).pipe(
   Effect.provideService(CurrentTransformer,pause),Effect.provide(PlatformLive),
   Effect.timeout("30 seconds"),Effect.ensuring(Effect.sync(() => clearInterval(keepAlive))),runMain)
 `
-const crashProject = Effect.gen(function* crashProject() {
+const crashProject = Effect.gen(function* () {
   const s = yield* setupWithPrefix("spindle-immediate-crash-")
   const fs = yield* FileSystem.FileSystem
   const runtime = new URL("../../", import.meta.url).pathname
@@ -405,7 +405,7 @@ const crashProject = Effect.gen(function* crashProject() {
   return { ...s, flags }
 })
 const killAt = (s: Effect.Success<typeof crashProject>, cut: "inside" | "start", args: string[], target = "hub_leaf") =>
-  Effect.gen(function* killAt() {
+  Effect.gen(function* () {
     yield* (yield* FileSystem.FileSystem).writeFileString(s.at("cut.mjs"), cutCommand(cut, target, args))
     const child = yield* spawn(s.gate, s.at("cut.mjs"), [])
     const exit = yield* Effect.forkScoped(child.exit)
@@ -420,7 +420,7 @@ const killAt = (s: Effect.Success<typeof crashProject>, cut: "inside" | "start",
     return atCut
   })
 const integrity = (db: string) =>
-  Effect.gen(function* integrity() {
+  Effect.gen(function* () {
     expect(yield* query(db, "PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }])
     expect(yield* query(db, "PRAGMA foreign_key_check")).toStrictEqual([])
   })
@@ -653,7 +653,7 @@ it.live(
           { filename }
         )
       return Effect.gen(function* () {
-        const root = yield* Effect.gen(function* root() {
+        const root = yield* Effect.gen(function* () {
           yield* ThreadSupervisor.use((s) => s.stopAll)
           return (yield* createThread("assistant")).id
         }).pipe(Effect.provide(layer(true)))

@@ -259,7 +259,7 @@ const createThread = (filename: string) =>
   )
 
 const readThread = (threadId: string) =>
-  Effect.gen(function* readThread() {
+  Effect.gen(function* () {
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
   })
@@ -300,7 +300,7 @@ const probeFiles = [
   },
 ]
 
-const writeProbeFiles = Effect.gen(function* writeProbeFiles() {
+const writeProbeFiles = Effect.gen(function* () {
   const files = yield* FileStore
   const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: `files-by-${platformName}` }))
   const written = []
@@ -314,7 +314,7 @@ const writeProbeFiles = Effect.gen(function* writeProbeFiles() {
 })
 
 const readProbeFiles = (threadId: string) =>
-  Effect.gen(function* readProbeFiles() {
+  Effect.gen(function* () {
     const files = yield* FileStore
     const read = []
     for (const { path } of probeFiles) {
@@ -395,11 +395,11 @@ const holdBeforeResultInsert = (): Statement.Transformer => {
 // transaction opens, as a wrong implementation would, so the lane must report failure at the insert cut point.
 const separateFileCommit = Layer.effect(
   MessageStore,
-  Effect.gen(function* separateFileCommit() {
+  Effect.gen(function* () {
     const messages = yield* MessageStore
     const files = yield* FileStore
     const insertMessage: typeof messages.insertMessage = (threadId, message, origin, link = {}) =>
-      Effect.gen(function* insertMessage() {
+      Effect.gen(function* () {
         for (const file of link.files ?? []) {
           yield* files.writeFile(threadId, file.path, file.bytes, file.mimeType, undefined, origin).pipe(Effect.orDie)
         }
@@ -462,7 +462,7 @@ const fileRows = (threadId: string) =>
   )
 
 // Every file in the database, keyed by thread and path, with the sha256 of the bytes that it reads back as.
-const fileHashes = Effect.gen(function* fileHashes() {
+const fileHashes = Effect.gen(function* () {
   const sql = yield* SqlClient
   const files = yield* FileStore
   const rows = yield* sql<{ thread_id: string; path: string }>`
@@ -975,7 +975,7 @@ const killMidSpawn = async (db: string, round: number, cut: string, gate: string
 // The holder of the immediate cuts reports the counts before it creates hub.
 const holdImmediate = (db: string, cut: string) =>
   Effect.runPromise(
-    Effect.gen(function* holdImmediate() {
+    Effect.gen(function* () {
       print({ runtime: platformName, pid: process.pid, ...spawnState(db), children: undefined })
       yield* startThread("hub").pipe(Effect.provideService(Statement.CurrentTransformer, holdSpawn(cut)))
       fail(`hub's creation finished without reaching the ${cut} cut`)
@@ -992,7 +992,7 @@ const holdImmediate = (db: string, cut: string) =>
 // The setEnv perf rule: a tree whose levels have these widths, all of agent hub_leaf, and a tenth as many terminated
 // leaves under its root.
 const benchTree = (widths: readonly number[]) =>
-  Effect.gen(function* benchTree() {
+  Effect.gen(function* () {
     const threads = yield* ThreadStore
     const sql = yield* SqlClient
     const root = (yield* threads.createThread({ agentId: "hub_leaf" })).id
@@ -1014,7 +1014,7 @@ const benchTree = (widths: readonly number[]) =>
 
 // One setEnv's whole transaction, from BEGIN IMMEDIATE through COMMIT, through the runtime's walk and its index.
 const setEnvBench = (rounds: number) =>
-  Effect.gen(function* setEnvBench() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     const trees = [yield* benchTree([2, 4, 4]), yield* benchTree([5, 25, 70])]
     for (const { root } of trees) {
@@ -1040,7 +1040,7 @@ const setEnvBench = (rounds: number) =>
 
 // The perf metric: one crossing's whole transaction, from BEGIN IMMEDIATE through COMMIT, through the runtime's copy.
 const copyBench = (rounds: number) =>
-  Effect.gen(function* copyBench() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     const files = yield* FileStore
     const threads = yield* ThreadStore
@@ -1099,7 +1099,7 @@ const commands: Record<string, () => Promise<void>> = {
     const db = required("db")
     const written = await withStore(
       db,
-      Effect.gen(function* written() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: `written-by-${platformName}` })
         const messages = yield* appendMessages(thread.id, [
@@ -1122,7 +1122,7 @@ const commands: Record<string, () => Promise<void>> = {
     const db = required("db")
     const written = await withStore(
       db,
-      Effect.gen(function* written() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "roundtrip" })
         yield* appendMessages(thread.id, [{ role: "user", content: "What is 6 times 7?" }])
@@ -1175,11 +1175,11 @@ const commands: Record<string, () => Promise<void>> = {
     const threadId = required("thread")
     await withStore(
       db,
-      Effect.gen(function* step() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const oneStep = (step: number, hold: boolean) =>
           store.transaction(
-            Effect.gen(function* oneStep() {
+            Effect.gen(function* () {
               const [assistant, ...results] = stepRecords(step)
               yield* appendMessages(threadId, assistant === undefined ? [] : [assistant])
               yield* appendMessages(threadId, results)
@@ -1250,7 +1250,7 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-write": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "kv" })
         const value = { theme: "dark", locale: "en-US" }
@@ -1264,7 +1264,7 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-roundtrip": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "kv" })
         const value = { theme: "dark", locale: "en-US", recent: [1, 2, 3], nested: { on: true, none: null } }
@@ -1281,7 +1281,7 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-isolation": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const parent = yield* store.createThread({ agentId: "parent" })
         const child = yield* store.createThread({ agentId: "child", parentId: parent.id })
@@ -1303,7 +1303,7 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-non-json": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const sql = yield* SqlClient
         const thread = yield* store.createThread({ agentId: "kv" })
@@ -1327,7 +1327,7 @@ const commands: Record<string, () => Promise<void>> = {
     const count = Number(option("count") ?? 100)
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "queue" })
         const labels: string[] = []
@@ -1387,7 +1387,7 @@ const commands: Record<string, () => Promise<void>> = {
     const claim = newClaim()
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "status" })
         const initial = (yield* store.getThread(thread.id)).status
@@ -1411,7 +1411,7 @@ const commands: Record<string, () => Promise<void>> = {
   "silent-reads": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const thread = yield* threadStore.createThread({ agentId: "silent" })
@@ -1455,7 +1455,7 @@ const commands: Record<string, () => Promise<void>> = {
     const reads = Number(option("reads") ?? 50)
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const sql = yield* SqlClient
@@ -1603,7 +1603,7 @@ const commands: Record<string, () => Promise<void>> = {
     const threadId = required("thread")
     const snapshot = await withStore(
       required("db"),
-      Effect.gen(function* snapshot() {
+      Effect.gen(function* () {
         const sql = yield* SqlClient
         const [counts] = yield* sql<{
           threadFiles: number
@@ -1907,7 +1907,7 @@ const commands: Record<string, () => Promise<void>> = {
     const second = newClaim()
     const result = await withStore(
       required("db"),
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const files = yield* FileStore
         const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: "fence" }))
         yield* startRun(thread.id, first)
@@ -2087,7 +2087,7 @@ const commands: Record<string, () => Promise<void>> = {
     const mib = Number(option("mib") ?? 100)
     const runs = await withStore(
       required("db"),
-      Effect.gen(function* runs() {
+      Effect.gen(function* () {
         const files = yield* FileStore
         const measured = []
         for (let n = 0; n < rounds; n++) {

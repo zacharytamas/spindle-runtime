@@ -23,7 +23,7 @@ export const raw = <A, E>(filename: string, statement: (sql: SqlClient) => Effec
 
 export const seed = (value: string, name = "TOKEN") =>
   ThreadStore.use((store) =>
-    Effect.gen(function* seed() {
+    Effect.gen(function* () {
       const { id } = yield* store.createThread({ agentId: "assistant" })
       yield* store.setEnv(id, name, value, "secret", external)
       return id

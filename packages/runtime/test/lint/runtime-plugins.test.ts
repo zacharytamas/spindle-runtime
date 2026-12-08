@@ -13,7 +13,7 @@ const Report = Schema.Struct({
 })
 
 const lint = (sources: readonly string[], folder: string) =>
-  Effect.gen(function* lint() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const root = yield* path.fromFileUrl(new URL("../../../../", import.meta.url))

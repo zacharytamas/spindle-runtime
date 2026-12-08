@@ -41,14 +41,7 @@ const namesOf = ({ definitions }: Registry["Service"], kind: Kind) => [
 // Server design note rules 18 to 20: a handler runs at rest, with execution null and its writes fenced on the request's
 // token, and redacts with what the thread's tree classified. A controller gets the same state in its env. Defect 13: an
 // effect it names resolves in the endpoint's own namespace.
-export const invoke = Effect.fnUntraced(function* invoke({
-  endpoint,
-  request,
-  thread,
-  params,
-  auth,
-  token,
-}: Invocation) {
+export const invoke = Effect.fnUntraced(function* ({ endpoint, request, thread, params, auth, token }: Invocation) {
   const classified = yield* ThreadStore.use((store) => store.classified(thread.id))
   const control = (yield* ThreadSupervisor).control(thread.id)
   const secrets = new Set(classified)

@@ -36,7 +36,7 @@ it.effect(
     })
     const wrapper = Layer.effect(
       RunStore,
-      Effect.gen(function* wrapper() {
+      Effect.gen(function* () {
         const store = yield* RunStore
         const sql = yield* SqlClient
         const settle: typeof store.settle = (...args) => {

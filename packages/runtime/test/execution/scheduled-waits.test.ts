@@ -68,7 +68,7 @@ const holdAfterScan = () => {
       },
     },
   })
-  return Effect.gen(function* holdAfterScan() {
+  return Effect.gen(function* () {
     const parent = yield* own
     const sql = yield* SqlClient
     yield* Effect.forkChild(sendMessage(parent.threadId, "start"))
@@ -114,7 +114,7 @@ const dueAnswer = () => {
       },
     },
   })
-  return Effect.gen(function* dueAnswer() {
+  return Effect.gen(function* () {
     const parent = yield* own
     // The stall check runs as the child settles, before the next poll can claim the effect.
     yield* sendMessage(parent.threadId, "start", { stepCap: 1 })
@@ -148,7 +148,7 @@ const heldDueEffect = () => {
       },
     },
   })
-  return Effect.gen(function* heldDueEffect() {
+  return Effect.gen(function* () {
     const parent = yield* own
     const sql = yield* SqlClient
     const run = yield* Effect.forkChild(sendMessage(parent.threadId, "start", { stepCap: 1 }))

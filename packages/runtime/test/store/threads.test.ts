@@ -326,7 +326,7 @@ describe("ThreadStore", () => {
           )
           const written = JSON.parse(output.at(-1) ?? "null")
           expect(written).toMatchObject({ runtime: platformName, key: "preferences" })
-          const value = yield* Effect.gen(function* value() {
+          const value = yield* Effect.gen(function* () {
             const store = yield* ThreadStore
             return yield* store.getValue(written.thread, written.key)
           }).pipe(Effect.provide(storeAt(filename)))
@@ -344,7 +344,7 @@ describe("ThreadStore", () => {
             const writer = yield* ThreadStore
             const thread = yield* writer.createThread({ agentId: "assistant" })
             yield* writer.setValue(thread.id, "count", 1, external)
-            const read = Effect.gen(function* read() {
+            const read = Effect.gen(function* () {
               const reader = yield* ThreadStore
               return yield* reader.getValue(thread.id, "count")
             }).pipe(Effect.provide(storeAt(filename)))

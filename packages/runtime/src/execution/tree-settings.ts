@@ -179,6 +179,6 @@ export const withRunContext =
   }
 
 // The loggers of the command that runs this, and the console they write to.
-export const commandLogging = Effect.gen(function* commandLogging() {
+export const commandLogging = Effect.gen(function* () {
   return { loggers: yield* Effect.service(Logger.CurrentLoggers), console: yield* Effect.service(Console.Console) }
 })

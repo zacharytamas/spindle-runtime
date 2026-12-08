@@ -48,7 +48,7 @@ describe("argumentWatcher", () => {
 // Terminate and an abort interrupt an execution. A hook that is running then must leave no partial write behind.
 describe("an interrupted hook", () => {
   const run = (position: "before_create_message" | "after_create_message") =>
-    Effect.gen(function* run() {
+    Effect.gen(function* () {
       let entered: () => void = () => {}
       const inside = new Promise<void>((resolve) => {
         entered = resolve
@@ -71,7 +71,7 @@ describe("an interrupted hook", () => {
       const provider = new ScriptedProvider([{ text: "reply" }])
       const registry = registryOf(project({ provider, hooks: [hang], prompt: { hooks: ["hang"] } }))
       const store = Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-      return yield* Effect.gen(function* run() {
+      return yield* Effect.gen(function* () {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const supervisor = yield* ThreadSupervisor

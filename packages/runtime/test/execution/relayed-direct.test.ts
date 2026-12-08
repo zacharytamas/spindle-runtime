@@ -173,13 +173,13 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
   let switchOnClaim: string | undefined
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const runs = yield* RunStore
       const threads = yield* ThreadStore
       return {
         ...runs,
         claimDirect: (...args: Parameters<typeof runs.claimDirect>) =>
-          Effect.gen(function* claimDirect() {
+          Effect.gen(function* () {
             if (args[0] === switchOnClaim) {
               switchOnClaim = undefined
               yield* threads.setAgent(args[0], "changed/owner", {}, external, null).pipe(Effect.orDie)
@@ -269,13 +269,13 @@ it.effect("C36: a crossing back to an earlier writer keeps its tool-only declara
   let refusal: string | undefined
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const store = yield* RunStore
       return {
         ...store,
         precheck: (...args: Parameters<typeof store.precheck>) =>
           Effect.tap(store.precheck(...args), (full) =>
-            Effect.gen(function* precheck() {
+            Effect.gen(function* () {
               classified = full.has(sample)
               const decision = yield* Effect.result(store.refuseHeld(args[1], sample))
               refusal = Result.isFailure(decision) ? decision.failure._tag : "accepted"

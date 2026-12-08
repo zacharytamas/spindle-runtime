@@ -29,7 +29,7 @@ const write = (path: string, byModel: Record<string, readonly unknown[]>) =>
     )
   )
 const setup = (agents: string[], models: Record<string, readonly unknown[]> = {}) =>
-  Effect.gen(function* setup() {
+  Effect.gen(function* () {
     const files = yield* setupWithPrefix("spindle-human-")
     const script = files.at("initial.json")
     yield* write(script, {
@@ -53,7 +53,7 @@ const promptFor = (rel: string) => new RegExp(`child (${uid}) \\(${rel}\\) await
 const terminalRun = (gate: string, args: string[], env: Record<string, string> = {}) =>
   shell(gate, 'exec python3 "$SPINDLE_TEST_TERMINAL" "$@"', args, { SPINDLE_TEST_TERMINAL: terminal, ...env })
 const shown = (s: Session, pattern: RegExp, early = settledRoot) =>
-  Effect.gen(function* shown() {
+  Effect.gen(function* () {
     const exit = yield* Effect.forkScoped(s.exit)
     yield* until(
       pattern.source,
@@ -65,7 +65,7 @@ const shown = (s: Session, pattern: RegExp, early = settledRoot) =>
   })
 // A copy of the fixture project whose named files are replaced, for agents and hooks that only one scenario needs.
 const project = (s: { readonly at: (name: string) => string }, files: Record<string, string>) =>
-  Effect.gen(function* project() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const root = s.at("subagents")
     yield* fs.copy(dir, root)

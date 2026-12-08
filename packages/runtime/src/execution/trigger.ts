@@ -17,7 +17,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // The ThreadState an endpoint or another caller outside an execution sees.
 export const stateAtRest = (threadId: string) =>
-  Effect.gen(function* stateAtRest() {
+  Effect.gen(function* () {
     const store = yield* ThreadStore
     const supervisor = yield* ThreadSupervisor
     return (yield* atRest(yield* store.getThread(threadId), supervisor.control(threadId), { learn: true })).state
@@ -29,7 +29,7 @@ export const createThread = (
   options?: Set<string> | { readonly secrets?: Set<string>; readonly arguments?: Readonly<Record<string, unknown>> },
   reportCreated?: (id: string) => Effect.Effect<void>
 ) =>
-  Effect.gen(function* createThread() {
+  Effect.gen(function* () {
     const store = yield* ThreadStore
     const secrets = options instanceof Set ? options : options?.secrets
     const input = options instanceof Set || options?.arguments === undefined ? {} : options.arguments
@@ -78,7 +78,7 @@ export const createThread = (
     return yield* Effect.acquireUseRelease(
       store.createThread({ agentId, arguments: args }, spawn),
       (thread) =>
-        Effect.gen(function* createThread() {
+        Effect.gen(function* () {
           const control = (yield* ThreadSupervisor).control(thread.id)
           const hooks = yield* rootParentHooks(thread, control, agent, secrets)
           yield* observeHooks(hooks, "after_thread_created", [])
@@ -93,7 +93,7 @@ export const createThread = (
 // before its next model call. Either way it goes through the queue, so it is durable when it is accepted, and the
 // execution stores it with the agent's hooks at its next drain.
 export const sendMessage = (threadId: string, content: string, options: ExecutionOptions = {}) =>
-  Effect.gen(function* sendMessage() {
+  Effect.gen(function* () {
     const supervisor = yield* ThreadSupervisor
     return yield* supervisor.send(threadId, content, options)
   })

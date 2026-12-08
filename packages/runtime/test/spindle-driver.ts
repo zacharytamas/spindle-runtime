@@ -161,7 +161,7 @@ const count = (value: unknown) => (typeof value === "number" ? value : null)
 
 // The rows are read with SELECT *, so that a column this version of the store does not have reads as absent.
 const inspectThread = (threadId: string) =>
-  Effect.gen(function* inspectThread() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     const [thread] = yield* sql.unsafe<Row>("SELECT * FROM threads WHERE id = ?", [threadId])
     if (thread === undefined) {
@@ -224,7 +224,7 @@ const openSession = (
   const rows = ManagedRuntime.make(Layer.fresh(SqliteLive({ filename })))
   const withSql = <A, E>(use: (sql: SqlClient) => Effect.Effect<A, E>) =>
     rows.runPromise(
-      Effect.gen(function* withSql() {
+      Effect.gen(function* () {
         return yield* use(yield* SqlClient)
       })
     )
@@ -251,7 +251,7 @@ const openSession = (
         ),
     settled: (threadId) =>
       runtime.runPromise(
-        Effect.gen(function* settled() {
+        Effect.gen(function* () {
           const supervisor = yield* ThreadSupervisor
           return yield* supervisor.settled(threadId)
         })
@@ -264,7 +264,7 @@ const openSession = (
     seed: (threadId, messages) => reader.runPromise(appendMessages(threadId, messages)).then(() => undefined),
     abort: (threadId) =>
       runtime.runPromise(
-        Effect.gen(function* abort() {
+        Effect.gen(function* () {
           const supervisor = yield* ThreadSupervisor
           return (yield* supervisor.abort(threadId)) !== undefined
         })
@@ -319,7 +319,7 @@ export const spindleDriver: RuntimeDriver = {
     )
     return openSession(registry, filename, options, () =>
       Effect.runPromise(
-        Effect.gen(function* load() {
+        Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem
           yield* fs.remove(dir, { recursive: true })
         }).pipe(Effect.provide(PlatformLive))

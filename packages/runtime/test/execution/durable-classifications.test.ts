@@ -84,7 +84,7 @@ describe("M4-3b fix round 1, F1: a running owner merges each entry's classificat
 
 // A handle at rest whose live set holds value, as an endpoint's state holds what its server classified.
 const handleWith = (id: string, value: string) =>
-  Effect.gen(function* handleWith() {
+  Effect.gen(function* () {
     const thread = yield* ThreadStore.use((store) => store.getThread(id))
     const control = (yield* ThreadSupervisor).control(id)
     return (yield* atRest(thread, control, { learn: true, secrets: new Set([value]) })).state
@@ -94,7 +94,7 @@ const through = (id: string, value: string, admit: (state: ThreadState) => Promi
 
 // queueTool returns before its admission commits, so the test waits for the tool's row and then for the run.
 const toolStored = (id: string) =>
-  Effect.gen(function* toolStored() {
+  Effect.gen(function* () {
     const stored = () => Effect.map(storedMessages(id), (r) => r.messages.some((m) => m.role === "tool"))
     while (!(yield* stored())) {
       yield* Effect.sleep("10 millis")
@@ -108,7 +108,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
   let current = ""
   const echo = defineTool({ description: "Report the value", execute: async () => ok(`echo ${current}`) })
   const local = (admit: (state: ThreadState) => Promise<unknown>) => (value: string) =>
-    Effect.gen(function* local() {
+    Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       yield* through(id, value, admit)
       return id

@@ -21,7 +21,7 @@ import {
 import { claim, inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const take = (id: string, flowId: string) =>
-  Effect.gen(function* take() {
+  Effect.gen(function* () {
     yield* admitEntry(id, { kind: "message", message: { role: "user", content: "take" } }, { ...claim, flowId })
     expect(yield* drainEntries(id, flowId)).toHaveLength(1)
   })

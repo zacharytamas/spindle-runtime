@@ -42,7 +42,7 @@ type Sent = "sent" | "stale" | "failed"
 // human side B and as assistant for a human side A. Fix round 1, finding 7: the delivery runs on in the command's scope
 // once the line is admitted, so the reader gives up the terminal then, and a prompt the delivery starts can read it.
 const sendAnswer = (identify: typeof note, shown: Parked, line: string, options: SendOptions) =>
-  Effect.gen(function* sendAnswer() {
+  Effect.gen(function* () {
     const store = yield* SubagentStore
     const admitIf = Effect.map(store.parkedHumans([shown.id], false), (rows) =>
       someIndex(
@@ -80,7 +80,7 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
 
 // The prompt shows again, for the child as it is now, until a typed line is admitted or the child no longer waits.
 const answer = (terminal: Terminal, identify: typeof note, row: Parked, options: SendOptions) =>
-  Effect.gen(function* answer() {
+  Effect.gen(function* () {
     let shown: Parked | undefined = row
     while (shown !== undefined) {
       yield* identify(promptLine(shown))
@@ -110,7 +110,7 @@ const parkedBelow = (threadId: string) =>
 // asks for each parked descendant of the quiet subtree before the command returns. Fix round 1, finding 10: the end of
 // input closes the terminal for every later ask, and those follow the rules for a command with no terminal. Recheck
 // blocker 3: a command that ends at the end of input passes closed, which a holding ask runs in their place.
-export const humanAnswers = Effect.fnUntraced(function* humanAnswers(
+export const humanAnswers = Effect.fnUntraced(function* (
   db: string,
   identify: typeof note,
   terminal: Terminal,
@@ -136,7 +136,7 @@ export const humanAnswers = Effect.fnUntraced(function* humanAnswers(
   const ending = (row: Parked) => once(row, memory ? memoryEnd(row) : instruction(row, db))
   const direct = (row: Parked) => answer(terminal, identify, row, undefined)
   const held = (row: Parked) =>
-    Effect.gen(function* held() {
+    Effect.gen(function* () {
       if (interactive) {
         if ((yield* direct(row)) !== "closed") {
           return
@@ -155,7 +155,7 @@ export const humanAnswers = Effect.fnUntraced(function* humanAnswers(
     )
   )
   const settle = (threadId: string, ask: typeof direct = direct) =>
-    Effect.gen(function* settle() {
+    Effect.gen(function* () {
       while (true) {
         yield* quietTree(supervisor, threadId)
         const rows = yield* parkedBelow(threadId)
@@ -179,7 +179,7 @@ type AskEvent = { readonly kind: "ask"; readonly row: Parked } | { readonly kind
 // The ask prompts and reads until a line is admitted (review R10), and the end of input goes to the loop as its own. drop
 // ends an ask that a new prompt of the loop replaces, and an answer already admitted runs on. Fix round 1, finding 8:
 // settle ends a turn as a command does before it returns, asking through the same reader for each parked descendant.
-export const chatAsks = Effect.fnUntraced(function* chatAsks(
+export const chatAsks = Effect.fnUntraced(function* (
   terminal: Terminal,
   identify: typeof note,
   offer: (event: AskEvent) => Effect.Effect<unknown>,

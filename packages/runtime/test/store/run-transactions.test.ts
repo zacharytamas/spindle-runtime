@@ -16,7 +16,7 @@ const stop = { continueIfQueued: false, closing: "closed" }
 
 const snapshot = (id: string) =>
   SqlClient.use((sql) =>
-    Effect.gen(function* snapshot() {
+    Effect.gen(function* () {
       return {
         thread: yield* sql`SELECT * FROM threads WHERE id = ${id}`,
         messages: yield* sql`SELECT * FROM messages WHERE thread_id = ${id} ORDER BY seq`,
@@ -81,7 +81,7 @@ it.effect("refuses a handle that expires after submission and before its write c
       expired: () => expired,
     })
     const expireInsideWrite: Statement.Transformer = (statement) =>
-      Effect.gen(function* expireInsideWrite() {
+      Effect.gen(function* () {
         expect(Option.isSome(yield* Effect.serviceOption(sql.transactionService))).toBe(true)
         expired = true
         return statement

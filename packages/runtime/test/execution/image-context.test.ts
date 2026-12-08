@@ -40,19 +40,19 @@ const setup = (provider: ScriptedProvider, options: Partial<Setup> = {}): Setup 
 })
 const live = (fixture: Setup) =>
   Layer.merge(registryOf(project(fixture)), Layer.provideMerge(supervisorLayer(), storeAt(":memory:")))
-const thread = Effect.gen(function* thread() {
+const thread = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   return { id, state: yield* stateAtRest(id) }
 })
 const write = (target: { id: string; state: ThreadState }, path: string, bytes = pngBytes(), mime = "image/png") =>
-  Effect.gen(function* write() {
+  Effect.gen(function* () {
     yield* Effect.promise(() => target.state.writeFile(path, bytes, mime))
     return yield* (yield* FileStore).attachmentRef(target.id, parseFilePath(path), external)
   })
 const seed = (id: string, content: string, attachments: AttachmentRef[], role: "user" | "assistant" = "user") =>
   appendMessages(id, [{ role, content, attachments }])
 const send = (id: string, content = "go") =>
-  Effect.gen(function* send() {
+  Effect.gen(function* () {
     const { outcome } = yield* sendMessage(id, content)
     expect(outcome).toMatchObject({ status: "idle" })
   })

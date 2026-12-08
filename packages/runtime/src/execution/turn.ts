@@ -242,7 +242,7 @@ const resolveRaw = <K extends Kind>(
   return resolution._tag === "Found" && hasValue(resolution.definition) ? resolution.definition : undefined
 }
 
-export const lookupRaw = Effect.fn("lookupRaw")(function* lookupRaw<K extends Kind>(
+export const lookupRaw = Effect.fn("lookupRaw")(function* <K extends Kind>(
   kind: K,
   name: string,
   from: Definition | undefined
@@ -250,7 +250,7 @@ export const lookupRaw = Effect.fn("lookupRaw")(function* lookupRaw<K extends Ki
   return resolveRaw(yield* Registry, kind, name, from)
 })
 
-export const lookup = Effect.fn("lookup")(function* lookup<K extends Kind>(
+export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   kind: K,
   name: string,
   from: Definition | undefined
@@ -259,7 +259,7 @@ export const lookup = Effect.fn("lookup")(function* lookup<K extends Kind>(
   return found !== undefined && isLoaded(found, kind) ? found : undefined
 })
 
-export const lookupCallable = Effect.fnUntraced(function* lookupCallable(name: string, from?: Definition) {
+export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {
   const tool = yield* lookup("tool", name, from)
   return isFunctionTool(tool) ? tool : ((yield* lookup("prompt", name, from)) ?? (yield* lookup("agent", name, from)))
 })
@@ -282,7 +282,7 @@ function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>
   }
 }
 
-const handoffPrompt = Effect.fnUntraced(function* handoffPrompt(target: Loaded<AgentDefinition>) {
+const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
   const side = target.value.sideA?.human ? target.value.sideB : target.value.sideA
   if (typeof side?.prompt === "string") {
     return yield* lookup("prompt", side.prompt, target)
@@ -300,14 +300,14 @@ export const resolveAssignedRaw = <K extends Kind>(
 }
 
 // Durable owners and admitted queue entries were resolved at their original visibility boundary.
-export const lookupAssignedRaw = Effect.fnUntraced(function* lookupAssignedRaw<K extends Kind>(
+export const lookupAssignedRaw = Effect.fnUntraced(function* <K extends Kind>(
   kind: K,
   name: string
 ): Effect.fn.Return<Loaded<unknown, K> | undefined, never, Registry> {
   return resolveAssignedRaw(yield* Registry, kind, name)
 })
 
-const lookupAssigned = Effect.fnUntraced(function* lookupAssigned<K extends Kind>(
+const lookupAssigned = Effect.fnUntraced(function* <K extends Kind>(
   kind: K,
   name: string
 ): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
@@ -317,7 +317,7 @@ const lookupAssigned = Effect.fnUntraced(function* lookupAssigned<K extends Kind
 
 export const assignedAgent = (name: string) => lookupAssigned("agent", name)
 
-export const handoffFromThread = Effect.fnUntraced(function* handoffFromThread(
+export const handoffFromThread = Effect.fnUntraced(function* (
   ownerName: string,
   source: Loaded<AgentDefinition> | undefined,
   target: Loaded<AgentDefinition>
@@ -332,7 +332,7 @@ export const handoffFromThread = Effect.fnUntraced(function* handoffFromThread(
 const hasBacking = (side: AgentDefinition["sideA"] | undefined) =>
   side && (side.human === true || typeof side.prompt === "string" || typeof side.handler === "string")
 
-export const loadAgent = Effect.fn("loadAgent")(function* loadAgent(agentName: string, assigned = false) {
+export const loadAgent = Effect.fn("loadAgent")(function* (agentName: string, assigned = false) {
   const raw = assigned ? yield* lookupAssignedRaw("agent", agentName) : yield* lookupRaw("agent", agentName, undefined)
   if (raw === undefined) {
     return yield* new SetupError({ message: `No agent named ${agentName} is defined` })
@@ -367,7 +367,7 @@ const parametersOf = (args: ToolArgs | null): Record<string, unknown> => {
   return schema
 }
 
-const exposedTools = Effect.fn("exposedTools")(function* exposedTools(
+const exposedTools = Effect.fn("exposedTools")(function* (
   prompt: Loaded<PromptDefinition>,
   model: Loaded<ModelDefinition>,
   agent: Loaded<AgentDefinition>
@@ -426,7 +426,7 @@ const exposedTools = Effect.fn("exposedTools")(function* exposedTools(
 
 // The model calls a tool by the name the prompt offers it under, the short name of its definition. A stopTool may be
 // a qualified name such as pack/finish, so the stop rule compares calls with the offered name of the tool it resolves to.
-const exposedStopTool = Effect.fn("exposedStopTool")(function* exposedStopTool(
+const exposedStopTool = Effect.fn("exposedStopTool")(function* (
   config: PromptSide,
   agent: Loaded<AgentDefinition>,
   tools: ReadonlyMap<string, ExposedTool>
@@ -458,7 +458,7 @@ export const requiredToolsProblem = (turn: PromptSideValue) =>
     ? new SetupError({ message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but lists no tools` })
     : undefined
 
-export const prepareSideValue = Effect.fn("prepareSideValue")(function* prepareSideValue(
+export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
   agent: Loaded<AgentDefinition>,
   side: Side,
   entryEnv?: PromptToolConfig["env"]
@@ -499,7 +499,7 @@ export const prepareSideValue = Effect.fn("prepareSideValue")(function* prepareS
   return yield* preparePrompt(agent, side, config, rawPrompt, entryEnv)
 })
 
-export const preparePrompt = Effect.fnUntraced(function* preparePrompt(
+export const preparePrompt = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition>,
   side: Side,
   config: PromptSide,

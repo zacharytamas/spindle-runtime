@@ -20,7 +20,7 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { sealedFor } from "#runtime/test/store/env-rows.ts"
 
 // A child classifies after lookup. setEnv cannot propagate up to the target or mutate the independently built writer.
-const upward = Effect.gen(function* upward() {
+const upward = Effect.gen(function* () {
   const tree = yield* family
   const parent = yield* Effect.promise(() => tree.own.getParentThread())
   expect.assert(parent)

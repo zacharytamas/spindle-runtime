@@ -37,7 +37,7 @@ const completedReport = (db: string, id: string) =>
     (rows) => rows.length === 1
   )
 
-const abandonedCliSend = Effect.fn(function* abandonedCliSend(files: Files, marker: string) {
+const abandonedCliSend = Effect.fn(function* (files: Files, marker: string) {
   const fs = yield* FileSystem.FileSystem
   yield* fs.writeFileString(files.at("marker"), marker)
   const content = 'call:[{"name":"report","arguments":{}}]'

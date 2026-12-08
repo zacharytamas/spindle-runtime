@@ -35,7 +35,7 @@ const providerFixture = () => {
   return { owner, target, apiKey, setup }
 }
 
-const failedSwitch = Effect.gen(function* failedSwitch() {
+const failedSwitch = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   const state = yield* stateAtRest(id)
   yield* Effect.promise(() => state.runAgent("helper"))

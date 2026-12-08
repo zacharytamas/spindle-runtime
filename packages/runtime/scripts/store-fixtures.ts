@@ -20,7 +20,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 // where the CLI leaves none; move the SQLite layer in here when the probe connections are consolidated (review finding 3).
 export const settingsStores = (filename: string) =>
   Layer.unwrap(
-    Effect.gen(function* settingsStores() {
+    Effect.gen(function* () {
       const { settings } = yield* takeSnapshot([]).pipe(Effect.provide(ConfigProvider.layer(commandEnvironment)))
       return sealedLayer(yield* databaseKey(filename, settings))
     })
@@ -31,7 +31,7 @@ export const admitEntry = (threadId: string, entry: QueueEntry, claim: Claim) =>
 export const peekQueued = (threadId: string) =>
   SqlClient.use((sql) => Effect.map(queueHead(sql, threadId), ([row]) => row && decodeQueued(row)))
 export const drainEntries = (threadId: string, flowId: string) =>
-  Effect.gen(function* drainEntries() {
+  Effect.gen(function* () {
     const messages = yield* MessageStore
     const delivered: Exclude<Queued, { kind: "agent" }>[] = []
     while (true) {
@@ -57,7 +57,7 @@ export const drainEntries = (threadId: string, flowId: string) =>
 export const appendMessages = (threadId: string, drafts: readonly NewMessage[], legacy = false) =>
   ThreadStore.use((threads) =>
     threads.transaction(
-      Effect.gen(function* appendMessages() {
+      Effect.gen(function* () {
         const messages = yield* MessageStore
         const thread = yield* threads.getThread(threadId)
         if (thread.terminated !== null) {
@@ -79,7 +79,7 @@ export const appendMessages = (threadId: string, drafts: readonly NewMessage[], 
     )
   )
 export const startRun = (threadId: string, claim: Claim) =>
-  Effect.gen(function* startRun() {
+  Effect.gen(function* () {
     const store = yield* RunStore
     if (!tookThread(yield* store.claim(threadId, claim))) {
       yield* store.admit(threadId, { kind: "message", message: { role: "user", content: "trigger" } }, claim, external)
@@ -87,7 +87,7 @@ export const startRun = (threadId: string, claim: Claim) =>
     return (yield* ThreadStore.use((threads) => threads.getThread(threadId))).status
   })
 export const settleRun = (threadId: string, claim: Claim, outcome: { state: "idle" | "failed"; reason: string }) =>
-  Effect.gen(function* settleRun() {
+  Effect.gen(function* () {
     const store = yield* RunStore
     yield* store.settle(threadId, claim, outcome, { continueIfQueued: false, closing: "" })
     return (yield* ThreadStore.use((threads) => threads.getThread(threadId))).status

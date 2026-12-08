@@ -12,7 +12,7 @@ export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 // Give worker tests the on-disk input of a previous process, even on the tests-first base.
 // Never repair a migrated file. The separate migration test opens a fresh store without this fixture.
-export const seedSchema = Effect.gen(function* seedSchema() {
+export const seedSchema = Effect.gen(function* () {
   const sql = yield* SqlClient
   if ((yield* sql`SELECT 1 FROM spindle_migrations WHERE migration_id=22`).length === 0) {
     yield* sql`CREATE TABLE IF NOT EXISTS effects (
@@ -22,7 +22,7 @@ export const seedSchema = Effect.gen(function* seedSchema() {
   }
 })
 
-export const seedEffect = Effect.fn(function* seedEffect(
+export const seedEffect = Effect.fn(function* (
   thread: string,
   values: {
     name?: string
@@ -48,7 +48,7 @@ export const rowsOf = (id: string) =>
       sql`SELECT id,name,target,args,flow_id,scheduled_at,created_at FROM effects WHERE thread_id=${id} ORDER BY scheduled_at,created_at`
   )
 
-export const own = Effect.gen(function* own() {
+export const own = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   return yield* stateAtRest(id)
 })

@@ -14,7 +14,7 @@ import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 
-const packageVersion = Effect.gen(function* packageVersion() {
+const packageVersion = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const file = yield* path.fromFileUrl(new URL("../../package.json", import.meta.url))

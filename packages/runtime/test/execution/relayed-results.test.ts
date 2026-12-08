@@ -254,7 +254,7 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
     const m = yield* held.during(
       id,
       printing,
-      Effect.gen(function* m() {
+      Effect.gen(function* () {
         expect(yield* Effect.promise(() => live.invokeTool("learn", {}))).toStrictEqual(ok("learned"))
         return yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: `derived ${learned}` }))
       })
@@ -324,7 +324,7 @@ it.effect("C37: the final return redacts a returned reference's display fields c
   })
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const store = yield* RunStore
       return {
         ...store,

@@ -25,12 +25,12 @@ it.effect("C44: a message query spanning two snapshots never supplies the expire
     const proceed = gate()
     const stores = Layer.effect(
       MessageStore,
-      Effect.gen(function* stores() {
+      Effect.gen(function* () {
         const messages = yield* MessageStore
         return {
           ...messages,
           getMessages: (...args: Parameters<typeof messages.getMessages>) =>
-            Effect.gen(function* getMessages() {
+            Effect.gen(function* () {
               atQuery.release()
               yield* Effect.promise(() => proceed.opened)
               return yield* messages.getMessages(...args)

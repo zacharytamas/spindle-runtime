@@ -36,7 +36,7 @@ const withHandles = <A, E, R>(
   }) => Effect.Effect<A, E, R>
 ) => {
   const { handles, keep } = kept()
-  return Effect.gen(function* withHandles() {
+  return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const ref = yield* createChild(id, "asker")
     yield* settled(ref)
@@ -129,7 +129,7 @@ const secret = "source-secret-3307"
 
 // An admission wakes its thread, and the run deletes each entry it takes, so the tests read what the run stored.
 const delivered = (threadId: string) =>
-  Effect.gen(function* delivered() {
+  Effect.gen(function* () {
     yield* settled(threadId)
     return (yield* storedMessages(threadId)).messages
   })

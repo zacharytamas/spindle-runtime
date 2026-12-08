@@ -117,7 +117,7 @@ export const createChild = (
   name = "r1",
   args: Record<string, unknown> = { topic: "tides" }
 ) =>
-  Effect.gen(function* createChild() {
+  Effect.gen(function* () {
     const result = yield* invoke(id, "subagent_create", { agent, name, arguments: args })
     expect(result, result.error).toMatchObject({ status: "success" })
     const value = JSON.parse(result.result ?? "null")
@@ -125,7 +125,7 @@ export const createChild = (
     return String(value.reference)
   })
 export const registry = (id: string) =>
-  Effect.gen(function* registry() {
+  Effect.gen(function* () {
     const result = yield* invoke(id, "subagents")
     expect(result, result.error).toMatchObject({ status: "success" })
     return JSON.parse(result.result ?? "null")
@@ -143,11 +143,11 @@ export const row = (id: string) =>
 
 // Set up a committed registry row for tests that control the very first take or poll themselves.
 export const seedChild = (parentId: string, agent = "asker") =>
-  Effect.gen(function* seedChild() {
+  Effect.gen(function* () {
     const threads = yield* ThreadStore
     const sql = yield* SqlClient
     return yield* threads.transaction(
-      Effect.gen(function* seedChild() {
+      Effect.gen(function* () {
         const child = yield* threads.createThread({ agentId: agent, parentId })
         yield* sql`UPDATE threads SET creation_arguments='{}' WHERE id=${child.id}`
         yield* sql`INSERT INTO subagents(reference,side,relationship,agent,description,blocking,thread_name,parent_communication) VALUES(${child.id},'a',${agent},${agent},'Ask a question',0,${agent},'implicit')`
@@ -169,7 +169,7 @@ export const heldSend = () => {
       return { text: "held reply" }
     },
     during: <A, E, R>(root: string, secrets: Set<string>, body: Effect.Effect<A, E, R>) =>
-      Effect.gen(function* during() {
+      Effect.gen(function* () {
         const holder = (yield* seedChild(root, "watcher")).id
         yield* SqlClient.use((sql) => sql`UPDATE threads SET initialized_at=1 WHERE id=${holder}`)
         const sending = yield* Effect.forkChild(

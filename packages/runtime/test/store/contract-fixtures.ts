@@ -45,7 +45,7 @@ export const storedMessages = (threadId: string) =>
   MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
 
 export const withDatabaseFile = <A, E, R>(use: (filename: string) => Effect.Effect<A, E, R>) =>
-  Effect.gen(function* withDatabaseFile() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-store-" })
     return yield* use(`${dir}/spindle.db`)

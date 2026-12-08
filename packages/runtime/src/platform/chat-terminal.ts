@@ -1,7 +1,7 @@
 import { Deferred, Effect, Queue, Terminal } from "effect"
 import type { Cause } from "effect"
 
-export const openChatTerminal = Effect.gen(function* openChatTerminal() {
+export const openChatTerminal = Effect.gen(function* () {
   const terminal = yield* Terminal.Terminal
   const closed = yield* Deferred.make<void>()
   const lines = yield* Queue.make<string, Cause.Done>()

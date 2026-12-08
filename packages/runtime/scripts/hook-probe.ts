@@ -38,7 +38,7 @@ const inject = async () => {
   }
   const root = path.resolve(dir)
   await Effect.runPromise(
-    Effect.gen(function* inject() {
+    Effect.gen(function* () {
       const thread = yield* createThread(agent)
       const state = yield* stateAtRest(thread.id)
       const message = yield* Effect.promise(() =>

@@ -39,7 +39,7 @@ const held = (options: { readonly stepCap?: number } = {}) => {
     { text: "next reply" },
   ])
   const registry = registryOf(project({ provider, tools: { wait: outer, inner } }))
-  const start = Effect.gen(function* start() {
+  const start = Effect.gen(function* () {
     const supervisor = yield* ThreadSupervisor
     const { id } = yield* createThread("assistant")
     const waiting = gate()

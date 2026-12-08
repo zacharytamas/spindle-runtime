@@ -82,7 +82,7 @@ const png = {
 }
 
 const probeImage = (threadId: string) =>
-  Effect.gen(function* probeImage() {
+  Effect.gen(function* () {
     if (!image) {
       return undefined
     }
@@ -97,7 +97,7 @@ const probeImage = (threadId: string) =>
 const seedChildren = (parentId: string, count: number, agentId: string) =>
   SqlClient.use((sql) =>
     sql.withTransaction(
-      Effect.gen(function* seedChildren() {
+      Effect.gen(function* () {
         const ids: string[] = []
         for (let index = 0; index < count; index++) {
           const id = crypto.randomUUID()
@@ -142,7 +142,7 @@ const defined = <K extends Kind>(kind: K, name: string, value: unknown): Definit
 const parentHookRegistry = (count: number) =>
   Layer.effect(
     Registry,
-    Effect.gen(function* parentHookRegistry() {
+    Effect.gen(function* () {
       const base = yield* Registry
       if (count === 0) {
         return base
@@ -206,7 +206,7 @@ const run = async () => {
   try {
     const text = fs.readFileSync(path.join(project, "scripts/bench.json"), "utf8")
     const result = await Effect.runPromise(
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const provider = scriptedProvider(yield* decodeScript(text))
         const store = yield* MessageStore
         const thread = yield* createThread(agent)
@@ -286,7 +286,7 @@ const closingRun = async (parentMessages: number) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-step-probe-"))
   try {
     const result = await Effect.runPromise(
-      Effect.gen(function* result() {
+      Effect.gen(function* () {
         const provider = scriptedProvider(yield* decodeScript(JSON.stringify(closingScript)))
         const supervisor = yield* ThreadSupervisor
         const lead = yield* createThread("lead")
@@ -374,7 +374,7 @@ const roundMs = (ms: number) => Number(ms.toFixed(4))
 // nothing, and only then does the waiter start on the lead's subtree, so the waiter always sees a committed, unclaimed
 // wake. The admitter checks that the waiter is still blocked two control polls later, and only then claims the child.
 // A round is early when the waiter returned before that claim, or while the entry was still pending.
-const quietRound = Effect.gen(function* quietRound() {
+const quietRound = Effect.gen(function* () {
   const supervisor = yield* ThreadSupervisor
   const runs = yield* RunStore
   // Created through the store, so this process has not opened the tree and no control poll claims the entry first.
@@ -394,7 +394,7 @@ const quietRound = Effect.gen(function* quietRound() {
 })
 
 const quietRounds = (rounds: number) =>
-  Effect.gen(function* quietRounds() {
+  Effect.gen(function* () {
     const runs = yield* RunStore
     let early = 0
     for (let round = 0; round < rounds; round++) {
@@ -491,7 +491,7 @@ const blockingChild = async () => {
     (sql) => sql`SELECT 1 FROM threads WHERE parent_id = ${lead} AND run_reason = 'session_stop'`
   )
   await Effect.runPromise(
-    Effect.gen(function* blockingChild() {
+    Effect.gen(function* () {
       ;(yield* ThreadSupervisor).control(lead)
       console.log("ready")
       while ((yield* closed).length === 0) {
@@ -534,7 +534,7 @@ const blockingRound = async (remote: boolean) => {
     })
   try {
     return await Effect.runPromise(
-      Effect.gen(function* blockingRound() {
+      Effect.gen(function* () {
         const lead = yield* createThread("lead")
         yield* seedChildren(lead.id, children, "reviewer")
         const helper = remote ? startBlockingChild(filename, lead.id) : undefined

@@ -45,7 +45,7 @@ const Report = Schema.Struct({
 
 // oxlint matches oxlint.config.ts overrides against paths under the config's root, so the scratch root mirrors the config.
 const lint = (sources: readonly string[], folder: string) =>
-  Effect.gen(function* lint() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const root = yield* path.fromFileUrl(new URL("../../../../", import.meta.url))

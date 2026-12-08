@@ -16,7 +16,7 @@ const validateRoot = (root: string) => validate.pipe(Effect.provide(Registry.lay
 
 const validateFixture = (name: string) => fixture(name).pipe(Effect.flatMap(validateRoot))
 
-const brokenManifest = Effect.gen(function* brokenManifest() {
+const brokenManifest = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-registry-" }), "project")

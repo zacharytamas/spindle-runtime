@@ -94,7 +94,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
     specificationVersion: "1",
     stream: async (request) => {
       const chunks = next(request.model)
-      return (async function* stream() {
+      return (async function* () {
         yield* chunks
       })()
     },

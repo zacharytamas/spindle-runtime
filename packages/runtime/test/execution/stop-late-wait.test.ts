@@ -21,7 +21,7 @@ const polls = TestClock.adjust("1 second")
 
 // Real time for a validator's promise and a provider's reply, and test time for the control polls between them.
 const until = (done: () => boolean) =>
-  Effect.gen(function* until() {
+  Effect.gen(function* () {
     for (let tries = 0; tries < 100 && !done(); tries++) {
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
       yield* TestClock.adjust("250 millis")
@@ -60,7 +60,7 @@ const validatedParent = () => {
 
 // Once the parent's sender has returned, or the wait for it has ended, what the stop left in the tree.
 const afterStop = (root: string, sender: Fiber.Fiber<unknown, unknown>, childCalls: () => number) =>
-  Effect.gen(function* afterStop() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     yield* until(() => sender.pollUnsafe() !== undefined)
     const after = {

@@ -32,7 +32,7 @@ import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-f
 
 // Queued work wakes its thread, and the run deletes each entry it takes, so the tests read what the run stored.
 const queuedTools = (threadId: string) =>
-  Effect.gen(function* queuedTools() {
+  Effect.gen(function* () {
     yield* settled(threadId)
     return (yield* storedMessages(threadId)).messages
       .filter((m) => m.metadata?.queued === true)
@@ -220,7 +220,7 @@ it.live(
 )
 
 const delivered = (threadId: string) =>
-  Effect.gen(function* delivered() {
+  Effect.gen(function* () {
     yield* settled(threadId)
     return (yield* storedMessages(threadId)).messages.map((m) => m.content)
   })

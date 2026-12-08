@@ -80,7 +80,7 @@ const nodeHandler = (request: IncomingMessage, response: ServerResponse) => {
   })
 }
 
-const effectApp = Effect.gen(function* effectApp() {
+const effectApp = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
   const signal = yield* Effect.abortSignal
   const web = yield* Effect.promise(() => webResponse(new URL(request.originalUrl, "http://x").pathname, signal))
@@ -182,7 +182,7 @@ const run = async (port: number) => {
 
 const serveEffect = (layer: Layer.Layer<HttpServer.HttpServer, unknown>) =>
   Effect.runPromise(
-    Effect.gen(function* serveEffect() {
+    Effect.gen(function* () {
       const server = yield* HttpServer.HttpServer
       yield* server.serve(effectApp)
       const address = server.address as { port: number }

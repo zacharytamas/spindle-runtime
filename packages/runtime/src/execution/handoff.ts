@@ -22,7 +22,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Rule 24: each path that initAttachmentsProperty names resolves through the store, and its reference comes from the
 // file's record. A missing path or a directory refuses the call by its path.
-export const attachmentRefs = Effect.fnUntraced(function* attachmentRefs(
+export const attachmentRefs = Effect.fnUntraced(function* (
   threadId: string,
   origin: WriteOrigin,
   entry: SubpromptConfig | undefined,
@@ -47,7 +47,7 @@ export const attachmentRefs = Effect.fnUntraced(function* attachmentRefs(
   return refs
 })
 
-export const executeHandoff = Effect.fn("executeHandoff")(function* executeHandoff(
+export const executeHandoff = Effect.fn("executeHandoff")(function* (
   context: ToolContext,
   target: Loaded<AgentDefinition>,
   entry: ToolEntry | undefined,
@@ -87,7 +87,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* executeHando
     transferred: context.secrets.transferred,
     threadEnv: context.secrets.threadEnv,
   }
-  const work = Effect.gen(function* work() {
+  const work = Effect.gen(function* () {
     const sides = yield* prepareSides(target, secrets, entry?.env)
     yield* agentHooks(target)
     const active = sides.a.kind === "human" ? sides.b : sides.a

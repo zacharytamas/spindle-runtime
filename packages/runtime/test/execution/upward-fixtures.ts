@@ -99,7 +99,7 @@ export function upwardSetup(
     ...(options.handlers && { handlers: options.handlers }),
     ...options.setup,
   }
-  const park = Effect.gen(function* park() {
+  const park = Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const run = yield* Effect.forkScoped(sendMessage(id, "park"))
     yield* Effect.promise(() => parked.opened)
@@ -111,7 +111,7 @@ export function upwardSetup(
 }
 
 export const childOf = (parent: string, mode: "implicit" | "explicit" = "implicit", side: "a" | "b" = "a") =>
-  Effect.gen(function* childOf() {
+  Effect.gen(function* () {
     const { id } = yield* seedChild(parent)
     const sql = yield* SqlClient
     yield* sql`UPDATE subagents SET parent_communication=${mode}, side=${side} WHERE reference=${id}`
@@ -138,7 +138,7 @@ export const verifyDelivery = (
   parent: Effect.Success<ReturnType<typeof upwardSetup>["park"]>,
   expected: ReturnType<typeof delivery>[]
 ) =>
-  Effect.gen(function* verifyDelivery() {
+  Effect.gen(function* () {
     const entries = yield* pending(parent.id)
     expect(entries).toMatchObject(expected)
     yield* parent.resume

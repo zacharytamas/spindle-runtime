@@ -56,7 +56,7 @@ const coldSetup = (births: string[]) => ({
   ],
 })
 
-const persisted = Effect.gen(function* persisted() {
+const persisted = Effect.gen(function* () {
   const store = yield* ThreadStore
   const threads: Thread[] = []
   for (const [agentId, prompt] of [
@@ -79,7 +79,7 @@ const persisted = Effect.gen(function* persisted() {
 })
 
 const firstWrite = (prior: Effect.Success<typeof persisted>) =>
-  Effect.gen(function* firstWrite() {
+  Effect.gen(function* () {
     const { removed, threads } = prior
     // Only the unregistered target is visited before the write. All five registered identities belong to its chain.
     const [source, ...others] = threads

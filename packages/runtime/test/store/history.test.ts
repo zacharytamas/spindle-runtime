@@ -182,7 +182,7 @@ describe("ThreadStore", () => {
               statement
             )
           }
-          const read = yield* Effect.gen(function* read() {
+          const read = yield* Effect.gen(function* () {
             const reader = yield* MessageStore
             return yield* reader
               .getMessages(thread.id)

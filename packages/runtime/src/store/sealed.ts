@@ -70,7 +70,7 @@ const setting = (settings: KeySettings, name: string) => {
 // Rule 33: the key the settings name, undefined when neither is set. A file may end in one newline. Audit fix round 1,
 // findings 3 and 5: the refusal never names the setting's value, which may be a key pasted there, and the file's bytes
 // are decoded with any byte order mark kept, so a mark fails the canonical check.
-const decodeKey = Effect.fnUntraced(function* decodeKey(settings: KeySettings) {
+const decodeKey = Effect.fnUntraced(function* (settings: KeySettings) {
   const inline = yield* setting(settings, DIRECT)
   const file = yield* setting(settings, FROM_FILE)
   if (inline !== undefined && file !== undefined) {
@@ -215,7 +215,7 @@ export const envRows = (sql: SqlClient, threadId: string, name?: string) =>
 // binding has nothing to compare. After migrating, binding must name this key.
 export const boundId = (sql: SqlClient) => keyId(keyOf(sql))
 export const checkBinding = (sql: SqlClient, when: "before" | "after") =>
-  Effect.gen(function* checkBinding() {
+  Effect.gen(function* () {
     if (
       when === "before" &&
       (yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0
@@ -232,7 +232,7 @@ export const checkBinding = (sql: SqlClient, when: "before" | "after") =>
 // another, read before migrating and again after, so nothing is written for a refused open. A command that loads no
 // project passes no root.
 export const checkProject = (sql: SqlClient, root: string | undefined) =>
-  Effect.gen(function* checkProject() {
+  Effect.gen(function* () {
     if (root === undefined) {
       return
     }
@@ -250,7 +250,7 @@ export const checkProject = (sql: SqlClient, root: string | undefined) =>
 // race, the one whose transaction waited reads the other's root and refuses.
 export const bindProject = (sql: SqlClient, root: string) =>
   sql.withTransaction(
-    Effect.gen(function* bindProject() {
+    Effect.gen(function* () {
       yield* sql`UPDATE binding SET project_root = ${root} WHERE project_root IS NULL`
       const [row] = yield* sql<{ project_root: string }>`SELECT project_root FROM binding`
       if (row !== undefined && row.project_root !== root) {

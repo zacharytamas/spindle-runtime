@@ -15,12 +15,12 @@ export const statusCommand = Command.make(
     db: Flag.String("db").pipe(Flag.withDescription("The SQLite database file that holds the thread")),
   },
   (args) =>
-    Effect.gen(function* statusCommand() {
+    Effect.gen(function* () {
       const path = yield* Path.Path
       // Audit finding 14: :memory: names SQLite's in-memory database, not a file in the working directory.
       const filename = args.db === ":memory:" ? args.db : path.resolve(args.db)
       const database = openDatabase(filename)
-      yield* Effect.gen(function* statusCommand() {
+      yield* Effect.gen(function* () {
         const runStore = yield* RunStore
         const threadStore = yield* ThreadStore
         yield* runStore.recoverLost(args.thread)
@@ -59,7 +59,7 @@ export const recoverCommand = Command.make(
     ),
   },
   ({ thread, db, force, discardFailed }) =>
-    Effect.gen(function* recoverCommand() {
+    Effect.gen(function* () {
       const store = yield* RunStore
       if (Option.isSome(discardFailed)) {
         if (!/^-?[0-9]+$/.test(discardFailed.value)) {

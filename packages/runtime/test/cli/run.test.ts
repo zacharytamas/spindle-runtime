@@ -29,7 +29,7 @@ const invoke = (
   interrupts?: Parameters<typeof Interrupts.of>[0],
   onStderr?: (line: string) => void
 ) =>
-  Effect.gen(function* invoke() {
+  Effect.gen(function* () {
     const path = yield* Path.Path
     const fixtures = yield* path.fromFileUrl(new URL("../../../conformance/fixtures/", import.meta.url))
     const project = path.resolve(fixtures, fixture)
@@ -59,13 +59,13 @@ const run = (args: readonly string[], env: Record<string, string> = {}, fixture 
   invoke("run", args, env, fixture)
 
 const storedMessages = (filename: string, err: readonly string[]) =>
-  Effect.gen(function* storedMessages() {
+  Effect.gen(function* () {
     const threadId = err.join("\n").match(/thread ([0-9a-f-]{36})/)?.[1] ?? ""
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
   }).pipe(Effect.provide(Layer.provide(settingsStores(filename), SqliteLive({ filename }))))
 
-const billingThread = Effect.gen(function* billingThread() {
+const billingThread = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-cli-handoff-" })
@@ -99,7 +99,7 @@ const billingThread = Effect.gen(function* billingThread() {
 // Server rule 23: a database belongs to one project, so the edit changes the project in place. The router moves to a
 // new file, because this process has already imported the old one.
 const editBillingEntry = (root: string, tools: readonly string[]) =>
-  Effect.gen(function* editBillingEntry() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     yield* fs.remove(path.join(root, "agents/prompts/router.ts"))
@@ -152,7 +152,7 @@ describe("spindle run", () => {
       const path = yield* Path.Path
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-run-" })
       const stamps = (agent: string, db: string) =>
-        Effect.gen(function* stamps() {
+        Effect.gen(function* () {
           const { exit, err } = yield* run([agent, "-m", "hi", "--script", "@text-reply.json", "--db", db], {}, "hooks")
           expect(Exit.isSuccess(exit)).toBe(true)
           return (yield* storedMessages(db, err)).map((message) => [message.role, message.metadata?.loud ?? null])

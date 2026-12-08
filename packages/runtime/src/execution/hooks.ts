@@ -332,7 +332,7 @@ export const isHook = (value: unknown): value is { hook: string; id: string; exe
 export const isThreadHook = (name: string) => Object.hasOwn(observers, name) || Object.hasOwn(transforms, name)
 
 // Hooks section 1.3: one list is the whole set. Each id runs once, in the order the list first names it.
-const selectHooks = Effect.fn("selectHooks")(function* selectHooks(
+const selectHooks = Effect.fn("selectHooks")(function* (
   ids: readonly string[],
   from: Definition,
   source: HookExecutionSource
@@ -407,7 +407,7 @@ const timeoutProblem = (call: HookCall, scope: HookScope, timeout: Duration.Dura
 const copySource = (source: HookExecutionSource): HookExecutionSource =>
   source.kind === "child" && source.package ? { ...source, package: { ...source.package } } : { ...source }
 
-const invoke = Effect.fnUntraced(function* invoke(
+const invoke = Effect.fnUntraced(function* (
   scope: HookScope,
   hook: SelectedHook,
   call: HookCall,
@@ -506,7 +506,7 @@ const pipeline = <V, E = never>(
   options: HookOptions<V>,
   refuse?: (error: HookFailed) => Effect.Effect<never, E>
 ) =>
-  Effect.gen(function* pipeline() {
+  Effect.gen(function* () {
     const hooks = yield* selectPosition(scope, position, options.progress)
     const timeout = yield* HookTimeout
     const transform = typeof contract === "string" ? undefined : contract

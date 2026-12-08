@@ -72,7 +72,7 @@ function setup(steps: readonly ScriptStep[] = [], options: Parameters<typeof upw
   return makeLayer(env.setup, { ...(manual ? { stores: manualStarts } : {}), ...options.layer })
 }
 
-const start = Effect.gen(function* start() {
+const start = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   const run = yield* Effect.forkScoped(sendMessage(id, "go"))
   return { id, run }
@@ -80,7 +80,7 @@ const start = Effect.gen(function* start() {
 
 // Race a durable predicate with completion. An early refusal reaches the assertion immediately.
 const during = <A, E, R>(fiber: Fiber.Fiber<A, E>, predicate: Effect.Effect<boolean, unknown, R>) =>
-  Effect.gen(function* during() {
+  Effect.gen(function* () {
     while (!(yield* predicate) && !fiber.pollUnsafe()) {
       yield* Effect.yieldNow
     }
@@ -90,7 +90,7 @@ const pendingCount = <A, E>(run: Fiber.Fiber<A, E>, child: string, count: number
     run,
     Effect.map(pending(child), (entries) => entries.length === count)
   )
-const admitted = Effect.gen(function* admitted() {
+const admitted = Effect.gen(function* () {
   const { id, run } = yield* start
   yield* during(
     run,
@@ -101,13 +101,13 @@ const admitted = Effect.gen(function* admitted() {
   return { id, run, child: child.id }
 })
 const claim = (flowId: string) =>
-  Effect.gen(function* claim() {
+  Effect.gen(function* () {
     const holder = crypto.randomUUID()
     yield* RunStore.use((s) => s.acquireHolder({ id: holder, pid: processId }))
     return { holder, flowId }
   })
 const take = (id: string, claim: Claim) =>
-  Effect.gen(function* take() {
+  Effect.gen(function* () {
     const runs = yield* RunStore
     yield* runs.markInitialized(id, { kind: "flow", flowId: claim.flowId })
     const next = yield* runs.nextQueued(id, claim)
@@ -136,7 +136,7 @@ const park = (child: string, c: Claim, reason: "stop_on_response" | "handler_idl
     runs.settle(child, c, { state: "idle", reason }, { continueIfQueued: false, closing: "", due: "b" })
   )
 const begin = (child: string) =>
-  Effect.gen(function* begin() {
+  Effect.gen(function* () {
     const c = yield* claim(crypto.randomUUID())
     expect(yield* RunStore.use((s) => s.claimStart(child, c))).toBeTruthy()
     return c
@@ -442,7 +442,7 @@ const concurrent = (handler: (s: ThreadState) => Promise<void>, created: string[
   )
 
 const concurrentAdmissions = (id: string) =>
-  Effect.gen(function* concurrentAdmissions() {
+  Effect.gen(function* () {
     const refs = yield* childRefs(id)
     expect(refs).toHaveLength(1)
     const child = refs[0]?.id
@@ -727,7 +727,7 @@ it.effect("handler peer participation at the same numeric sequence does not bind
 )
 
 const pairedCommit = (child: string) =>
-  Effect.gen(function* pairedCommit() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     // Either statement may run first. A deferred foreign key disallows committing one without its counterpart.
     yield* sql`CREATE TEMP TABLE result_phase(n INTEGER PRIMARY KEY)`
@@ -1100,13 +1100,13 @@ it.effect("a runtime-authored retry retains the wait until the successful result
   const committed: unknown[] = []
   const retry = Layer.effect(
     MessageStore,
-    Effect.gen(function* retry() {
+    Effect.gen(function* () {
       const store = yield* MessageStore
       const sql = yield* SqlClient
       return {
         ...store,
         insertMessage: (...args: Parameters<typeof store.insertMessage>) =>
-          Effect.gen(function* insertMessage() {
+          Effect.gen(function* () {
             const [id, m] = args
             if (m.role === "tool" && m.name === "subagent_create" && (attempts.length || m.tool_status === "success")) {
               attempts.push(

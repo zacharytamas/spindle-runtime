@@ -77,7 +77,7 @@ const prefixOf = (prefix: string) => {
 // stops accepting connections and lets in-flight requests finish within the request deadline, then applies the
 // orderly exit to every live run and drops the holder row, as the scope closes in reverse.
 const serving = (options: RequestOptions, listen: { readonly port: number; readonly host: string }) =>
-  Effect.gen(function* serving() {
+  Effect.gen(function* () {
     const supervisor = yield* ThreadSupervisor
     yield* Effect.addFinalizer(() => Effect.asVoid(supervisor.abortAll(true)))
     const timeout = Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS)
@@ -88,13 +88,13 @@ const serving = (options: RequestOptions, listen: { readonly port: number; reado
 
 export const serveCommand = Command.make("serve", serveFlags, (args) =>
   withOutput(({ secrets, identify }) =>
-    Effect.gen(function* serveCommand() {
+    Effect.gen(function* () {
       const path = yield* Path.Path
       const root = path.resolve(args.dir)
       const filename = args.db === ":memory:" ? args.db : path.resolve(args.db)
       const prefix = yield* prefixOf(args.prefix)
       const options = { prefix, maxBody: args.maxBody, endpointTimeoutMs: millisOf(args.endpointTimeout) }
-      return yield* Effect.gen(function* serveCommand() {
+      return yield* Effect.gen(function* () {
         // The server's own output redacts what the registry declares. Each run it claims redacts with its own set.
         yield* learnRegistrySecrets(newSecrets(secrets))
         yield* definitionErrors(root)

@@ -33,10 +33,7 @@ export interface DiscoveredEndpoint {
 
 const isEndpoint = (value: unknown): value is Endpoint["value"] => typeof value === "function"
 
-export const discoverEndpoints = Effect.fn("discoverEndpoints")(function* discoverEndpoints(
-  root: string,
-  importFile: ImportFile
-) {
+export const discoverEndpoints = Effect.fn("discoverEndpoints")(function* (root: string, importFile: ImportFile) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const dir = path.join(root, "agents", "api")
@@ -88,7 +85,7 @@ const loaded = (endpoint: DiscoveredEndpoint) =>
   )
 
 // Rule 4: a route key belongs to one endpoint, local or packed, and a runtime route's key to the runtime.
-export const endpointTable = Effect.fn("endpointTable")(function* endpointTable(
+export const endpointTable = Effect.fn("endpointTable")(function* (
   discovered: readonly DiscoveredEndpoint[],
   issues: Issue[]
 ) {

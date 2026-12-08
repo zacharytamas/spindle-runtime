@@ -70,7 +70,7 @@ const entryOf = (manifest: Record<string, unknown>): Entry => {
   )
 }
 
-export const packageEntry = Effect.fn(function* packageEntry(dir: string, manifest: Record<string, unknown>) {
+export const packageEntry = Effect.fn(function* (dir: string, manifest: Record<string, unknown>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const target = entryOf(manifest)

@@ -103,7 +103,7 @@ for (const operation of ["insertMessage", "updateMessage", "setAgent"] as const)
       const msg = (id: string) => ({ id, role: "user" as const, content: "original", created_at: 1 })
       yield* messages.insertMessage(ref, msg("seed"), external)
       const change = (marker: string) =>
-        Effect.gen(function* change() {
+        Effect.gen(function* () {
           if (operation === "insertMessage") {
             return yield* Effect.asVoid(messages.insertMessage(ref, msg(marker), origin))
           }
@@ -187,12 +187,12 @@ it.effect("C32: the first synchronous queueTool after handoff admits under the n
   let covered: boolean | undefined
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const store = yield* RunStore
       return {
         ...store,
         refuseHeld: (origin: Parameters<typeof store.refuseHeld>[0], ...data: readonly unknown[]) =>
-          Effect.gen(function* refuseHeld() {
+          Effect.gen(function* () {
             if (data[0] === "noop") {
               covered = (yield* store.fullSet(origin)).has(sample)
             }

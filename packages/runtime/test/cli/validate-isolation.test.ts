@@ -19,7 +19,7 @@ const SLOW = `await new Promise((resolve) => setTimeout(resolve, 200))\n${VALID}
 const SUMMARY = /^(\d+) errors?, (\d+) warnings?$/
 
 const project = (files: Record<string, string>) =>
-  Effect.gen(function* project() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-isolation-" })
@@ -31,7 +31,7 @@ const project = (files: Record<string, string>) =>
   })
 
 const validate = (root: string, flags: readonly string[] = []) =>
-  Effect.gen(function* validate() {
+  Effect.gen(function* () {
     const child = yield* spindle(root, ["validate", ...flags, root])
     const exit = yield* child.exit.pipe(
       Effect.timeoutOrElse({
@@ -44,7 +44,7 @@ const validate = (root: string, flags: readonly string[] = []) =>
 
 // A stack frame of Spindle's own code or of a package it depends on. Node and Bun both print a frame as "at ...".
 const ownFrames = (child: Pick<Child, "err">) =>
-  Effect.gen(function* ownFrames() {
+  Effect.gen(function* () {
     const path = yield* Path.Path
     const runtime = yield* path.fromFileUrl(new URL("../../", import.meta.url))
     return child.err.filter(

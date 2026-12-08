@@ -28,7 +28,7 @@ process.env.SPINDLE_OVERSIZED_INPUT = input
 const project = path.join(import.meta.dirname, "../../conformance/fixtures/files")
 
 const result = await Effect.runPromise(
-  Effect.gen(function* result() {
+  Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     if (context === "rest") {
       const tool = yield* lookup("tool", "oversized_write", undefined)

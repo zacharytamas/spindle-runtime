@@ -8,7 +8,7 @@ import { direct, fromFile } from "#runtime/test/store/sealed-fixtures.ts"
 export const peer = new URL("sealed-peer.ts", import.meta.url).pathname
 
 export const launch = (runtime: string, script: string, args: readonly string[], key?: string, file?: string) =>
-  Effect.gen(function* launch() {
+  Effect.gen(function* () {
     const child = yield* ChildProcess.make(runtime, ["--conditions=spindle-source", script, ...args], {
       extendEnv: true,
       env: { [direct]: key, [fromFile]: file, NODE_NO_WARNINGS: "1" },
@@ -24,14 +24,14 @@ export const launch = (runtime: string, script: string, args: readonly string[],
   }).pipe(Effect.scoped)
 
 export const callPeer = (args: readonly string[], key?: string, runtime: string = platformName) =>
-  Effect.gen(function* callPeer() {
+  Effect.gen(function* () {
     const result = yield* launch(runtime, peer, args, key)
     expect(result.code, result.err).toBe(0)
     return JSON.parse(result.out)
   })
 
 // Bun's test runner can prepend a "node" shim to PATH. Verify the binary before asking it to open the file.
-export const otherRuntime = Effect.gen(function* otherRuntime() {
+export const otherRuntime = Effect.gen(function* () {
   if (platformName === "node") {
     return "bun"
   }

@@ -112,7 +112,7 @@ const crossedWrite = <E, R>(
     precheck: ReturnType<RunStore["Service"]["precheck"]>
   ) => Effect.Effect<Message, E, R>
 ) =>
-  Effect.gen(function* crossedWrite() {
+  Effect.gen(function* () {
     const runs = yield* RunStore
     const insert = operation === "insert" ? "insert" : undefined
     const precheck = runs.precheck(authority.target.id, originOf(authority), insert)
@@ -210,10 +210,10 @@ export const relayedInject = (authority: Authority, control: ThreadControl, inpu
     const redact = redactor(full)
     return { ...redactFields(message, redact), metadata: withProvenance(message.metadata, provenance, redact) }
   }
-  return Effect.gen(function* relayedInject() {
+  return Effect.gen(function* () {
     const { role, content, silent, metadata } = yield* Effect.fromResult(taken)
     return yield* crossedWrite(authority, "insert", (crossed, guard, precheck) =>
-      Effect.gen(function* relayedInject() {
+      Effect.gen(function* () {
         const redact = redactor(yield* precheck)
         const draft: NewMessage = {
           role,
@@ -237,12 +237,12 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
   const taken =
     typeof id === "string" ? takePatch(updates, authority.secrets) : invalidInput("updateMessage takes a string id")
   const threadId = authority.target.id
-  return Effect.gen(function* relayedUpdate() {
+  return Effect.gen(function* () {
     const given = yield* Effect.fromResult(taken)
     const messageId = id as string
     const atCommit = (set: ReadonlySet<string>) => redactPatch(redactor(set))
     return yield* crossedWrite(authority, "write", (crossed, guard, precheck) =>
-      Effect.gen(function* relayedUpdate() {
+      Effect.gen(function* () {
         const full = yield* precheck
         if (holdsSecret(full, undefined, messageId)) {
           return yield* new SecretInValue()
@@ -343,7 +343,7 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
 // Rule C15: before the claim, the tool resolves in the target's current agent and is checked against the writer's tool's
 // uses list. A refusal is the call's error result, and nothing is claimed.
 const callProblem = (authority: Authority, name: string) =>
-  Effect.gen(function* callProblem() {
+  Effect.gen(function* () {
     const { agentId } = yield* (yield* ThreadStore).getThread(authority.target.id)
     const resolved = yield* callTarget(
       authority.writer.tool,
@@ -384,7 +384,7 @@ const takeCall = (
 // memory, before and after the transaction that reads the full set. It redacts a fulfilled result or screens a rejection's error as R5 does. A fulfilled result stays
 // fulfilled and a rejection stays a rejection, unless a link has ended.
 const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, R>) =>
-  Effect.gen(function* receive() {
+  Effect.gen(function* () {
     const exit = yield* Effect.exit(work)
     const runs = yield* RunStore
     const origin = originOf(authority)
@@ -425,7 +425,7 @@ export const relayedInvoke = (
 ): Promise<ToolResult> => {
   const taken = takeCall(name, input, authority.secrets)
   const release = pendingOn(authority.chain, crossedLabel(authority.target.id))
-  const work = Effect.gen(function* work() {
+  const work = Effect.gen(function* () {
     const { name, args } = yield* Effect.fromResult(taken)
     const full = yield* (yield* RunStore).precheck(authority.target.id, originOf(authority))
     if (holdsSecret(full, undefined, name)) {

@@ -32,7 +32,7 @@ export const appLayer = (logs: string[] = []) =>
 type Requirements = Services | HttpServerRequest.HttpServerRequest | Scope.Scope
 type App = Effect.Effect<HttpServerResponse.HttpServerResponse, never, Requirements>
 
-export const open = Effect.fn(function* open(options: Options = {}, agentId = "assistant") {
+export const open = Effect.fn(function* (options: Options = {}, agentId = "assistant") {
   const { id } = yield* ThreadStore.use((store) => store.createThread({ agentId }))
   const { requestApp }: { requestApp: (options: Options) => App } = yield* Effect.promise(
     () => import("#runtime/server/request.ts")
@@ -45,7 +45,7 @@ export const open = Effect.fn(function* open(options: Options = {}, agentId = "a
   return { id, handle, send, call: (path: string, init?: RequestInit) => send(`${id}/${path}`, init) }
 })
 
-export const credential = Effect.gen(function* credential() {
+export const credential = Effect.gen(function* () {
   const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")
   const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)))
   const hash = [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("")

@@ -37,7 +37,7 @@ const damaged = (caseName: string, key: string, otherKey: string, id: string) =>
   })
 
 const rejectsRow = <A, E extends Error>(read: Effect.Effect<A, E>, forbidden: readonly string[]) =>
-  Effect.gen(function* rejectsRow() {
+  Effect.gen(function* () {
     const result = yield* Effect.result(read)
     expect(result._tag, "row decoder returned unauthenticated text").toBe("Failure")
     if (Result.isFailure(result)) {

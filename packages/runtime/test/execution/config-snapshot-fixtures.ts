@@ -14,7 +14,7 @@ export type Entry = "commandRegistry" | "Registry.layer" | "makeLayer"
 export const entries: readonly Entry[] = ["commandRegistry", "Registry.layer", "makeLayer"]
 
 // Disk modules export the test's actual function objects, so the same callbacks can observe both loaders.
-const projectDirectory = Effect.fnUntraced(function* projectDirectory(setup: ExtendedSetup) {
+const projectDirectory = Effect.fnUntraced(function* (setup: ExtendedSetup) {
   const fs = yield* FileSystem.FileSystem
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-snapshot-" })
   const input = project(setup)
@@ -50,14 +50,14 @@ export const onDisk = <A, E, R, ROut, E2, R2>(
   body: Effect.Effect<A, E, R>,
   stores: Layer.Layer<ROut, E2, R2>
 ) =>
-  Effect.gen(function* onDisk() {
+  Effect.gen(function* () {
     const root = yield* projectDirectory(setup)
     const layer = entry === "commandRegistry" ? commandRegistry(root, 30) : Registry.layer(root)
     const runtime = Layer.provideMerge(supervisorLayer(), stores).pipe(
       Layer.provideMerge(layer),
       Layer.provideMerge(ConfigProvider.layer(config))
     )
-    return yield* Effect.gen(function* onDisk() {
+    return yield* Effect.gen(function* () {
       expect((yield* Registry).issues).toEqual([])
       return yield* body
     }).pipe(Effect.provide(runtime))
@@ -71,7 +71,7 @@ export const fromRegistry = <A, E, R>(
   body: Effect.Effect<A, E, R>,
   stores = inMemory
 ) =>
-  Effect.gen(function* fromRegistry() {
+  Effect.gen(function* () {
     if (entry === "makeLayer") {
       return yield* body.pipe(Effect.provide(makeLayer(setup, { stores, configProvider: config })))
     }
@@ -84,7 +84,7 @@ export const fromRegistry = <A, E, R>(
 // The peer attempts to acquire SQLite's actual lock. This also detects a callback run in a fresh Effect fiber
 // which no longer carries the transaction service of its caller.
 export const lockProbe = (filename: string) =>
-  Effect.gen(function* lockProbe() {
+  Effect.gen(function* () {
     const peer = Context.get(yield* Layer.build(SqliteLive({ filename })), SqlClient)
     yield* peer`PRAGMA busy_timeout=0`
     const run = Effect.runSyncWith(yield* Effect.context<never>())

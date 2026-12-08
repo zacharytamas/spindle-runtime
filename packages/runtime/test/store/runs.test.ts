@@ -54,7 +54,7 @@ describe("ThreadStore", () => {
     it.effect("the run status survives a restart with its since time, including a failed execution_lost status", () =>
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
-          const written = yield* Effect.gen(function* written() {
+          const written = yield* Effect.gen(function* () {
             const store = yield* ThreadStore
             const thread = yield* store.createThread({ agentId: "assistant" })
             yield* TestClock.adjust("1 second")
@@ -65,7 +65,7 @@ describe("ThreadStore", () => {
           }).pipe(Effect.provide(storeAt(filename)))
           expect(written.status).toStrictEqual({ state: "failed", since: 2_000_000, reason: "execution_lost" })
           yield* TestClock.adjust("1 second")
-          const status = yield* Effect.gen(function* status() {
+          const status = yield* Effect.gen(function* () {
             const store = yield* ThreadStore
             return (yield* store.getThread(written.threadId)).status
           }).pipe(Effect.provide(storeAt(filename)))
@@ -243,7 +243,7 @@ describe("ThreadStore", () => {
               )
             const threadId = yield* runCommand(
               new ScriptedProvider([{ text: "turn 1" }]),
-              Effect.gen(function* threadId() {
+              Effect.gen(function* () {
                 const thread = yield* createThread("assistant")
                 // Human-only injection at rest does not increment session_turns.
                 const rest = yield* stateAtRest(thread.id)
@@ -414,7 +414,7 @@ describe("ThreadStore", () => {
                 threadId = thread.id
                 readInside = (messageId) =>
                   runService(
-                    Effect.gen(function* readInside() {
+                    Effect.gen(function* () {
                       const cursors = yield* readCursors(threadId)
                       const msgSeq = yield* messageSeqOf(threadId, messageId)
                       const queueLeft = yield* RunStore.use((r) => r.queueLength(threadId))
@@ -444,7 +444,7 @@ describe("ThreadStore", () => {
                 const runService = Effect.runPromiseWith(services)
                 readInside = (messageId) =>
                   runService(
-                    Effect.gen(function* readInside() {
+                    Effect.gen(function* () {
                       const cursors = yield* readCursors(threadId)
                       const msgSeq = yield* messageSeqOf(threadId, messageId)
                       const queueLeft = yield* RunStore.use((r) => r.queueLength(threadId))
@@ -516,7 +516,7 @@ describe("ThreadStore", () => {
             threadId = thread.id
             readSnapshot = (content, messageId) =>
               runSql(
-                Effect.gen(function* readSnapshot() {
+                Effect.gen(function* () {
                   const cursors = yield* readCursors(threadId)
                   const msgSeq = yield* messageSeqOf(threadId, messageId)
                   return { content, msgSeq, cursorB: cursors?.side_b_delivered_seq }

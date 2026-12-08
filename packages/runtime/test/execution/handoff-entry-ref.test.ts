@@ -36,7 +36,7 @@ const setup = (provider: ScriptedProvider, queue = "billing-public"): ExtendedSe
   prompts: [worker],
 })
 const call = (name: string) => ({ toolCalls: [{ name, arguments: {} }] })
-const transfer = Effect.gen(function* transfer() {
+const transfer = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   const { outcome } = yield* sendMessage(id, "Transfer to billing")
   expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
@@ -60,7 +60,7 @@ describe("Handoff entry reference", () => {
       Effect.gen(function* () {
         const first = new ScriptedProvider([call("billing"), { text: "Ready." }, { text: "Here." }])
         const prompts = [{ ...worker, env: { QUEUE: "billing-public" } }]
-        const id = yield* Effect.gen(function* id() {
+        const id = yield* Effect.gen(function* () {
           const thread = yield* transfer
           const { outcome } = yield* sendMessage(thread, "Second message")
           expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")

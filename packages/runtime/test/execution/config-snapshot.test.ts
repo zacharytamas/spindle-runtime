@@ -22,7 +22,7 @@ const privateSettings = () => {
     "Registry.layer",
     setup(),
     settings.config,
-    Effect.gen(function* privateSettings() {
+    Effect.gen(function* () {
       const user = yield* state
       expect.assert(user.instanceEnv)
       const instance = user.instanceEnv
@@ -59,7 +59,7 @@ const unreadableSlot = () => {
     "Registry.layer",
     input,
     config,
-    Effect.gen(function* unreadableSlot() {
+    Effect.gen(function* () {
       recovered = true
       const user = yield* state
       expect.assert(user.instanceEnv)
@@ -97,7 +97,7 @@ const snapshotAndLiveReads = () => {
     "Registry.layer",
     input,
     config,
-    Effect.gen(function* snapshotAndLiveReads() {
+    Effect.gen(function* () {
       const startup = [...reads]
       Object.assign(values, {
         SNAP_KEY: "key after",
@@ -142,7 +142,7 @@ const discoveredSlot = () => {
     "Registry.layer",
     input,
     settings.config,
-    Effect.gen(function* discoveredSlot() {
+    Effect.gen(function* () {
       settings.close()
       const model = yield* lookup("model", "scripted", undefined)
       expect.assert(model)
@@ -176,7 +176,7 @@ const immediateChild = () => {
     "Registry.layer",
     input,
     settings.config,
-    Effect.gen(function* immediateChild() {
+    Effect.gen(function* () {
       settings.close()
       const root = yield* createThread("assistant")
       const rows = yield* SubagentStore.use((store) => store.list(root.id))

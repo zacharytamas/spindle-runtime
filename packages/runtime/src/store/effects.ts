@@ -52,7 +52,7 @@ const ATTEMPTS = 5
 // Fix round 2, F7 and F8: everything classified for a thread's effects when the caller's transaction reads it, the
 // caller's live set with the thread's classified rows, a crossing's full set, and what its tree's admissions sealed.
 const knownAt = (sql: SqlClient, threadId: string, secrets: ChildSecrets, origin?: WriteOrigin) =>
-  Effect.gen(function* knownAt() {
+  Effect.gen(function* () {
     const known = yield* classifiedAt(sql, threadId, secrets)
     const full = origin && (yield* fullSetOf(sql, origin))
     for (const value of [...(full ?? []), ...(yield* classifiedOf(sql, threadId))]) {
@@ -68,7 +68,7 @@ const noSecrets: ChildSecrets = { values: new Set(), names: new Set() }
 // run's live set, when a run settles, and everything its thread and tree classify, and it is logged once the settlement
 // commits. Fix round 3, F4: the client's afterCommit drops it with a savepoint that rolls back.
 export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string, secrets = noSecrets) =>
-  Effect.gen(function* releaseEffects() {
+  Effect.gen(function* () {
     const spent = yield* sql<{ target: string }>`DELETE FROM effects
       WHERE thread_id = ${threadId} AND flow_id = ${flowId} AND attempts >= ${ATTEMPTS} RETURNING target`
     if (spent.length > 0) {
@@ -87,7 +87,7 @@ const tooLate = "scheduleEffect takes a delay that ends before the latest time S
 // refused too.
 const admission = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("RunStore.scheduleEffect")(
-    function* admission(threadId: string, effect: NewEffect, origin: WriteOrigin, secrets: ChildSecrets) {
+    function* (threadId: string, effect: NewEffect, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) {
@@ -131,7 +131,7 @@ const inspection = ({ sql, selectRun, fence }: Database) => ({
   // Fix round 2, F8: as rule 13 projects a message, a record is redacted with everything the reader knows when it reads,
   // so a name or an argument classified after the row was stored is not returned. The row keeps what it stored.
   scheduledEffects: Effect.fn("RunStore.scheduledEffects")(
-    function* scheduledEffects(threadId: string, name: string | undefined, origin: WriteOrigin, secrets: ChildSecrets) {
+    function* (threadId: string, name: string | undefined, origin: WriteOrigin, secrets: ChildSecrets) {
       const rows = yield* sql<EffectRow>`SELECT id, name, args, scheduled_at, created_at FROM effects
         WHERE thread_id = ${threadId} AND flow_id IS NULL ${name === undefined ? sql.literal("") : sql`AND name = ${name}`}
         ORDER BY scheduled_at, created_at`
@@ -151,7 +151,7 @@ const inspection = ({ sql, selectRun, fence }: Database) => ({
 
   // A claimed row is no longer the caller's to remove, so the answer is false once its run has started.
   removeScheduledEffect: Effect.fn("RunStore.removeScheduledEffect")(
-    function* removeScheduledEffect(threadId: string, id: string, origin: WriteOrigin) {
+    function* (threadId: string, id: string, origin: WriteOrigin) {
       const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
       if (refusal) {
         return yield* refusal
@@ -170,7 +170,7 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
   // The threads with a due effect that a scan may claim, in the tree that holds threadId, or with null in the whole file.
   // Fix round 1, F12: both start from the partial due index, and a tree's scan compares each candidate's stored root, so
   // a poll costs what is due, never the size of the tree.
-  dueEffects: Effect.fn("RunStore.dueEffects")(function* dueEffects(threadId: string | null, holder?: string) {
+  dueEffects: Effect.fn("RunStore.dueEffects")(function* (threadId: string | null, holder?: string) {
     const due = sql`SELECT thread_id FROM effects INDEXED BY effects_due
       WHERE flow_id IS NULL AND scheduled_at <= ${yield* nowMicros}`
     const tree =
@@ -183,7 +183,7 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
   // M2a's direct claim of a thread at rest, which writes its flow into the thread's earliest due effect and counts the
   // attempt (F9). A held tree, a terminated thread, and a running one are not claimed.
   claimEffect: Effect.fn("RunStore.claimEffect")(
-    function* claimEffect(threadId: string, claim: Claim) {
+    function* (threadId: string, claim: Claim) {
       const [row] = yield* runRows(threadId)
       if (row === undefined || row.terminated_at !== null) {
         return undefined
@@ -209,7 +209,7 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
   // classify when the receipt commits, so a value another handle classified during the run is redacted too. A receipt
   // whose row a terminate removed, or another flow claimed, says so and is stale, so its failure is not a problem.
   effectReceipt: Effect.fn("RunStore.effectReceipt")(
-    function* effectReceipt(threadId: string, id: string, flowId: string, secrets: ChildSecrets, warning?: string) {
+    function* (threadId: string, id: string, flowId: string, secrets: ChildSecrets, warning?: string) {
       const consumed = yield* sql`DELETE FROM effects WHERE id = ${id} AND flow_id = ${flowId} RETURNING id`
       if (warning === undefined) {
         return undefined

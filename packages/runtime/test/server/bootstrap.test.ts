@@ -20,7 +20,7 @@ import {
   staged,
 } from "#runtime/test/server/bootstrap-fixtures.ts"
 
-const prepare = Effect.fn(function* prepare(options?: Options) {
+const prepare = Effect.fn(function* (options?: Options) {
   const { gate } = yield* setup
   vi.stubEnv("SPINDLE_GATE_DIR", gate)
   yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()))
@@ -202,7 +202,7 @@ describe("bootstrap atomicity", () => {
 })
 
 const storedText = SqlClient.use((sql) =>
-  Effect.gen(function* storedText() {
+  Effect.gen(function* () {
     const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table'`
     const chunks: string[] = []
     for (const { name } of tables) {

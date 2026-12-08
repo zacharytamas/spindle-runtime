@@ -18,7 +18,7 @@ export class Registry extends Service {
   static readonly layer = (root: string): Layer.Layer<Service, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Registry,
-      Effect.gen(function* layer() {
+      Effect.gen(function* () {
         const [local, npm, api] = yield* Effect.all(
           [loadDirectory(root, importFile), packageDirs(root, "npm"), discoverEndpoints(root, importFile)],
           { concurrency: 3 }

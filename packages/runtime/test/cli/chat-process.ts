@@ -26,7 +26,7 @@ export interface Session extends Pick<Child, "pid" | "exit" | "signal"> {
 }
 
 const launch = (gate: string, words: readonly string[], env: Record<string, string> = {}) =>
-  Effect.gen(function* launch() {
+  Effect.gen(function* () {
     const keys = yield* Queue.unbounded<Uint8Array, Cause.Done>()
     const output = { out: "", err: "" }
     const child = yield* startCommand(
@@ -97,7 +97,7 @@ export const prompt = (session: Session, n: number) =>
 const THREAD = /^spindle: thread ([0-9a-f-]{36})$/m
 
 export const threadOf = (session: Session) =>
-  Effect.gen(function* threadOf() {
+  Effect.gen(function* () {
     // A terminal can wrap the line in color codes, so the id is read from what the screen showed.
     const text = () => screen(`${session.err()}\n${session.out()}`)
     yield* until(
@@ -172,7 +172,7 @@ export const queuedIn = (db: string, thread: string) =>
 
 // The provider requests that the gated model recorded, as the process ids that made them.
 export const requesters = (gate: string) =>
-  Effect.gen(function* requesters() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     return (yield* fs.readDirectory(gate))
       .filter((name) => name.startsWith("request-"))
@@ -180,7 +180,7 @@ export const requesters = (gate: string) =>
   })
 
 export const requestOf = (gate: string, pid: number, n: number) =>
-  Effect.gen(function* requestOf() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const text = yield* fs.readFileString(path.join(gate, `request-${pid}-${n}.json`))

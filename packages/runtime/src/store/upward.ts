@@ -108,7 +108,7 @@ const entryOf =
     now: number,
     attachments: readonly AttachmentRef[] = []
   ) =>
-    Effect.gen(function* entryOf() {
+    Effect.gen(function* () {
       const role = link.side === "a" ? "user" : "assistant"
       const input = { role, content: stored(content), silent: true, ...(attachments.length > 0 && { attachments }) }
       const policy = yield* codeMessage(input, secrets, { subagent_id: childId })
@@ -130,7 +130,7 @@ const lastReply = (sql: SqlClient, childId: string, reply: NonNullable<UpwardFac
 // A settlement with no facts never quotes a reply, because it has no live set to redact one with.
 const textOf =
   (sql: SqlClient) => (childId: string, released: Released, facts: UpwardFacts | undefined, note: string) =>
-    Effect.gen(function* textOf() {
+    Effect.gen(function* () {
       if (released.session.kind !== "close") {
         return `Subagent (reference: ${childId}) failed to start:${body(facts?.error)}`
       }
@@ -143,7 +143,7 @@ const textOf =
 // R1: a close copies its result attachments only when someone receives them, the live parent's implicit entry or a
 // wait bound to the closing session. It resolves the whole list first, then copies it or degrades to a note.
 const resultFiles = (sql: SqlClient, childId: string, parent: Link, released: Released, facts?: UpwardFacts) =>
-  Effect.gen(function* resultFiles() {
+  Effect.gen(function* () {
     const items = facts?.attachments ?? []
     if (released.session.kind !== "close" || items.length === 0 || parent.terminated_at !== null) {
       return noFiles
@@ -177,7 +177,7 @@ export const upward = (db: Database) => {
     facts: UpwardFacts | undefined,
     woke: ((parentId: string) => void) | undefined
   ) =>
-    Effect.gen(function* settled() {
+    Effect.gen(function* () {
       if (released.session.kind !== "close" && !released.failedStart) {
         return
       }
@@ -216,7 +216,7 @@ export const upward = (db: Database) => {
   // Rule 40 and finding 10: a standalone notification commits when it is called, fenced on the child's own origin
   // first and again last. It returns the parent to claim, or nothing when it wrote nothing.
   const notifyParent = Effect.fn("RunStore.notifyParent")(
-    function* notifyParent(childId: string, content: string, origin: WriteOrigin, known: ChildSecrets) {
+    function* (childId: string, content: string, origin: WriteOrigin, known: ChildSecrets) {
       const row = yield* selectRun(childId)
       const refusal = yield* fence(childId, row, origin)
       if (refusal) {

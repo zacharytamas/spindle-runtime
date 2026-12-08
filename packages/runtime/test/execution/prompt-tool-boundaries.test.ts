@@ -82,7 +82,7 @@ const stallingStreamProvider = (
     generate: scripted.generate.bind(scripted),
     stream: async (request) => {
       onStart(request.signal, request)
-      return (async function* stream(): AsyncGenerator<ProviderStreamChunk> {
+      return (async function* (): AsyncGenerator<ProviderStreamChunk> {
         for (const chunk of initialChunks) {
           yield chunk
         }

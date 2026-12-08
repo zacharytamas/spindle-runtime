@@ -19,7 +19,7 @@ import {
   referenceOpen,
 } from "#runtime/test/store/sealed-fixtures.ts"
 
-const legacy = Effect.gen(function* legacy() {
+const legacy = Effect.gen(function* () {
   const sql = yield* SqlClient
   yield* openPreM4
   yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('old','assistant','{}',0)`
@@ -162,7 +162,7 @@ describe("activated backups", () => {
 // across the cutover, so its plain text sits in the WAL as well as the main file. The pre-M4 upsert overwrote the first
 // half, so the file also holds bytes of values that no row holds any more.
 const markers = Array.from({ length: 384 }, () => crypto.randomUUID())
-const legacyPages = Effect.gen(function* legacyPages() {
+const legacyPages = Effect.gen(function* () {
   const sql = yield* SqlClient
   yield* openPreM4
   yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('old','assistant','{}',0)`
@@ -175,7 +175,7 @@ const final = Array.from({ length: 256 }, (_, i) => ({ name: `V${i}`, marker: ma
 
 // Every marker found in the main file or the WAL, read as a copy of the database would read them.
 const leaked = (db: string) =>
-  Effect.gen(function* leaked() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const found: string[] = []
     for (const file of [db, `${db}-wal`]) {
@@ -193,7 +193,7 @@ const leaked = (db: string) =>
   })
 
 const readsBack = (db: string, key: string) =>
-  Effect.gen(function* readsBack() {
+  Effect.gen(function* () {
     const rows = yield* ThreadStore.use((s) => s.listEnv("old")).pipe(Effect.provide(opened(db, key)))
     expect(rows).toHaveLength(256)
     for (const { name, marker } of final) {

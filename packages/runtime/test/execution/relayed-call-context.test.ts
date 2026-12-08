@@ -148,7 +148,7 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
   })
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const store = yield* ThreadStore
       return {
         ...store,
@@ -209,14 +209,14 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
   const published: Effect.Success<ReturnType<typeof paths>>[] = []
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const sql = yield* SqlClient
       const runs = yield* RunStore
       return {
         ...runs,
         returnResult: (...args: Parameters<typeof runs.returnResult>) =>
           Effect.onExit(runs.returnResult(...args), () =>
-            Effect.gen(function* returnResult() {
+            Effect.gen(function* () {
               published.push(yield* paths(args[2]).pipe(Effect.provideService(SqlClient, sql), Effect.orDie))
             })
           ),
@@ -346,7 +346,7 @@ for (const stage of [
     )
     const services = Layer.effect(
       ThreadStore,
-      Effect.gen(function* services() {
+      Effect.gen(function* () {
         const threads = yield* ThreadStore
         return {
           ...threads,
@@ -565,7 +565,7 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
       const stores = Layer.merge(
         Layer.effect(
           RunStore,
-          Effect.gen(function* stores() {
+          Effect.gen(function* () {
             const runs = yield* RunStore
             return {
               ...runs,
@@ -582,7 +582,7 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
         ),
         Layer.effect(
           MessageStore,
-          Effect.gen(function* stores() {
+          Effect.gen(function* () {
             const messages = yield* MessageStore
             const sql = yield* SqlClient
             return {
@@ -667,7 +667,7 @@ const shiftedClock = (base: Clock.Clock) => {
 // sits on a sibling of the invoked tool or on the invoked tool itself. The tool is never entered, and the child stays
 // usable.
 const defaultCrossesDeadline = (installedOn: "sibling" | "invoked tool") =>
-  Effect.gen(function* defaultCrossesDeadline() {
+  Effect.gen(function* () {
     const { clock, shift } = shiftedClock(yield* Clock.Clock)
     let active = false
     let afterDeadline = 0
@@ -708,7 +708,7 @@ const defaultCrossesDeadline = (installedOn: "sibling" | "invoked tool") =>
       },
     })
     const tools = installedOn === "sibling" ? { sibling, work, relay } : { work, relay }
-    yield* Effect.gen(function* defaultCrossesDeadline() {
+    yield* Effect.gen(function* () {
       const { root, ref, own } = yield* family
       expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toStrictEqual(ok("done"))
       yield* Effect.promise(() => root.invokeTool("relay", {}))
@@ -778,7 +778,7 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
           },
         })
         const { setup } = treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { work } })
-        return Effect.gen(function* exercise() {
+        return Effect.gen(function* () {
           const { root, own, ref } = yield* family
           const write = root.injectMessage({ role: "user", content: "request" })
           try {
@@ -893,7 +893,7 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
       const stores = Layer.merge(
         Layer.effect(
           RunStore,
-          Effect.gen(function* stores() {
+          Effect.gen(function* () {
             const runs = yield* RunStore
             return {
               ...runs,
@@ -911,7 +911,7 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
         ),
         Layer.effect(
           ThreadStore,
-          Effect.gen(function* stores() {
+          Effect.gen(function* () {
             const threads = yield* ThreadStore
             const failure = new SqlError({
               reason: new UnknownError({ cause: new Error("unavailable"), message: "setup read failed" }),
@@ -1004,7 +1004,7 @@ for (const handles of ["one handle", "two handles"] as const) {
       // identifier even when there is no row to change.
       const readGates = Layer.effect(
         RunStore,
-        Effect.gen(function* readGates() {
+        Effect.gen(function* () {
           const runs = yield* RunStore
           return {
             ...runs,
@@ -1022,12 +1022,12 @@ for (const handles of ["one handle", "two handles"] as const) {
       )
       const writes = Layer.effect(
         ThreadStore,
-        Effect.gen(function* writes() {
+        Effect.gen(function* () {
           const threads = yield* ThreadStore
           return {
             ...threads,
             setValue: (thread, key, _value, origin) =>
-              Effect.gen(function* setValue() {
+              Effect.gen(function* () {
                 const first = key === "older"
                 const point = first ? olderAtCommit : newerAtCommit
                 point.release()
@@ -1101,12 +1101,12 @@ for (const timing of ["before the gate", "before the commit"] as const) {
     // acknowledgement is the only data that transaction can persist.
     const stores = Layer.effect(
       ThreadStore,
-      Effect.gen(function* stores() {
+      Effect.gen(function* () {
         const threads = yield* ThreadStore
         return {
           ...threads,
           setValue: (...args: Parameters<typeof threads.setValue>) =>
-            Effect.gen(function* setValue() {
+            Effect.gen(function* () {
               if (args[1] === "retained") {
                 atWrite.release()
                 yield* Effect.promise(() => proceed.opened)
@@ -1120,7 +1120,7 @@ for (const timing of ["before the gate", "before the commit"] as const) {
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { id, ref, root, own, live } = yield* family
-      const handoff = Effect.gen(function* handoff() {
+      const handoff = Effect.gen(function* () {
         expect(yield* Effect.promise(() => root.invokeTool("successor", {}))).toMatchObject({ status: "success" })
         expect((yield* row(id))?.agent_id).toBe("successor")
         const current = yield* stateAtRest(id)
@@ -1186,12 +1186,12 @@ it.effect("C41: the same source agent's current handoff entry supplies its commi
   }
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const threads = yield* ThreadStore
       return {
         ...threads,
         setValue: (thread, key, _value, origin) =>
-          Effect.gen(function* setValue() {
+          Effect.gen(function* () {
             if (key === "pending") {
               atCommit.release()
               yield* Effect.promise(() => proceed.opened)
@@ -1243,7 +1243,7 @@ it.effect("control C41: same-named agents in separate registries apply their own
           })
         : p
     )
-    return Effect.gen(function* checkRegistry() {
+    return Effect.gen(function* () {
       const { live, own } = yield* family
       // Both stores contain the same text-typed names and values. Only the registry distinguishes them.
       yield* Effect.promise(async () => {

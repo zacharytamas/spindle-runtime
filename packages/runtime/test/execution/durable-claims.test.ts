@@ -24,7 +24,7 @@ const replies = (id: string) =>
     stored.messages.filter((m) => m.role === "assistant" && m.tool_calls == null).map((m) => m.content)
   )
 const childOf = (root: string) =>
-  Effect.gen(function* childOf() {
+  Effect.gen(function* () {
     const child = (yield* seedChild(root)).id
     yield* SqlClient.use((sql) => sql`UPDATE threads SET initialized_at=1 WHERE id=${child}`)
     return child
@@ -176,7 +176,7 @@ describe("fix round 2, what a claim runs with", () => {
       const sending = yield* Effect.forkChild(supervisor.send(root, "install", { secrets: printing }))
       yield* Effect.promise(() => entered.opened)
       const links = (marker: string) =>
-        Effect.gen(function* links() {
+        Effect.gen(function* () {
           const { state } = yield* atRest(child, supervisor.control(child.id), {
             learn: false,
             secrets: new Set([marker]),

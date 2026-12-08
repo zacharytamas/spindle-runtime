@@ -67,7 +67,7 @@ export const isolateDefinitionLoads = <A, E, R>(
   Effect.acquireUseRelease(
     Effect.sync(() => listen(seconds)),
     ({ evaluate, faults, exits }) =>
-      Effect.gen(function* isolateDefinitionLoads() {
+      Effect.gen(function* () {
         const value = yield* Effect.provideService(load, DefinitionLoad, evaluate)
         yield* Effect.promise(() => delay(0))
         for (const [cause, file] of exits) {

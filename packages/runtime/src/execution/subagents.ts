@@ -142,7 +142,7 @@ const validatedOf = (output: unknown, name: string) =>
 
 // Rule 13: arguments are checked against the child's side A requiredSchema when the call runs. The schema is user code,
 // so it runs under the tool time limit and the inherited deadline, as an ordinary tool's validation does.
-const checkArguments = Effect.fnUntraced(function* checkArguments(
+const checkArguments = Effect.fnUntraced(function* (
   context: ToolContext,
   child: Loaded<AgentDefinition>,
   name: string,
@@ -314,7 +314,7 @@ const immediateTree = (
 // the parent's classification at commit, so none reaches the child or its registry entry in plain text (review finding
 // 11, fix round 2). Rule 50: the files its caller named cross from the caller's tree in the create's transaction. Rules
 // 46 and 61: the transferred values go to the child verbatim, and its immediate tree spawns in the same transaction.
-export const childRow = Effect.fnUntraced(function* childRow(
+export const childRow = Effect.fnUntraced(function* (
   frame: CreateFrame,
   { name: relationship, declared }: Relationship,
   child: Loaded<AgentDefinition, "agent">,
@@ -362,7 +362,7 @@ export const childRow = Effect.fnUntraced(function* childRow(
 // Review findings 2 and 7: a fresh child's transfers read the parent's rows through the create's transaction, so a value
 // committed while the arguments were validated is the one the child gets.
 // Server rule 44: the direct edge records its names and misses in the frame's graph instead of refusing.
-export const transfersAt = Effect.fnUntraced(function* transfersAt(
+export const transfersAt = Effect.fnUntraced(function* (
   sql: SqlClient,
   frame: CreateFrame,
   { name, declared }: Relationship,
@@ -434,7 +434,7 @@ const rowPolicy = (
   const crossed = context.crossing?.call
   const frame = frameOf(call)
   return (singleton: string | undefined, sql: SqlClient) =>
-    Effect.gen(function* rowPolicy() {
+    Effect.gen(function* () {
       const full = crossed ? yield* fullSetAt(crossed, sql) : []
       const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(full), names: frame.secrets.names })
       // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
@@ -462,7 +462,7 @@ const rowPolicy = (
 // redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
 // Rules 16 and 31 and review R7: a blocking call's transaction also inserts its wait, and may continue the live
 // singleton instead of creating one. A blocking create returns its wait's answer.
-const commitChild = Effect.fnUntraced(function* commitChild(
+const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: Relationship,
   child: Loaded<AgentDefinition, "agent">,
@@ -503,7 +503,7 @@ const commitChild = Effect.fnUntraced(function* commitChild(
   return yield* watching(wait, reference, Effect.andThen(started, answer))
 })
 
-const createChild = Effect.fnUntraced(function* createChild(call: LifecycleCall, input: unknown) {
+const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {
   const parsed = inputOf(createInput, "subagent_create", input)
   if (Result.isFailure(parsed)) {
     return parsed.failure
@@ -566,7 +566,7 @@ const createChild = Effect.fnUntraced(function* createChild(call: LifecycleCall,
 })
 
 // Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
-const messageChild = Effect.fnUntraced(function* messageChild(call: LifecycleCall, input: unknown) {
+const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {
   const { context } = call
   const parsed = inputOf(messageInput, "subagent_message", input)
   if (Result.isFailure(parsed)) {
@@ -606,7 +606,7 @@ const messageChild = Effect.fnUntraced(function* messageChild(call: LifecycleCal
 })
 
 // Rule 12: the caller's view of the registry, in creation order.
-const listChildren = Effect.fnUntraced(function* listChildren(call: LifecycleCall) {
+const listChildren = Effect.fnUntraced(function* (call: LifecycleCall) {
   const names = new Set(call.view.map((relationship) => relationship.name))
   const rows = yield* (yield* SubagentStore).list(call.context.thread.id)
   return success(
@@ -625,7 +625,7 @@ const listChildren = Effect.fnUntraced(function* listChildren(call: LifecycleCal
   )
 })
 
-const runLifecycle = Effect.fnUntraced(function* runLifecycle(
+const runLifecycle = Effect.fnUntraced(function* (
   context: ToolContext,
   tool: LifecycleTool,
   input: unknown,

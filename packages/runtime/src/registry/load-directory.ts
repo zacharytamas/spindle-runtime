@@ -16,7 +16,7 @@ const exportsNoDefinition = (value: unknown) =>
     Object.getPrototypeOf(value) === Object.prototype &&
     Reflect.ownKeys(value).length === 0)
 
-const loadDefault = Effect.fn(function* loadDefault(
+const loadDefault = Effect.fn(function* (
   kind: Kind,
   file: string,
   module: ReturnType<ImportFile>,
@@ -37,7 +37,7 @@ const loadDefault = Effect.fn(function* loadDefault(
   return yield* new LoadError({ issues: [issue("definition_export_missing", file, "", message)] })
 })
 
-export const loadDirectory = Effect.fn("loadDirectory")(function* loadDirectory(root: string, importFile: ImportFile) {
+export const loadDirectory = Effect.fn("loadDirectory")(function* (root: string, importFile: ImportFile) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const definitions: Discovered[] = []
@@ -59,7 +59,7 @@ export const loadDirectory = Effect.fn("loadDirectory")(function* loadDirectory(
   }
   const directories = yield* Effect.forEach(
     KINDS,
-    Effect.fn(function* directories(kind) {
+    Effect.fn(function* (kind) {
       const dir = path.join(agentsDir, pluralKind(kind))
       const entries = (yield* exists(dir)) ? yield* Effect.result(fs.readDirectory(dir)) : Result.succeed([])
       return { kind, dir, entries }

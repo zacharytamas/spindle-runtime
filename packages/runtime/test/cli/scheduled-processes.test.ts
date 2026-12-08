@@ -21,13 +21,13 @@ import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 const claims = (f: Effect.Success<typeof prepare>, id: string) =>
   query(f.db, "SELECT flow_id,attempts FROM effects WHERE id=?", [id])
 
-const force = Effect.fn(function* force(f: Effect.Success<typeof prepare>) {
+const force = Effect.fn(function* (f: Effect.Success<typeof prepare>) {
   const cmd = yield* spindle(f.gate, ["recover", f.thread, "--force", "--db", f.db])
   expect(yield* cmd.exit, cmd.err.join("\n")).toBe(0)
 })
 
 const competingWorkers = () =>
-  Effect.gen(function* competingWorkers() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const a = yield* listen(f)
     const b = yield* listen(f)
@@ -40,7 +40,7 @@ const competingWorkers = () =>
     // With the winner stopped, the peer must actually poll and complete unrelated work.
     yield* whileFrozen(
       winner.cli,
-      Effect.gen(function* competingWorkers() {
+      Effect.gen(function* () {
         const { id: other } = yield* ThreadStore.use((s) => s.createThread({ agentId: "assistant" })).pipe(
           Effect.provide(storeAt(f.db))
         )
@@ -58,12 +58,12 @@ const competingWorkers = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const forcedRecovery = () =>
-  Effect.gen(function* forcedRecovery() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const owner = yield* listen(f)
     const old = yield* whileFrozen(
       owner.cli,
-      Effect.gen(function* old() {
+      Effect.gen(function* () {
         const claim = yield* claimBeforeEntry(f, owner.cli.pid).pipe(Effect.provide(storeAt(f.db)))
         yield* force(f)
         expect(yield* query(f.db, "SELECT run_state,run_reason FROM threads WHERE id=?", [f.thread])).toEqual([
@@ -82,7 +82,7 @@ const forcedRecovery = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const staleSettlement = () =>
-  Effect.gen(function* staleSettlement() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const old = yield* listen(f)
     const id = yield* schedule(f, { hold: true })
@@ -116,7 +116,7 @@ const staleSettlement = () =>
 
 // Rule 38 and defect 14: a listening worker makes the first claim, so the replay counts the attempt it spent.
 const lostReceipt = () =>
-  Effect.gen(function* lostReceipt() {
+  Effect.gen(function* () {
     const f = yield* prepare
     const owner = yield* listen(f)
     const id = yield* schedule(f, { hold: true })

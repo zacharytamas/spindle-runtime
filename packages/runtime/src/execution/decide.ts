@@ -108,7 +108,7 @@ const screenSet = (state: DecisionState, origin: WriteOrigin) =>
 // package code chose and so has no origin (brief decision 1). Fix round 2, F1: a row's origin is the thread that chose its
 // value, which propagation and transfer keep, or null when it cannot be told.
 const slotValue = (secrets: Secrets, slot: Record<string, unknown>, origin: WriteOrigin) =>
-  Effect.gen(function* slotValue() {
+  Effect.gen(function* () {
     const name = slot.defaultEnv
     if (typeof name === "string") {
       const row = yield* secrets.threadEnv(name, origin)
@@ -129,7 +129,7 @@ const oneOrigin = (origins: readonly (string | null)[]) =>
   origins.length < 2 || (!origins.includes(null) && new Set(origins).size === 1)
 
 // Rule 28's exception: the factory arrives with its call, so its slots are read live here, outside any transaction.
-const resolveSlots = Effect.fnUntraced(function* resolveSlots(
+const resolveSlots = Effect.fnUntraced(function* (
   factory: DecisionProviderFactory,
   secrets: Secrets,
   origin: WriteOrigin
@@ -280,7 +280,7 @@ const receipt = <Q extends DecisionQuestions>(
 }
 
 const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: WriteOrigin, options: DecideOptions<Q>) =>
-  Effect.gen(function* decision() {
+  Effect.gen(function* () {
     const secrets = yield* learned(state, origin)
     const config = yield* resolveSlots(options.provider, secrets, origin)
     const values = yield* screenSet(state, origin)

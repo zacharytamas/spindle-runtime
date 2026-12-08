@@ -35,7 +35,7 @@ const draftOf = (input: QueuedMessage): NewMessage => ({
 
 // Synthetic calls use the owning side’s role and hooks. A handler has no result prompt.
 export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queued & { readonly kind: "tool" }) =>
-  Effect.gen(function* runQueuedTool() {
+  Effect.gen(function* () {
     const registry = yield* Registry
     const { turn, toolContext, write } = side
     const { record, observe, redact } = thread
@@ -127,7 +127,7 @@ export function queueRecipient(sides: AgentSides, entry: Queued | undefined) {
   return target.kind === "human" ? sides[otherSide(target.side)] : target
 }
 
-export const deliverQueued = Effect.fnUntraced(function* deliverQueued(
+export const deliverQueued = Effect.fnUntraced(function* (
   thread: ThreadScope,
   entry: Queued & { kind: "message" },
   deliveredTo?: "a" | "b"
@@ -150,7 +150,7 @@ export const deliverQueued = Effect.fnUntraced(function* deliverQueued(
 // Runtime section 3 step 1 and section 9: queued work enters in arrival order, one entry at a time, and each entry
 // leaves the queue in the transaction that stores what it delivers. The result says whether the prompt side got
 // something to act on: a queued tool, or a message from the other side's perspective.
-export const drainQueue = Effect.fnUntraced(function* drainQueue(side: SideScope, thread: ThreadScope) {
+export const drainQueue = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope) {
   const { record, run, delivery } = thread
   let drained = false
   let prompted = false

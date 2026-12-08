@@ -30,7 +30,7 @@ const storedArgs = (context: ToolContext, row: ClaimedEffect, schema: ToolArgs, 
 // Rule 38: how one attempt ended, as the end of its warning. Undefined when the run stopped before the handler, which
 // leaves the row for the settlement to release. Fix round 1, F10: validation and the handler share one deadline, as a
 // tool's do, so a validator that outlasts the timeout ends the attempt and the handler never starts.
-const attempt = Effect.fnUntraced(function* attempt(row: ClaimedEffect, context: ToolContext) {
+const attempt = Effect.fnUntraced(function* (row: ClaimedEffect, context: ToolContext) {
   const target = effectNamed(yield* Registry, row.target, { type: "global" }, false)
   if (target === undefined) {
     return "is no longer defined."
@@ -70,7 +70,7 @@ const attempt = Effect.fnUntraced(function* attempt(row: ClaimedEffect, context:
 // carries this flow, so a stale run never consumes a replacement's claim.
 export const effectExecution = (row: ClaimedEffect) =>
   directExecution({ name: row.target, args: {}, from: undefined, writeCall: undefined }, (context) =>
-    Effect.gen(function* effectExecution() {
+    Effect.gen(function* () {
       const ending = yield* attempt(row, context)
       if (ending === undefined) {
         return

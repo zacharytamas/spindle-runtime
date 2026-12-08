@@ -21,7 +21,7 @@ type HandlerExecutionOptions = ExecutionOptions & { readonly turnCap?: number }
 const countingStore = (reads: { count: number }) =>
   Layer.effect(
     MessageStore,
-    Effect.gen(function* countingStore() {
+    Effect.gen(function* () {
       const store = yield* MessageStore
       return MessageStore.of({
         ...store,
@@ -40,7 +40,7 @@ const runHandler = (
   options?: HandlerExecutionOptions,
   defaults?: HandlerExecutionOptions
 ) =>
-  Effect.gen(function* runHandler() {
+  Effect.gen(function* () {
     const thread = yield* createThread(setup.agent?.name ?? "relay")
     const delivery = yield* sendMessage(thread.id, content, options as ExecutionOptions)
     return { threadId: thread.id, delivery, outcome: delivery.outcome as HandlerRunOutcome | undefined }
@@ -197,7 +197,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     () =>
       Effect.gen(function* () {
         const measure = (seedCount: number) =>
-          Effect.gen(function* measure() {
+          Effect.gen(function* () {
             const reads = { count: 0 }
             let totalSql = 0
             const observeSql: Statement.Transformer = (statement) => {

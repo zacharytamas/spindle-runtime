@@ -158,7 +158,7 @@ export const withOutput = <A, E, R>(body: (output: Output) => Effect.Effect<A, E
 
 // echo is false while a named thread's stored secrets are unknown: the message then names the flag and echoes nothing.
 const loadScript = (file: string, echo: boolean) =>
-  Effect.gen(function* loadScript() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const text = yield* fs
       .readFileString(file)
@@ -183,7 +183,7 @@ const loadScript = (file: string, echo: boolean) =>
 // note rule 33: the key comes from the settings record a registry-backed command took at startup. A command without a
 // registry reads the two settings here, once.
 const databaseLayers = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
-  Effect.gen(function* databaseLayers() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const problem = (cause: string) => fail(`cannot open the database ${filename}: ${cause}`)
@@ -288,7 +288,7 @@ export const deliveryFlags = {
   ),
 }
 
-const toolTimeoutFor = Effect.fnUntraced(function* toolTimeoutFor(values: readonly string[], echo: boolean) {
+const toolTimeoutFor = Effect.fnUntraced(function* (values: readonly string[], echo: boolean) {
   if (values.length === 0) {
     return undefined
   }
@@ -356,7 +356,7 @@ export const registryDatabase = <A, E, R>(
   open: (filename: string, settings: Configuration["settings"], projectRoot: string) => Layer.Layer<A, E, R>
 ) =>
   Layer.unwrap(
-    Effect.gen(function* registryDatabase() {
+    Effect.gen(function* () {
       const { configuration } = yield* Registry
       // Audit finding 9: a root that cannot be resolved opens nothing, so no other path is ever recorded.
       const canonical = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(root)).pipe(
@@ -375,7 +375,7 @@ const ownerSides = (owner: Parameters<typeof prepareSides>[0], stored: Thread | 
   )
 
 export const definitionErrors = (root: string) =>
-  Effect.gen(function* definitionErrors() {
+  Effect.gen(function* () {
     const { issues } = yield* validate
     const errors = issues.filter((issue) => issue.severity === "error")
     for (const issue of errors) {
@@ -420,7 +420,7 @@ export const withProject = <A, E, R>(
   body: (role: Message["role"], filename: string, known: Secrets) => Effect.Effect<A, E, R>,
   own: ProcessOptions = {}
 ) =>
-  Effect.gen(function* withProject() {
+  Effect.gen(function* () {
     const path = yield* Path.Path
     const root = path.resolve(dir)
     const filename = db === ":memory:" ? db : path.resolve(db)
@@ -432,7 +432,7 @@ export const withProject = <A, E, R>(
     // Quality review, finding 7: the command opens its database once, at its first use, and every later step uses it.
     const built = yield* Effect.cached(Layer.build(registryDatabase(filename, root, openDatabase)))
     // M4-3b fix round 4: a thread lives only in a database that already exists, so a command that names one creates none.
-    const prepareDatabase = Effect.gen(function* prepareDatabase() {
+    const prepareDatabase = Effect.gen(function* () {
       if (threadId === undefined) {
         return
       }
@@ -442,11 +442,11 @@ export const withProject = <A, E, R>(
       }
       known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(yield* built))
     })
-    const ownerOf = Effect.fnUntraced(function* ownerOf(id: string) {
+    const ownerOf = Effect.fnUntraced(function* (id: string) {
       const owner = ThreadStore.use((store) => store.getThread(id)).pipe(Effect.provide(yield* built))
       return yield* Effect.catchTag(owner, "ThreadNotFound", () => fail(`no thread ${id} in ${filename}`))
     })
-    return yield* Effect.gen(function* withProject() {
+    return yield* Effect.gen(function* () {
       yield* learnRegistrySecrets(known)
       const requested = "agent" in target ? yield* lookup("agent", target.agent, undefined) : undefined
       // M4-3b final check: the flags are checked before the database opens, because opening it migrates a legacy file

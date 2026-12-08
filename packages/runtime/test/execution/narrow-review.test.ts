@@ -32,7 +32,7 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // A state at rest whose live secret set is the one given, so a test can stand in for code that learns a value.
 const stateWith = (threadId: string, secrets: Set<string>) =>
-  Effect.gen(function* stateWith() {
+  Effect.gen(function* () {
     const thread = yield* ThreadStore.use((store) => store.getThread(threadId))
     const control = (yield* ThreadSupervisor).control(threadId)
     return (yield* atRest(thread, control, { learn: false, secrets })).state

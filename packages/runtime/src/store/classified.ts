@@ -14,7 +14,7 @@ const rootOf = (sql: SqlClient, threadId: string) =>
   )
 
 export const classify = (sql: SqlClient, threadId: string, values: ReadonlySet<string>) =>
-  Effect.gen(function* classify() {
+  Effect.gen(function* () {
     if (values.size === 0) {
       return
     }

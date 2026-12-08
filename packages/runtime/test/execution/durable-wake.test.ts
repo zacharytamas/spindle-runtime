@@ -26,7 +26,7 @@ import { row, settled } from "#runtime/test/execution/tree-fixtures.ts"
 const thread = ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
 
 const recoverOutsideAdmission = () =>
-  Effect.gen(function* recoverOutsideAdmission() {
+  Effect.gen(function* () {
     const { gate, db, at } = yield* setup
     const flags = [...queueFixtureArgs, "--db", db]
     yield* touch(at("hold-model"))
@@ -45,7 +45,7 @@ const recoverOutsideAdmission = () =>
     ])
     expect(yield* admit.exit, admit.err.join("\n")).toBe(0)
     const provider = new ScriptedProvider([{ text: "successor reply" }])
-    yield* Effect.gen(function* recoverOutsideAdmission() {
+    yield* Effect.gen(function* () {
       const sql = yield* SqlClient
       yield* sql`CREATE TEMP TABLE successor_claims(flow_id TEXT)`
       yield* sql`CREATE TEMP TRIGGER count_claims AFTER UPDATE OF flow_id ON threads
@@ -87,7 +87,7 @@ const parkAtCap = () => {
     },
   })
   const provider = new ScriptedProvider([{ toolCalls: [{ name: "queue", arguments: {} }] }, { text: "outside reply" }])
-  return Effect.gen(function* parkAtCap() {
+  return Effect.gen(function* () {
     const { id } = yield* thread
     const peer = yield* thread
     const supervisor = yield* ThreadSupervisor
@@ -136,7 +136,7 @@ describe("durable wake", () => {
       const { id } = yield* thread
       const state = yield* stateAtRest(id)
       const sql = yield* SqlClient
-      const failure = Effect.gen(function* failure() {
+      const failure = Effect.gen(function* () {
         yield* settled(id)
         const failed = yield* row(id)
         yield* polls

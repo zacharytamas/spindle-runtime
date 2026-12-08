@@ -178,7 +178,7 @@ describe("bootstrap deadline", () => {
       const boot = yield* app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       expect(boot.status).toBe(201)
       const limit = `did not settle within ${Duration.format(Duration.millis(50))}`
-      const cut = Effect.gen(function* cut() {
+      const cut = Effect.gen(function* () {
         while (!logs.some((line) => line.includes("Hook stuck") && line.includes(limit))) {
           yield* Effect.sleep("20 millis")
         }

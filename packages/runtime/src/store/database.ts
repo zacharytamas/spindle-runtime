@@ -170,7 +170,7 @@ export const queueHead = (sql: SqlClient, threadId: string) =>
 // The one insert of a queue row, a Database helper and never a store member (store/unfenced.test.ts). Ownership decision
 // 7: a new entry lets a thread whose start failed try again, so a delivery to a parent whose start failed does too.
 const enqueue = (sql: SqlClient) => (threadId: string, entry: QueueEntry, wake: boolean, now: number) =>
-  Effect.gen(function* enqueue() {
+  Effect.gen(function* () {
     yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
     const payload = yield* json("the queue entry", queuePayload(entry))
     const rows = yield* sql<QueueRow>`
@@ -190,7 +190,7 @@ export const database = (sql: SqlClient) => {
   const selectRun = (threadId: string) => Effect.flatMap(runRows(threadId), (rows) => requireThread(threadId, rows))
   // Node truncates TEXT at a NUL. Compare the complete stored identifiers on both drivers.
   const openCalls = (caller: { seq: number; tool_calls: MessageRow["tool_calls"] }) =>
-    Effect.gen(function* openCalls() {
+    Effect.gen(function* () {
       const answered = yield* sql<{
         id: Uint8Array
       }>`SELECT CAST(tool_call_id AS BLOB) AS id FROM messages WHERE caller_seq = ${caller.seq}`
@@ -208,7 +208,7 @@ export const database = (sql: SqlClient) => {
     origin: WriteOrigin,
     operation?: "insert"
   ) =>
-    Effect.gen(function* fence() {
+    Effect.gen(function* () {
       const refusal = authorize(threadId, row, origin, operation)
       if ((refusal && refusal._tag !== "ThreadTerminated") || origin.kind !== "handle") {
         return refusal
@@ -241,7 +241,7 @@ export const database = (sql: SqlClient) => {
   // Design note rule 2: the transaction that takes an entry for a run opens a session when none is open, and records
   // that this run took part. Called before the take's insert, so the next sequence is still above every message.
   const takePart = (threadId: string, flowId: string) =>
-    Effect.gen(function* takePart() {
+    Effect.gen(function* () {
       yield* sql`UPDATE subagents SET status_text = NULL
         WHERE reference = ${threadId} AND EXISTS (SELECT 1 FROM threads WHERE id = ${threadId} AND session_id IS NULL)`
       yield* sql`UPDATE threads SET session_id = coalesce(session_id, ${crypto.randomUUID()}),

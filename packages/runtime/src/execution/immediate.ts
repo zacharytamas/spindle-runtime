@@ -73,7 +73,7 @@ type SideConfig = AgentDefinition["sideA"]
 // R2: the parent's transfers are seeded before its flags, hints and relationships are read, and its declarations
 // classify what it holds as a run would. Design note rule 28: the declarations are its agent's facts, which an
 // exemption filters, so the create's transaction derives nothing.
-const parentSecrets = Effect.fnUntraced(function* parentSecrets(parent: Parent, exempt?: SecretExemption) {
+const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: SecretExemption) {
   const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
   const secrets: Secrets = {
     ...newSecrets(new Set(parent.known), exempt),
@@ -98,7 +98,7 @@ const parentSecrets = Effect.fnUntraced(function* parentSecrets(parent: Parent, 
 })
 
 // Review finding 8: a side reads with its own prompt's declarations, as that side's run would.
-const sideScope = Effect.fnUntraced(function* sideScope(
+const sideScope = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition, "agent">,
   config: SideConfig | undefined,
   sides: readonly DeclaredTurn[],
@@ -113,7 +113,7 @@ const sideScope = Effect.fnUntraced(function* sideScope(
 })
 
 // Rule 61: an enabled immediate relationship's agent, or nothing for one that is not immediate or is switched off.
-const immediateAgent = Effect.fnUntraced(function* immediateAgent(
+const immediateAgent = Effect.fnUntraced(function* (
   parent: Parent,
   { name, declared }: Relationship,
   scope: EnvScope,
@@ -140,7 +140,7 @@ const immediateAgent = Effect.fnUntraced(function* immediateAgent(
 // Decision D4, recheck 2 F6, and Codex P1: a promoted value shows itself, but not a value that any independent source
 // classifies (caller secrets, historical/rotated run secrets, rows or transfers of another name or value, or any
 // definition outside the transfer path).
-const independentOf = Effect.fnUntraced(function* independentOf(
+const independentOf = Effect.fnUntraced(function* (
   parent: Parent,
   variable: string,
   found: { readonly value: string; readonly secret: boolean; readonly fromInstance: boolean },
@@ -169,7 +169,7 @@ const independentOf = Effect.fnUntraced(function* independentOf(
 
 // Rule 62 and decision D4: nameEnv and descriptionEnv show their values, and every other field redacts the parent's
 // known secrets and every transferred value.
-const childRows = Effect.fnUntraced(function* childRows(
+const childRows = Effect.fnUntraced(function* (
   { name, declared }: Relationship,
   child: Loaded<AgentDefinition, "agent">,
   { scope, secrets, side }: { readonly scope: EnvScope; readonly secrets: Secrets; readonly side: "a" | "b" },
@@ -186,7 +186,7 @@ const childRows = Effect.fnUntraced(function* childRows(
   const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
   // Fix round 1, F4: a value a bootstrap POST supplied is a credential at any length, never a display value.
   const posted = new Set(parent.gaps?.values.values())
-  const promoted = Effect.fnUntraced(function* promoted(variable: string | undefined) {
+  const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
     if (variable === undefined) {
       return undefined
     }
@@ -259,7 +259,7 @@ export const spawnImmediate = (
 // They run after the commit, outside the write lock, and a failure leaves the children as they are. Fix rule F1: a
 // refused composition is the owner's failure, so it propagates, and an initialization that meets one does not finish.
 export const announceChildren = Effect.fnUntraced(
-  function* announceChildren(hooks: HookScope, references: readonly string[]) {
+  function* (hooks: HookScope, references: readonly string[]) {
     if (countHooks(hooks, "after_subagent_created") === 0) {
       return
     }
@@ -280,7 +280,7 @@ export const announceChildren = Effect.fnUntraced(
 // R2: a child's initialization announces its own immediate children before it records its start. They are the only
 // children it can have before then, and the only ones with a spawn group. The durable rows decide, because a reopened
 // registry may no longer declare the relationship that spawned them. An agent with no hook to run reads nothing.
-export const announceImmediate = Effect.fnUntraced(function* announceImmediate(hooks: HookScope, threadId: string) {
+export const announceImmediate = Effect.fnUntraced(function* (hooks: HookScope, threadId: string) {
   if (countHooks(hooks, "after_subagent_created") === 0) {
     return
   }
@@ -293,7 +293,7 @@ export const announceImmediate = Effect.fnUntraced(function* announceImmediate(h
 
 // R2: a root announces its direct immediate children after its own after_thread_created, then every new descendant is
 // woken for its start obligation.
-export const startImmediate = Effect.fnUntraced(function* startImmediate(
+export const startImmediate = Effect.fnUntraced(function* (
   hooks: HookScope,
   control: ThreadControl,
   ownerId: string,

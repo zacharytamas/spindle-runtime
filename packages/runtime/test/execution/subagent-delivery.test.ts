@@ -167,7 +167,7 @@ it.effect(
 )
 
 const orphan = (child: string, holder: string, flowId: string) =>
-  Effect.gen(function* orphan() {
+  Effect.gen(function* () {
     yield* admitEntry(child, { kind: "message", message: { role: "user", content: "taken" } }, { holder, flowId })
     expect(yield* drainEntries(child, flowId)).toHaveLength(1)
   })
@@ -269,7 +269,7 @@ const holdClose = (child: () => string, arrived: ReturnType<typeof gate>, releas
       Effect.succeed({
         ...store,
         settle: (...args: Parameters<typeof store.settle>) =>
-          Effect.gen(function* settle() {
+          Effect.gen(function* () {
             if (args[0] === child() && args[2].reason === "session_stop") {
               arrived.release()
               yield* Effect.promise(() => release.opened)
@@ -806,7 +806,7 @@ it.effect("decision 5 awaitQuiet stays behind orphan settlement and takeover and
       Effect.succeed({
         ...store,
         claimStart: (...args: Parameters<typeof store.claimStart>) =>
-          Effect.gen(function* claimStart() {
+          Effect.gen(function* () {
             if (args[0] === watched) {
               waiting = true
               yield* Effect.promise(() => release.opened)
@@ -1139,7 +1139,7 @@ it.effect(
       yield* sql`CREATE TEMP TRIGGER count_claims AFTER UPDATE OF flow_id ON threads WHEN OLD.flow_id IS NULL AND NEW.flow_id IS NOT NULL BEGIN INSERT INTO parent_claims VALUES (NEW.id); END`
       const claims = Effect.map(sql`SELECT id FROM parent_claims WHERE id=${id}`, (rows) => rows.length)
       const create = (relationship: string) =>
-        Effect.gen(function* create() {
+        Effect.gen(function* () {
           const created = yield* invoke(id, "subagent_create", { agent: relationship, name: relationship })
           expect.assert(created.status === "success" && created.result)
           const child: string = JSON.parse(created.result).reference

@@ -18,7 +18,7 @@ import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-f
 
 // The idle child has no ordinary start obligation. Make initialization pending inside the alarm claim,
 // so initialization runs on that very flow regardless of which kind of work the worker considers first.
-const initializeOnClaim = Effect.fn(function* initializeOnClaim(root: string) {
+const initializeOnClaim = Effect.fn(function* (root: string) {
   const child = (yield* seedChild(root, "assistant")).id
   const sql = yield* SqlClient
   yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child}`
@@ -49,7 +49,7 @@ const earlyEnd = (ending: "orderly exit" | "initialization failure") => {
       }
     },
   })
-  return Effect.gen(function* earlyEnd() {
+  return Effect.gen(function* () {
     const root = yield* own
     const { id, child } = yield* initializeOnClaim(root.threadId)
     const supervisor = yield* ThreadSupervisor
@@ -89,7 +89,7 @@ const earlyEnd = (ending: "orderly exit" | "initialization failure") => {
 
 const orphanClaim = () => {
   const attempts: (string | undefined)[] = []
-  return Effect.gen(function* orphanClaim() {
+  return Effect.gen(function* () {
     const state = yield* own
     const thread = state.threadId
     const supervisor = yield* ThreadSupervisor
@@ -125,8 +125,8 @@ const changedDefinition = (change: "target removed" | "schema changed") => {
   const calls: string[] = []
   const marker = crypto.randomUUID()
   return withDatabaseFile((filename) =>
-    Effect.gen(function* changedDefinition() {
-      const thread = yield* Effect.gen(function* thread() {
+    Effect.gen(function* () {
+      const thread = yield* Effect.gen(function* () {
         const s = yield* own
         const registry = yield* Registry
         expect(registry.resolve("effect", "alarm", { type: "global" })._tag).toBe("Found")
@@ -136,7 +136,7 @@ const changedDefinition = (change: "target removed" | "schema changed") => {
       const different = defineEffect("Changed", z.object({ label: z.number() }), () => {
         calls.push("wrong schema")
       })
-      yield* Effect.gen(function* changedDefinition() {
+      yield* Effect.gen(function* () {
         const s = yield* ThreadSupervisor
         s.control(thread)
         yield* polls
@@ -170,7 +170,7 @@ const throwingEffect = () => {
     calls.push(label)
     throw new Error(marker)
   })
-  return Effect.gen(function* throwingEffect() {
+  return Effect.gen(function* () {
     const { threadId } = yield* own
     yield* seedEffect(threadId)
     yield* polls
@@ -201,7 +201,7 @@ const failingInitializer = () => {
       throw new Error("missing prerequisite")
     },
   })
-  return Effect.gen(function* failingInitializer() {
+  return Effect.gen(function* () {
     const root = yield* own
     const child = (yield* seedChild(root.threadId, "assistant")).id
     yield* seedEffect(child)
@@ -261,7 +261,7 @@ const validationDeadline = () => {
   const slow = defineEffect("Validate slowly", z.object({ label }), () => {
     calls++
   })
-  return Effect.gen(function* validationDeadline() {
+  return Effect.gen(function* () {
     const state = yield* own
     yield* Effect.promise(() => state.scheduleEffect("slow", { label: "ok" }))
     yield* polls
@@ -283,7 +283,7 @@ const validationDeadline = () => {
 }
 
 // Fix round 2, F8 and F9: a row on its fifth claim, which the next settlement gives up.
-const lastClaim = Effect.fn(function* lastClaim(thread: string, name: string) {
+const lastClaim = Effect.fn(function* (thread: string, name: string) {
   const id = yield* seedEffect(thread, { name })
   yield* SqlClient.use((sql) => sql`UPDATE effects SET attempts=4 WHERE id=${id}`)
   const flowId = crypto.randomUUID()
@@ -298,7 +298,7 @@ const settleLost = (thread: string, flowId: string) => Effect.flatMap(RunStore, 
 // admissions sealed.
 const sealedGiveUp = () => {
   const logs: string[] = []
-  return Effect.gen(function* sealedGiveUp() {
+  return Effect.gen(function* () {
     const { threadId } = yield* own
     const sealed = crypto.randomUUID()
     const { flowId } = yield* lastClaim(threadId, `${sealed}_job`)
@@ -314,7 +314,7 @@ const sealedGiveUp = () => {
 // Fix round 2, F9: a settlement that rolls back gives nothing up and logs nothing. The retry that commits logs once.
 const rolledBackGiveUp = () => {
   const logs: string[] = []
-  return Effect.gen(function* rolledBackGiveUp() {
+  return Effect.gen(function* () {
     const { threadId } = yield* own
     const sql = yield* SqlClient
     const { id, flowId } = yield* lastClaim(threadId, "alarm")
@@ -333,7 +333,7 @@ const rolledBackGiveUp = () => {
 
 // Fix round 3, F5: a settlement and a claim read their thread's rows by flow, so far-future alarms are never scanned.
 const indexedByFlow = () =>
-  Effect.gen(function* indexedByFlow() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     const plans = yield* Effect.forEach(
       [
@@ -361,7 +361,7 @@ const indexedByFlow = () =>
 // nothing. The retry that commits logs once.
 const nestedRollback = () => {
   const logs: string[] = []
-  return Effect.gen(function* nestedRollback() {
+  return Effect.gen(function* () {
     const { threadId } = yield* own
     const sql = yield* SqlClient
     const { id, flowId } = yield* lastClaim(threadId, "alarm")
@@ -380,7 +380,7 @@ const nestedRollback = () => {
 // warning, which is logged once the outer transaction commits.
 const failedSibling = () => {
   const logs: string[] = []
-  return Effect.gen(function* failedSibling() {
+  return Effect.gen(function* () {
     const { threadId } = yield* own
     const { flowId } = yield* lastClaim(threadId, "alarm")
     const threads = yield* ThreadStore
@@ -398,7 +398,7 @@ const failedSibling = () => {
 // Bugbot on 93a9d99c, the operator's call: a receipt whose flow no longer holds the row consumes nothing, and its failure
 // says why and is stale, so it is logged at Info rather than as a warning.
 const staleReceipt = () =>
-  Effect.gen(function* staleReceipt() {
+  Effect.gen(function* () {
     const { threadId } = yield* own
     const id = yield* seedEffect(threadId)
     const flowId = crypto.randomUUID()

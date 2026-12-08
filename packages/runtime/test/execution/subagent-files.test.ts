@@ -40,7 +40,7 @@ const bytes = Uint8Array.of(0, 255, 65)
 const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 const sourceFile = (id: string, path = privatePath, data = bytes) =>
-  Effect.gen(function* sourceFile() {
+  Effect.gen(function* () {
     const files = yield* FileStore
     const record = yield* files.writeFile(
       id,
@@ -85,13 +85,13 @@ const copies = (id: string) =>
   )
 
 // The supervisor can dequeue before the assertion. Capture the payload exactly as SQLite first stored it.
-const captureAdmissions = Effect.gen(function* captureAdmissions() {
+const captureAdmissions = Effect.gen(function* () {
   const sql = yield* SqlClient
   yield* sql`CREATE TEMP TABLE admission_payloads (thread_id TEXT, payload TEXT)`
   yield* sql`CREATE TEMP TRIGGER capture_admission AFTER INSERT ON queue
     BEGIN INSERT INTO admission_payloads VALUES(NEW.thread_id, NEW.payload); END`
   return (id: string, content: string, refs: AttachmentRef[] | null | undefined) =>
-    Effect.gen(function* captureAdmissions() {
+    Effect.gen(function* () {
       const records = yield* sql<{
         payload: string
       }>`SELECT payload FROM admission_payloads WHERE thread_id=${id} AND json_extract(payload,'$.content')=${content}`
@@ -109,7 +109,7 @@ const verifyCopy = (
   description?: string,
   expectedBytes = bytes
 ) =>
-  Effect.gen(function* verifyCopy() {
+  Effect.gen(function* () {
     expect.assert(ref, "the recipient did not get an attachment")
     expect(ref).toStrictEqual({
       ...source,
@@ -443,7 +443,7 @@ const closeConfig = { child: { sideA: closeSide }, tools: { return_files: closeT
 
 // The next dequeue continues this open session. Two already-taken entries have bound their callers to it.
 const bindTwo = (child: string) =>
-  Effect.gen(function* bindTwo() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     const session = crypto.randomUUID()
     yield* sql`UPDATE threads SET session_id=${session},session_seq=1 WHERE id=${child}`

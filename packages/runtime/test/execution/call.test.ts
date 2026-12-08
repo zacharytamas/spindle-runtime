@@ -107,7 +107,7 @@ it.effect("aborts a failed request while its iterator is waiting for that signal
       ...scripted,
       generate: scripted.generate.bind(scripted),
       stream: async ({ signal }: Parameters<typeof scripted.stream>[0]) =>
-        (async function* stream(): AsyncGenerator<ProviderStreamChunk> {
+        (async function* (): AsyncGenerator<ProviderStreamChunk> {
           signal?.addEventListener("abort", () => release.resolve(), { once: true })
           try {
             yield { type: "error", code: "invalid_request", error: "bad request" }

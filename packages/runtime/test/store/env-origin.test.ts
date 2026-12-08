@@ -41,7 +41,7 @@ const childOf = (parentId: string, transfers: readonly Omit<ThreadEnv, "transfer
   )
 
 // A tree written by a pre-M4 process, whose rows carry no record of where their values came from.
-const legacyTree = Effect.gen(function* legacyTree() {
+const legacyTree = Effect.gen(function* () {
   const sql = yield* SqlClient
   yield* openPreM4
   yield* sql`INSERT INTO threads(id, parent_id, agent_id, arguments, created_at) VALUES
@@ -56,7 +56,7 @@ const legacyTree = Effect.gen(function* legacyTree() {
 // What a process older than the origin column writes: its setEnv, its propagation and its transfer. The transfer's
 // copied seal does not open under its new name, so the origins are read from the column itself.
 const olderWrites = (threadId: string) =>
-  Effect.gen(function* olderWrites() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type)
       SELECT thread_id, name, sealed, type FROM thread_env WHERE thread_id = ${threadId} AND name = 'OWN'

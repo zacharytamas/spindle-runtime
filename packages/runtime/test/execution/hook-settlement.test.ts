@@ -31,7 +31,7 @@ it.effect("refuses a write submitted by a hook before its timeout that reaches S
       Effect.succeed({
         ...store,
         setValue: (...args: Parameters<typeof store.setValue>) =>
-          Effect.gen(function* setValue() {
+          Effect.gen(function* () {
             entered.release()
             yield* Effect.promise(() => release.opened)
             return yield* store.setValue(...args)

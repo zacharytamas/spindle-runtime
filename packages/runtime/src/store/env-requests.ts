@@ -79,7 +79,7 @@ interface RequestRow {
 // Rule 44: the row of one refused create, in that create's transaction, with the parent's agent as the transaction
 // reads it. Its scope's records and its attachment selector are sealed. Its values are null until a POST stages them.
 export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequest) =>
-  Effect.gen(function* insertRequest() {
+  Effect.gen(function* () {
     const id = crypto.randomUUID()
     const [owner] = yield* sql<{ agent_id: Text }>`SELECT ${sql.literal(textColumn("agent_id"))} FROM threads
       WHERE id = ${parentId}`
@@ -173,7 +173,7 @@ type Ended = "unknown" | "conflict" | "expired"
 // Rule 46: a request stands while it is pending, before its deadline, and its parent lives under the agent that made
 // it. Anything else ends it here, in the caller's transaction. An ended row past its deadline reads as expired.
 const standing = (sql: SqlClient, parentId: string, id: string) =>
-  Effect.gen(function* standing() {
+  Effect.gen(function* () {
     const now = yield* nowMicros
     const row = yield* rowOf(sql, parentId, id)
     if (row === undefined) {
@@ -210,7 +210,7 @@ class RolledBack extends Data.TaggedError("RolledBack") {}
 
 // A dry run under a savepoint that always rolls back, and its value.
 const rolledBack = <A, E, R>(sql: SqlClient, dry: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* rolledBack() {
+  Effect.gen(function* () {
     let value: A | undefined
     const run = Effect.flatMap(dry, (found) => {
       value = found
@@ -221,7 +221,7 @@ const rolledBack = <A, E, R>(sql: SqlClient, dry: Effect.Effect<A, E, R>) =>
   })
 
 const readRequest = ({ sql }: Database) =>
-  Effect.fn("SubagentStore.readRequest")(function* readRequest(parentId: string, id: string) {
+  Effect.fn("SubagentStore.readRequest")(function* (parentId: string, id: string) {
     const row = yield* rowOf(sql, parentId, id)
     return row === undefined ? undefined : decode(sql, row)
   }, unyielding)
@@ -230,7 +230,7 @@ const readRequest = ({ sql }: Database) =>
 // Without one, or with no names because its binding no longer holds, the request ends.
 const describeRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.describeRequest")(
-    function* describeRequest<A, E, R>(
+    function* <A, E, R>(
       parentId: string,
       id: string,
       dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A | undefined, E, R>) | undefined
@@ -252,7 +252,7 @@ const describeRequest = ({ sql }: Database) =>
 // one whose binding no longer holds, ends.
 const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
   Effect.fn("SubagentStore.bootRequest")(
-    function* bootRequest<E, R>(
+    function* <E, R>(
       parentId: string,
       id: string,
       values: Readonly<Record<string, string>> | undefined,
@@ -293,7 +293,7 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
 
 // Defect 19: the control poll ends every request past its stored deadline, so its values go without a client poll.
 const expireRequests = ({ sql }: Database) =>
-  Effect.fn("SubagentStore.expireRequests")(function* expireRequests() {
+  Effect.fn("SubagentStore.expireRequests")(function* () {
     yield* end(sql, sql.and([sql`expires_at <= ${yield* nowMicros}`]))
   }, unyielding)
 

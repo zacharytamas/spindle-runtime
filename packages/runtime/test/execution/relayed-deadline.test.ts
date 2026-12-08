@@ -118,7 +118,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
   // The store read of the required variable waits at a point the test controls.
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const store = yield* ThreadStore
       return {
         ...store,
@@ -185,7 +185,7 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
   })
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const store = yield* ThreadStore
       return {
         ...store,

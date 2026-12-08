@@ -21,6 +21,8 @@ export default defineConfig({
         destructuredArrayIgnorePattern: "^_",
       },
     ],
+    // Effect.gen, Effect.fn and the helpers that take a generator run an anonymous function*, so only generators skip names.
+    "func-names": ["error", "always", { generators: "never" }],
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",

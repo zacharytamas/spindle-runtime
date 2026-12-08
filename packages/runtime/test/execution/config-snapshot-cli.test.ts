@@ -67,9 +67,9 @@ const changing = (names: Names, locked: () => boolean) => {
 // The create commits the startup answers, and the provider is read for each name once, at startup, without the lock.
 const immediateCreate = (names: Names, relationship: (typeof relationships)[keyof typeof relationships]) =>
   withDatabaseFile((filename) =>
-    Effect.gen(function* immediateCreate() {
+    Effect.gen(function* () {
       const { state, config } = changing(names, yield* lockProbe(filename))
-      const body = Effect.gen(function* body() {
+      const body = Effect.gen(function* () {
         state.phase = "changed"
         const root = yield* createThread("assistant")
         const [child] = yield* SubagentStore.use((store) => store.list(root.id))

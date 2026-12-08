@@ -35,7 +35,7 @@ export const attachmentsOccupied = (sql: SqlClient, threadId: string) =>
 // R3: the first copy into a thread creates its /attachments row, so a listing shows the file. A regular file at that
 // path refuses the copy.
 export const ensureAttachmentsDir = (sql: SqlClient, threadId: string, now: number) =>
-  Effect.gen(function* ensureAttachmentsDir() {
+  Effect.gen(function* () {
     const occupied = yield* attachmentsOccupied(sql, threadId)
     if (occupied) {
       return yield* occupied
@@ -69,7 +69,7 @@ export const copyFile = (
   to: { readonly threadId: string; readonly mimeType: string; readonly metadata: string },
   now: number
 ) =>
-  Effect.gen(function* copyFile() {
+  Effect.gen(function* () {
     const name = crypto.randomUUID()
     const version = from.contentId === undefined ? sql.literal("") : sql`AND content_id = ${from.contentId}`
     const [row] = yield* sql<FileRow>`INSERT INTO files (thread_id, path, parent, name, is_directory, mime_type, size,

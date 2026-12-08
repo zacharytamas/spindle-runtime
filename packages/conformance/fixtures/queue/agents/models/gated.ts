@@ -61,7 +61,7 @@ const provider: LLMProviderInterface = {
       fs.writeFileSync(path.join(dir, `model-left-${process.pid}-${n}`), String(signal?.aborted ?? false))
     }
     const { text, calls } = answer(request)
-    return (async function* stream() {
+    return (async function* () {
       if (text !== null) {
         yield { type: "content-delta" as const, delta: text }
       }

@@ -245,7 +245,7 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
       })
       const stores = Layer.effect(
         ThreadStore,
-        Effect.gen(function* stores() {
+        Effect.gen(function* () {
           const threads = yield* ThreadStore
           return {
             ...threads,
@@ -348,12 +348,12 @@ it.effect("control C43: a publication stays redacted after its only classified r
   const report = defineTool({ description: "Return a heading", execute: async () => ok(heading) })
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const runs = yield* RunStore
       return {
         ...runs,
         returnResult: (...args: Parameters<typeof runs.returnResult>) =>
-          Effect.gen(function* returnResult() {
+          Effect.gen(function* () {
             returned.release()
             yield* Effect.promise(() => publish.opened)
             const result = yield* runs.returnResult(...args)
@@ -409,7 +409,7 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
   })
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* stores() {
+    Effect.gen(function* () {
       const runs = yield* RunStore
       return {
         ...runs,
@@ -476,7 +476,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
         })
       const stores = Layer.effect(
         SubagentStore,
-        Effect.gen(function* stores() {
+        Effect.gen(function* () {
           const store = yield* SubagentStore
           return {
             ...store,

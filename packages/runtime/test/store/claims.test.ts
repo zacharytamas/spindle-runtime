@@ -34,7 +34,7 @@ const resultFor = (id: string): NewMessage => ({
 })
 
 const insertCalls = (threadId: string, flowId: string, caller: NewMessage, result?: NewMessage) =>
-  Effect.gen(function* insertCalls() {
+  Effect.gen(function* () {
     const store = yield* MessageStore
     const inserted = yield* store.insertMessage(
       threadId,

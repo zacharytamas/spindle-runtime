@@ -90,7 +90,7 @@ describe("stop rules", () => {
 })
 
 const runSingle = (setup: Setup, options?: { readonly stepCap?: number }) =>
-  Effect.gen(function* runSingle() {
+  Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const { outcome } = yield* sendMessage(thread.id, "go", options)
     return outcome
@@ -107,7 +107,7 @@ const runSingle = (setup: Setup, options?: { readonly stepCap?: number }) =>
   )
 
 const runDual = (setup: DualSetup, options?: { readonly stepCap?: number }) =>
-  Effect.gen(function* runDual() {
+  Effect.gen(function* () {
     const thread = yield* createThread("pair")
     const { outcome } = yield* sendMessage(thread.id, "go", options)
     return outcome
@@ -274,7 +274,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
         tools,
         side: { stopTool: "finish" },
       })
-      const awaiting = yield* Effect.gen(function* awaiting() {
+      const awaiting = yield* Effect.gen(function* () {
         const thread = yield* createThread("assistant")
         const state = yield* stateAtRest(thread.id)
         yield* Effect.promise(() => state.queueMessage({ role: "assistant", content: "for human" }))

@@ -8,7 +8,7 @@ import { seed } from "#runtime/test/server/live.ts"
 import type { Files } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
-export const prepare = Effect.gen(function* prepare() {
+export const prepare = Effect.gen(function* () {
   const files = yield* setup
   const thread = yield* seed(files)
   yield* seedSchema.pipe(Effect.provide(storeAt(files.db)))
@@ -28,7 +28,7 @@ export const schedule = (
 
 export const lease = (f: Files, id: string) => query(f.db, "SELECT flow_id FROM effects WHERE id=?", [id])
 export const attempts = (f: Files) =>
-  Effect.gen(function* attempts() {
+  Effect.gen(function* () {
     if (!(yield* exists(f.at("attempts")))) {
       return []
     }
@@ -45,7 +45,7 @@ export const observe = <E, R>(what: string, condition: Effect.Effect<boolean, E,
   until(what, condition).pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.isSome))
 
 export const waitForReceipt = (f: Files, id: string) =>
-  Effect.gen(function* waitForReceipt() {
+  Effect.gen(function* () {
     yield* observe(
       "the effect receipt",
       Effect.map(lease(f, id), (rows) => rows.length === 0)
@@ -61,14 +61,14 @@ export const heldAction = (f: Files) =>
 
 // A committed direct claim, before any handler could enter, owned by a live real process.
 // The force command must handle this durable boundary without access to that process's callbacks.
-export const claimBeforeEntry = Effect.fn(function* claimBeforeEntry(f: Prepared, pid: number) {
+export const claimBeforeEntry = Effect.fn(function* (f: Prepared, pid: number) {
   const sql = yield* SqlClient
   const [owner] = yield* sql<{ id: string }>`SELECT id FROM holders WHERE pid=${pid}`
   expect.assert(owner)
   const flow = crypto.randomUUID()
   const runs = yield* RunStore
   const id = yield* sql.withTransaction(
-    Effect.gen(function* id() {
+    Effect.gen(function* () {
       yield* runs.claimDirect(f.thread, { holder: owner.id, flowId: flow })
       return yield* seedEffect(f.thread, { args: { key: f.key }, flow })
     })

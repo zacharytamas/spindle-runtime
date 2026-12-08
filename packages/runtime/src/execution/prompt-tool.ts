@@ -75,7 +75,7 @@ function invocationHistory(
   return history
 }
 
-export const initMessage = Effect.fnUntraced(function* initMessage(
+export const initMessage = Effect.fnUntraced(function* (
   side: Pick<import("#runtime/execution/step.ts").ToolScope, "write" | "turn">,
   thread: ThreadScope,
   entry: SubpromptConfig | undefined,
@@ -149,7 +149,7 @@ function serialize(messages: readonly Message[], redact: (text: string) => strin
 }
 
 const runNestedSteps = Effect.fnUntraced(
-  function* runNestedSteps(
+  function* (
     side: SideScope,
     thread: ThreadScope,
     options: ExecutionOptions,
@@ -202,7 +202,7 @@ export function promptRunner(
         return toolFailure(`Prompt depth ${depth} exceeds the limit of ${limit}`)
       }
       const callback = new Callback(inherited)
-      const work = Effect.gen(function* work() {
+      const work = Effect.gen(function* () {
         const { turn, secrets } = yield* preparePromptTool(owner, prompt, outer.secrets, entry?.env)
         const parsed = yield* validatedArguments(prompt, args)
         const attachments = yield* attachmentRefs(outer.thread.id, outer.delivery.origin, entry, parsed ?? args)
@@ -250,7 +250,7 @@ export function promptRunner(
     })
 }
 
-export const prepareSide = Effect.fnUntraced(function* prepareSide(
+export const prepareSide = Effect.fnUntraced(function* (
   thread: ThreadScope,
   turn: PromptSideValue,
   options: ExecutionOptions
@@ -315,7 +315,7 @@ function historyView(turn: PromptSideValue, turnStartSeq: number) {
 // share the same parent message, depth, and provider call IDs. The first pending call
 // may already have invoked some of its tool_call_done hooks, and those never run twice:
 // cleanup resumes the list that position selected (fix rule F2).
-const closeTimedOutCalls = Effect.fnUntraced(function* closeTimedOutCalls(
+const closeTimedOutCalls = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   seq: number,
@@ -387,16 +387,12 @@ const persisted = (side: SideScope, thread: ThreadScope, assistant: Message, seq
   return thread.record("persist-response", `${assistant.id}, ${calls} tool calls`)
 }
 
-const storeResponse = Effect.fnUntraced(function* storeResponse(
-  side: SideScope,
-  thread: ThreadScope,
-  response: ModelResponse
-) {
+const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
   const calls = responseCalls(response)
   let completed = 0
   let done: Progress = { invoked: 0 }
   let callerSeq: number | undefined
-  const work = Effect.gen(function* work() {
+  const work = Effect.gen(function* () {
     const { toolContext, turn, write } = side
     const { run, record, observe } = thread
     const { message: assistant, seq } = yield* commitMessage(write, responseMessage(turn, response, calls), {
@@ -449,7 +445,7 @@ const storeResponse = Effect.fnUntraced(function* storeResponse(
   )
 })
 
-export const promptStep = Effect.fnUntraced(function* promptStep(
+export const promptStep = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   options: ExecutionOptions,
@@ -463,7 +459,7 @@ export const promptStep = Effect.fnUntraced(function* promptStep(
     return "max_total_steps" as const
   }
   counter.inFlight++
-  const response = yield* Effect.gen(function* response() {
+  const response = yield* Effect.gen(function* () {
     if (initialize) {
       yield* initialize
     }

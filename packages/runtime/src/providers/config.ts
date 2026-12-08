@@ -47,7 +47,7 @@ const learn = (found: Resolution, name: string | undefined, value: unknown) => {
   }
 }
 
-const fromSlot = Effect.fn("fromSlot")(function* fromSlot(key: string, slot: ProviderConfigSlot, found: Resolution) {
+const fromSlot = Effect.fn("fromSlot")(function* (key: string, slot: ProviderConfigSlot, found: Resolution) {
   const value = (slot.defaultEnv === undefined ? undefined : yield* found.readEnv(slot.defaultEnv)) ?? slot.default
   if (value === undefined && slot.required === true) {
     found.missing.push(slot.defaultEnv ?? key)
@@ -104,7 +104,7 @@ const fromSource = (
 const isProvider = (value: unknown): value is LLMProviderInterface =>
   Predicate.isObject(value) && typeof value.stream === "function" && typeof value.generate === "function"
 
-export const resolveConfig = Effect.fn("resolveConfig")(function* resolveConfig(
+export const resolveConfig = Effect.fn("resolveConfig")(function* (
   model: Loaded<DeclaredModel>,
   secrets: Secrets,
   readEnv = instanceEnv
@@ -129,10 +129,7 @@ export const resolveConfig = Effect.fn("resolveConfig")(function* resolveConfig(
   return { config, missing: found.missing }
 })
 
-export const providerConfig = Effect.fnUntraced(function* providerConfig(
-  model: Loaded<ModelDefinition>,
-  secrets: Secrets
-) {
+export const providerConfig = Effect.fnUntraced(function* (model: Loaded<ModelDefinition>, secrets: Secrets) {
   const { config, missing } = yield* resolveConfig(model, secrets)
   if (missing.length > 0) {
     return yield* new SetupError({
@@ -143,7 +140,7 @@ export const providerConfig = Effect.fnUntraced(function* providerConfig(
 })
 
 // Shared providers are built during setup. A createFetch extension gets a fresh transport for each request.
-export const providerFor = Effect.fn("providerFor")(function* providerFor(
+export const providerFor = Effect.fn("providerFor")(function* (
   model: Loaded<ModelDefinition>,
   state: ThreadState,
   secrets: Secrets

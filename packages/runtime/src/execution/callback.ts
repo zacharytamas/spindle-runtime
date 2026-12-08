@@ -38,7 +38,7 @@ export class Callback {
     onTimeout: () => T,
     toolScope?: Scope.Scope
   ) {
-    const bounded = Effect.gen({ self: this }, function* bounded() {
+    const bounded = Effect.gen({ self: this }, function* () {
       const clock = yield* Clock.Clock
       const start = yield* clock.monotonicTimeNanos
       const own = Duration.isFinite(timeout) ? start + Duration.toNanosUnsafe(timeout) : undefined

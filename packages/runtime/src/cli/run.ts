@@ -55,7 +55,7 @@ const printer =
         `[tool result] ${clean(String(message.name))} ${message.tool_status}: ${message.content ?? ""}`
       )
     }
-    return Effect.gen(function* printer() {
+    return Effect.gen(function* () {
       if (message.content !== null && message.content !== "") {
         yield* printMessage(message.content)
       }
@@ -66,7 +66,7 @@ const printer =
   }
 
 const reportDelivery = (delivery: Delivery, threadId: string, identify: typeof note, clean: (text: string) => string) =>
-  Effect.gen(function* reportDelivery() {
+  Effect.gen(function* () {
     if (delivery.failedDelivery) {
       yield* identify(`Your message failed delivery on thread ${threadId}.`)
     }
@@ -125,7 +125,7 @@ const deliverTo = (
   settle: Settle,
   address: (threadId: string) => void
 ) =>
-  Effect.gen(function* deliverTo() {
+  Effect.gen(function* () {
     const reportId = (id: string) => (filename === ":memory:" ? Effect.void : identify(`thread ${id}`))
     const supervisor = yield* ThreadSupervisor
     let named = "thread" in target ? target.thread : undefined
@@ -142,7 +142,7 @@ const deliverTo = (
     // One listener and one press count span the creation, the delivery and the quiet wait, so a press after the
     // addressed thread settles counts after the presses before it. Fix round 1, finding 9: a creation hook can wait on
     // a child, so the listener is there before it. A stop while the thread is created sends nothing after it.
-    const delivered = Effect.gen(function* delivered() {
+    const delivered = Effect.gen(function* () {
       const threadId = "agent" in target ? (yield* createThread(target.agent, secrets, reportId)).id : target.thread
       named = threadId
       address(threadId)
@@ -181,7 +181,7 @@ export const deliver = (args: DeliveryArgs, target: Target) =>
       args.loadTimeout,
       output.secrets,
       (_, filename) =>
-        Effect.gen(function* run() {
+        Effect.gen(function* () {
           // Ownership decision 5 and review R1: the human ask runs from before the thread exists, because a creation
           // hook can wait on a child that awaits a human.
           const human = yield* humanAnswers(filename, output.identify, yield* openChatTerminal)
@@ -214,7 +214,7 @@ const answerInterrupts = (
   identify: typeof note,
   onStop: () => void
 ) =>
-  Effect.gen(function* answerInterrupts() {
+  Effect.gen(function* () {
     const take = Queue.take(yield* (yield* Interrupts).listen)
     yield* take
     const stop = yield* firstStop(supervisor)

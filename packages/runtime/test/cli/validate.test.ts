@@ -8,7 +8,7 @@ import { spindle as startSpindle } from "#runtime/test/cli/processes.ts"
 import { packageEntryNames } from "#runtime/test/package-entry-fixture.ts"
 
 const run = (...args: readonly string[]) =>
-  Effect.gen(function* run() {
+  Effect.gen(function* () {
     const path = yield* Path.Path
     const fixtures = yield* path.fromFileUrl(new URL("../../../conformance/fixtures/", import.meta.url))
     const lines: string[] = []
@@ -22,7 +22,7 @@ const run = (...args: readonly string[]) =>
   }).pipe(Effect.provide(PlatformLive))
 
 const copyFixture = (name: string) =>
-  Effect.gen(function* copyFixture() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const fixture = yield* path.fromFileUrl(new URL(`../../../conformance/fixtures/${name}`, import.meta.url))
@@ -31,7 +31,7 @@ const copyFixture = (name: string) =>
     return root
   })
 
-const brokenManifest = Effect.gen(function* brokenManifest() {
+const brokenManifest = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const fixture = yield* path.fromFileUrl(
@@ -44,7 +44,7 @@ const brokenManifest = Effect.gen(function* brokenManifest() {
   return root
 })
 
-const multilineLoader = Effect.gen(function* multilineLoader() {
+const multilineLoader = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-cli-" }), "project")

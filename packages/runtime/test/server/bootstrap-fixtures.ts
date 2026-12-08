@@ -39,7 +39,7 @@ const pendingRow = (parent: string, now: number, owner: string | null = null) =>
   sealed_values: null,
 })
 
-export const seedPending = Effect.fn(function* seedPending(parent: string, owner: string | null = null) {
+export const seedPending = Effect.fn(function* (parent: string, owner: string | null = null) {
   const sql = yield* SqlClient
   yield* sql.unsafe(pendingSchema)
   const row = pendingRow(parent, (yield* Clock.currentTimeMillis) * 1000, owner)
@@ -98,7 +98,7 @@ export const requestCipher = async (id: string, raw: Uint8Array) => {
 }
 
 // A pending request whose envelope a transaction staged and left, sealed with the in-memory store's key.
-export const staged = Effect.fn(function* staged(id: string, owner: string | null = null, value = crypto.randomUUID()) {
+export const staged = Effect.fn(function* (id: string, owner: string | null = null, value = crypto.randomUUID()) {
   const row = yield* seedPending(id, owner)
   const envelope = yield* Effect.promise(async () =>
     (await requestCipher(row.id, processKey)).seal({ BOOT_VALUE: value })

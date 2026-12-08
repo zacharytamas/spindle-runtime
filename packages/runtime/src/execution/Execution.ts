@@ -529,7 +529,7 @@ export class Execution {
     reclaim: Effect.Effect<void, never, R> = Effect.void
   ) {
     // Mask the driver before its first turn. Only the work between settlement boundaries is interruptible.
-    const publish = Effect.gen({ self: this }, function* publish() {
+    const publish = Effect.gen({ self: this }, function* () {
       const { outcome, restart, settlement } = yield* this.#finish(threadId, steps, onHold)
       // Ownership decision 6: work left behind with a wake starts the thread again.
       if (restart) {

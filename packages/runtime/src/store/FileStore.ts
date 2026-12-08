@@ -154,7 +154,7 @@ const gates = ({ sql, selectRun, fence }: Database) => {
   ) =>
     unyielding(
       sql.withTransaction(
-        Effect.gen(function* fenced() {
+        Effect.gen(function* () {
           yield* guard(threadId, origin)
           yield* refuseHeld(sql, origin, Effect.sync(held))
           const result = yield* body
@@ -166,7 +166,7 @@ const gates = ({ sql, selectRun, fence }: Database) => {
 
   // The readEnv gate in a deferred transaction: a terminated thread stays readable and a read takes no write lock.
   const readable = <A, E, R>(threadId: string, origin: WriteOrigin, body: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* readable() {
+    Effect.gen(function* () {
       const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
       if (refusal && refusal._tag !== "ThreadTerminated") {
         return yield* refusal
@@ -197,7 +197,7 @@ const lookups = ({ sql, threadRows }: Database) => {
 
   // Section 4 rule 2: missing parents are created. A file in the way refuses the write.
   const ensureParents = (threadId: string, path: FilePath, now: number) =>
-    Effect.gen(function* ensureParents() {
+    Effect.gen(function* () {
       const chain = ancestors(path)
       if (chain.length === 0) {
         return
@@ -232,7 +232,7 @@ type FileQueries = Pick<Database, "sql"> & ReturnType<typeof gates> & ReturnType
 const pendingWriter =
   ({ sql, entry, ensureParents, dropContent }: Pick<FileQueries, "sql" | "entry" | "ensureParents" | "dropContent">) =>
   (threadId: string, file: FileWrite) =>
-    Effect.gen(function* pendingWriter() {
+    Effect.gen(function* () {
       if (Option.isNone(yield* Effect.serviceOption(sql.transactionService))) {
         return yield* Effect.die("writePending runs only inside a transaction")
       }
@@ -308,7 +308,7 @@ const checkedRefs = (db: Database) => {
   const queries = lookups(db)
   const write = pendingWriter({ sql: db.sql, ...queries })
   const existing = (threadId: string, ref: AttachmentRef, path: FilePath, redact: (text: string) => string) =>
-    Effect.gen(function* existing() {
+    Effect.gen(function* () {
       const row = yield* queries.entry(threadId, path)
       if (row === undefined) {
         return yield* refuse(ref.path, "does not exist, so a message cannot attach it")
@@ -334,7 +334,7 @@ const checkedRefs = (db: Database) => {
     pending: readonly PendingFile[],
     { stored = [], redact }: RefWriter
   ) =>
-    Effect.gen(function* checkedRefs() {
+    Effect.gen(function* () {
       const holdsSecret = (path: string) => redact(path) !== path
       // A carried reference has no canonical path to take, and a new one whose path is malformed is refused below.
       const planned: { readonly ref: AttachmentRef; readonly carried: boolean; readonly path?: FilePath }[] = []
@@ -408,7 +408,7 @@ export const pendingFiles = (db: Database) => {
     pending: readonly PendingFile[],
     writer: RefWriter
   ) =>
-    Effect.gen(function* pendingFiles() {
+    Effect.gen(function* () {
       const classified = redactor(yield* classifiedAt(db.sql, threadId, { values: new Set(), names: new Set() }))
       const redact = (text: string) => classified(writer.redact(text))
       const { refs, dropped } = yield* check(threadId, message.attachments, pending, { ...writer, redact })
@@ -423,7 +423,7 @@ export const pendingFiles = (db: Database) => {
 const mover =
   ({ sql, entry, ensureParents }: FileQueries) =>
   (threadId: string, source: FilePath, destination: FilePath) =>
-    Effect.gen(function* mover() {
+    Effect.gen(function* () {
       const moved = yield* entry(threadId, source)
       if (moved === undefined) {
         return yield* refuse(source, "does not exist, so it cannot be moved")
@@ -463,7 +463,7 @@ const fileWrites = (q: FileQueries) => {
   const { sql, fenced, directory, ensureParents } = q
   const writePending = pendingWriter(q)
   return {
-    writeFile: Effect.fn("FileStore.writeFile")(function* writeFile(
+    writeFile: Effect.fn("FileStore.writeFile")(function* (
       threadId: string,
       path: FilePath,
       bytes: Uint8Array,
@@ -484,7 +484,7 @@ const fileWrites = (q: FileQueries) => {
       return record
     }),
 
-    mkdirFile: Effect.fn("FileStore.mkdirFile")(function* mkdirFile(
+    mkdirFile: Effect.fn("FileStore.mkdirFile")(function* (
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
@@ -494,7 +494,7 @@ const fileWrites = (q: FileQueries) => {
         threadId,
         origin,
         () => [...supplied, path],
-        Effect.gen(function* mkdirFile() {
+        Effect.gen(function* () {
           const existing = yield* directory(threadId, path)
           if (existing !== undefined) {
             return toFileRecord(existing)
@@ -514,7 +514,7 @@ const fileRemovals = (q: FileQueries) => {
   const { sql, fenced, entry, directory, dropContent } = q
   const move = mover(q)
   return {
-    unlinkFile: Effect.fn("FileStore.unlinkFile")(function* unlinkFile(
+    unlinkFile: Effect.fn("FileStore.unlinkFile")(function* (
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
@@ -524,7 +524,7 @@ const fileRemovals = (q: FileQueries) => {
         threadId,
         origin,
         () => [...supplied, path],
-        Effect.gen(function* unlinkFile() {
+        Effect.gen(function* () {
           const existing = yield* entry(threadId, path)
           if (existing === undefined) {
             return
@@ -538,7 +538,7 @@ const fileRemovals = (q: FileQueries) => {
       )
     }),
 
-    rmdirFile: Effect.fn("FileStore.rmdirFile")(function* rmdirFile(
+    rmdirFile: Effect.fn("FileStore.rmdirFile")(function* (
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
@@ -548,7 +548,7 @@ const fileRemovals = (q: FileQueries) => {
         threadId,
         origin,
         () => [...supplied, path],
-        Effect.gen(function* rmdirFile() {
+        Effect.gen(function* () {
           // Path rule 3: the root always exists. move refuses the root already, as every destination is at or below it.
           if (path === root) {
             return yield* refuse(path, "is the root directory, which cannot be removed")
@@ -565,7 +565,7 @@ const fileRemovals = (q: FileQueries) => {
       )
     }),
 
-    moveFile: Effect.fn("FileStore.moveFile")(function* moveFile(
+    moveFile: Effect.fn("FileStore.moveFile")(function* (
       threadId: string,
       source: FilePath,
       destination: FilePath,
@@ -639,7 +639,7 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
       readable(
         threadId,
         origin,
-        Effect.gen(function* readFile() {
+        Effect.gen(function* () {
           const row = yield* entry(threadId, path)
           if (row === undefined) {
             return null
@@ -662,7 +662,7 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
       readable(
         threadId,
         origin,
-        Effect.gen(function* readdirFile() {
+        Effect.gen(function* () {
           if ((yield* directory(threadId, path)) === undefined) {
             return []
           }
@@ -768,7 +768,7 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
     readable(
       threadId,
       origin,
-      Effect.gen(function* readChunk() {
+      Effect.gen(function* () {
         const [current] = yield* sql<{ content_id: string | null }>`SELECT content_id FROM files
           WHERE thread_id = ${threadId} AND path = ${path}`
         const [chunk] = yield* sql<{ data: Uint8Array }>`SELECT data FROM file_chunks

@@ -47,7 +47,7 @@ const gatedTree = (named: ReturnType<typeof gates>) =>
 const peer = (defaults: ExecutionOptions = {}) =>
   Effect.map(Layer.build(supervisorLayer(defaults)), (context) => Context.get(context, ThreadSupervisor))
 
-const family = Effect.gen(function* family() {
+const family = Effect.gen(function* () {
   const sql = yield* SqlClient
   const { id: root } = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
   const left = (yield* seedChild(root, "assistant")).id
@@ -67,7 +67,7 @@ const replies = (id: string) =>
 const entered = (named: ReturnType<typeof gates>, ...names: string[]) =>
   Effect.promise(() => Promise.all(names.map((name) => named(name).entered.opened)))
 const queued = (id: string, content: string) =>
-  Effect.gen(function* queued() {
+  Effect.gen(function* () {
     for (let tries = 0; tries < 1000; tries++) {
       if ((yield* pending(id)).some((entry) => entry.content === content)) {
         return
@@ -236,7 +236,7 @@ describe("fix round 1, the durable stop", () => {
       const after = yield* watching(
         { waitId: "fix-round-wait" } as Parameters<typeof watching>[0],
         child,
-        Effect.gen(function* after() {
+        Effect.gen(function* () {
           yield* sql`INSERT INTO holders(id,pid) VALUES('dead-holder',2147483646)`
           yield* runs.claimStart(child, { holder: "dead-holder", flowId: "dead-flow" })
           expect(yield* local.stopAll).toBe(true)
@@ -302,7 +302,7 @@ describe("fix round 1, the durable stop", () => {
 // Sends to the root with a secret set that only this send and its run hold, stops the run in its model call, and
 // returns a weak reference to the set once the run has settled and the sender has returned.
 const stoppedSend = (local: ThreadSupervisor["Service"], root: string, named: ReturnType<typeof gates>) =>
-  Effect.gen(function* stoppedSend() {
+  Effect.gen(function* () {
     const secrets = new Set(["finding six secret"])
     const sender = yield* Effect.forkChild(local.send(root, "wait:stopped", { secrets }))
     yield* entered(named, "stopped")

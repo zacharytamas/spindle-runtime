@@ -192,13 +192,13 @@ describe("ThreadStore", () => {
     it.effect("a silent message persists across a restart like a visible one", () =>
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
-          const written = yield* Effect.gen(function* written() {
+          const written = yield* Effect.gen(function* () {
             const store = yield* ThreadStore
             const thread = yield* store.createThread({ agentId: "assistant" })
             const messages = yield* appendMessages(thread.id, [user("visible"), user("silent", { silent: true })])
             return { threadId: thread.id, messages }
           }).pipe(Effect.provide(storeAt(filename)))
-          const read = yield* Effect.gen(function* read() {
+          const read = yield* Effect.gen(function* () {
             const store = yield* MessageStore
             return yield* store.getMessages(written.threadId, { includeSilent: true, order: "asc" })
           }).pipe(Effect.provide(storeAt(filename)))
@@ -232,7 +232,7 @@ describe("ThreadStore", () => {
         const messageStore = yield* MessageStore
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         const step = threadStore.transaction(
-          Effect.gen(function* step() {
+          Effect.gen(function* () {
             yield* appendMessages(thread.id, [{ role: "assistant", content: null, tool_calls: toolCalls("a", "b") }])
             yield* appendMessages(thread.id, [{ role: "tool", content: "ok", tool_call_id: "a" }])
             return yield* Effect.fail("tool b crashed" as const)
@@ -280,7 +280,7 @@ describe("ThreadStore", () => {
     it.effect("each thread keeps its own ordered list of messages across a restart", () =>
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
-          const ids = yield* Effect.gen(function* ids() {
+          const ids = yield* Effect.gen(function* () {
             const store = yield* ThreadStore
             const a = yield* store.createThread({ agentId: "assistant" })
             const b = yield* store.createThread({ agentId: "assistant" })
@@ -290,7 +290,7 @@ describe("ThreadStore", () => {
             }
             return [a.id, b.id] as const
           }).pipe(Effect.provide(storeAt(filename)))
-          const contents = yield* Effect.gen(function* contents() {
+          const contents = yield* Effect.gen(function* () {
             const store = yield* MessageStore
             return yield* Effect.forEach(
               ids,
@@ -512,7 +512,7 @@ describe("ThreadStore", () => {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const survivorAfterDeleting = (parent: "p" | "p\u0000suffix") =>
-          Effect.gen(function* survivorAfterDeleting() {
+          Effect.gen(function* () {
             const thread = yield* threadStore.createThread({ agentId: "assistant" })
             const [short, long] = yield* appendMessages(thread.id, [
               { role: "assistant", content: null, tool_calls: toolCalls("shared"), parent_id: "p" },
@@ -592,7 +592,7 @@ describe("ThreadStore", () => {
     it.effect("every text column reads back exactly as written, including a NUL character", () =>
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
-          const written = yield* Effect.gen(function* written() {
+          const written = yield* Effect.gen(function* () {
             const store = yield* ThreadStore
             const parent = yield* store.createThread({ agentId: "parent" })
             const thread = yield* store.createThread({

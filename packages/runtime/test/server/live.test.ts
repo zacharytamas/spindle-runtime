@@ -404,7 +404,7 @@ describe("ready and streamed bodies on the listener", () => {
   )
 })
 
-const authorized = Effect.fn(function* authorized(files: Files) {
+const authorized = Effect.fn(function* (files: Files) {
   const added = yield* keyCommand(files, "add")
   expect(yield* added.exit, added.err.join("\n")).toBe(0)
   return added.out[0] ?? ""

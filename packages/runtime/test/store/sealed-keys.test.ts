@@ -135,7 +135,7 @@ const cli = new URL("../../src/cli/main.ts", import.meta.url).pathname
 const status = (db: string, key: string | undefined, file: string | undefined) =>
   launch(platformName, cli, ["status", "missing", "--db", db], key, file)
 const refusedBeforeSchema = (db: string, result: Effect.Success<ReturnType<typeof status>>) =>
-  Effect.gen(function* refusedBeforeSchema() {
+  Effect.gen(function* () {
     expect(result.code, result.err).not.toBe(0)
     expect(result.err).toMatch(/encryption key/i)
     if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db))) {

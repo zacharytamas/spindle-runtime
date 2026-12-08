@@ -30,7 +30,7 @@ import { openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
 import { bytesOf } from "#runtime/test/store/sealed-fixtures.ts"
 
 const openProjectAliases = () =>
-  Effect.gen(function* openProjectAliases() {
+  Effect.gen(function* () {
     const { gate, db, at } = yield* setup
     const fs = yield* FileSystem.FileSystem
     const canonical = yield* fs.realPath(fixture("queue"))
@@ -154,7 +154,7 @@ describe("contention at open", () => {
         const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...queueFixtureArgs, "--db", db])
         expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
         const id = yield* threadIn(seed)
-        const outcome = yield* Effect.gen(function* outcome() {
+        const outcome = yield* Effect.gen(function* () {
           const sql = yield* SqlClient
           yield* sql`PRAGMA journal_mode = DELETE`
           yield* sql`BEGIN`
@@ -257,7 +257,7 @@ describe("first Ctrl-C under a held write lock", () => {
         ])
         const id = yield* threadIn(run)
         yield* until("the tool to enter", exists(at("tool-entered-locked")))
-        const first = yield* Effect.gen(function* first() {
+        const first = yield* Effect.gen(function* () {
           const sql = yield* SqlClient
           yield* sql`BEGIN IMMEDIATE`
           yield* run.signal("SIGINT")
@@ -340,7 +340,7 @@ const owe = (db: string, id: string, content: string) =>
 const heldIn = (db: string, id: string) =>
   Effect.map(query(db, "SELECT work_held FROM threads WHERE id=?", [id]), (rows) => rows[0]?.work_held)
 const rootAfter = (db: string, id: string) =>
-  Effect.gen(function* rootAfter() {
+  Effect.gen(function* () {
     const pending = yield* query(
       db,
       "SELECT json_extract(payload,'$.content') AS content FROM queue WHERE thread_id=? AND disposition='pending'",

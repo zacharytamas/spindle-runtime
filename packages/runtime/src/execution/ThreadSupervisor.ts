@@ -201,7 +201,7 @@ interface Attachment {
 const reserving =
   (flows: Map<string, Flow>, holderId: string, selection: ReturnType<typeof claimSelection>) =>
   <A, E>(threadId: string, take: (claim: Claim) => Effect.Effect<A, E>, send?: ExecutionOptions) =>
-    Effect.gen(function* reserving() {
+    Effect.gen(function* () {
       const label = send ? undefined : yield* outputLabel(threadId)
       const flow: Flow = { id: crypto.randomUUID(), threadId }
       let settings = send ?? {}
@@ -248,7 +248,7 @@ const controlPoll = (deps: {
   readonly poll: Semaphore.Semaphore
   readonly expireRequests: SubagentStore["Service"]["expireRequests"]
 }) =>
-  Effect.gen(function* controlPoll() {
+  Effect.gen(function* () {
     const { runStore, flows } = deps
     const running = [...deps.live]
     const owned = yield* runStore.owned(deps.holderId)
@@ -287,7 +287,7 @@ const afterSettlement = (live: ReadonlyMap<string, Execution>, run: Execution) =
 // stops at its next write or its next control poll.
 const terminateTree =
   (runStore: RunStore["Service"], live: ReadonlyMap<string, Execution>) => (threadId: string, origin: WriteOrigin) =>
-    Effect.gen(function* terminateTree() {
+    Effect.gen(function* () {
       const settled = new Set([threadId])
       const ended = new Map<string, number>()
       const time = yield* runStore.terminate(
@@ -368,7 +368,7 @@ const guarded =
     secrets: ReadonlySet<string>
   ) =>
   (full?: ReadonlySet<string>): Effect.Effect<Admitted, E | SqlError | QueueRefused> =>
-    Effect.gen(function* guarded() {
+    Effect.gen(function* () {
       if (check !== undefined && !(yield* check)) {
         return yield* new QueueRefused({ message: "The thread moved on, so Spindle did not send the message." })
       }
@@ -388,7 +388,7 @@ const admitted = (send: SendOptions, seq: number, printing: ReadonlySet<string> 
   })
 
 // What a send reports once its entry's run settled, or undefined when the sender should claim the thread again.
-const deliveryResult = Effect.fnUntraced(function* deliveryResult(
+const deliveryResult = Effect.fnUntraced(function* (
   threadId: string,
   snapshot: SenderState,
   reportingRun: Execution | undefined
@@ -426,7 +426,7 @@ const backgroundIn =
   <R>(threadId: string, work: Effect.Effect<void, never, R>) =>
     Effect.asVoid(
       Effect.forkIn(
-        Effect.gen(function* backgroundIn() {
+        Effect.gen(function* () {
           const root = yield* Effect.orElseSucceed(runStore.treeRoot(threadId), () => undefined)
           const chosen = root && selection.select(root)
           yield* work.pipe(
@@ -447,7 +447,7 @@ interface LayerOptions {
 export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {}) =>
   Layer.effect(
     ThreadSupervisor,
-    Effect.gen(function* layer() {
+    Effect.gen(function* () {
       const runStore = yield* RunStore
       const threadStore = yield* ThreadStore
       let closing = false
@@ -500,7 +500,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         ) => Effect.Effect<ExecutionWork>,
         attachment: Attachment = {}
       ): Effect.Effect<Execution, never, Registry | Stores> =>
-        Effect.gen(function* attach() {
+        Effect.gen(function* () {
           const { threadId } = flow
           const settings = runSettings(options)
           const { watermark, start = false } = attachment
@@ -557,7 +557,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         take: (claim: Claim) => Effect.Effect<Claimed, E>,
         options?: ExecutionOptions
       ): Effect.Effect<Execution | Refusal | undefined, E, Registry | Stores> =>
-        Effect.gen(function* claimWith() {
+        Effect.gen(function* () {
           const { flow, value, settings } = yield* reserve(threadId, take, options)
           if (tookThread(value)) {
             return yield* attach(flow, settings, prepareSteps, {
@@ -571,7 +571,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
 
       // Server rule 37: the poll's direct claim of a thread's earliest due effect, which runs as a direct tool.
       const claimEffect = (threadId: string) =>
-        Effect.gen(function* claimEffect() {
+        Effect.gen(function* () {
           const take = (claim: Claim) => runStore.claimEffect(threadId, startClaim(claim))
           const { flow, value, settings } = yield* reserve(threadId, take)
           if (value === undefined) {
@@ -593,7 +593,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         send?: SendOptions,
         wake = false
       ) =>
-        Effect.gen(function* admit() {
+        Effect.gen(function* () {
           const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
           const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
           const invalid = checkOptions({ ...defaults, ...send })
@@ -661,7 +661,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 const direct = directExecution(call)
                 yield* Effect.flatten(recover(threadId))
                 const run = yield* Effect.uninterruptible(
-                  Effect.gen(function* run() {
+                  Effect.gen(function* () {
                     const claim = (claim: Claim) => runStore.claimDirect(threadId, claim, origin)
                     const { flow, value, settings } = yield* reserve(threadId, claim)
                     const { secrets } = call
@@ -717,7 +717,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
       })
       yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(CONTROL_POLL), Effect.ignoreCause(tick))))
 
-      const notifyWaiting = Effect.fnUntraced(function* notifyWaiting(
+      const notifyWaiting = Effect.fnUntraced(function* (
         threadId: string,
         local: Execution | undefined,
         options: SendOptions
@@ -741,7 +741,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         admitted: { seq: number; started: Execution | undefined },
         options: SendOptions
       ) =>
-        Effect.gen(function* waitForDelivery() {
+        Effect.gen(function* () {
           let { started } = admitted
           let waited: Execution | undefined
           let notified = false
@@ -795,7 +795,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           }
         }).pipe(
           Effect.onInterrupt(() =>
-            Effect.gen(function* waitForDelivery() {
+            Effect.gen(function* () {
               if (options.interruptedWhileQueued && (yield* runStore.isQueued(threadId, admitted.seq))) {
                 yield* options.interruptedWhileQueued
               }
@@ -806,7 +806,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
       return ThreadSupervisor.of({
         holderId: holder.id,
         send: (threadId, content, sendOptions = {}) =>
-          Effect.gen(function* send() {
+          Effect.gen(function* () {
             const { attachments, options } = withoutAttachments(sendOptions)
             // Review finding 9: the send's settings carry its command's logging, so its tree's runs report there.
             const settings = { ...(yield* commandLogging), ...options }

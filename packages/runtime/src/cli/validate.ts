@@ -82,7 +82,7 @@ export const validateCommand = Command.make(
     ),
   },
   ({ dir, json, list, loadTimeout }) =>
-    Effect.gen(function* validateCommand() {
+    Effect.gen(function* () {
       const path = yield* Path.Path
       const load = validate.pipe(Effect.provide(commandRegistry(path.resolve(dir), loadTimeout)))
       const result = yield* json

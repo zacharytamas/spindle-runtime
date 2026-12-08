@@ -52,7 +52,7 @@ export const promptScope = (turn: Pick<DeclaredTurn, "agent" | "entryEnv" | "pro
   prompt: turn.prompt.value.env,
 })
 
-export const validatedArguments = Effect.fnUntraced(function* validatedArguments(
+export const validatedArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
   args: Readonly<Record<string, unknown>>,
   // Design note rule C42: how a caller registers the schema's promise as a callback of its execution.
@@ -86,7 +86,7 @@ const creationSchema = (agentId: string) =>
 
 // Design note rule 30: a child renders its creation arguments on every side, over the validated invocation arguments, or
 // over the stored ones where the prompt declares no schema. A root renders as it always has.
-const renderArguments = Effect.fnUntraced(function* renderArguments(
+const renderArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
   thread: Pick<Thread, "id" | "parentId" | "agentId" | "arguments" | "creationArguments">
 ) {
@@ -119,7 +119,7 @@ function declaresArgument(schema: unknown, property: string): boolean {
   return schema instanceof ZodUnion && someIndex(schema.options, (branch) => declaresArgument(branch, property))
 }
 
-export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* renderSystemPrompt(
+export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   turn: PromptSideValue,
   secrets: Secrets,
   validated: Readonly<Record<string, unknown>> | undefined,
@@ -566,7 +566,7 @@ const sentImages = (
 }
 
 // Section 9 rule 1: a step with no eligible reference reads no file.
-const requestImages = Effect.fnUntraced(function* requestImages(
+const requestImages = Effect.fnUntraced(function* (
   rows: readonly RequestRow[],
   emitted: Pick<ReadonlySet<number>, "has">,
   { turn, write }: SideScope,
@@ -888,7 +888,7 @@ const sameButId = (stored: Message, returned: Message) => {
 
 // No fiber may insert between taking the persisted snapshot and starting filter_messages.
 const requestHistory = Effect.fnUntraced(
-  function* requestHistory(history: History, view: HistoryView, hooks: HookScope, nested: boolean) {
+  function* (history: History, view: HistoryView, hooks: HookScope, nested: boolean) {
     // Fix rule F2: the filters the position will run decide which history it reads.
     const filters = { selected: yield* selectPosition(hooks, "filter_messages"), invoked: 0 }
     const hasFilter = filters.selected.length > 0
@@ -944,7 +944,7 @@ const requestHistory = Effect.fnUntraced(
   Effect.provideService(Scheduler.PreventSchedulerYield, true)
 )
 
-export const assembleRequest = Effect.fnUntraced(function* assembleRequest(side: SideScope, scope: ThreadScope) {
+export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, scope: ThreadScope) {
   const { turn, view } = side
   const { hooks, parent } = side.write
   const { history, secrets, run, record, observe, thread } = scope

@@ -50,7 +50,7 @@ export const declarationsOf = (facts: Facts, { agentId, handoffEntry }: Identity
 }
 
 // A definition that throws while it is read declares what was read before. The validator reports the throw.
-const declare = Effect.fnUntraced(function* declare(agent: Loaded<DeclaredAgent, "agent">, entryEnv: EnvRecord) {
+const declare = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "agent">, entryEnv: EnvRecord) {
   const learned: Learned[] = []
   const secrets = newSecrets(recording(learned))
   const sides = yield* Effect.catchCause(declaredSides(agent, entryEnv), () => Effect.succeed([]))
@@ -63,7 +63,7 @@ const declare = Effect.fnUntraced(function* declare(agent: Loaded<DeclaredAgent,
 })
 
 // Rule 28: an agent with each handoff entry of a prompt that targets it, under the identity a handoff through it stores.
-const entryFacts = Effect.fnUntraced(function* entryFacts(
+const entryFacts = Effect.fnUntraced(function* (
   prompt: Loaded<DeclaredPrompt, "prompt">,
   facts: Map<string, Declarations>
 ) {
@@ -85,7 +85,7 @@ const entryFacts = Effect.fnUntraced(function* entryFacts(
 })
 
 // Rule 28: each agent alone, and with each handoff entry that targets it.
-const identityFacts = Effect.fnUntraced(function* identityFacts() {
+const identityFacts = Effect.fnUntraced(function* () {
   const { definitions } = yield* Registry
   const facts = new Map<string, Declarations>()
   for (const agent of definitions) {
@@ -104,7 +104,7 @@ const identityFacts = Effect.fnUntraced(function* identityFacts() {
 // Rules 27 and 28: the registry's configuration and facts, read once, outside SQLite, before any transaction. The facts
 // read through the snapshot, so a name read only while they are computed joins it. Their span reports how long startup
 // spent running definition code, which nothing limits.
-export const configured = Effect.fn("configured")(function* configured(
+export const configured = Effect.fn("configured")(function* (
   base: Omit<Registry["Service"], "configuration" | "facts">
 ) {
   const configuration = yield* takeSnapshot(base.definitions)

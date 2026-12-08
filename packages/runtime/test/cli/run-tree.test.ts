@@ -65,7 +65,7 @@ scenario("decision 5 a lead with no child work returns as soon as its own run se
     expect(alone.out.join("\n")).toContain("Lead settled.")
   })
 )
-const siblings = Effect.gen(function* siblings() {
+const siblings = Effect.gen(function* () {
   const scope = yield* setup
   const { db, gate, at } = scope
   yield* writeScript(at("seed.json"), {

@@ -531,7 +531,7 @@ describe("provider config slots", () => {
   const build = (provider: ProviderFactoryWithOptions, env: Record<string, string>) => {
     const { sent, fetch } = transport(() => Response.json(generated))
     const secrets = newSecrets()
-    return Effect.gen(function* build() {
+    return Effect.gen(function* () {
       const configured = yield* providerFor(loaded(provider), {} as never, secrets)
       assert(configured.lifetime === "shared")
       const instance = configured.provider

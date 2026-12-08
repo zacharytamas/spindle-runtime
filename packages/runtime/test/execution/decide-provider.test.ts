@@ -307,7 +307,7 @@ const originEnv = { [KEY_NAME]: "fixture-instance-credential", [URL_NAME]: "http
 const text = { type: "text" } as const
 
 const ancestorPairs = (decide: (state: ThreadState) => Promise<string>) =>
-  Effect.gen(function* ancestorPairs() {
+  Effect.gen(function* () {
     const { root, own, ref } = yield* family
     const grandchild = yield* stateAtRest((yield* seedChild(ref)).id)
     return yield* Effect.promise(async () => {
@@ -322,7 +322,7 @@ const ancestorPairs = (decide: (state: ThreadState) => Promise<string>) =>
   })
 
 const transferPairs = (decide: (state: ThreadState) => Promise<string>) =>
-  Effect.gen(function* transferPairs() {
+  Effect.gen(function* () {
     const { root } = yield* family
     const ref = yield* createChild(root.threadId, "keyed", "k1")
     yield* settled(ref)

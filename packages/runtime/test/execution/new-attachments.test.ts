@@ -41,12 +41,12 @@ const relativePathFixture = () => {
 }
 const live = (fixture: Setup) =>
   Layer.merge(registryOf(project(fixture)), Layer.provideMerge(supervisorLayer(), storeAt(":memory:")))
-const thread = Effect.gen(function* thread() {
+const thread = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   return { id, state: yield* stateAtRest(id), sql: yield* SqlClient }
 })
 // Hold the thread without a consumer so an accepted queue row stays visible to SQL.
-const heldThread = Effect.gen(function* heldThread() {
+const heldThread = Effect.gen(function* () {
   const current = yield* thread
   const supervisor = yield* ThreadSupervisor
   const flowId = "held-flow"
@@ -56,7 +56,7 @@ const heldThread = Effect.gen(function* heldThread() {
 const counts = (sql: SqlClient) => sql`SELECT (SELECT count(*) FROM files WHERE path <> '/') AS entries,
   (SELECT count(*) FROM file_chunks) AS chunks`
 const toolRow = (id: string) =>
-  Effect.gen(function* toolRow() {
+  Effect.gen(function* () {
     const row = firstToolResult((yield* storedMessages(id)).messages)
     expect.assert(row, "expected a stored tool result")
     return row
@@ -612,7 +612,7 @@ describe("New file attachments", () => {
       return Effect.gen(function* () {
         const { id, state, sql } = yield* thread
         const sending = yield* Effect.forkChild(sendMessage(id, "hold"))
-        const queued = yield* Effect.gen(function* queued() {
+        const queued = yield* Effect.gen(function* () {
           yield* Effect.promise(() => entered.opened)
           const queue = (content: string, ...attachments: ToolAttachment[]) =>
             state.queueMessage({ role: "user", content, attachments })

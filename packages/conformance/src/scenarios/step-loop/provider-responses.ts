@@ -502,7 +502,7 @@ export const S36: Scenario = {
         if (response?.status === 429) {
           throw new ProviderError("slow down", "rate_limit", 429, 0)
         }
-        return (async function* stream(): AsyncGenerator<ProviderStreamChunk> {
+        return (async function* (): AsyncGenerator<ProviderStreamChunk> {
           yield { type: "content-delta", delta: "after the retry" }
           yield {
             type: "finish",

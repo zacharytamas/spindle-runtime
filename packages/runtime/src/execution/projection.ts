@@ -11,7 +11,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 // secret set when it is read. The set is the thread's classified rows, the registry's declared values, and what its
 // tree's admissions classified. A value no source classifies any more is not redacted from history that echoed it.
 const currentSecrets = (threadId: string) =>
-  Effect.gen(function* currentSecrets() {
+  Effect.gen(function* () {
     const known = newSecrets(new Set(yield* ThreadStore.use((store) => store.classified(threadId))))
     yield* learnRegistrySecrets(known)
     return (yield* loadThreadSecrets(threadId, known)).values

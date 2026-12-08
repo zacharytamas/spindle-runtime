@@ -1092,7 +1092,7 @@ it.effect("reads the same history for a disabled filter requirement as for no fi
       agents: [child("gate", required ? [need("filter")] : [])],
       hooks: [filter],
     }
-    return Effect.gen(function* projected() {
+    return Effect.gen(function* () {
       const { id } = yield* root()
       const s = yield* stateAtRest(id)
       for (let i = 0; i < 20; i++) {
@@ -1292,7 +1292,7 @@ function fixtureInstallation(filename: string, directory = "subagents-parent-hoo
 }
 
 const verifyFirstStart = (id: string, seq: number) =>
-  Effect.gen(function* verifyFirstStart() {
+  Effect.gen(function* () {
     const supervisor = yield* ThreadSupervisor
     yield* supervisor.control(id).wake
     yield* supervisor.settled(id)

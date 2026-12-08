@@ -192,13 +192,13 @@ describe("Thread file transactions", () => {
 // Acquire both connections before taking the lock: opening a store also runs migrations.
 const withWriterLock = (check: (id: string) => StoreTest) =>
   withDatabaseFile((filename) =>
-    Effect.gen(function* withWriterLock(): StoreTest {
+    Effect.gen(function* (): StoreTest {
       const writer = yield* SqlClient
       const { id } = yield* newThread()
       const bytes = Uint8Array.of(1, 2, 3)
       const files = yield* FileStore
       yield* files.writeFile(id, path, bytes, mime, undefined, external)
-      yield* Effect.gen(function* withWriterLock() {
+      yield* Effect.gen(function* () {
         const reader = yield* SqlClient
         yield* reader`PRAGMA busy_timeout = 0`
         yield* writer`BEGIN IMMEDIATE`

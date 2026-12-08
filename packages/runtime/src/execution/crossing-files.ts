@@ -101,7 +101,7 @@ const returnedOf = (item: unknown): Result.Result<Named, Problem> =>
 
 // Rules 51 and 53: a missing path, a directory, or a reference to a version the path no longer holds.
 const resolve = (sql: SqlClient, source: string, item: unknown, read = namedOf) =>
-  Effect.gen(function* resolve() {
+  Effect.gen(function* () {
     const named = read(item)
     if (Result.isFailure(named)) {
       return Result.fail(named.failure)
@@ -150,7 +150,7 @@ const committed = (sql: SqlClient, { source, secrets }: Crossing) =>
 
 // The one copy step. Nothing is written until every item resolves.
 const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string, redact: (text: string) => string) =>
-  Effect.gen(function* crossFiles() {
+  Effect.gen(function* () {
     const labels = items.map((item) => redact(labelOf(item)))
     const refused = (problem: Problem): Crossed =>
       Result.fail({ labels, problem: `${redact(problem.label)} ${problem.reason}` })
@@ -215,7 +215,7 @@ export const crossedMessage = <M extends QueueMessageInput>(
 export const crossedEntry = (sql: SqlClient, { entry, files, crossing, redact }: Admitted, target: string) =>
   entry.kind !== "message" || crossing === undefined
     ? Effect.succeed({ entry, files, redact })
-    : Effect.gen(function* crossedEntry() {
+    : Effect.gen(function* () {
         const writer = yield* committed(sql, crossing)
         const refs = crossing.items.length === 0 ? [] : yield* copiedRefs(sql, crossing, target, writer)
         return { entry: { ...entry, message: crossing.message(writer, refs) }, files, redact: writer }
@@ -256,7 +256,7 @@ const returnedFiles = <E>(
   redact: Redact,
   receive: Effect.Effect<void, E>
 ) =>
-  Effect.gen(function* returnedFiles() {
+  Effect.gen(function* () {
     const dropped: string[] = []
     const drop = ({ label, reason }: Problem) => dropped.push(`${redact(label)} ${reason}`)
     const resolved: Resolved[] = []
@@ -317,7 +317,7 @@ export const crossedResult = <E = never>(
   full: ReadonlySet<string>,
   receive: Effect.Effect<void, E> = Effect.void
 ) =>
-  Effect.gen(function* crossedResult() {
+  Effect.gen(function* () {
     const { attachments, ...rest } = result
     if (attachments === undefined) {
       return redactedResult(rest, full)

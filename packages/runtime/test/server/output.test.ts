@@ -112,7 +112,7 @@ const historyFields = (marker: string) => ({
 })
 
 const history = (id: string) =>
-  Effect.gen(function* history() {
+  Effect.gen(function* () {
     const state = yield* stateAtRest(id)
     const marker = crypto.randomUUID()
     yield* Effect.promise(() => state.injectMessage({ role: "user", content: "first" }))

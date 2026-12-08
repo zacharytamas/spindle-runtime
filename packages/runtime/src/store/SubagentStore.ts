@@ -182,7 +182,7 @@ const registryRows = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
 // Design note rule 24: a message stores only subagent_id, and every read fills the other eight fields from the
 // registry, so a hook's values for them never reach a reader.
 export const projected = (sql: SqlClient) =>
-  Effect.fnUntraced(function* projected<M extends Message>(messages: readonly M[]) {
+  Effect.fnUntraced(function* <M extends Message>(messages: readonly M[]) {
     const ids = [...new Set(messages.flatMap((message) => (message.subagent_id ? [message.subagent_id] : [])))]
     if (ids.length === 0) {
       return messages
@@ -217,7 +217,7 @@ export const insertChild = <E = never>(
   now: number,
   first?: (reference: string) => Effect.Effect<QueueMessageInput, E>
 ) =>
-  Effect.gen(function* insertChild() {
+  Effect.gen(function* () {
     // Audit fix round 1, finding 4: a transferred name keys a row as a setEnv name does, so it is checked before any row.
     for (const { name } of child.transfers ?? []) {
       if (loneSurrogate.test(name)) {
@@ -284,7 +284,7 @@ export interface NewWait {
 // Rules 17 and 61: a fresh child's rows, copies and immediate tree. Server rule 44: a child with a request policy writes
 // them under a savepoint, so a graph that misses names leaves only its request.
 const freshChild = (sql: SqlClient, parentId: string, child: NewChild, now: number) => {
-  const rows = Effect.gen(function* rows() {
+  const rows = Effect.gen(function* () {
     const { reference, seq } = yield* insertChild(sql, parentId, child, now, (target) =>
       firstMessage(sql, child, target)
     )
@@ -313,7 +313,7 @@ type Given<E, R> = NewChild | ((singleton: string | undefined, sql: SqlClient) =
 // target first (rule C5).
 const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
   Effect.fn("SubagentStore.create")(
-    function* placeChild<E = never, R = never>(
+    function* <E = never, R = never>(
       parentId: string,
       given: Given<E, R>,
       origin: WriteOrigin,
@@ -386,7 +386,7 @@ const createChild = (db: Database) => {
     wait?: NewWait,
     continues?: string
   ) =>
-    Effect.gen(function* createChild() {
+    Effect.gen(function* () {
       const placed = yield* place(parentId, given, origin, wait, continues)
       if ("requested" in placed) {
         return yield* placed.requested
@@ -425,7 +425,7 @@ export const writeStatusText = (sql: SqlClient) => (reference: string, text: str
 // so a handle that expires while the transaction waits writes nothing.
 const setStatusText = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("SubagentStore.setStatusText")(
-    function* setStatusText(threadId: string, text: string, origin: WriteOrigin, secrets: ChildSecrets) {
+    function* (threadId: string, text: string, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) {

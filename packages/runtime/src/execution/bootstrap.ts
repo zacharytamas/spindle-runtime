@@ -38,7 +38,7 @@ interface Prepared {
 // The parent's current agent must still declare the relationship and its target. Undefined when it does not, and the
 // request can no longer be completed. Fix round 1, F8: the files are the selector the caller named, which the request
 // kept sealed, so a path resolves at boot as a create's does and a reference keeps its version.
-const prepare = Effect.fnUntraced(function* prepare(request: EnvRequest) {
+const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
   const threads = yield* ThreadStore
   const thread = yield* threads.getThread(request.parentId)
   const agent = yield* assignedAgent(thread.agentId)
@@ -80,7 +80,7 @@ const prepare = Effect.fnUntraced(function* prepare(request: EnvRequest) {
 const policyOf =
   (prepared: Prepared, frame: CreateFrame, request: EnvRequest, files: readonly unknown[]) =>
   (_singleton: string | undefined, sql: SqlClient) =>
-    Effect.gen(function* policyOf() {
+    Effect.gen(function* () {
       const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(), names: frame.secrets.names })
       const transfers = yield* transfersAt(sql, frame, prepared.relationship, prepared.child.qualifiedName)
       const posted = frame.gaps.values.values()
@@ -120,7 +120,7 @@ const graphKey = (edges: readonly RequestEdge[]) =>
 // Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint
 // undoes, and the graph it read.
 const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>, sql: SqlClient) =>
-  Effect.gen(function* graphOf() {
+  Effect.gen(function* () {
     const frame = prepared.frameFor(values)
     const child = yield* policyOf(prepared, frame, request, [])(undefined, sql)
     const { reference } = yield* insertChild(sql, request.parentId, child, yield* nowMicros)
@@ -135,7 +135,7 @@ const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<st
 // 2, F1: the binding is read without the request's values, as the refusal read it, so an edge that a value switches on
 // is no drift. The names come from a second walk with the values, which may need more of them.
 const walk = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>) => (sql: SqlClient) =>
-  Effect.gen(function* walk() {
+  Effect.gen(function* () {
     if (!(yield* enabledAt(sql, prepared, prepared.frameFor(new Map())))) {
       return undefined
     }
@@ -153,7 +153,7 @@ const dryRun = (prepared: Prepared) => (request: EnvRequest, sql: SqlClient) =>
     (gaps) => gaps && { required: requiredOf(gaps), missing: [...gaps.missing] }
   )
 
-export const describeRequest = Effect.fnUntraced(function* describeRequest(parentId: string, id: string) {
+export const describeRequest = Effect.fnUntraced(function* (parentId: string, id: string) {
   const store = yield* SubagentStore
   const request = yield* store.readRequest(parentId, id)
   if (request === undefined) {
@@ -185,7 +185,7 @@ const planOf =
 // Defect 18: the hooks and the child's start run after the commit, as a create's do. A hook's failure leaves the child.
 // Fix round 1, F6: POST answers at the commit. The start and the hooks run in the supervisor's scope, so the request's
 // deadline and its client's disconnect never wait for them or cut them short.
-export const bootRequest = Effect.fnUntraced(function* bootRequest(
+export const bootRequest = Effect.fnUntraced(function* (
   parentId: string,
   id: string,
   values: Readonly<Record<string, string>> | undefined

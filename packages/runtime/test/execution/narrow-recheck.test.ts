@@ -96,7 +96,7 @@ it.effect("regression 3 rule C1 a schema loaded through a handle keeps its descr
 })
 
 // Holds the database connection in another transaction until its release runs, as ordinary contention does.
-const holdConnection = Effect.gen(function* holdConnection() {
+const holdConnection = Effect.gen(function* () {
   const sql = yield* SqlClient
   const held = gate()
   const release = gate()

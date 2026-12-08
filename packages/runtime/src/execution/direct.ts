@@ -31,7 +31,7 @@ const directSetup = (
   options: ExecutionOptions,
   chain: DirectCall["chain"]
 ) =>
-  Effect.gen(function* directSetup() {
+  Effect.gen(function* () {
     const thread = yield* (yield* ThreadStore).getThread(threadId)
     if (thread.terminated !== null || thread.status.state !== "running") {
       return yield* new FlowEnded({
@@ -94,7 +94,7 @@ const dispatchTool = (
   outcome: Outcome,
   timedOut: () => Effect.Effect<void>
 ) =>
-  Effect.gen(function* dispatchTool() {
+  Effect.gen(function* () {
     const { crossing } = call
     const invoked = invokeTool(
       { ...toolContext, deadlineNanos: call.deadlineNanos, crossing },
@@ -165,7 +165,7 @@ export function directExecution(call: DirectCall, effect?: EffectAttempt) {
       Effect.sync(() => {
         outcome.result = failed(`Tool ${call.name} timed out at its inherited deadline`)
       })
-    const advance = Effect.gen(function* advance() {
+    const advance = Effect.gen(function* () {
       const prepared = yield* Effect.andThen(pastSpan, spanned(deadline, setup)).pipe(
         Effect.provideService(SpanDeadline, deadline),
         Effect.catchTag("HandleExpired", timedOut)

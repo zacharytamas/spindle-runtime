@@ -7,7 +7,7 @@ import { ok } from "#conformance/scenarios/harness.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { childHandle, invoke, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 
-export const family = Effect.gen(function* family() {
+export const family = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   const { id: ref } = yield* seedChild(id)
   const root = yield* stateAtRest(id)
@@ -27,7 +27,7 @@ export const withExpiredChild = () => {
       return ok("retained")
     },
   })
-  const handles = Effect.gen(function* handles() {
+  const handles = Effect.gen(function* () {
     const tree = yield* family
     const result = yield* invoke(tree.id, "keep")
     expect(result, result.error).toMatchObject({ status: "success" })
@@ -48,7 +48,7 @@ export const classify = (writer: ThreadState, value = secret) =>
   writer.setEnv("WRITER_TOKEN", value, { type: "secret" })
 
 // Keep committed inserts visible even when a worker immediately takes and deletes the queue row.
-export const recordAdmissions = Effect.gen(function* recordAdmissions() {
+export const recordAdmissions = Effect.gen(function* () {
   const sql = yield* SqlClient
   yield* sql`CREATE TEMP TABLE admissions(thread_id TEXT, kind TEXT, payload TEXT, wake INTEGER)`
   yield* sql`CREATE TEMP TRIGGER record_admission AFTER INSERT ON queue BEGIN

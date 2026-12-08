@@ -36,7 +36,7 @@ const lostThread = (thread: string) =>
   `spindle: lost thread ${thread}: another process recovered it by force, so this process stopped working on it`
 
 const status = (gate: string, db: string, thread: string, clockShiftMs?: number) =>
-  Effect.gen(function* status() {
+  Effect.gen(function* () {
     const child = yield* spindle(
       gate,
       ["status", thread, "--db", db],
@@ -46,7 +46,7 @@ const status = (gate: string, db: string, thread: string, clockShiftMs?: number)
   })
 
 const takeFromLiveProcess = (gate: string, db: string, thread: string) =>
-  Effect.gen(function* takeFromLiveProcess() {
+  Effect.gen(function* () {
     const recover = yield* spindle(gate, ["recover", thread, "--force", "--db", db])
     expect(yield* recover.exit).toBe(0)
     const after = yield* status(gate, db, thread)
@@ -215,7 +215,7 @@ describe("spindle ownership across processes", () => {
         yield* until("the tool to start", exists(at("tool-entered-l")))
         const before = yield* whileFrozen(
           old,
-          Effect.gen(function* before() {
+          Effect.gen(function* () {
             yield* takeFromLiveProcess(gate, db, thread)
             const successor = yield* spindle(gate, ["send", thread, "-m", "second", ...project, "--db", db])
             expect([yield* successor.exit, successor.out]).toStrictEqual([0, ["ack: second"]])
@@ -260,7 +260,7 @@ describe("spindle ownership across processes", () => {
           Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
         )
         const queue = (args: readonly string[]) =>
-          Effect.gen(function* queue() {
+          Effect.gen(function* () {
             const child = yield* spawn(gate, probe, [...args, "--thread", thread, ...project, "--db", db])
             expect(yield* child.exit).toBe(0)
           })
@@ -584,7 +584,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
   const queuedAt = 1_700_000_000_000_000
   const at = `2023-11-14T22:13:20.000Z (${queuedAt})`
   // A thread at rest with two failed entries whose bytes no decoder reads, one of them with a terminal control code.
-  const withFailedEntries = Effect.gen(function* withFailedEntries() {
+  const withFailedEntries = Effect.gen(function* () {
     const { gate, db } = yield* setup
     const first = yield* spindle(gate, ["run", "assistant", "-m", "setup", ...project, "--db", db])
     expect(yield* first.exit).toBe(0)

@@ -77,7 +77,7 @@ const migrate = Effect.suspend(() => {
 // by a pre-M4 CLI that failed on a moved database stays where it is.
 const moveRecord = (sql: SqlClient) =>
   sql.withTransaction(
-    Effect.gen(function* moveRecord() {
+    Effect.gen(function* () {
       const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema
         WHERE type = 'table' AND name IN ('effect_sql_migrations', 'spindle_migrations')`
       if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations") {
@@ -100,7 +100,7 @@ class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
 // Fix round 2, item A: 0017 commits a file its own migrator run created as scrubbed, so a peer that reads during that
 // file's first open does not make it refuse. Every upgraded file scrubs, even with no environment row.
 const scrub = (sql: SqlClient) =>
-  Effect.gen(function* scrub() {
+  Effect.gen(function* () {
     const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`
     if (binding?.scrubbed !== 0) {
       return
@@ -119,7 +119,7 @@ const scrub = (sql: SqlClient) =>
 // native busy wait share one monotonic deadline, the connection's busy timeout. Quality review, finding 4: the timeout is
 // restored however the switch ends, so a caller that supplied the connection keeps its own.
 const walMode = (sql: SqlClient) =>
-  Effect.gen(function* walMode() {
+  Effect.gen(function* () {
     const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
     const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(timeout) * 1_000_000n
     const remaining = Effect.map(Clock.monotonicTimeNanos, (now) => Math.max(0, Number((deadline - now) / 1_000_000n)))
@@ -157,7 +157,7 @@ export class ProjectBinding extends Context.Service<
 // after migrating, and binds it through ProjectBinding.
 export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
   Layer.effectContext(
-    Effect.gen(function* sealedLayer() {
+    Effect.gen(function* () {
       const sql = keyed(yield* SqlClient, key)
       // Both pragmas are per connection, and both SQLite clients hold one connection.
       yield* sql`PRAGMA foreign_keys = ON`

@@ -14,7 +14,7 @@ import { exists, probe, query, queueFixtureArgs, setup, spawn } from "#runtime/t
 import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
-const family = Effect.gen(function* family() {
+const family = Effect.gen(function* () {
   const threads = yield* ThreadStore
   const sql = yield* SqlClient
   const { id } = yield* threads.createThread({ agentId: "assistant" })
@@ -59,7 +59,7 @@ const settingsRuntime = (db: string, stores = storeAt(db)) =>
   supervisorLayer({ stepCap: 4 }).pipe(Layer.provideMerge(Layer.merge(stores, Registry.layer(fixture("queue")))))
 const oneTool = call("echo", { text: "cap witness" })
 const fromPeer = (gate: string, db: string, id: string) =>
-  Effect.gen(function* fromPeer() {
+  Effect.gen(function* () {
     const proc = yield* spawn(gate, probe, [
       "queue-message",
       "--thread",
@@ -77,7 +77,7 @@ const fromPeer = (gate: string, db: string, id: string) =>
   })
 const resultOf = (threadId: string) =>
   SqlClient.use((sql) =>
-    Effect.gen(function* resultOf() {
+    Effect.gen(function* () {
       const roles = yield* sql<{ role: string }>`SELECT role FROM messages WHERE thread_id=${threadId} ORDER BY seq`
       return { reason: (yield* row(threadId))?.run_reason, roles: roles.map((m) => m.role) }
     })
@@ -85,10 +85,10 @@ const resultOf = (threadId: string) =>
 const capped = { reason: "max_total_steps", roles: ["user", "assistant", "tool"] }
 
 const claimSiblings = () =>
-  Effect.gen(function* claimSiblings() {
+  Effect.gen(function* () {
     const { gate, db, at } = yield* setup
     vi.stubEnv("SPINDLE_GATE_DIR", gate)
-    yield* Effect.gen(function* claimSiblings() {
+    yield* Effect.gen(function* () {
       const { root, first, second } = yield* family
       const supervisor = yield* ThreadSupervisor
       yield* supervisor.send(root, "set the cap", { stepCap: 1, turnCap: 7, retries: 2 })

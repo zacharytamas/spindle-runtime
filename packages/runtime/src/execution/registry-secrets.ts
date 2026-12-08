@@ -44,7 +44,7 @@ const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names
 // Every owner of the prompt scopes the same values, so the target's code runs once for the entry.
 type Prepared = Map<string, Learned[]>
 
-const learnEntries = Effect.fnUntraced(function* learnEntries(
+const learnEntries = Effect.fnUntraced(function* (
   turn: PromptSideValue,
   secrets: Secrets,
   scope: Scope,
@@ -72,7 +72,7 @@ const learnEntries = Effect.fnUntraced(function* learnEntries(
 
 type Caller = { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" }
 
-const learnUnowned = Effect.fnUntraced(function* learnUnowned(
+const learnUnowned = Effect.fnUntraced(function* (
   caller: Caller,
   prompts: ReadonlySet<Loaded<DeclaredPrompt>>,
   into: Contribution[],
@@ -80,7 +80,7 @@ const learnUnowned = Effect.fnUntraced(function* learnUnowned(
 ) {
   const values = group(into, null)
   // A prompt that throws while it is read contributes what was read before, as the validator reports it.
-  const learnPrompt = Effect.fnUntraced(function* learnPrompt(prompt: Loaded<DeclaredPrompt>) {
+  const learnPrompt = Effect.fnUntraced(function* (prompt: Loaded<DeclaredPrompt>) {
     const nested = isPromptTool(prompt)
       ? yield* Effect.catchCause(preparePromptTool(caller, prompt, newSecrets(values)), () => Effect.undefined)
       : undefined
@@ -98,7 +98,7 @@ const learnUnowned = Effect.fnUntraced(function* learnUnowned(
 })
 
 // The instance values of every function tool's variables, which every exemption may skip.
-const learnToolVariables = Effect.fnUntraced(function* learnToolVariables(into: Contribution[]) {
+const learnToolVariables = Effect.fnUntraced(function* (into: Contribution[]) {
   const { definitions } = yield* Registry
   const secrets = newSecrets(group(into, []))
   const names = new Set<string>()
@@ -125,7 +125,7 @@ const learnToolVariables = Effect.fnUntraced(function* learnToolVariables(into: 
 })
 
 // One agent's own contributions and those of its handoff entries. It returns the sides it prepared, if any.
-const learnAgent = Effect.fnUntraced(function* learnAgent(
+const learnAgent = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent, "agent">,
   into: Contribution[],
   prepared: Prepared
@@ -148,7 +148,7 @@ const learnAgent = Effect.fnUntraced(function* learnAgent(
 })
 
 // Rule 28: every agent's contributions, computed outside SQLite once. Preparing a side runs the definition's code.
-export const registryContributions = Effect.fnUntraced(function* registryContributions() {
+export const registryContributions = Effect.fnUntraced(function* () {
   const { definitions } = yield* Registry
   const into: Contribution[] = []
   const prepared: Prepared = new Map()

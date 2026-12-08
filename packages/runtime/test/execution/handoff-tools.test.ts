@@ -2331,7 +2331,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         })
 
         // Session 1: create thread and hand off
-        const threadId = yield* Effect.gen(function* threadId() {
+        const threadId = yield* Effect.gen(function* () {
           const thread = yield* createThread("triage")
           const res = yield* sendMessage(thread.id, "Transfer me to billing")
           expect(res.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
@@ -2477,7 +2477,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         mimeType: string,
         dimensions: { width?: number; height?: number } = {}
       ) =>
-        Effect.gen(function* seedFile() {
+        Effect.gen(function* () {
           const path = `/attachments/${name}`
           const state = yield* stateAtRest(id)
           yield* Effect.promise(() => state.writeFile(path, name, mimeType, dimensions))

@@ -110,7 +110,7 @@ const namesIn = (definitions: readonly Definition[]) => {
   return names
 }
 
-export const takeSnapshot = Effect.fnUntraced(function* takeSnapshot(definitions: readonly Definition[]) {
+export const takeSnapshot = Effect.fnUntraced(function* (definitions: readonly Definition[]) {
   const settings = new Map<string, Answer>()
   for (const name of RUNTIME_SETTINGS) {
     settings.set(name, yield* read(name))

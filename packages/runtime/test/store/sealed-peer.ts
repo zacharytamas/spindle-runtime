@@ -29,7 +29,7 @@ Effect.gen(function* () {
     }
   }
   const result = yield* Effect.result(
-    Effect.gen(function* result() {
+    Effect.gen(function* () {
       const store = yield* ThreadStore
       const row = yield* store.getEnv(id, "TOKEN")
       if (action === "exchange") {

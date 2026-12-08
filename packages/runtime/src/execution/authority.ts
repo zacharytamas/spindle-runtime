@@ -118,7 +118,7 @@ export class Authority {
 
   // Rule C4, the one builder. The new chain is the source's chain followed by the source's own link. Rule C39: the
   // authority holds no fact that a call changes, so each call's gate reads the identities its checks classify with.
-  static readonly cross = Effect.fnUntraced(function* cross(source: CrossingSource, target: Thread) {
+  static readonly cross = Effect.fnUntraced(function* (source: CrossingSource, target: Thread) {
     const outer = source.authority
     const secrets = outer?.secrets ?? source.secrets
     yield* classify(target, secrets)

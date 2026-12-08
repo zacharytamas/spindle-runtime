@@ -50,7 +50,7 @@ export const agentDeclares = (agentId: string) =>
   )
 
 // Rules 7, 8, and 9: the relationships a caller may see, read from the flags at the moment of use.
-const viewOf = Effect.fnUntraced(function* viewOf(caller: Caller, secrets: Secrets, model: boolean) {
+const viewOf = Effect.fnUntraced(function* (caller: Caller, secrets: Secrets, model: boolean) {
   const view: Relationship[] = []
   for (const relationship of relationshipsOf(caller.config)) {
     if (model && relationship.declared.hidden === true) {
@@ -67,7 +67,7 @@ const viewOf = Effect.fnUntraced(function* viewOf(caller: Caller, secrets: Secre
 
 // A call's side and its view (rule 11): the model's view leaves out hidden relationships, and code's does not. A nested
 // prompt's model sees its own empty config, and its code sees the owning side's.
-export const callerView = Effect.fnUntraced(function* callerView(
+export const callerView = Effect.fnUntraced(function* (
   turn: ToolEnvironment,
   run: Execution | undefined,
   secrets: Secrets,
@@ -80,7 +80,7 @@ export const callerView = Effect.fnUntraced(function* callerView(
 export const modelView = (turn: ToolEnvironment, run: Execution | undefined, secrets: Secrets) =>
   Effect.map(callerView(turn, run, secrets, true), (caller) => caller.view)
 
-export const sideASchema = Effect.fnUntraced(function* sideASchema(child: Loaded<AgentDefinition>) {
+export const sideASchema = Effect.fnUntraced(function* (child: Loaded<AgentDefinition>) {
   const side = child.value.sideA
   if (side === undefined || typeof side.prompt !== "string") {
     return undefined
@@ -89,10 +89,7 @@ export const sideASchema = Effect.fnUntraced(function* sideASchema(child: Loaded
 })
 
 // R2 and review finding 4: an immediate child's empty creation payload never passed side A's schema, as a create's did.
-export const bornImmediate = Effect.fnUntraced(function* bornImmediate({
-  id,
-  parentId,
-}: Pick<Thread, "id" | "parentId">) {
+export const bornImmediate = Effect.fnUntraced(function* ({ id, parentId }: Pick<Thread, "id" | "parentId">) {
   if (parentId === null) {
     return false
   }
@@ -113,10 +110,7 @@ const schemaText = (schema: ToolArgs) => {
 export const descriptionOf = (declared: SubagentRelationship, child: Loaded<AgentDefinition> | undefined) =>
   declared.description ?? child?.value.toolDescription ?? child?.value.description ?? ""
 
-const describeRelationship = Effect.fnUntraced(function* describeRelationship(
-  relationship: Relationship,
-  from: Loaded<AgentDefinition>
-) {
+const describeRelationship = Effect.fnUntraced(function* (relationship: Relationship, from: Loaded<AgentDefinition>) {
   const child = yield* lookup("agent", relationship.declared.agent, from)
   const schema = child === undefined ? undefined : yield* sideASchema(child)
   const args = schema === undefined ? undefined : schemaText(schema)
@@ -129,10 +123,7 @@ const providerTool = (name: string, description: string, parameters: Record<stri
 })
 
 // Rule 9: computed for each request from the side's current flags. No view, no lifecycle tools.
-export const lifecycleDefinitions = Effect.fnUntraced(function* lifecycleDefinitions(
-  turn: PromptSideValue,
-  secrets: Secrets
-) {
+export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSideValue, secrets: Secrets) {
   const view = yield* modelView(turn, undefined, secrets)
   if (view.length === 0) {
     return []

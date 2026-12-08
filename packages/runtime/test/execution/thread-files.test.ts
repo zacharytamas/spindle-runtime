@@ -694,7 +694,7 @@ describe("Thread file ownership", () => {
           },
         })
         return Effect.gen(function* () {
-          const id = yield* Effect.gen(function* id() {
+          const id = yield* Effect.gen(function* () {
             const thread = yield* createThread("assistant")
             yield* sendMessage(thread.id, "write")
             return thread.id

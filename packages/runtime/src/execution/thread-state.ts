@@ -679,7 +679,7 @@ function environment(
 }
 
 const queueTargetOf = (state: StateContext, toolName: string) =>
-  Effect.gen(function* queueTargetOf() {
+  Effect.gen(function* () {
     const declares = state.execution
       ? declaresRelationships(state.execution.toolContext.turn, state.execution.run)
       : yield* agentDeclares(state.thread.agentId)
@@ -703,7 +703,7 @@ function toolMethods(
     // out the arguments.
     queueTool: (toolName, args) =>
       runSync(
-        Effect.gen(function* queueTool() {
+        Effect.gen(function* () {
           if (typeof toolName !== "string") {
             return yield* new InvalidArguments({ message: "queueTool takes a string name" })
           }
@@ -993,7 +993,7 @@ const sessionMembers = (
       return run(relayedAgent(state.authority, relayed, name))
     }
     return run(
-      Effect.gen(function* runAgent() {
+      Effect.gen(function* () {
         const agent = yield* lookup("agent", name, state.from)
         if (!agent) {
           return yield* new SetupError({ message: `No agent named ${name} is defined` })
@@ -1146,7 +1146,7 @@ export const atRest = (
     readonly namespace?: NamespaceContext
   }
 ) =>
-  Effect.gen(function* atRest() {
+  Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
     const agent = yield* assignedAgent(thread.agentId)
     const set: HookSet = agent === undefined ? { byPosition: new Map() } : yield* agentHooks(agent)
@@ -1190,7 +1190,7 @@ export const atRest = (
 // text (rule 43). Review finding 5: building it runs none of the target's authored code. A message write resolves the
 // target's hooks when it is made (rule C23), so the handle resolves none, and a missing one cannot block a terminate.
 const relayedState = (authority: Authority, control: ThreadControl) =>
-  Effect.gen(function* relayedState() {
+  Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
     const { target } = authority
     const agent = yield* assignedAgent(target.agentId)

@@ -28,7 +28,7 @@ export async function reached(point: ReturnType<typeof gate>, pending: Promise<u
 }
 
 export const recover = (filename: string, id: string) =>
-  Effect.gen(function* recover() {
+  Effect.gen(function* () {
     const peer = yield* spawn(filename.slice(0, filename.lastIndexOf("/")), main, [
       "recover",
       id,

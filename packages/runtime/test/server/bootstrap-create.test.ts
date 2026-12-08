@@ -28,7 +28,7 @@ import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const requests = SqlClient.use((sql) =>
-  Effect.gen(function* requests() {
+  Effect.gen(function* () {
     if (!(yield* sql`SELECT name FROM sqlite_schema WHERE name='env_requests'`).length) {
       return []
     }
@@ -94,7 +94,7 @@ const scenario = (entries: string[], changes: Partial<ExtendedSetup> = {}) => {
     ],
     ...changes,
   })
-  const run = Effect.fn(function* run(id: string) {
+  const run = Effect.fn(function* (id: string) {
     const sending = yield* Effect.forkScoped(sendMessage(id, "start"))
     yield* Effect.addFinalizer(() => Effect.sync(release.release))
     yield* Effect.raceFirst(
@@ -309,15 +309,15 @@ const restarted = (
         },
         { filename: db }
       )
-    const refuse = Effect.gen(function* refuse() {
+    const refuse = Effect.gen(function* () {
       const app = yield* open()
       yield* writes.first?.(app.id) ?? Effect.void
       const create = Effect.map(invoke(app.id, "subagent_create", payload()), (r) => requestId(r, missing))
       return { parent: app.id, a: yield* create, b: yield* create }
     })
-    return Effect.gen(function* restarted() {
+    return Effect.gen(function* () {
       const { parent, a, b } = yield* Effect.provide(refuse, layerOf(before))
-      return yield* Effect.gen(function* restarted() {
+      return yield* Effect.gen(function* () {
         yield* writes.later?.(parent) ?? Effect.void
         const app = yield* open()
         const { headers } = yield* credential
@@ -528,7 +528,7 @@ describe("bootstrap refusal redaction", () => {
 
 // Every byte of the database file and its WAL, as text.
 const fileText = (db: string) =>
-  Effect.gen(function* fileText() {
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     let found = ""
     for (const file of [db, `${db}-wal`]) {

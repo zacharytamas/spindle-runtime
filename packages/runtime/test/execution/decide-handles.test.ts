@@ -17,7 +17,7 @@ import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 const snapshot = (id: string) =>
-  Effect.gen(function* snapshot() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     return {
       messages: yield* sql`SELECT * FROM messages WHERE thread_id=${id} ORDER BY seq`,
@@ -27,7 +27,7 @@ const snapshot = (id: string) =>
   })
 
 const historyCheck = (state: ThreadState) =>
-  Effect.gen(function* historyCheck() {
+  Effect.gen(function* () {
     const provider = new ScriptedDecisionProvider([answer()])
     const before = yield* snapshot(state.threadId)
     expect(before.messages.length).toBeGreaterThan(0)

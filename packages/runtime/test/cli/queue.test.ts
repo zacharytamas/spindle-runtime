@@ -118,7 +118,7 @@ describe("spindle across processes", () => {
           x,
           whileFrozen(
             y,
-            Effect.gen(function* recovered() {
+            Effect.gen(function* () {
               yield* lost.signal("SIGKILL")
               yield* lost.exit
               yield* runStore.recoverLost(thread)
@@ -193,7 +193,7 @@ describe("spindle across processes", () => {
         // repaired call and the entry the crash left are read before a successor can claim the thread.
         const recovered = yield* whileFrozen(
           token,
-          Effect.gen(function* recovered() {
+          Effect.gen(function* () {
             yield* run.signal("SIGKILL")
             yield* run.exit
             yield* runStore.recoverLost(thread)

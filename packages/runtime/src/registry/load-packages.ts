@@ -170,7 +170,7 @@ const collectDefinitions = (
   }
 }
 
-export const packageDirs = Effect.fn(function* packageDirs(root: string, source: Source) {
+export const packageDirs = Effect.fn(function* (root: string, source: Source) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const dir = source === "npm" ? path.join(root, "node_modules") : path.join(root, "agents", "packed")
@@ -203,7 +203,7 @@ export const packageDirs = Effect.fn(function* packageDirs(root: string, source:
   return { directories, issues }
 })
 
-export const loadPackages = Effect.fn("loadPackages")(function* loadPackages(
+export const loadPackages = Effect.fn("loadPackages")(function* (
   root: string,
   importFile: ImportFile,
   npm: readonly string[]
@@ -221,7 +221,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* loadPackages(
   // A failed check counts as present, so the read that follows reports the cause as an issue.
   const exists = (target: string) => fs.exists(target).pipe(Effect.orElseSucceed(() => true))
 
-  const readManifest = Effect.fn(function* readManifest(dir: string, source: Source) {
+  const readManifest = Effect.fn(function* (dir: string, source: Source) {
     const manifestFile = path.join(dir, "package.json")
     const relativeManifest = path.relative(root, manifestFile)
     if (!(yield* exists(manifestFile))) {
@@ -271,7 +271,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* loadPackages(
     return { manifest, name, relativeManifest }
   })
 
-  const loadPackage = Effect.fn(function* loadPackage(dir: string, source: Source) {
+  const loadPackage = Effect.fn(function* (dir: string, source: Source) {
     const info = yield* readManifest(dir, source)
     if (!info) {
       return

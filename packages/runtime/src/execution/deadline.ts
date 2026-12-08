@@ -22,7 +22,7 @@ export const beforeDeadline = <A, E, R>(
   deadline: bigint,
   late: (value: A) => Effect.Effect<void> = () => Effect.void
 ): Effect.Effect<Option.Option<A>, E, R> =>
-  Effect.gen(function* beforeDeadline() {
+  Effect.gen(function* () {
     const result = yield* Effect.raceFirst(Effect.asSome(effect), Effect.as(sleepUntil(deadline), Option.none<A>()))
     if (Option.isNone(result) || !(yield* pastDeadline(deadline))) {
       return result

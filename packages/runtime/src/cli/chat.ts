@@ -92,7 +92,7 @@ const messageLines = (message: Message, chat: Conversation, own: boolean) => {
 }
 
 const report = (result: RunOutcome | ThreadStatus) =>
-  Effect.gen(function* report() {
+  Effect.gen(function* () {
     const state = "state" in result ? result.state : result.status
     const reason = result.reason ?? "none"
     if (state === "failed" && "error" in result && result.error) {
@@ -118,7 +118,7 @@ const openThread = (
   identify: typeof note,
   clean: (text: string) => string
 ) =>
-  Effect.gen(function* openThread() {
+  Effect.gen(function* () {
     const threadStore = yield* ThreadStore
     const runStore = yield* RunStore
     const messageStore = yield* MessageStore
@@ -132,7 +132,7 @@ const openThread = (
     }
     const id = requested.value
     const opened = yield* threadStore.transaction(
-      Effect.gen(function* opened() {
+      Effect.gen(function* () {
         const thread = yield* threadStore
           .getThread(id)
           .pipe(Effect.catchTag("ThreadNotFound", () => fail(`no thread ${id} in ${filename}`)))
@@ -181,7 +181,7 @@ const childLines = (
   event: Extract<ExecutionEvent, { type: "message" }>,
   write: (text: string) => Effect.Effect<void>
 ) =>
-  Effect.gen(function* childLines() {
+  Effect.gen(function* () {
     const own = yield* MessageStore.use((store) => store.getMessage(chat.id, event.message.id))
     if (own === null) {
       yield* childOutput(chat, event, write)
@@ -232,7 +232,7 @@ type Ending = "input" | "closed"
 
 // Chat's close handling: the end of input ends the chat, and a closed output fails it.
 const finish = (terminal: Terminal, ending: Ending) =>
-  Effect.gen(function* finish() {
+  Effect.gen(function* () {
     if (ending === "input") {
       yield* terminal.write("\n")
     }
@@ -253,7 +253,7 @@ interface Controls {
 // A Ctrl-C with no stop under way, or a closed output. The first Ctrl-C asks a typed turn's run, or at the prompt what
 // this process runs, to stop, and holds what it stopped, and a prompt that stopped something drains. A closed output
 // during a turn's stop writes no hold again. It returns the next phase, or undefined when the chat ends now.
-const firstInterrupt = Effect.fnUntraced(function* firstInterrupt(
+const firstInterrupt = Effect.fnUntraced(function* (
   supervisor: ThreadSupervisor["Service"],
   threadId: string,
   phase: Phase,
@@ -278,7 +278,7 @@ const firstInterrupt = Effect.fnUntraced(function* firstInterrupt(
 })
 
 const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, controls: Controls) =>
-  Effect.gen(function* converse() {
+  Effect.gen(function* () {
     const { terminal, human, interrupts } = controls
     const messageStore = yield* MessageStore
     const threadStore = yield* ThreadStore
@@ -288,7 +288,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     yield* Effect.forkScoped(Effect.andThen(terminal.outputClosed, offer({ kind: "closed" })))
     const write = (text: string) => terminal.write(chat.clean(text))
     let { cursor } = chat
-    const flush = Effect.gen(function* flush() {
+    const flush = Effect.gen(function* () {
       const rows = yield* messageStore.messagesAfter(chat.id, cursor)
       if (rows.length) {
         for (const row of yield* threadStore.listEnv(chat.id)) {
@@ -304,7 +304,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       }
     })
     const open = Effect.flatMap(threadStore.getThread(chat.id), requireOpen)
-    const prompt = Effect.gen(function* prompt() {
+    const prompt = Effect.gen(function* () {
       yield* asks.drop
       yield* write("> ")
       yield* Effect.forkScoped(Effect.flatMap(terminal.readLine, (line) => offer({ kind: "line", line })))
@@ -313,13 +313,13 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     const ended = yield* Deferred.make<void>()
     yield* Effect.addFinalizer(() => Deferred.succeed(ended, undefined))
     const observe = (event: ExecutionEvent) =>
-      Effect.gen(function* observe() {
+      Effect.gen(function* () {
         const ack = yield* Deferred.make<void>()
         yield* offer({ kind: "record", event, ack })
         yield* Effect.raceFirst(Deferred.await(ack), Deferred.await(ended))
       })
     let previous: { settlement: Execution["settlement"]; ready: boolean } | undefined
-    const finishPrevious = Effect.gen(function* finishPrevious() {
+    const finishPrevious = Effect.gen(function* () {
       if (!previous) {
         return
       }
@@ -518,7 +518,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
 // Fix round 1, finding 9: Ctrl-C keeps its steps while a creation hook waits on a child. The first asks for a stop, the
 // second aborts what runs, and the next ends the chat. With nothing to stop, the first ends it.
 const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts: Queue.Dequeue<void>) =>
-  Effect.gen(function* creationInterrupts() {
+  Effect.gen(function* () {
     yield* Queue.take(interrupts)
     const stop = yield* firstStop(supervisor)
     if (!stop.stopped && localWaits().size === 0) {
@@ -544,7 +544,7 @@ const chatting = <A, E, R, E2, R2>(
   serve: (terminal: Terminal | undefined) => void,
   talk: (thread: A, controls: Controls) => Effect.Effect<Ending, E2, R2>
 ) =>
-  Effect.gen(function* chatting() {
+  Effect.gen(function* () {
     const terminal = yield* openChatTerminal
     const interrupts = yield* (yield* Interrupts).listen
     const ended = yield* Deferred.make<void>()
@@ -603,7 +603,7 @@ export const chatCommand = Command.make(
         args.loadTimeout,
         secrets,
         (role, filename, known) =>
-          Effect.gen(function* chatCommand() {
+          Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem
             let openedId: string | undefined
             const reportId = (id: string) => {
@@ -617,7 +617,7 @@ export const chatCommand = Command.make(
               creation = terminal && ((event) => childOutput(printing, event, terminal.write, printed))
             }
             return yield* Effect.uninterruptibleMask((restore) =>
-              Effect.gen(function* chatCommand() {
+              Effect.gen(function* () {
                 // A transcript acknowledgement must not give pending OS signals an extra event-loop turn.
                 const events = yield* Queue.make<Event>().pipe(
                   Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))

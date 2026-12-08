@@ -44,7 +44,7 @@ const tokenOf = (ref: string) =>
     )
   )
 const clean = (parent: string, ref: string, token: string) =>
-  Effect.gen(function* clean() {
+  Effect.gen(function* () {
     const sql = yield* SqlClient
     for (const rows of [
       yield* sql`SELECT * FROM messages WHERE thread_id=${parent}`,

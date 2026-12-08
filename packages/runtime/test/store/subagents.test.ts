@@ -40,7 +40,7 @@ const migrateTo12 = Migrator.make({})({
     "0012_files": m11,
   }),
 })
-const schema = Effect.gen(function* schema() {
+const schema = Effect.gen(function* () {
   const sql = yield* SqlClient
   const cols = (table: string) => sql.unsafe<{ name: string; dflt_value: string | null }>(`PRAGMA table_info(${table})`)
   expect((yield* cols("subagents")).map((c) => c.name).sort()).toStrictEqual(
@@ -101,7 +101,7 @@ it.effect("section 1 upgrades version 12 and keeps existing threads and queue en
 
 const root = () => ThreadStore.use((s) => s.createThread({ agentId: "assistant" }))
 const storeModule = "#runtime/store/SubagentStore.ts" as const
-const registryStore = Effect.gen(function* registryStore() {
+const registryStore = Effect.gen(function* () {
   const sql = yield* SqlClient
   expect(yield* sql`SELECT name FROM sqlite_master WHERE name='subagents'`, "durable child registry").toHaveLength(1)
   const { SubagentStore } = yield* Effect.promise(
@@ -110,7 +110,7 @@ const registryStore = Effect.gen(function* registryStore() {
   return yield* SubagentStore
 })
 const create = (parentId: string, origin: WriteOrigin = external) =>
-  Effect.gen(function* create() {
+  Effect.gen(function* () {
     const store = yield* registryStore
     return yield* store.create(
       parentId,
@@ -171,7 +171,7 @@ it.effect("rule 15 competing connections share a cap and termination releases th
       const { id } = yield* root()
       const ready = gate()
       let opened = 0
-      const compete = Effect.gen(function* compete() {
+      const compete = Effect.gen(function* () {
         yield* registryStore
         if (++opened === 2) {
           ready.release()

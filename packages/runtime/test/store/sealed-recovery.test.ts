@@ -12,12 +12,12 @@ const secret = "synthetic-recovery-canary"
 
 // The lost parent has an answered, unrepaired blocking call. Recovering it must consult its classified row.
 const pendingRepair = (db: string, key: string) =>
-  Effect.gen(function* pendingRepair() {
+  Effect.gen(function* () {
     const parent = yield* seed("placeholder")
     const child = yield* ThreadStore.use((s) => s.createThread({ agentId: "worker", parentId: parent }))
     const envelope = yield* Effect.promise(() => referenceSeal(key, parent, "TOKEN", secret))
     yield* raw(db, (sql) =>
-      Effect.gen(function* pendingRepair() {
+      Effect.gen(function* () {
         yield* sql`UPDATE thread_env SET sealed=${envelope} WHERE thread_id=${parent} AND name='TOKEN'`
         yield* sql`UPDATE threads SET run_state='running', flow_id='lost' WHERE id=${parent}`
         const calls = JSON.stringify([
@@ -37,7 +37,7 @@ const pendingRepair = (db: string, key: string) =>
 
 const snapshot = (db: string) =>
   raw(db, (sql) =>
-    Effect.gen(function* snapshot() {
+    Effect.gen(function* () {
       const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema ORDER BY name`
       const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name`
       const contents = []

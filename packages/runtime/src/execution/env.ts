@@ -289,7 +289,7 @@ export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value)
 }
 
 // Read current rows for each lookup so a retained handle also sees writes from another connection.
-export const loadThreadSecrets = Effect.fnUntraced(function* loadThreadSecrets(
+export const loadThreadSecrets = Effect.fnUntraced(function* (
   threadId: string,
   secrets: Secrets,
   origin?: WriteOrigin
@@ -332,7 +332,7 @@ export function learnDefaults(secrets: Secrets, scope: EnvScope) {
   }
 }
 
-export const lookupEnv = Effect.fnUntraced(function* lookupEnv(
+export const lookupEnv = Effect.fnUntraced(function* (
   scope: EnvScope,
   name: string,
   secrets: Secrets,
@@ -382,11 +382,7 @@ export const flagEnabled = (scope: EnvScope, name: string, secrets: Secrets) =>
   )
 
 // A definition or a thread row can hide an instance credential. Keep each classified value.
-export const learnVariable = Effect.fnUntraced(function* learnVariable(
-  scope: EnvScope,
-  name: string,
-  secrets: Secrets
-) {
+export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name: string, secrets: Secrets) {
   const row = yield* secrets.threadEnv(name)
   if (row) {
     learnRow(secrets, row)

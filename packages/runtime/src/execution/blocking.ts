@@ -63,7 +63,7 @@ export const permitWaits = (permit: (child: string) => (() => void) | undefined)
 // Fix round 3, item 2: whether a wait this process observes on the child still has no answer, read in the caller's
 // transaction, so a start claim under the write lock sees an answer that committed before it.
 export const awaitedStart = (child: string) =>
-  Effect.gen(function* awaitedStart() {
+  Effect.gen(function* () {
     const store = yield* SubagentStore
     for (const [waitId, { child: observedChild }] of [...observed]) {
       if (observedChild !== child) {
@@ -132,7 +132,7 @@ const pause = (deadline: bigint | undefined) =>
 // Rule 34: the wait is read from SQLite, so a child in another process answers it too. An expired call stops observing,
 // deletes its own row while its flow still holds the parent, and delivers nothing to the code that started it (R3).
 const observe = (context: ToolContext, wait: NewWait, child: string) =>
-  Effect.gen(function* observe() {
+  Effect.gen(function* () {
     const store = yield* SubagentStore
     const { flowId } = wait.origin
     while (true) {
@@ -165,7 +165,7 @@ const resultOf = ({ outcome, result, attachments = [] }: Answer): ToolOutcome =>
 // no tool time limit applies. An abort interrupts the observer and leaves the row for the settlement (review R8). A call
 // with no stored result acknowledges its row before the answer reaches user code (rule 35, review R3).
 export const awaitAnswer = (context: ToolContext, wait: NewWait, child: string) =>
-  Effect.gen(function* awaitAnswer() {
+  Effect.gen(function* () {
     const answer = yield* Effect.acquireUseRelease(
       Effect.sync(() => context.execution.track("tool subagent_create")),
       () => observe(context, wait, child),

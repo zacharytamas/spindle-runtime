@@ -30,7 +30,7 @@ const contents = (messages: readonly Message[]) => messages.map((message) => mes
 const countingStore = (reads: { count: number }) =>
   Layer.effect(
     MessageStore,
-    Effect.gen(function* countingStore() {
+    Effect.gen(function* () {
       const store = yield* MessageStore
       return MessageStore.of({
         ...store,
@@ -44,7 +44,7 @@ const countingStore = (reads: { count: number }) =>
   ).pipe(Layer.provideMerge(inMemory))
 
 const runOnce = (setup: Setup, reads: { count: number }, outside?: (state: ThreadState) => void) =>
-  Effect.gen(function* runOnce() {
+  Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     if (outside) {
       outside(yield* stateAtRest(thread.id))
@@ -296,7 +296,7 @@ describe("the history an execution keeps", () => {
         yield* append("first")
         expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual(["first"])
         const inner = store.transaction(
-          Effect.gen(function* inner() {
+          Effect.gen(function* () {
             yield* append("rolled back")
             expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual([
               "first",
@@ -338,7 +338,7 @@ describe("the history an execution keeps", () => {
       }
       const provider = new ScriptedProvider([{ text: "done" }])
       const setup = { provider, hooks, prompt: { hooks: ["compare"] } }
-      const stored = yield* Effect.gen(function* stored() {
+      const stored = yield* Effect.gen(function* () {
         const thread = yield* createThread("assistant")
         elsewhere = yield* stateAtRest(thread.id)
         yield* sendMessage(thread.id, "go", { observe })
@@ -367,7 +367,7 @@ it.effect("runs the committed claim when its sender is interrupted before execut
   let cut = true
   const store = Layer.effect(
     RunStore,
-    Effect.gen(function* store() {
+    Effect.gen(function* () {
       const original = yield* RunStore
       return RunStore.of({
         ...original,
@@ -645,7 +645,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
     () =>
       Effect.gen(function* () {
         const measure = (seedCount: number) =>
-          Effect.gen(function* measure() {
+          Effect.gen(function* () {
             const reads = { count: 0 }
             let totalSql = 0
             let stepSql = 0

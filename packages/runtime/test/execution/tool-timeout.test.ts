@@ -57,7 +57,7 @@ function fixture(
   return { provider, live }
 }
 
-const start = Effect.gen(function* start() {
+const start = Effect.gen(function* () {
   const { id } = yield* createThread("assistant")
   const sent = yield* Effect.forkChild(sendMessage(id, "go"))
   return { id, sent }
@@ -788,7 +788,7 @@ const queueBehind = (id: string) =>
 
 // Server rule 22: work the run's own flow queued waits for the next trigger. Another origin's would wake the thread.
 const queueOwn = (id: string) =>
-  Effect.gen(function* queueOwn() {
+  Effect.gen(function* () {
     const { flowId } = yield* RunStore.use((runs) => runs.senderState(id, 0))
     const supervisor = yield* ThreadSupervisor
     const own = { kind: "flow", flowId: String(flowId) } as const
