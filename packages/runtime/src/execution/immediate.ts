@@ -176,10 +176,13 @@ const childRows = Effect.fnUntraced(function* (
   const transfers = yield* resolveTransfers(name, declared, scope, secrets, parent.id, at)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
   const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
+  // Fix round 1, F4: a value a bootstrap POST supplied is a credential at any length, never a display value.
+  const posted = new Set(parent.gaps?.values.values())
   const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
     if (variable === undefined) return undefined
     const found = yield* lookupEnv(scope, variable, secrets)
-    return found && redactor(yield* independentOf(parent, variable, found, transfers))(found.value)
+    if (found === undefined || posted.has(found.value)) return undefined
+    return redactor(new Set([...(yield* independentOf(parent, variable, found, transfers)), ...posted]))(found.value)
   })
   const threadName = yield* promoted(form.nameEnv)
   const description = yield* promoted(form.descriptionEnv)

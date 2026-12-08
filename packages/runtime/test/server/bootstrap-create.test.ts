@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineModel, definePrompt, defineTool, type ToolResult } from "@standardagents/spec"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, FileSystem } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -8,12 +8,14 @@ import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { invoke } from "#runtime/test/execution/tree-fixtures.ts"
 import { calls } from "#runtime/test/execution/upward-fixtures.ts"
 import { appLayer, credential, json, missing, open } from "#runtime/test/server/app.ts"
 import { children, conflict, dayMicros, payload, posted } from "#runtime/test/server/bootstrap-fixtures.ts"
 import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const requests = SqlClient.use((sql) =>
   Effect.gen(function* () {
@@ -331,6 +333,66 @@ describe("bootstrap refusal redaction", () => {
         expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}", validated_json: "{}" }])
       }).pipe(Effect.provide(setup))
     },
+  )
+})
+
+// Every byte of the database file and its WAL, as text.
+const fileText = (db: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    let found = ""
+    for (const file of [db, `${db}-wal`])
+      if (yield* fs.exists(file)) found += new TextDecoder().decode(yield* fs.readFile(file))
+    return found
+  })
+
+describe("bootstrap confidentiality", () => {
+  it.live("never promotes a posted value into a display field and leaves none in the database or WAL", () =>
+    withDatabaseFile((db) => {
+      const leaf = defineAgent({ name: "leaf", sideA: { prompt: "notes" }, sideB: { human: true } })
+      const immediate = { nameEnv: "PIN", descriptionEnv: "TOKEN", scopedEnv: ["PIN", "TOKEN"] }
+      const mid = defineAgent({ ...worker, sideA: { prompt: "notes", subagents: [{ agent: "leaf", immediate }] } })
+      const model = defineModel({ name: "notes", model: "notes", provider: new ScriptedProvider([]).factory })
+      const layer = makeLayer(
+        {
+          provider: new ScriptedProvider([]),
+          agents: [mid, leaf],
+          prompts: [notes],
+          models: [model],
+          side: { subagents: [{ ...relation, scopedEnv: ["PIN", "TOKEN"] }] },
+        },
+        { filename: db },
+      )
+      return Effect.gen(function* () {
+        const app = yield* open()
+        const { headers } = yield* credential
+        const sql = yield* SqlClient
+        const create = Effect.map(invoke(app.id, "subagent_create", payload()), (r) => requestId(r, ["PIN", "TOKEN"]))
+        const pin = "4821",
+          token = crypto.randomUUID()
+        const boot = yield* app.call(`variables/${yield* create}`, posted(headers, { PIN: pin, TOKEN: token }))
+        const [middle] = yield* children(app.id)
+        expect.assert(middle, "the POST booted no child")
+        expect(boot.status).toBe(201)
+        const [grandchild] = yield* children(middle.id)
+        expect.assert(grandchild)
+        expect((yield* ThreadStore.use((s) => s.getEnv(grandchild.id, "PIN")))?.value).toBe(pin)
+        expect(yield* sql`SELECT thread_name, description FROM subagents WHERE reference = ${grandchild.id}`).toEqual([
+          { thread_name: "leaf", description: "" },
+        ])
+        expect(yield* fileText(db)).not.toContain(token)
+        // A refused POST seals its values in a transaction that rolls back, and expiry ends the request.
+        const ended = yield* create
+        const late = crypto.randomUUID()
+        const refused = yield* app.call(`variables/${ended}`, posted(headers, { PIN: late, TOKEN: late, EXTRA: late }))
+        expect(refused.status).toBe(400)
+        yield* sql`UPDATE env_requests SET expires_at = 0 WHERE id = ${ended}`
+        yield* SubagentStore.use((s) => s.expireRequests())
+        expect(yield* sql`SELECT status FROM env_requests WHERE id = ${ended}`).toEqual([{ status: "expired" }])
+        const after = yield* fileText(db)
+        expect([after.includes(token), after.includes(late)]).toEqual([false, false])
+      }).pipe(Effect.provide(layer))
+    }),
   )
 })
 
