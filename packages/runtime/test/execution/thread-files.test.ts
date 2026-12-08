@@ -437,7 +437,7 @@ for (const context of ["at rest", "tool"] as const) {
           ["d/[ab].txt", ["/d/a.txt", "/d/b.txt"]],
           ["d/{ac,b}.txt", ["/d/ac.txt", "/d/b.txt"]],
         ]
-        for (const [glob, paths] of cases) await expect(state.findFiles(glob)).resolves.toStrictEqual({ paths })
+        for (const [glob, paths] of cases) await expect(state.findFiles(glob), glob).resolves.toStrictEqual({ paths })
       }))
 
     it("rule 15: braces without a top-level comma and unclosed braces are literal", () =>
@@ -490,7 +490,7 @@ for (const context of ["at rest", "tool"] as const) {
           xdigit: ["/5", "/F", "/a"],
         }
         for (const [name, paths] of Object.entries(cases))
-          await expect(state.findFiles(`[[:${name}:]]`)).resolves.toStrictEqual({ paths })
+          await expect(state.findFiles(`[[:${name}:]]`), name).resolves.toStrictEqual({ paths })
         await expect(state.findFiles("[z[:digit:]]")).resolves.toStrictEqual({ paths: ["/5", "/z"] })
       }))
 

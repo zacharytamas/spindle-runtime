@@ -259,7 +259,10 @@ async function exerciseSurface(handle: ThreadState, own: ThreadState) {
   await handle.writeFile("/note.txt", "hello", "text/plain")
   const m = await handle.injectMessage({ role: "assistant", content: "insert" })
   for (const [method, read] of Object.entries(reads(m.id)))
-    await expect(attempt(() => read(handle))).resolves.toBe("done")
+    await expect(
+      attempt(() => read(handle)),
+      method
+    ).resolves.toBe("done")
   await expect(handle.getValue("k")).resolves.toBe("on target")
   await expect(handle.env("NOTE")).resolves.toBe("source")
   await expect(handle.updateMessage(m.id, { content: "update" })).resolves.toMatchObject({ content: "update" })

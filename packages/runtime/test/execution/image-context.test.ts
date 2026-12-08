@@ -318,7 +318,7 @@ describe("Images in requests", () => {
         const content = history[i]?.content
         const body = caption(`image ${i}`, ref)
         if (i === 0) {
-          expect(content).toBeTypeOf("string")
+          expect(content, "oldest image is text only").toBeTypeOf("string")
           expect(content).toBe(body)
         } else {
           expect.assert(Array.isArray(content), `expected image ${i}`)

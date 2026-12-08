@@ -15,7 +15,7 @@ describe("platform AES-256-GCM", () => {
     const id = 'thread"雪'
     const name = "name\u0000/"
     const plaintext = "\uFEFFthis is a fixture\u0000"
-    expect(platform.seal).toBeTypeOf("function")
+    expect(platform.seal, "platform seal").toBeTypeOf("function")
     const sealed = platform.seal(bytesOf(key), id, name, plaintext)
     expect(sealed).toBeTypeOf("string")
     await expect(referenceOpen(key, id, name, sealed)).resolves.toBe(plaintext)
