@@ -38,6 +38,8 @@ export default defineConfig({
     "unicorn/prefer-at": "off",
     // Reports what typescript/consistent-type-definitions reports, without its fix, so a person decides each alias.
     "spindle/consistent-type-definitions": "error",
+    // Off outside packages/runtime/src, which turns it back on: in tests and scenarios it is style only.
+    "unicorn/no-await-expression-member": "off",
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",
@@ -128,6 +130,8 @@ export default defineConfig({
         "spindle/no-hole-skipping-check": "error",
         "spindle/describe-thrown-value": "error",
         "spindle/no-unsafe-cast": "error",
+        // A bare await marks where other work can interleave, and one bound read gives one snapshot of state.
+        "unicorn/no-await-expression-member": "error",
       },
     },
     {

@@ -354,6 +354,7 @@ const stateBridge = (state: StateContext) => {
       // A termination can interrupt a pre-commit hook before its write reaches SQLite.
       if (
         owner.signal.aborted &&
+        // oxlint-disable-next-line unicorn/no-await-expression-member -- The read must stay behind the && so it runs only after an abort.
         (await runPromise(Context.get(services, ThreadStore).getThread(state.thread.id))).terminated !== null
       ) {
         throw new FlowEnded({ threadId: state.thread.id, flowId: owner.flowId, why: "terminated" })
