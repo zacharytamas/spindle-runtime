@@ -23,8 +23,8 @@ const storedArgs = (context: ToolContext, row: ClaimedEffect, schema: ToolArgs, 
     catch: () => "has invalid stored arguments." as const,
   }).pipe(
     Effect.flatMap((parsed) =>
-      parsed.success ? Effect.succeed(parsed.data) : Effect.fail("has invalid stored arguments." as const)
-    )
+      parsed.success ? Effect.succeed(parsed.data) : Effect.fail("has invalid stored arguments." as const),
+    ),
   )
 
 // Rule 38: how one attempt ended, as the end of its warning. Undefined when the run stopped before the handler, which
@@ -57,7 +57,7 @@ const attempt = Effect.fnUntraced(function* (row: ClaimedEffect, context: ToolCo
   const work = Effect.tryPromise({
     try: () =>
       context.execution.call(callback, `effect ${row.target}`, () =>
-        args === undefined ? handler(state) : handler(state, args.success)
+        args === undefined ? handler(state) : handler(state, args.success),
       ),
     catch: () => "threw." as const,
   })
@@ -82,5 +82,5 @@ export const effectExecution = (row: ClaimedEffect) =>
       if (receipt !== undefined) {
         yield* (receipt.stale ? Effect.logInfo : Effect.logWarning)(receipt.text)
       }
-    })
+    }),
   )

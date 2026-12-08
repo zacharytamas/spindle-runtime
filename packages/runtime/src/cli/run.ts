@@ -33,7 +33,7 @@ const printer =
     modelRole: Message["role"],
     options: { readonly trace: boolean; readonly dumpRequests: boolean },
     printMessage: typeof note,
-    clean: (text: string) => string
+    clean: (text: string) => string,
   ) =>
   (event: ExecutionEvent): Effect.Effect<void> => {
     const print = (line: string) => Console.log(line)
@@ -52,7 +52,7 @@ const printer =
     }
     if (message.role === "tool") {
       return printMessage(
-        `[tool result] ${clean(String(message.name))} ${message.tool_status}: ${message.content ?? ""}`
+        `[tool result] ${clean(String(message.name))} ${message.tool_status}: ${message.content ?? ""}`,
       )
     }
     return Effect.gen(function* () {
@@ -76,11 +76,11 @@ const reportDelivery = (delivery: Delivery, threadId: string, identify: typeof n
       if (outcome.reason === "execution_lost") {
         return yield* fail(
           `lost thread ${threadId}: another process recovered it by force, so this process stopped working on it${queuedNote}`,
-          identify
+          identify,
         )
       }
       yield* identify(
-        `${outcome.status} (${clean(outcome.reason)}) after ${plural(outcome.steps, "step")}, thread ${threadId}`
+        `${outcome.status} (${clean(outcome.reason)}) after ${plural(outcome.steps, "step")}, thread ${threadId}`,
       )
       if (delivery.stillQueued) {
         yield* note(stillQueued)
@@ -123,7 +123,7 @@ const deliverTo = (
   { secrets, clean, identify }: Output,
   filename: string,
   settle: Settle,
-  address: (threadId: string) => void
+  address: (threadId: string) => void,
 ) =>
   Effect.gen(function* () {
     const reportId = (id: string) => (filename === ":memory:" ? Effect.void : identify(`thread ${id}`))
@@ -151,7 +151,7 @@ const deliverTo = (
       }
       const reported = stopped
         ? yield* Effect.exit(
-            identify(`the message was not sent, because Ctrl-C stopped thread ${threadId} as it was created`)
+            identify(`the message was not sent, because Ctrl-C stopped thread ${threadId} as it was created`),
           )
         : yield* Effect.exit(reportDelivery(yield* send(threadId), threadId, identify, clean))
       yield* settle(threadId)
@@ -190,14 +190,14 @@ export const deliver = (args: DeliveryArgs, target: Target) =>
           }
           return yield* Effect.raceFirst(
             human.holding,
-            deliverTo(args, target, output, filename, human.settle, address)
+            deliverTo(args, target, output, filename, human.settle, address),
           )
         }),
       {
         observe: (role) => printer(role, args, output.printMessage, output.clean),
         onHold,
         hookTimeout: Option.getOrUndefined(args.hookTimeout),
-      }
+      },
     )
     return Option.isSome(args.hookTimeout)
       ? run.pipe(Effect.provideService(HookTimeout, Duration.millis(millisOf(args.hookTimeout.value))))
@@ -212,7 +212,7 @@ const answerInterrupts = (
   supervisor: ThreadSupervisor["Service"],
   label: () => string,
   identify: typeof note,
-  onStop: () => void
+  onStop: () => void,
 ) =>
   Effect.gen(function* () {
     const take = Queue.take(yield* (yield* Interrupts).listen)
@@ -230,7 +230,7 @@ const answerInterrupts = (
   }).pipe(
     Effect.scoped,
     Effect.andThen(Effect.suspend(() => identify(`aborting ${label()}`))),
-    Effect.andThen(Effect.never)
+    Effect.andThen(Effect.never),
   )
 
 export const runCommand = Command.make(
@@ -240,8 +240,8 @@ export const runCommand = Command.make(
     ...deliveryFlags,
     db: Flag.String("db").pipe(
       Flag.withDescription("The SQLite database file. Without it the thread lives in memory and ends with the run."),
-      Flag.withDefault(":memory:")
+      Flag.withDefault(":memory:"),
     ),
   },
-  (args) => deliver(args, { agent: args.agent })
+  (args) => deliver(args, { agent: args.agent }),
 ).pipe(Command.withDescription("Send one message to an agent and print its replies"))

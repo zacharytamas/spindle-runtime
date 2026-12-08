@@ -76,7 +76,7 @@ it.effect("C37: the caller can attach the returned file despite a different file
       attachments: [{ id: source.id, path: expect.stringMatching(copyPath) }],
     })
     yield* Effect.promise(() =>
-      root.queueMessage({ role: "user", content: "attached", attachments: result.attachments ?? [] })
+      root.queueMessage({ role: "user", content: "attached", attachments: result.attachments ?? [] }),
     )
     yield* settled(id)
     const stored = (yield* storedMessages(id)).messages.find((m) => m.content === "attached")?.attachments?.[0]
@@ -147,7 +147,7 @@ it.effect("C37: a dropped item's generated note is redacted with the rest of the
     const received = yield* crossedResult(yield* SqlClient, result, ref, id, new Set([fixture]))
     expect(received).toMatchObject({ status: "success", result: expect.stringContaining("Spindle did not copy x") })
     expect(received.result).not.toContain(fixture)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 // Fix round 1, S9: a lookup refusal is a caller-visible result, so it is redacted with the full set too.
@@ -159,7 +159,7 @@ it.effect("C37: a lookup refusal that a relayed invokeTool resolves with is reda
     const reply = yield* Effect.promise(() => live.invokeTool("missing", {}))
     expect(reply).toMatchObject({ status: "error", error: expect.stringContaining("missing") })
     expect(reply.error).not.toContain(boilerplate)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 // Fix round 1, S10: only a versioned reference is copied back. A bare path is dropped with a note.
@@ -176,9 +176,9 @@ it.effect("C37: a bare path returned where a versioned reference is required is 
     })
     expect(received.result).toContain("did not copy /report")
     expect(
-      yield* (yield* SqlClient)`SELECT path FROM files WHERE thread_id=${id} AND parent='/attachments'`
+      yield* (yield* SqlClient)`SELECT path FROM files WHERE thread_id=${id} AND parent='/attachments'`,
     ).toStrictEqual([])
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C20: a target hook and a two-hop handle resolve the same attachment path in different writers", () => {
@@ -246,7 +246,7 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
   const held = heldSend()
   const { setup } = treeSetup(
     { byModel: { watcher: { responses: [held.reply] } } },
-    { tools: { learn }, hooks: [observer] }
+    { tools: { learn }, hooks: [observer] },
   )
   return Effect.gen(function* () {
     const { id, root, live } = yield* family
@@ -257,7 +257,7 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
       Effect.gen(function* () {
         expect(yield* Effect.promise(() => live.invokeTool("learn", {}))).toStrictEqual(ok("learned"))
         return yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: `derived ${learned}` }))
-      })
+      }),
     )
     expect(logs.join("\n")).toContain("Hook report_[redacted] (after_create_message")
     expect(logs.join("\n")).not.toContain(learned)
@@ -333,10 +333,10 @@ it.effect("C37: the final return redacts a returned reference's display fields c
             Effect.promise(async () => {
               copied.release()
               await finish.opened
-            })
+            }),
           ),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { ref: child, id, own, live } = yield* family
@@ -407,8 +407,8 @@ it.effect("C37: a return whose every item is dropped needs no writable receiver"
     const received = yield* Effect.promise(() =>
       parent.invokeTool("give", {}).then(
         (r) => ({ status: r.status, dropped: r.result?.includes("did not copy") }),
-        (error: unknown) => ({ error: error instanceof Error ? error.name : String(error) })
-      )
+        (error: unknown) => ({ error: error instanceof Error ? error.name : String(error) }),
+      ),
     )
     expect({ actions, received }).toStrictEqual({ actions: 1, received: { status: "success", dropped: true } })
   }).pipe(Effect.provide(treeSetup({}, { tools: { give, textOnly } }).layer))

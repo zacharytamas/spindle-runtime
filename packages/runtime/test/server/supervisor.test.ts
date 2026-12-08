@@ -39,7 +39,7 @@ describe("server supervisor", () => {
       try {
         for (const provider of providers) {
           const result = yield* Effect.result(
-            supervisor.send(id, "refused", { provider, admitIf: Effect.succeed(false) })
+            supervisor.send(id, "refused", { provider, admitIf: Effect.succeed(false) }),
           )
           expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "QueueRefused" } })
         }
@@ -47,7 +47,7 @@ describe("server supervisor", () => {
       } finally {
         observed.restore()
       }
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
   )
 
   it.effect("server sends persist explicit options without copying process defaults", () =>
@@ -58,10 +58,10 @@ describe("server supervisor", () => {
       const delivery = yield* server.send(id, "send with override", { retries: 1 })
       expect(delivery.status.state).toBe("idle")
       const [row] = yield* SqlClient.use(
-        (sql) => sql<{ settings_json: string }>`SELECT settings_json FROM threads WHERE id=${id}`
+        (sql) => sql<{ settings_json: string }>`SELECT settings_json FROM threads WHERE id=${id}`,
       )
       expect(JSON.parse(row?.settings_json ?? "null")).toStrictEqual({ retries: 1 })
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
   )
 
   it.effect("drops the settled thread from strong maps after its database-scoped supervisor finishes delivery", () =>
@@ -78,7 +78,7 @@ describe("server supervisor", () => {
       } finally {
         observed.restore()
       }
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
   )
 })
 
@@ -109,7 +109,7 @@ describe("peer claim settings", () => {
           asker: { responses: [{ toolCalls: [{ name: "report", arguments: {} }] }, { text: "done" }] },
         },
       },
-      { tools: { report } }
+      { tools: { report } },
     )
     return Effect.gen(function* () {
       const { id: root } = yield* createThread("assistant")

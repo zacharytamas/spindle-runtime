@@ -6,7 +6,7 @@ export default defineHook({
   execute: async (state) => {
     await state.setValue(
       "first_history",
-      (await state.getMessages()).messages.map((m) => m.content)
+      (await state.getMessages()).messages.map((m) => m.content),
     )
   },
 })

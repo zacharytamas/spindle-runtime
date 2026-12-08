@@ -104,7 +104,7 @@ describe("New file attachments", () => {
         { content_id: ref.id, name: ref.path.slice("/attachments/".length) },
       ])
       expect(
-        yield* sql`SELECT idx, length(data) AS size FROM file_chunks WHERE content_id = ${ref.id} ORDER BY idx`
+        yield* sql`SELECT idx, length(data) AS size FROM file_chunks WHERE content_id = ${ref.id} ORDER BY idx`,
       ).toEqual([
         { idx: 0, size: MiB },
         { idx: 1, size: MiB },
@@ -126,7 +126,7 @@ describe("New file attachments", () => {
       const ref = onlyRef(row)
       expect(ref).toMatchObject({ path: expect.stringMatching(attachmentPath), name: "empty.txt", size: 0 })
       expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(new ArrayBuffer(0))
-    }).pipe(Effect.provide(live(setup(async () => result({ name: "empty.txt", mimeType: "text/plain", data: "" })))))
+    }).pipe(Effect.provide(live(setup(async () => result({ name: "empty.txt", mimeType: "text/plain", data: "" }))))),
   )
 
   it.effect("rule 19; failure 11: the secret name never reaches any message or file column", () => {
@@ -167,7 +167,7 @@ describe("New file attachments", () => {
       const refs = (yield* toolRow(id)).attachments ?? []
       expect(refs.map((ref) => ref.mimeType)).toStrictEqual(["application/octet-stream", "application/octet-stream"])
       expect(files).toContainEqual(
-        expect.objectContaining({ path: refs[1]?.path, mime_type: "application/octet-stream" })
+        expect.objectContaining({ path: refs[1]?.path, mime_type: "application/octet-stream" }),
       )
     }).pipe(Effect.provide(live(setup(async () => ({ ...ok("tool's own text"), attachments: [existing, fresh] })))))
   })
@@ -223,7 +223,7 @@ describe("New file attachments", () => {
       const refs = yield* sql`SELECT attachments FROM messages WHERE thread_id = ${id}`
       const files = yield* sql`SELECT path FROM files WHERE thread_id = ${id}`
       expect(holding([refs, files], secret)).toStrictEqual([])
-    }).pipe(Effect.provide(live(relativePathFixture())))
+    }).pipe(Effect.provide(live(relativePathFixture()))),
   )
 
   it.effect("rule 19: path-refusal notes cannot expose secrets across joined names or content", () => {
@@ -332,18 +332,18 @@ describe("New file attachments", () => {
               ...(image && { width: 3, height: 4 }),
             })
             expect(yield* sql`SELECT path, content_id FROM files WHERE thread_id = ${id} AND is_directory = 0`).toEqual(
-              [{ path: selected, content_id: ref.id }]
+              [{ path: selected, content_id: ref.id }],
             )
             expect(yield* Effect.promise(() => state.readFile(selected))).toStrictEqual(
-              image ? Uint8Array.of(120).buffer : hello
+              image ? Uint8Array.of(120).buffer : hello,
             )
             expect(
-              yield* sql`SELECT count(*) AS orphans FROM file_chunks WHERE content_id NOT IN (SELECT content_id FROM files WHERE content_id IS NOT NULL)`
+              yield* sql`SELECT count(*) AS orphans FROM file_chunks WHERE content_id NOT IN (SELECT content_id FROM files WHERE content_id IS NOT NULL)`,
             ).toEqual([{ orphans: 0 }])
           }
         }
       }).pipe(Effect.provide(live(fixture)))
-    }
+    },
   )
 
   it.effect("rule 20: dropping the leading slash still stores the referenced file and bytes", () => {
@@ -402,7 +402,7 @@ describe("New file attachments", () => {
         const ref = onlyRef(row)
         expect(ref).toMatchObject({ name: sample.name, mimeType: sample.mimeType, size: 5 })
         await expect((await session.state(id)).readFile(ref.path)).resolves.toStrictEqual(hello)
-      }
+      },
     )
   })
 
@@ -442,13 +442,13 @@ describe("New file attachments", () => {
             ? /base64/iu
             : problem === "aggregate over 256 MiB"
               ? /256\s*MiB|268435456/iu
-              : /\/attachments/u
+              : /\/attachments/u,
         )
         expect(row.attachments ?? []).toStrictEqual([])
         expect(yield* counts(sql)).toStrictEqual(before)
         if (problem === "parent is a file") {
           expect(yield* Effect.promise(() => state.readFile("/attachments"))).toStrictEqual(
-            new TextEncoder().encode("kept").buffer
+            new TextEncoder().encode("kept").buffer,
           )
         }
         expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("done")
@@ -470,7 +470,7 @@ describe("New file attachments", () => {
           expect(files).toContainEqual({ path: ref.path, content_id: ref.id })
         }
       }
-    }).pipe(Effect.provide(live(relativePathFixture())))
+    }).pipe(Effect.provide(live(relativePathFixture()))),
   )
 
   it.effect("rule 21: file refusal runs before_create_message once per tool result", () => {
@@ -560,7 +560,7 @@ describe("New file attachments", () => {
       const ref = onlyRef(row)
       expect(ref).toMatchObject({ name: sample.name, mimeType: sample.mimeType, size: hello.byteLength })
       expect(
-        yield* sql`SELECT content_id, mime_type, size FROM files WHERE thread_id = ${id} AND path = ${ref.path}`
+        yield* sql`SELECT content_id, mime_type, size FROM files WHERE thread_id = ${id} AND path = ${ref.path}`,
       ).toEqual([{ content_id: ref.id, mime_type: ref.mimeType, size: ref.size }])
       expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(hello)
     }).pipe(Effect.provide(live(fixture)))
@@ -592,7 +592,7 @@ describe("New file attachments", () => {
         const state = await session.state(id)
         await expect(state.findFiles("**")).resolves.toStrictEqual({ paths: [ref.path] })
         await expect(state.readFile(ref.path)).resolves.toStrictEqual(hello)
-      }
+      },
     )
   })
 
@@ -646,7 +646,7 @@ describe("New file attachments", () => {
             ],
           })
           expect(
-            yield* sql`SELECT f.content_id, c.data FROM files f JOIN file_chunks c USING (content_id) WHERE f.thread_id = ${id} AND f.path = ${ref.path}`
+            yield* sql`SELECT f.content_id, c.data FROM files f JOIN file_chunks c USING (content_id) WHERE f.thread_id = ${id} AND f.path = ${ref.path}`,
           ).toEqual([{ content_id: ref.id, data: new Uint8Array(hello) }])
           return [ref]
         }).pipe(Effect.ensuring(Effect.sync(release.release)))
@@ -657,7 +657,7 @@ describe("New file attachments", () => {
         const ref = onlyRef(delivered)
         expect(yield* Effect.promise(() => state.readFile(ref.path))).toStrictEqual(hello)
       }).pipe(Effect.provide(live({ provider })))
-    }
+    },
   )
 
   it.effect("rule 23: queueMessage stores a zero-byte attachment as an empty file", () =>
@@ -675,7 +675,7 @@ describe("New file attachments", () => {
       const [ref] = JSON.parse(row.payload).attachments as AttachmentRef[]
       expect(ref).toMatchObject({ path: expect.stringMatching(attachmentPath), name: "empty.txt", size: 0 })
       expect(yield* Effect.promise(() => state.readFile(ref?.path ?? ""))).toStrictEqual(new ArrayBuffer(0))
-    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) })))
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
   it.effect("rule 23: queueMessage stores a new file whose MIME type holds a secret as application/octet-stream", () =>
@@ -685,7 +685,7 @@ describe("New file attachments", () => {
       yield* control.queueMessage(
         { role: "user", content: "typed", attachments: [{ ...sample, mimeType: `text/${secret}` }] },
         newSecrets(new Set([secret])),
-        { kind: "handle", flowId, terminated: null, expired: () => false }
+        { kind: "handle", flowId, terminated: null, expired: () => false },
       )
       const queue = yield* sql`SELECT * FROM queue WHERE thread_id = ${id}`
       const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
@@ -693,7 +693,7 @@ describe("New file attachments", () => {
       const [ref] = JSON.parse(String(queue[0]?.payload)).attachments as AttachmentRef[]
       expect(ref?.mimeType).toBe("application/octet-stream")
       expect(files).toContainEqual(expect.objectContaining({ path: ref?.path, mime_type: "application/octet-stream" }))
-    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) })))
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
   it.effect("rule 23: expiry during a chunk insert commits neither queue row nor file", () =>
@@ -717,7 +717,7 @@ describe("New file attachments", () => {
       expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
       expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
       expect(admission).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
-    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) })))
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
   it.effect("rule 23: expiry during the run claim refuses queueMessage and rolls back its file", () => {
@@ -751,7 +751,7 @@ describe("New file attachments", () => {
           monotonicTimeNanos: Effect.sync(() => now),
         }),
         Effect.provideService(HookTimeout, Duration.millis(1)),
-        Effect.provideService(Statement.CurrentTransformer, expireOnClaim)
+        Effect.provideService(Statement.CurrentTransformer, expireOnClaim),
       )
       yield* Effect.promise(() => returned)
       const sql = yield* SqlClient
@@ -765,8 +765,8 @@ describe("New file attachments", () => {
       })
     }).pipe(
       Effect.provide(
-        live({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [enqueue], agent: { hooks: ["enqueue"] } })
-      )
+        live({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [enqueue], agent: { hooks: ["enqueue"] } }),
+      ),
     )
   })
 
@@ -785,11 +785,11 @@ describe("New file attachments", () => {
         },
       } as ToolAttachment
       const admission = yield* Effect.promise(() =>
-        attempt(() => state.queueMessage({ role: "user", content: "unreadable", attachments: [attachment] }))
+        attempt(() => state.queueMessage({ role: "user", content: "unreadable", attachments: [attachment] })),
       )
       expect(admission).toBe("QueueRefused")
       expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
-    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) })))
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
   it("rule 25: moving, deleting or replacing the file leaves the stored reference unchanged", async () => {
@@ -811,7 +811,7 @@ describe("New file attachments", () => {
         await expect(state.readFile(deleted.path)).resolves.toBeNull()
         await expect(state.readFile(replaced.path)).resolves.toStrictEqual(new TextEncoder().encode("other").buffer)
         expect(firstToolResult(await session.messages(id))?.attachments).toStrictEqual(before)
-      }
+      },
     )
   })
 
@@ -833,7 +833,7 @@ describe("New file attachments", () => {
         expect(fixture.provider.requests).toHaveLength(1)
         // Failure mode 2 keeps today's recovery: settling the failed run closes the open call with CLOSING.failed.
         expect(
-          yield* sql`SELECT tool_status, content, attachments FROM messages WHERE thread_id = ${id} AND role = 'tool'`
+          yield* sql`SELECT tool_status, content, attachments FROM messages WHERE thread_id = ${id} AND role = 'tool'`,
         ).toEqual([{ tool_status: "error", content: CLOSING.failed, attachments: null }])
         expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
         // Removing only the fault must let the identical tool result commit.
@@ -843,6 +843,6 @@ describe("New file attachments", () => {
         const ref = onlyRef(yield* toolRow(retry.id))
         expect(yield* Effect.promise(() => retry.state.readFile(ref.path))).toStrictEqual(hello)
       }).pipe(Effect.provide(live(fixture)))
-    }
+    },
   )
 })

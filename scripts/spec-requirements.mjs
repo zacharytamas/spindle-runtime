@@ -268,7 +268,7 @@ if (check && output !== committed) {
     }
   }
   console.error(
-    "requirements.json differs from the extracted statements. Run node scripts/spec-requirements.mjs --refresh to rewrite it."
+    "requirements.json differs from the extracted statements. Run node scripts/spec-requirements.mjs --refresh to rewrite it.",
   )
   process.exitCode = 1
 }
@@ -285,11 +285,11 @@ for (const r of requirements) {
 if (!check) {
   for (const [page, row] of byPage) {
     console.log(
-      `${String(row.rfc2119).padStart(4)} ${String(row.lowercase).padStart(4)} ${String(row.curated).padStart(4)}  ${page}`
+      `${String(row.rfc2119).padStart(4)} ${String(row.lowercase).padStart(4)} ${String(row.curated).padStart(4)}  ${page}`,
     )
   }
 }
 const count = (kind) => [...byPage.values()].reduce((sum, row) => sum + row[kind], 0)
 console.log(
-  `${count("rfc2119")} RFC 2119 statements, ${count("lowercase")} lowercase must or should statements, ${count("curated")} curated statements with no keyword, ${byPage.size} pages`
+  `${count("rfc2119")} RFC 2119 statements, ${count("lowercase")} lowercase must or should statements, ${count("curated")} curated statements with no keyword, ${byPage.size} pages`,
 )

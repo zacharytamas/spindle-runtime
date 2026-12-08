@@ -5,7 +5,7 @@ import { PlatformLive } from "#platform"
 const script = `scripts/${"store-probe"}.ts`
 const clone = new RegExp(
   String.raw`new\s+URL\s*\(\s*(['"${"`"}])[^'"${"`"}]*${script.replace(".", String.raw`\.`)}\1`,
-  "u"
+  "u",
 )
 const skippedDirectories = new Set(["node_modules", "dist", ".git"])
 const sourceExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
@@ -60,9 +60,9 @@ describe("shared storeProbe path", () => {
             }
             return cloneSites(source).map((line) => `${relative}:${line}`)
           }),
-        { concurrency: "unbounded" }
+        { concurrency: "unbounded" },
       )
       expect(findings.flat()).toStrictEqual([])
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 })

@@ -42,7 +42,7 @@ const isCount = (value: unknown): value is number | undefined =>
 // Rules 19 and 21: each field is read once, into a snapshot, and only the snapshot is checked. The decoded bytes are
 // the file, so an attachment's own size is ignored. A value without a string name and string data is not a new file.
 export const newFile = (
-  value: unknown
+  value: unknown,
 ): Result.Result<PendingFile, { readonly name: string; readonly problem: string }> | undefined => {
   if (!Predicate.isObject(value)) {
     return undefined
@@ -140,7 +140,7 @@ const matchingLines = (text: string, pattern: RegExp) => {
 const gates = ({ sql, selectRun, fence }: Database) => {
   const guard = (threadId: string, origin: WriteOrigin) =>
     Effect.flatMap(selectRun(threadId), (row) =>
-      Effect.flatMap(fence(threadId, row, origin), (refusal) => (refusal ? Effect.fail(refusal) : Effect.void))
+      Effect.flatMap(fence(threadId, row, origin), (refusal) => (refusal ? Effect.fail(refusal) : Effect.void)),
     )
 
   // Writes check the gate first and again as the last statement before commit, so an expired handle commits nothing.
@@ -150,7 +150,7 @@ const gates = ({ sql, selectRun, fence }: Database) => {
     threadId: string,
     origin: WriteOrigin,
     held: () => readonly unknown[],
-    body: Effect.Effect<A, E, R>
+    body: Effect.Effect<A, E, R>,
   ) =>
     unyielding(
       sql.withTransaction(
@@ -160,8 +160,8 @@ const gates = ({ sql, selectRun, fence }: Database) => {
           const result = yield* body
           yield* guard(threadId, origin)
           return result
-        })
-      )
+        }),
+      ),
     )
 
   // The readEnv gate in a deferred transaction: a terminated thread stays readable and a read takes no write lock.
@@ -181,18 +181,18 @@ const lookups = ({ sql, threadRows }: Database) => {
   const entry = (threadId: string, path: FilePath) =>
     path === root
       ? Effect.map(threadRows<{ created_at: number }>(threadId, "created_at"), ([thread]) =>
-          thread === undefined ? undefined : rootRow(thread.created_at)
+          thread === undefined ? undefined : rootRow(thread.created_at),
         )
       : Effect.map(
           sql<FileRow>`SELECT ${sql.literal(fileColumns)} FROM files WHERE thread_id = ${threadId} AND path = ${path}`,
-          (rows) => rows[0]
+          (rows) => rows[0],
         )
 
   const directory = (threadId: string, path: FilePath) =>
     Effect.filterOrFail(
       entry(threadId, path),
       (row) => row === undefined || row.is_directory === 1,
-      () => new FileRefused({ path, reason: "is a file, not a directory" })
+      () => new FileRefused({ path, reason: "is a file, not a directory" }),
     )
 
   // Section 4 rule 2: missing parents are created. A file in the way refuses the write.
@@ -332,7 +332,7 @@ const checkedRefs = (db: Database) => {
     threadId: string,
     refs: readonly AttachmentRef[],
     pending: readonly PendingFile[],
-    { stored = [], redact }: RefWriter
+    { stored = [], redact }: RefWriter,
   ) =>
     Effect.gen(function* () {
       const holdsSecret = (path: string) => redact(path) !== path
@@ -360,7 +360,7 @@ const checkedRefs = (db: Database) => {
       if (total > transactionBytes) {
         return yield* refuse(
           "/attachments",
-          `would receive ${total} bytes of new files, over the 256 MiB that one transaction may write`
+          `would receive ${total} bytes of new files, over the 256 MiB that one transaction may write`,
         )
       }
       const written = new Map<string, AttachmentRef>()
@@ -406,7 +406,7 @@ export const pendingFiles = (db: Database) => {
     threadId: string,
     message: { readonly content: string | null; readonly attachments: readonly AttachmentRef[] },
     pending: readonly PendingFile[],
-    writer: RefWriter
+    writer: RefWriter,
   ) =>
     Effect.gen(function* () {
       const classified = redactor(yield* classifiedAt(db.sql, threadId, { values: new Set(), names: new Set() }))
@@ -443,7 +443,7 @@ const mover =
       if (rewritten > limits.pathBytes) {
         return yield* refuse(
           destination,
-          `would make a moved path ${rewritten} UTF-8 bytes long, over ${limits.pathBytes}`
+          `would make a moved path ${rewritten} UTF-8 bytes long, over ${limits.pathBytes}`,
         )
       }
       yield* ensureParents(threadId, destination, yield* nowMicros)
@@ -470,7 +470,7 @@ const fileWrites = (q: FileQueries) => {
       mimeType: string,
       options: WriteFileOptions | undefined,
       origin: WriteOrigin,
-      supplied: readonly string[] = []
+      supplied: readonly string[] = [],
     ) {
       if (bytes.length > transactionBytes) {
         return yield* tooLarge(path, bytes.length)
@@ -479,7 +479,7 @@ const fileWrites = (q: FileQueries) => {
         threadId,
         origin,
         () => [...supplied, path, stored(mimeType), options?.metadata, lenient.decode(bytes)],
-        writePending(threadId, { path, bytes, mimeType, options })
+        writePending(threadId, { path, bytes, mimeType, options }),
       )
       return record
     }),
@@ -488,7 +488,7 @@ const fileWrites = (q: FileQueries) => {
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
-      supplied: readonly string[] = []
+      supplied: readonly string[] = [],
     ) {
       return yield* fenced(
         threadId,
@@ -504,7 +504,7 @@ const fileWrites = (q: FileQueries) => {
           const row = directoryRow(threadId, path, now)
           yield* sql`INSERT INTO files ${sql.insert(row)}`
           return toFileRecord(row)
-        })
+        }),
       )
     }),
   }
@@ -518,7 +518,7 @@ const fileRemovals = (q: FileQueries) => {
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
-      supplied: readonly string[] = []
+      supplied: readonly string[] = [],
     ) {
       yield* fenced(
         threadId,
@@ -534,7 +534,7 @@ const fileRemovals = (q: FileQueries) => {
           }
           yield* sql`DELETE FROM files WHERE thread_id = ${threadId} AND path = ${path}`
           yield* dropContent(existing.content_id)
-        })
+        }),
       )
     }),
 
@@ -542,7 +542,7 @@ const fileRemovals = (q: FileQueries) => {
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
-      supplied: readonly string[] = []
+      supplied: readonly string[] = [],
     ) {
       yield* fenced(
         threadId,
@@ -561,7 +561,7 @@ const fileRemovals = (q: FileQueries) => {
             return yield* refuse(path, "is a directory that is not empty")
           }
           yield* sql`DELETE FROM files WHERE thread_id = ${threadId} AND path = ${path}`
-        })
+        }),
       )
     }),
 
@@ -570,7 +570,7 @@ const fileRemovals = (q: FileQueries) => {
       source: FilePath,
       destination: FilePath,
       origin: WriteOrigin,
-      supplied: readonly string[] = []
+      supplied: readonly string[] = [],
     ) {
       // Rule C36: each path that the move rewrote below its destination is an identifier too.
       const moved = sql<{ path: string }>`SELECT path FROM files
@@ -583,9 +583,9 @@ const fileRemovals = (q: FileQueries) => {
           refuseHeld(
             sql,
             origin,
-            Effect.map(moved, (rows) => rows.map((row) => row.path))
-          )
-        )
+            Effect.map(moved, (rows) => rows.map((row) => row.path)),
+          ),
+        ),
       )
     }),
   }
@@ -624,7 +624,7 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
           at += data.length
         }
         return bytes.buffer
-      }
+      },
     )
 
   return {
@@ -632,7 +632,7 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
       readable(
         threadId,
         origin,
-        Effect.map(entry(threadId, path), (row): FileRecord | null => (row === undefined ? null : toFileRecord(row)))
+        Effect.map(entry(threadId, path), (row): FileRecord | null => (row === undefined ? null : toFileRecord(row))),
       ),
 
     readFile: (threadId: string, path: FilePath, origin: WriteOrigin) =>
@@ -648,14 +648,14 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
             return yield* refuse(path, "is a directory, so it has no bytes to read")
           }
           return yield* bytesOf(row.content_id, row.size)
-        })
+        }),
       ),
 
     attachmentRef: (threadId: string, path: FilePath, origin: WriteOrigin) =>
       readable(
         threadId,
         origin,
-        Effect.flatMap(entry(threadId, path), (row) => storedRef(path, row))
+        Effect.flatMap(entry(threadId, path), (row) => storedRef(path, row)),
       ),
 
     readdirFile: (threadId: string, path: FilePath, origin: WriteOrigin) =>
@@ -669,7 +669,7 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
           const rows = yield* sql<FileRow>`SELECT ${sql.literal(fileColumns)} FROM files
             WHERE thread_id = ${threadId} AND parent = ${path} ORDER BY name`
           return rows.map(toFileRecord)
-        })
+        }),
       ),
   }
 }
@@ -743,8 +743,8 @@ const imageReads = ({ sql, readable }: FileQueries) => ({
             at += data.length
           }
           return images as ReadonlyMap<string, StoredImage>
-        }
-      )
+        },
+      ),
     )
   },
 })
@@ -760,8 +760,8 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
           ? Effect.succeed(null)
           : row.is_directory === 1 || row.content_id === null
             ? refuse(path, "is a directory, so it has no bytes to read")
-            : Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) })
-      )
+            : Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) }),
+      ),
     ),
 
   readChunk: (threadId: string, path: FilePath, contentId: string, index: number, origin: WriteOrigin) =>
@@ -777,7 +777,7 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
           return yield* refuse(path, "changed while it was being read")
         }
         return chunk.data
-      })
+      }),
     ),
 })
 
@@ -790,8 +790,8 @@ const fileSearches = ({ sql, readable }: FileQueries) => ({
         sql<{
           path: string
         }>`SELECT path FROM files WHERE thread_id = ${threadId} AND is_directory = 0 ORDER BY path`,
-        (rows) => rows.map((row) => row.path).filter((path) => matcher.test(path))
-      )
+        (rows) => rows.map((row) => row.path).filter((path) => matcher.test(path)),
+      ),
     ),
 
   grepFiles: (threadId: string, pattern: RegExp, origin: WriteOrigin) =>
@@ -816,8 +816,8 @@ const fileSearches = ({ sql, readable }: FileQueries) => ({
             }
           }
           return results
-        }
-      )
+        },
+      ),
     ),
 
   getFileStats: (threadId: string, origin: WriteOrigin) =>
@@ -828,8 +828,8 @@ const fileSearches = ({ sql, readable }: FileQueries) => ({
         sql<FileStats>`SELECT coalesce(sum(is_directory = 0), 0) AS fileCount,
             coalesce(sum(is_directory), 0) AS directoryCount, coalesce(sum(size), 0) AS totalSize
           FROM files WHERE thread_id = ${threadId}`,
-        (rows) => rows[0] ?? { fileCount: 0, directoryCount: 0, totalSize: 0 }
-      )
+        (rows) => rows[0] ?? { fileCount: 0, directoryCount: 0, totalSize: 0 },
+      ),
     ),
 })
 

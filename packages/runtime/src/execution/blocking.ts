@@ -47,7 +47,7 @@ export const watching = <A, E, R>(wait: NewWait, child: string, effect: Effect.E
           release()
         }
         observed.delete(wait.waitId)
-      })
+      }),
   )
 
 // Quality review, finding 6: a stop gives each wait observed now a permit for its child, which ends when the wait does.
@@ -126,7 +126,7 @@ const pause = (deadline: bigint | undefined) =>
   deadline === undefined
     ? nextWake
     : Effect.flatMap(Clock.monotonicTimeNanos, (now) =>
-        now >= deadline ? nextWake : Effect.raceFirst(nextWake, sleepUntil(deadline))
+        now >= deadline ? nextWake : Effect.raceFirst(nextWake, sleepUntil(deadline)),
       )
 
 // Rule 34: the wait is read from SQLite, so a child in another process answers it too. An expired call stops observing,
@@ -169,7 +169,7 @@ export const awaitAnswer = (context: ToolContext, wait: NewWait, child: string) 
     const answer = yield* Effect.acquireUseRelease(
       Effect.sync(() => context.execution.track("tool subagent_create")),
       () => observe(context, wait, child),
-      (release) => Effect.sync(release)
+      (release) => Effect.sync(release),
     )
     const { flowId, call } = wait.origin
     if (call !== undefined) {

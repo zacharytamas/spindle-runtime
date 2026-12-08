@@ -40,7 +40,7 @@ const privateSettings = () => {
       for (const name of settings.startup.slice(2)) {
         expect(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"]).not.toContain(name)
       }
-    })
+    }),
   )
 }
 
@@ -53,7 +53,7 @@ const unreadableSlot = () => {
       ? recovered
         ? Effect.succeed(ConfigProvider.makeValue("back online"))
         : Effect.fail(new ConfigProvider.SourceError({ message: "store offline" }))
-      : Effect.undefined
+      : Effect.undefined,
   )
   return fromRegistry(
     "Registry.layer",
@@ -72,7 +72,7 @@ const unreadableSlot = () => {
       expect.assert(model)
       const error = yield* Effect.flip(providerConfig(model, newSecrets()))
       expect(error.message).toContain("read failed for BROKEN_SLOT")
-    })
+    }),
   )
 }
 
@@ -124,7 +124,7 @@ const snapshotAndLiveReads = () => {
         expect(reads.slice(startup.length)).not.toContain(name)
       }
       expect(startup).not.toContain("LIVE")
-    })
+    }),
   )
 }
 
@@ -149,7 +149,7 @@ const discoveredSlot = () => {
       expect(yield* providerConfig(model, newSecrets())).toStrictEqual({ label: "initial label" })
       expect(settings.startup.filter((name) => name === "DISCOVERED_SLOT")).toStrictEqual(["DISCOVERED_SLOT"])
       expect(settings.late).toStrictEqual([])
-    })
+    }),
   )
 }
 
@@ -185,7 +185,7 @@ const immediateChild = () => {
         expect(settings.startup.filter((name) => name === key)).toStrictEqual([key])
       }
       expect(settings.late).toStrictEqual([])
-    })
+    }),
   )
 }
 
@@ -196,7 +196,7 @@ describe("startup configuration", () => {
 
   it.effect(
     "keeps definition keys, values and absences frozen while undeclared user reads stay live",
-    snapshotAndLiveReads
+    snapshotAndLiveReads,
   )
 
   it.effect("retains a slot name discovered while preparing the model", discoveredSlot)

@@ -71,7 +71,7 @@ describe("project binding", () => {
   it.live(
     "a symlink opens the bound project and a different project is refused before any write",
     openProjectAliases,
-    30_000
+    30_000,
   )
 
   it.live(
@@ -103,7 +103,7 @@ describe("project binding", () => {
           tree: { r: "r", c: "r", g: "r", [created]: created },
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    15_000
+    15_000,
   )
 
   // Audit finding 9: an open whose project does not load binds nothing, whether its directory is missing or holds no
@@ -139,7 +139,7 @@ describe("project binding", () => {
           root: canonical,
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30_000
+    30_000,
   )
 })
 
@@ -173,7 +173,7 @@ describe("contention at open", () => {
         expect(outcome.elapsed).toBeGreaterThanOrEqual(5000)
         expect(outcome.elapsed).toBeLessThan(9000)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45_000
+    45_000,
   )
 })
 
@@ -205,12 +205,12 @@ describe("first Ctrl-C", () => {
             db,
             `INSERT INTO queue(thread_id,kind,payload,queued_at,wake)
           VALUES (?,'message','{"role":"user","content":"pending"}',0,1)`,
-            [id]
+            [id],
           )
           yield* session.signal("SIGINT")
           yield* until(
             "the stop acknowledgement",
-            Effect.sync(() => session.err().includes("Press Ctrl-C again"))
+            Effect.sync(() => session.err().includes("Press Ctrl-C again")),
           )
           const first = session
             .err()
@@ -233,7 +233,7 @@ describe("first Ctrl-C", () => {
           })
           expect(session.err()).not.toContain("The next command that opens this tree starts it.")
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      30_000
+      30_000,
     )
   }
 })
@@ -263,7 +263,7 @@ describe("first Ctrl-C under a held write lock", () => {
           yield* run.signal("SIGINT")
           yield* until(
             "the stop acknowledgement",
-            Effect.sync(() => run.err.some((line) => line.includes("Press Ctrl-C again")))
+            Effect.sync(() => run.err.some((line) => line.includes("Press Ctrl-C again"))),
           )
           yield* sql`ROLLBACK`
           return run.err.find((line) => line.includes("Press Ctrl-C again"))
@@ -279,7 +279,7 @@ describe("first Ctrl-C under a held write lock", () => {
         })
         expect(first).not.toContain("The tree stays held until the next send to it.")
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    90_000
+    90_000,
   )
 })
 
@@ -303,7 +303,7 @@ describe("chat --thread", () => {
             db,
             `INSERT INTO queue(thread_id,kind,payload,queued_at,wake)
             VALUES (?,'message','{"role":"user","content":"owed"}',0,1)`,
-            [id]
+            [id],
           )
           const session = yield* chat(gate, ["assistant", "--thread", id, ...flags])
           yield* prompt(session, 1)
@@ -313,7 +313,7 @@ describe("chat --thread", () => {
           } else {
             yield* until(
               "the owed reply",
-              Effect.map(replied, (rows) => rows.length === 1)
+              Effect.map(replied, (rows) => rows.length === 1),
             )
           }
           const before = {
@@ -326,7 +326,7 @@ describe("chat --thread", () => {
           expect(yield* session.exit, session.err()).toBe(0)
           expect(before).toStrictEqual(held ? { replied: 0, pending: 1, held: 1 } : { replied: 1, pending: 0, held: 0 })
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      45_000
+      45_000,
     )
   }
 })
@@ -344,12 +344,12 @@ const rootAfter = (db: string, id: string) =>
     const pending = yield* query(
       db,
       "SELECT json_extract(payload,'$.content') AS content FROM queue WHERE thread_id=? AND disposition='pending'",
-      [id]
+      [id],
     )
     const replies = yield* query(
       db,
       "SELECT content FROM messages WHERE thread_id=? AND role='assistant' ORDER BY seq",
-      [id]
+      [id],
     )
     return {
       held: yield* heldIn(db, id),
@@ -376,14 +376,14 @@ describe("Ctrl-C at the prompt of chat --thread", () => {
         const first = yield* chat(gate, ["assistant", "--thread", id, ...flags])
         yield* until(
           "the takeover's model call",
-          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
+          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
         )
         yield* owe(db, id, "queued second")
         const exited = yield* Effect.forkScoped(first.exit)
         yield* first.signal("SIGINT")
         yield* until(
           "the stop's hold or the chat's exit",
-          Effect.map(heldIn(db, id), (held) => held === 1 || exited.pollUnsafe() !== undefined)
+          Effect.map(heldIn(db, id), (held) => held === 1 || exited.pollUnsafe() !== undefined),
         )
         const atStop = { held: yield* heldIn(db, id), exited: exited.pollUnsafe() !== undefined }
         yield* touch(at("release-model"))
@@ -404,7 +404,7 @@ describe("Ctrl-C at the prompt of chat --thread", () => {
           replies: ["ack: seed", "ack: background input"],
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 })
 
@@ -426,17 +426,17 @@ describe("chat's second Ctrl-C during a typed turn", () => {
         yield* session.signal("SIGINT")
         yield* until(
           "the stop's hold",
-          Effect.map(heldIn(db, id), (held) => held === 1)
+          Effect.map(heldIn(db, id), (held) => held === 1),
         )
         const peer = yield* spindle(gate, ["send", id, "-m", "from the peer", ...flags])
         yield* until(
           "the peer's send to clear the hold",
-          Effect.map(heldIn(db, id), (held) => held === 0)
+          Effect.map(heldIn(db, id), (held) => held === 0),
         )
         yield* session.signal("SIGINT")
         yield* until(
           "the abort",
-          Effect.sync(() => session.err().includes("aborting the run"))
+          Effect.sync(() => session.err().includes("aborting the run")),
         )
         yield* touch(at("release-block"))
         expect(yield* peer.exit, peer.err.join("\n")).toBe(0)
@@ -450,6 +450,6 @@ describe("chat's second Ctrl-C during a typed turn", () => {
           peer: "ack: from the peer",
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 })

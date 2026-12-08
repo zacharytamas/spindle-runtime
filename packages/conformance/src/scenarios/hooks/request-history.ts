@@ -50,7 +50,7 @@ export const H11: Scenario = {
         async (session, thread) => {
           await session.seed(thread, seed(humanOn))
           await session.send(thread, "q3")
-        }
+        },
       )
       return provider.requests[0]
     }
@@ -81,7 +81,7 @@ export const H11: Scenario = {
                 reasoning_content: stored?.reasoning_content ?? "",
                 reasoning_details: JSON.parse(stored?.reasoning_details ?? "[]"),
               }
-            : m
+            : m,
         )
       },
     })
@@ -231,7 +231,7 @@ export const H11c: Scenario = {
           { role: "assistant", content: null, toolCalls: [call("second")] },
           { role: "tool", toolCallId: "dup", toolName: "second", content: "two" },
         ])
-      }
+      },
     )
   },
 }

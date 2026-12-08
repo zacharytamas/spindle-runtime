@@ -37,7 +37,7 @@ const edgesOf = Effect.fnUntraced(function* (definition: Definition) {
   const value: Record<string, unknown> = Predicate.isObject(definition.value) ? definition.value : {}
   const included = Array.isArray(value.prompt)
     ? value.prompt.flatMap((part: unknown) =>
-        Predicate.isObject(part) && part.type === "include" && typeof part.prompt === "string" ? [part.prompt] : []
+        Predicate.isObject(part) && part.type === "include" && typeof part.prompt === "string" ? [part.prompt] : [],
       )
     : []
   const edges: Definition[] = []
@@ -132,7 +132,7 @@ export const setEnvInherited = Effect.fnUntraced(function* (
   name: string,
   value: string,
   type: EnvValueType | undefined,
-  origin: WriteOrigin
+  origin: WriteOrigin,
 ) {
   const walk = inheritance(yield* declarationIndex(), name)
   return yield* (yield* ThreadStore).setEnv(threadId, name, value, type, origin, walk)
@@ -144,7 +144,7 @@ export const refuseTransferred = Effect.fnUntraced(function* (
   prompt: string,
   name: string,
   secrets: Secrets,
-  used?: Set<string>
+  used?: Set<string>,
 ) {
   used?.add(name)
   if (!secrets.transferred.has(name)) {
@@ -165,7 +165,7 @@ export const refreshTransferred = Effect.fnUntraced(function* (
   threadId: string,
   prompt: string,
   used: ReadonlySet<string>,
-  secrets: Secrets
+  secrets: Secrets,
 ) {
   yield* loadThreadSecrets(threadId, secrets)
   for (const name of used) {
@@ -197,7 +197,7 @@ const lookupTransfers = Effect.fnUntraced(function* (
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
-  parentId: string
+  parentId: string,
 ) {
   const transfers: Transfer[] = []
   const missing: string[] = []
@@ -241,7 +241,7 @@ export const resolveTransfers = Effect.fnUntraced(function* (
   scope: EnvScope,
   secrets: Secrets,
   parentId: string,
-  at?: GapEdge
+  at?: GapEdge,
 ) {
   const { transfers, missing } = yield* lookupTransfers(declared, scope, secrets, parentId)
   if (at === undefined) {

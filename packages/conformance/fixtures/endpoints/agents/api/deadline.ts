@@ -9,7 +9,7 @@ export default defineThreadEndpoint(
       () => {
         void mark("aborted")
       },
-      { once: true }
+      { once: true },
     )
     const encoder = new TextEncoder()
     return new Response(
@@ -23,14 +23,14 @@ export default defineThreadEndpoint(
                 controller.close()
               } catch {}
             },
-            () => {}
+            () => {},
           )
         },
         cancel() {
           return mark("cancelled")
         },
-      })
+      }),
     )
   },
-  { access: "public" }
+  { access: "public" },
 )

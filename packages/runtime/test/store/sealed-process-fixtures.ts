@@ -19,7 +19,7 @@ export const launch = (runtime: string, script: string, args: readonly string[],
         out: Stream.mkString(Stream.decodeText(child.stdout)),
         err: Stream.mkString(Stream.decodeText(child.stderr)),
       },
-      { concurrency: 3 }
+      { concurrency: 3 },
     )
   }).pipe(Effect.scoped)
 
@@ -39,7 +39,7 @@ export const otherRuntime = Effect.gen(function* () {
   const paths = yield* spawner.string(ChildProcess.make("which", ["-a", "node"]))
   for (const executable of paths.trim().split(/\r?\n/u)) {
     const identity = yield* spawner.string(
-      ChildProcess.make(executable, ["-p", "process.versions.bun ? 'bun' : 'node'"])
+      ChildProcess.make(executable, ["-p", "process.versions.bun ? 'bun' : 'node'"]),
     )
     if (identity.trim() === "node") {
       return executable

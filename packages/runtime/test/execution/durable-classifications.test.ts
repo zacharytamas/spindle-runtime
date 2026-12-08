@@ -25,8 +25,8 @@ const pendingCount = (id: string) =>
   SqlClient.use((sql) =>
     Effect.map(
       sql<{ count: number }>`SELECT count(*) AS count FROM queue WHERE thread_id=${id} AND disposition='pending'`,
-      ([row]) => row?.count ?? 0
-    )
+      ([row]) => row?.count ?? 0,
+    ),
   )
 
 // A model whose first call waits until the test releases it, and a tool whose output holds the given values.
@@ -63,7 +63,7 @@ describe("M4-3b fix round 1, F1: a running owner merges each entry's classificat
       const peers = yield* Effect.forEach(
         values,
         (value) => Effect.forkChild(other.send(id, "from a peer", { secrets: new Set([value]) })),
-        { concurrency: 1 }
+        { concurrency: 1 },
       )
       while ((yield* pendingCount(id)) < 2) {
         yield* Effect.sleep("10 millis")
@@ -171,7 +171,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
 describe("M4-3b fix round 1, F9: a failed classification read settles the claim it followed", () => {
   const runState = (id: string) =>
     SqlClient.use((sql) =>
-      Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state)
+      Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state),
     )
   const unreadable = (id: string) => SqlClient.use((sql) => sql`UPDATE threads SET classified='v1.AAAA' WHERE id=${id}`)
   const echo = defineTool({ description: "Report", execute: async () => ok("echo") })
@@ -194,7 +194,7 @@ describe("M4-3b fix round 1, F9: a failed classification read settles the claim 
           failed: true,
           state: "failed",
         })
-      }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer))
+      }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer)),
     )
   }
 })
@@ -209,6 +209,6 @@ describe("M4-3b fix round 1, F4: a thread_env envelope never opens as a tree's c
       yield* sql`UPDATE threads SET classified=${forged} WHERE id=${id}`
       const exit = yield* Effect.exit(ThreadStore.use((s) => s.classified(id)))
       expect(exit._tag).toBe("Failure")
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 })

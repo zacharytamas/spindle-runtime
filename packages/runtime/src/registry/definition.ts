@@ -73,7 +73,7 @@ export const issue = (
   file: string,
   path: string,
   message: string,
-  severity: Issue["severity"] = "error"
+  severity: Issue["severity"] = "error",
 ): Issue => ({ code, severity, message, file, path })
 
 export interface Package {

@@ -8,7 +8,7 @@ export default defineHook({
     await state.setValue("starts", [...(Array.isArray(starts) ? starts : []), state.threadId])
     await state.setValue(
       "children_at_start",
-      state.children.map((child) => child.reference)
+      state.children.map((child) => child.reference),
     )
   },
 })

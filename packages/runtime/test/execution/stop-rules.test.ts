@@ -30,7 +30,7 @@ const finish = [{ name: "finish" }]
 describe("stop rules", () => {
   it("stop_tool matches a step that calls the side's stopTool, and no other step", () => {
     expect(stopReason(step({ calls: [{ name: "note" }, ...finish] }), side({ stopTool: "finish" }), 100)).toBe(
-      "stop_tool"
+      "stop_tool",
     )
     expect(stopReason(step({ calls: [{ name: "note" }] }), side({ stopTool: "finish" }), 100)).toBeUndefined()
     expect(stopReason(step({ calls: finish }), side(), 100)).toBeUndefined()
@@ -48,7 +48,7 @@ describe("stop rules", () => {
 
   it("max_side_steps matches once the side has taken maxSteps steps", () => {
     expect(stopReason(step({ calls: [{ name: "note" }], sideSteps: 3 }), side({ maxSteps: 3 }), 100)).toBe(
-      "max_side_steps"
+      "max_side_steps",
     )
     expect(stopReason(step({ calls: [{ name: "note" }], sideSteps: 2 }), side({ maxSteps: 3 }), 100)).toBeUndefined()
   })
@@ -60,7 +60,7 @@ describe("stop rules", () => {
 
   it("stop_tool wins over max_side_steps when both match", () => {
     expect(stopReason(step({ calls: finish, sideSteps: 1 }), side({ stopTool: "finish", maxSteps: 1 }), 100)).toBe(
-      "stop_tool"
+      "stop_tool",
     )
   })
 
@@ -78,7 +78,7 @@ describe("stop rules", () => {
 
   it("max_side_steps wins over max_total_steps when both match", () => {
     expect(stopReason(step({ calls: [{ name: "note" }], sideSteps: 5, totalSteps: 5 }), side({ maxSteps: 5 }), 5)).toBe(
-      "max_side_steps"
+      "max_side_steps",
     )
   })
 
@@ -100,10 +100,10 @@ const runSingle = (setup: Setup, options?: { readonly stepCap?: number }) =>
         registryOf(project(setup)),
         Layer.provideMerge(
           supervisorLayer(),
-          Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-        )
-      )
-    )
+          Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))),
+        ),
+      ),
+    ),
   )
 
 const runDual = (setup: DualSetup, options?: { readonly stepCap?: number }) =>
@@ -117,10 +117,10 @@ const runDual = (setup: DualSetup, options?: { readonly stepCap?: number }) =>
         registryOf(dualProject(setup)),
         Layer.provideMerge(
           supervisorLayer(),
-          Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-        )
-      )
-    )
+          Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))),
+        ),
+      ),
+    ),
   )
 
 describe("turn-boundary precedence (rules 14, 15)", () => {
@@ -144,11 +144,11 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           sideA: { stopTool: "stop_and_force", maxSteps: 1 },
           agent: { maxSessionTurns: 1 },
         },
-        { stepCap: 1 }
+        { stepCap: 1 },
       )
       expect(outcome).toMatchObject({ status: "idle", reason: "aborted", steps: 1 })
       expect(providerB.requests).toHaveLength(0)
-    })
+    }),
   )
 
   it.effect("rule 14.3 vs 14.4: forceTurn takes precedence over stopTool and maxSteps on the same step", () =>
@@ -172,7 +172,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
       })
       expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 2 })
       expect([providerA.requests.length, providerB.requests.length]).toStrictEqual([2, 0])
-    })
+    }),
   )
 
   it.effect("rule 14.3 + rule 10: forceTurn increments session_turns and checks maxSessionTurns before switching", () =>
@@ -187,7 +187,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
       })
       expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 1 })
       expect(providerB.requests).toHaveLength(0)
-    })
+    }),
   )
 
   it.effect(
@@ -217,7 +217,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           "max_session_turns",
           "max_session_turns",
         ])
-      })
+      }),
   )
 
   it.effect(
@@ -228,12 +228,12 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
         // Forcing the same prompt side would continue to another turn -> stepCap wins.
         const forcedSame = yield* runSingle(
           { provider: new ScriptedProvider([{ toolCalls: [{ id: "c1", name: "force_a", arguments: {} }] }]), tools },
-          { stepCap: 1 }
+          { stepCap: 1 },
         )
         // Forcing the human side ends the run -> forced_human_turn wins over stepCap.
         const forcedHuman = yield* runSingle(
           { provider: new ScriptedProvider([{ toolCalls: [{ id: "c1", name: "force_b", arguments: {} }] }]), tools },
-          { stepCap: 1 }
+          { stepCap: 1 },
         )
         // Switching to opposite prompt side would continue -> stepCap wins.
         const switchPrompt = yield* runDual(
@@ -241,7 +241,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
             providerA: new ScriptedProvider([{ text: "from A" }]),
             providerB: new ScriptedProvider([{ text: "never runs" }]),
           },
-          { stepCap: 1 }
+          { stepCap: 1 },
         )
         // Hitting maxSessionTurns on the same step as stepCap -> max_session_turns wins.
         const sessionCap = yield* runDual(
@@ -250,7 +250,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
             providerB: new ScriptedProvider([{ text: "from B" }]),
             agent: { maxSessionTurns: 2 },
           },
-          { stepCap: 2 }
+          { stepCap: 2 },
         )
         expect([forcedSame?.reason, forcedHuman?.reason, switchPrompt?.reason, sessionCap?.reason]).toStrictEqual([
           "max_total_steps",
@@ -258,7 +258,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           "max_total_steps",
           "max_session_turns",
         ])
-      })
+      }),
   )
 
   it.effect("rule 15: human-side handoff reports forced_human_turn, ordinary stop reason, or awaiting_human", () =>
@@ -292,10 +292,10 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           registryOf(project({ provider: new ScriptedProvider([]) })),
           Layer.provideMerge(
             supervisorLayer(),
-            Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-          )
-        )
-      )
-    )
+            Layer.fresh(storeLayer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))),
+          ),
+        ),
+      ),
+    ),
   )
 })

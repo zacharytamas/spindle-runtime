@@ -65,7 +65,7 @@ describe("a queued agent prepares with its own variable declarations", () => {
         const stored = await peer.messages(thread)
         expect(JSON.stringify(stored)).not.toContain(callerSecret)
         expect(stored.at(-1)?.content).toBe("helper done")
-      }
+      },
     )
   })
 })

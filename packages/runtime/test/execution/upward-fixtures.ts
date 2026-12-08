@@ -44,7 +44,7 @@ export function upwardSetup(
     setup?: Partial<ExtendedSetup>
     childProvider?: ScriptedProvider
     layer?: Parameters<typeof makeLayer>[1]
-  } = {}
+  } = {},
 ) {
   const parked = gate()
   const release = gate()
@@ -126,8 +126,8 @@ export const pending = (id: string) =>
         wake: number
         payload: string
       }>`SELECT seq,kind,wake,payload FROM queue WHERE thread_id=${id} ORDER BY seq`,
-      (rows) => rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) }))
-    )
+      (rows) => rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) })),
+    ),
   )
 export const delivery = (ref: string, content: string, role: "user" | "assistant" = "user") => ({
   kind: "message",
@@ -136,7 +136,7 @@ export const delivery = (ref: string, content: string, role: "user" | "assistant
 })
 export const verifyDelivery = (
   parent: Effect.Success<ReturnType<typeof upwardSetup>["park"]>,
-  expected: ReturnType<typeof delivery>[]
+  expected: ReturnType<typeof delivery>[],
 ) =>
   Effect.gen(function* () {
     const entries = yield* pending(parent.id)

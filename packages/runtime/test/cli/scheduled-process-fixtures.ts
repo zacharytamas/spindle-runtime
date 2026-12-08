@@ -18,7 +18,7 @@ export const prepare = Effect.gen(function* () {
 type Prepared = Effect.Success<typeof prepare>
 export const schedule = (
   f: Prepared,
-  options: { due?: number; key?: string; hold?: boolean | "forever"; target?: string; thread?: string } = {}
+  options: { due?: number; key?: string; hold?: boolean | "forever"; target?: string; thread?: string } = {},
 ) =>
   seedEffect(options.thread ?? f.thread, {
     args: { key: options.key ?? f.key, hold: options.hold ?? false },
@@ -33,7 +33,7 @@ export const attempts = (f: Files) =>
       return []
     }
     return (yield* lines(f.at("attempts"))).map(
-      (line) => JSON.parse(line) as { pid: number; flow: string; key: string }
+      (line) => JSON.parse(line) as { pid: number; flow: string; key: string },
     )
   })
 
@@ -48,7 +48,7 @@ export const waitForReceipt = (f: Files, id: string) =>
   Effect.gen(function* () {
     yield* observe(
       "the effect receipt",
-      Effect.map(lease(f, id), (rows) => rows.length === 0)
+      Effect.map(lease(f, id), (rows) => rows.length === 0),
     )
     expect(yield* lease(f, id)).toEqual([])
   })
@@ -56,7 +56,7 @@ export const waitForReceipt = (f: Files, id: string) =>
 export const heldAction = (f: Files) =>
   observe(
     "an external action",
-    Effect.map(entries(f.gate), (names) => names.some((name) => name.startsWith("acted-")))
+    Effect.map(entries(f.gate), (names) => names.some((name) => name.startsWith("acted-"))),
   )
 
 // A committed direct claim, before any handler could enter, owned by a live real process.
@@ -71,7 +71,7 @@ export const claimBeforeEntry = Effect.fn(function* (f: Prepared, pid: number) {
     Effect.gen(function* () {
       yield* runs.claimDirect(f.thread, { holder: owner.id, flowId: flow })
       return yield* seedEffect(f.thread, { args: { key: f.key }, flow })
-    })
+    }),
   )
   return { flow, id }
 })

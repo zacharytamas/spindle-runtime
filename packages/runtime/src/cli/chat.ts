@@ -46,7 +46,7 @@ const escapeControls = (text: string) =>
     // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
     .replaceAll(
       /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu,
-      (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`
+      (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`,
     )
     .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
 
@@ -116,7 +116,7 @@ const openThread = (
   reportId: (id: string) => Effect.Effect<void>,
   secrets: Set<string>,
   identify: typeof note,
-  clean: (text: string) => string
+  clean: (text: string) => string,
 ) =>
   Effect.gen(function* () {
     const threadStore = yield* ThreadStore
@@ -126,7 +126,7 @@ const openThread = (
       const { id } = yield* createThread(agent, secrets, (id) =>
         filename === ":memory:"
           ? Effect.andThen(reportId(id), note("no --db, so the thread lives in memory and ends with this chat"))
-          : reportId(id)
+          : reportId(id),
       )
       return { id, cursor: 0 }
     }
@@ -146,13 +146,13 @@ const openThread = (
           pid: run?.kind === "alive" ? run.pid : null,
           cursor: yield* messageStore.latestMessageSeq(id),
         }
-      })
+      }),
     )
     yield* reportId(id)
     yield* note(
       opened.pid === null
         ? `${opened.status.state} (${opened.status.reason ?? "none"})`
-        : `running in process ${opened.pid}, so a line you type waits in its queue`
+        : `running in process ${opened.pid}, so a line you type waits in its queue`,
     )
     return { id, cursor: opened.cursor }
   })
@@ -164,7 +164,7 @@ const childOutput = (
   chat: Printing,
   event: ExecutionEvent,
   write: (text: string) => Effect.Effect<void>,
-  printed?: Printed
+  printed?: Printed,
 ) =>
   event.type !== "message" || event.message.silent || !printsEvent(event, chat.role)
     ? Effect.void
@@ -172,14 +172,14 @@ const childOutput = (
         const lines = formatLines(event.message, chat, true)
         return Effect.ensuring(
           Effect.forEach(lines, (line) => write(`${line}\n`), { concurrency: 1, discard: true }),
-          Effect.sync(() => printed?.set(event.message.id, lines.join("\n")))
+          Effect.sync(() => printed?.set(event.message.id, lines.join("\n"))),
         )
       })
 
 const childLines = (
   chat: Conversation,
   event: Extract<ExecutionEvent, { type: "message" }>,
-  write: (text: string) => Effect.Effect<void>
+  write: (text: string) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const own = yield* MessageStore.use((store) => store.getMessage(chat.id, event.message.id))
@@ -258,7 +258,7 @@ const firstInterrupt = Effect.fnUntraced(function* (
   threadId: string,
   phase: Phase,
   ending: Ending,
-  events: Queue.Queue<Event>
+  events: Queue.Queue<Event>,
 ) {
   const stopping = phase.kind === "running" || (phase.kind === "prompt" && !phase.draining && ending === "input")
   const stop = stopping ? yield* firstStop(supervisor) : undefined
@@ -369,7 +369,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
                 },
                 onWaiting: (holder) => Effect.asVoid(offer({ kind: "waiting", holder })),
               })
-              .pipe(Effect.tap(() => asks.settle(chat.id)))
+              .pipe(Effect.tap(() => asks.settle(chat.id))),
           )
           turn.addObserver((exit) => Queue.offerUnsafe(events, { kind: "done", turn, exit }))
           phase = { kind: "running", turn, admitted: false }
@@ -397,7 +397,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           yield* chat.identify(
             holder.kind === "local" && holder.operation
               ? `${chat.clean(holder.operation)} has not returned, so the line waits in the queue until it does`
-              : `thread ${chat.id} is running in process ${holder.pid}, so the line waits in its queue`
+              : `thread ${chat.id} is running in process ${holder.pid}, so the line waits in its queue`,
           )
           if (holder.kind === "remote" && !poll) {
             poll = yield* Effect.forkScoped(
@@ -407,8 +407,8 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
                   const ack = yield* Deferred.make<void>()
                   yield* offer({ kind: "poll", ack })
                   yield* Deferred.await(ack)
-                })
-              )
+                }),
+              ),
             )
           }
           break
@@ -489,7 +489,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
             if (settlement) {
               previous = { settlement, ready: false }
               yield* Effect.forkScoped(
-                Effect.andThen(Effect.exit(settlement.await), offer({ kind: "settled", settlement }))
+                Effect.andThen(Effect.exit(settlement.await), offer({ kind: "settled", settlement })),
               )
             }
             if (phase.kind === "prompt") {
@@ -542,7 +542,7 @@ const chatting = <A, E, R, E2, R2>(
   identify: typeof note,
   open: Effect.Effect<A, E, R>,
   serve: (terminal: Terminal | undefined) => void,
-  talk: (thread: A, controls: Controls) => Effect.Effect<Ending, E2, R2>
+  talk: (thread: A, controls: Controls) => Effect.Effect<Ending, E2, R2>,
 ) =>
   Effect.gen(function* () {
     const terminal = yield* openChatTerminal
@@ -552,13 +552,13 @@ const chatting = <A, E, R, E2, R2>(
       filename,
       identify,
       terminal,
-      Effect.andThen(Deferred.succeed(ended, undefined), Effect.never)
+      Effect.andThen(Deferred.succeed(ended, undefined), Effect.never),
     )
     const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts))
     serve(terminal)
     const thread = yield* Effect.raceFirst(
       Effect.asSome(open),
-      Effect.raceFirst(watch, Effect.as(Deferred.await(ended), Option.none<A>()))
+      Effect.raceFirst(watch, Effect.as(Deferred.await(ended), Option.none<A>())),
     ).pipe(Effect.ensuring(Effect.sync(() => serve(undefined))))
     if (Option.isNone(thread)) {
       return yield* finish(terminal, "input")
@@ -579,7 +579,7 @@ export const chatCommand = Command.make(
     loadTimeout: deliveryFlags.loadTimeout,
     fullResults: Flag.Boolean("full-results").pipe(
       Flag.withDescription("Show successful tool results beyond 200 characters"),
-      Flag.withDefault(false)
+      Flag.withDefault(false),
     ),
     trace: deliveryFlags.trace,
     dumpRequests: deliveryFlags.dumpRequests,
@@ -620,7 +620,7 @@ export const chatCommand = Command.make(
               Effect.gen(function* () {
                 // A transcript acknowledgement must not give pending OS signals an extra event-loop turn.
                 const events = yield* Queue.make<Event>().pipe(
-                  Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
+                  Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
                 )
                 const own = new Set<number>()
                 const conversation = yield* Effect.exit(
@@ -630,10 +630,10 @@ export const chatCommand = Command.make(
                         { ...args, ...thread, role, identify, clean, known, printed, serveTurns },
                         events,
                         own,
-                        controls
-                      )
-                    )
-                  )
+                        controls,
+                      ),
+                    ),
+                  ),
                 )
                 if (openedId !== undefined) {
                   // The scope joins admission even if a signal arrived during its transaction.
@@ -656,7 +656,7 @@ export const chatCommand = Command.make(
                   if (filename !== ":memory:") {
                     const dir = Option.isSome(args.dir) ? ` --dir ${shellWord(clean(args.dir.value))}` : ""
                     yield* identify(
-                      `resume with spindle chat ${shellWord(escapeControls(owner.agentId))} --thread ${shellWord(openedId)} --db ${shellWord(clean(db))}${dir}`
+                      `resume with spindle chat ${shellWord(escapeControls(owner.agentId))} --thread ${shellWord(openedId)} --db ${shellWord(clean(db))}${dir}`,
                     )
                   }
                 }
@@ -666,17 +666,17 @@ export const chatCommand = Command.make(
                 if (conversation.value === "closed") {
                   return yield* new CommandFailed()
                 }
-              })
+              }),
             )
           }),
         {
           observe: () => (event) => (turns.observe ?? creation)?.(event) ?? Effect.void,
           onHold: (operation) => turns.onHold?.(operation) ?? Effect.void,
-        }
+        },
       )
-    }, escapeControls)
+    }, escapeControls),
 ).pipe(
   Command.withDescription(
-    "Chat with an agent on one thread until end of input or Ctrl-C. The terminal limits typed or pasted lines (1,024 bytes or more never arrive on macOS), so pipe longer input into chat or use spindle send."
-  )
+    "Chat with an agent on one thread until end of input or Ctrl-C. The terminal limits typed or pasted lines (1,024 bytes or more never arrive on macOS), so pipe longer input into chat or use spindle send.",
+  ),
 )

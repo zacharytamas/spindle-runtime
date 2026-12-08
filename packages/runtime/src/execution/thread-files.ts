@@ -47,7 +47,7 @@ const at = <A>(
   method: string,
   input: unknown,
   use: (path: FilePath, supplied: string) => Promise<A>,
-  changes = false
+  changes = false,
 ): Promise<A> => {
   if (typeof input !== "string") {
     return invalid(`${method} takes a string path`)
@@ -159,7 +159,7 @@ const writeArguments = (data: unknown, mimeType: unknown, options: unknown) => {
 function fileWrites(
   files: Context.Service.Shape<typeof FileStore>,
   threadId: string,
-  { run, origin }: FileBridge
+  { run, origin }: FileBridge,
 ): Pick<ThreadState, "writeFile" | "mkdirFile" | "unlinkFile" | "rmdirFile" | "moveFile" | "renameFile"> {
   return {
     writeFile: async (input, data, mimeType, options) => {
@@ -174,9 +174,9 @@ function fileWrites(
           run(
             "refused" in checked
               ? checked.refused(path)
-              : files.writeFile(threadId, path, checked.bytes, mimeType, checked.options, origin, [supplied])
+              : files.writeFile(threadId, path, checked.bytes, mimeType, checked.options, origin, [supplied]),
           ),
-        true
+        true,
       )
     },
     // Rule 6: the root is a directory that already exists, so mkdirFile("/") returns it.
@@ -195,9 +195,9 @@ function fileWrites(
             "moveFile",
             destination,
             (to, supplied) => run(files.moveFile(threadId, from, to, origin, [given, supplied])),
-            true
+            true,
           ),
-        true
+        true,
       ),
     renameFile: async (input, newName) => {
       if (typeof newName !== "string") {
@@ -214,7 +214,7 @@ function fileWrites(
         "renameFile",
         input,
         (path, supplied) => run(files.moveFile(threadId, path, child(parent(path), newName), origin, [supplied])),
-        true
+        true,
       )
     },
   }
@@ -223,7 +223,7 @@ function fileWrites(
 function fileReads(
   files: Context.Service.Shape<typeof FileStore>,
   threadId: string,
-  { run, origin }: FileBridge
+  { run, origin }: FileBridge,
 ): Pick<ThreadState, "readFile" | "readFileStream" | "statFile" | "readdirFile" | "getFileThumbnail"> {
   // Rule 10: each step is one read through the bridge, so an expired handle or a changed file throws on the next step.
   async function* chunks(path: FilePath, contentId: string, totalChunks: number, signal: AbortSignal | undefined) {
@@ -267,7 +267,7 @@ function fileReads(
 function fileSearches(
   files: Context.Service.Shape<typeof FileStore>,
   threadId: string,
-  { run, origin }: FileBridge
+  { run, origin }: FileBridge,
 ): Pick<ThreadState, "getFileStats" | "grepFiles" | "findFiles"> {
   return {
     getFileStats: () => run(files.getFileStats(threadId, origin)),

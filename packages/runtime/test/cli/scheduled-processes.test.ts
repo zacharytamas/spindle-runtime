@@ -42,13 +42,13 @@ const competingWorkers = () =>
       winner.cli,
       Effect.gen(function* () {
         const { id: other } = yield* ThreadStore.use((s) => s.createThread({ agentId: "assistant" })).pipe(
-          Effect.provide(storeAt(f.db))
+          Effect.provide(storeAt(f.db)),
         )
         const sibling = yield* schedule(f, { key: crypto.randomUUID(), thread: other })
         yield* waitForReceipt(f, sibling)
         expect(yield* lease(f, id)).toEqual([{ flow_id: before[0]?.flow }])
         expect((yield* attempts(f)).filter((r) => r.key === f.key)).toStrictEqual(before)
-      })
+      }),
     )
     yield* touch(f.at(`finish-${winner.cli.pid}`))
     yield* waitForReceipt(f, id)
@@ -72,7 +72,7 @@ const forcedRecovery = () =>
         expect(yield* attempts(f)).toStrictEqual([])
         expect(yield* lease(f, claim.id)).toEqual([{ flow_id: null }])
         return claim
-      })
+      }),
     )
     yield* waitForReceipt(f, old.id)
     yield* shutdown(owner.cli, f.db)
@@ -100,7 +100,7 @@ const staleSettlement = () =>
         expect(replacement).not.toStrictEqual(oldClaim)
         yield* touch(f.at(`finish-${old.cli.pid}`))
         return { ...next, replacement }
-      })
+      }),
     )
     expect(yield* observe("the stale callback to finish", exists(f.at(`returned-${old.cli.pid}`)))).toBe(true)
     yield* shutdown(old.cli, f.db)
@@ -150,7 +150,7 @@ describe("scheduled effects across processes", () => {
   it.live(
     "a stale handler finishing after a replacement claim cannot settle the replacement's row",
     staleSettlement,
-    30_000
+    30_000,
   )
 
   it.live("SIGKILL after the external action replays the handler with the same idempotency key", lostReceipt, 30_000)

@@ -62,7 +62,7 @@ const childSource = Effect.fnUntraced(function* (
   child: Loaded<AgentDefinition> | undefined,
   reference: string,
   flag: string | undefined,
-  scope: EnvScope
+  scope: EnvScope,
 ) {
   if (child === undefined) {
     return broken(flag, scope, `${label} ${name} names agent ${reference}, which did not load`)
@@ -146,7 +146,7 @@ const handoffSources = Effect.fnUntraced(function* (turn: AutomatedSide) {
 const enabled = Effect.fnUntraced(function* <R>(
   sources: readonly Source[],
   secrets: Secrets,
-  reload: Effect.Effect<void, never, R>
+  reload: Effect.Effect<void, never, R>,
 ) {
   const live: Source[] = []
   for (const source of sources) {
@@ -166,7 +166,7 @@ const composition = (
   sources: readonly Source[],
   secrets: Secrets,
   reload: Effect.Effect<void, never, ThreadStore>,
-  services: Context.Context<Registry | ThreadStore>
+  services: Context.Context<Registry | ThreadStore>,
 ): Composition | undefined => {
   if (sources.length === 0) {
     return undefined
@@ -198,7 +198,7 @@ const composition = (
               ...live.flatMap((source) => source.before.get(position) ?? []),
               ...base,
               ...live.flatMap((source) => source.after.get(position) ?? []),
-            ]
+            ],
           ),
   }
 }
@@ -210,20 +210,20 @@ const withSources = Effect.fnUntraced(function* (
   set: HookSet,
   sources: readonly Source[],
   secrets: Secrets,
-  threadId: string
+  threadId: string,
 ) {
   const compose = composition(
     sources,
     secrets,
     reloadRows(threadId, secrets),
-    yield* Effect.context<Registry | ThreadStore>()
+    yield* Effect.context<Registry | ThreadStore>(),
   )
   return compose ? { ...set, compose } : set
 })
 
 const preparedSides = (sides: AgentSides): readonly Side[] =>
   [sides.a, sides.b].flatMap((side) =>
-    side.kind === "human" ? [] : [{ config: side.config, scope: scopeFor(side, undefined) }]
+    side.kind === "human" ? [] : [{ config: side.config, scope: scopeFor(side, undefined) }],
   )
 
 // A side that no run prepared yet reads its flags with the environment its definitions declare.
@@ -239,7 +239,7 @@ const definedSides = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>
 // Decision D2: a prompt's writes compose its own base set, both sides' relationships, and its handoffs.
 export const promptParentHooks = Effect.fnUntraced(function* (
   thread: { readonly sides: AgentSides; readonly secrets: Secrets; readonly thread: { readonly id: string } },
-  turn: PromptSideValue
+  turn: PromptSideValue,
 ) {
   const sources = [
     ...(yield* relationshipSources(turn.agent, preparedSides(thread.sides))),
@@ -258,7 +258,7 @@ export const agentParentHooks = Effect.fnUntraced(function* (sides: AgentSides, 
 export const initialParentHooks = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition>,
   secrets: Secrets,
-  threadId: string
+  threadId: string,
 ) {
   const sources = yield* relationshipSources(agent, yield* definedSides(agent))
   return yield* withSources(yield* agentHooks(agent), sources, secrets, threadId)
@@ -270,7 +270,7 @@ export const rootParentHooks = Effect.fnUntraced(function* (
   thread: Thread,
   control: ThreadControl,
   agent: Loaded<AgentDefinition> | undefined,
-  secrets: Set<string> | undefined
+  secrets: Set<string> | undefined,
 ) {
   const sources = agent === undefined ? [] : yield* relationshipSources(agent, yield* definedSides(agent))
   const rest = yield* atRest(thread, control, { learn: sources.length > 0, ...(secrets && { secrets }) })
@@ -285,7 +285,7 @@ export const requireParentHooks = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition>,
   config: SideConfig | undefined,
   scope: EnvScope,
-  secrets: Secrets
+  secrets: Secrets,
 ) {
   yield* enabled(yield* relationshipSources(agent, [{ config, scope }]), secrets, Effect.void)
 })
@@ -295,7 +295,7 @@ export const preflightParentHooks = Effect.fnUntraced(function* (
   sides: AgentSides,
   active: AutomatedSide,
   secrets: Secrets,
-  threadId: string
+  threadId: string,
 ) {
   const sources = [
     ...(yield* relationshipSources(sides.agent, preparedSides(sides))),

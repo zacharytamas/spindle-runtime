@@ -83,7 +83,7 @@ export const Q15: Scenario = {
     await using(driver, { provider }, async (session, thread) => {
       for (const retries of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5]) {
         await expect(session.send(thread, "go", { retries })).rejects.toThrow(
-          `retries must be a whole number of 0 or more, got ${retries}`
+          `retries must be a whole number of 0 or more, got ${retries}`,
         )
       }
       expect(await session.messages(thread)).toEqual([])
@@ -222,7 +222,7 @@ export const Q33: Scenario = {
           queue: damaged.map((entry) => ({ ...entry, failed: true })),
         })
       },
-      {}
+      {},
     )
   },
 }

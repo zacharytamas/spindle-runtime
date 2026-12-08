@@ -104,7 +104,7 @@ const admit = (route: Endpoint | Runtime, threadId: string, authorization: strin
       return yield* new Refused({ code: "unauthenticated" })
     }
     const thread = yield* ThreadStore.use((store) => store.getThread(threadId)).pipe(
-      Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" })))
+      Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
     )
     const access = threadAccess(policy, caller, thread)
     if (route.access === "authenticated" && !access) {
@@ -152,7 +152,7 @@ const owner = (deadlineNanos: bigint) =>
     const token = new Callback(deadlineNanos, signal, yield* Clock.Clock)
     yield* Scope.addFinalizer(
       scope,
-      Effect.sync(() => token.expire())
+      Effect.sync(() => token.expire()),
     )
     return { signal, token, close: Scope.close(scope, Exit.void) }
   })
@@ -209,7 +209,7 @@ const settled = (start: () => Promise<Response>, late: () => void) =>
     let waiting = true
     start().then(
       (response) => (waiting ? resume(Effect.succeed(response)) : cancelBody(response)),
-      () => (waiting ? resume(Effect.fail(new Rejected())) : late())
+      () => (waiting ? resume(Effect.fail(new Rejected())) : late()),
     )
     return Effect.sync(() => {
       waiting = false
@@ -229,7 +229,7 @@ const logged = (label: string, code: Code) =>
 const respond = Effect.fnUntraced(function* (
   invocation: Omit<Parameters<typeof invoke>[0], "token">,
   own: Effect.Success<ReturnType<typeof owner>>,
-  deadline: bigint
+  deadline: bigint,
 ) {
   const label = `endpoint ${invocation.endpoint.key} thread ${invocation.thread.id}`
   const services = yield* Effect.context<never>()
@@ -242,7 +242,7 @@ const respond = Effect.fnUntraced(function* (
   const outcome = yield* beforeDeadline(
     Effect.exit(settled(start, () => Effect.runForkWith(services)(lateLine))),
     deadline,
-    (late) => Effect.andThen(Effect.sync(timedOut), Exit.isSuccess(late) ? discard(late.value) : lateLine)
+    (late) => Effect.andThen(Effect.sync(timedOut), Exit.isSuccess(late) ? discard(late.value) : lateLine),
   ).pipe(Effect.ensuring(Effect.sync(() => own.token.expire())))
   if (Option.isNone(outcome)) {
     timedOut()
@@ -263,7 +263,7 @@ const respond = Effect.fnUntraced(function* (
   const body = deadlined(
     response.body,
     () => clock.monotonicTimeNanosUnsafe() >= deadline,
-    () => Deferred.doneUnsafe(overdue, Exit.void)
+    () => Deferred.doneUnsafe(overdue, Exit.void),
   )
   const expiry = yield* Effect.forkScoped(
     Effect.gen(function* () {
@@ -271,7 +271,7 @@ const respond = Effect.fnUntraced(function* (
       yield* own.close
       yield* Effect.logWarning(`${label} status ${response.status} endpoint_timeout`)
       body.expire()
-    })
+    }),
   )
   return passThrough(response, Stream.ensuring(body.stream, Fiber.interrupt(expiry)))
 })
@@ -313,6 +313,6 @@ export const requestApp = (options: RequestOptions = {}) => {
     }),
     Effect.catch(() => internal),
     Effect.catchDefect(() => internal),
-    Effect.interruptible
+    Effect.interruptible,
   )
 }

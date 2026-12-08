@@ -63,7 +63,7 @@ const fromSlot = Effect.fn("fromSlot")(function* (key: string, slot: ProviderCon
 const fromSource = (
   source: unknown,
   slot: ProviderConfigSlot | undefined,
-  found: Resolution
+  found: Resolution,
 ): Effect.Effect<unknown, SetupError, Registry> =>
   Effect.gen(function* () {
     if (isSource(source)) {
@@ -107,7 +107,7 @@ const isProvider = (value: unknown): value is LLMProviderInterface =>
 export const resolveConfig = Effect.fn("resolveConfig")(function* (
   model: Loaded<DeclaredModel>,
   secrets: Secrets,
-  readEnv = instanceEnv
+  readEnv = instanceEnv,
 ) {
   const factory = model.value.provider as ProviderFactoryWithOptions
   const slots = factory.configSlots ?? {}
@@ -143,7 +143,7 @@ export const providerConfig = Effect.fnUntraced(function* (model: Loaded<ModelDe
 export const providerFor = Effect.fn("providerFor")(function* (
   model: Loaded<ModelDefinition>,
   state: ThreadState,
-  secrets: Secrets
+  secrets: Secrets,
 ) {
   const factory = model.value.provider as ProviderFactoryWithOptions
   const definition = factory.providerDefinition

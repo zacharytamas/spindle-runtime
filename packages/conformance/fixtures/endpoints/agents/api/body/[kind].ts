@@ -22,7 +22,7 @@ const halves = (wait: () => Promise<unknown>) => {
         }
       },
     },
-    { highWaterMark: 0 }
+    { highWaterMark: 0 },
   )
 }
 

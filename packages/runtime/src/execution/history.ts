@@ -29,7 +29,7 @@ export interface History {
   // a snapshot holds what the thread held when it was taken.
   readonly read: Effect.Effect<ThreadHistory, ThreadNotFound | SqlError, MessageStore>
   readonly since: (
-    seq: number
+    seq: number,
   ) => Effect.Effect<{ rows: readonly HistoryRow[]; total: number }, ThreadNotFound | SqlError, MessageStore>
   readonly inserted: (inserted: HistoryRow & { readonly revision: number | null }) => void
   readonly updated: (message: Message) => void
@@ -70,7 +70,7 @@ export const makeHistory = (threadId: string, listeners?: HistoryListeners): His
   })
   return {
     read: Effect.flatMap(snapshot, ({ rows, revision }) =>
-      Effect.map(projectRows(Chunk.toReadonlyArray(rows)), (projected) => ({ rows: projected, revision }))
+      Effect.map(projectRows(Chunk.toReadonlyArray(rows)), (projected) => ({ rows: projected, revision })),
     ),
     since: (seq) =>
       Effect.flatMap(snapshot, ({ rows }) => {

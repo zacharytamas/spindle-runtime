@@ -95,7 +95,7 @@ const lifecycle = (sql: SqlClient) => ({
           JOIN subagent_waits w ON w.outcome IS NULL AND t.flow_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM json_each(coalesce(w.waiters, json_array(w.origin_flow))) j WHERE j.value = t.flow_id))
         SELECT t.flow_id FROM reach JOIN threads t ON t.id = reach.id WHERE t.flow_id IS NOT NULL`,
-      (rows) => someIndex(rows, (row) => waiters.includes(row.flow_id))
+      (rows) => someIndex(rows, (row) => waiters.includes(row.flow_id)),
     ),
 
   // Rule 32 and review R4: the dequeue that takes the entry binds its waits to the session it opened or continued.
@@ -113,7 +113,7 @@ const lifecycle = (sql: SqlClient) => ({
   bound: (child: string, session: string) =>
     Effect.map(
       sql`SELECT 1 FROM subagent_waits WHERE child = ${child} AND session_id = ${session} AND outcome IS NULL LIMIT 1`,
-      (rows) => rows.length > 0
+      (rows) => rows.length > 0,
     ),
 
   // Rule 38: a start failure answers every wait whose entry is still pending, so a later admission cannot revive one.
@@ -134,7 +134,7 @@ const release = (sql: SqlClient) => ({
   acknowledgeResult: (
     flowId: string | null,
     callerSeq: number | undefined,
-    message: { readonly role: string; readonly tool_call_id?: string | null | undefined }
+    message: { readonly role: string; readonly tool_call_id?: string | null | undefined },
   ) =>
     flowId === null || callerSeq === undefined || message.role !== "tool" || typeof message.tool_call_id !== "string"
       ? Effect.void
@@ -174,7 +174,7 @@ const release = (sql: SqlClient) => ({
           }
         }
         return cascade ? { status: "error" as const, content: terminatedText(found.child), secretNames } : undefined
-      }
+      },
     ),
 
   // Ownership decision 2 and review R8: the local child runs that serve only this flow's bound waits, read before the
@@ -202,7 +202,7 @@ const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
           t.terminated_at,
           t.session_id, t.run_state, ${sql.literal(textColumn("t.run_reason", "run_reason"))},
           (SELECT count(*) FROM tree JOIN threads d ON d.id = tree.id WHERE ${liveThread(sql, "d", now)}) AS live
-        FROM subagent_waits w JOIN threads t ON t.id = w.child WHERE w.wait_id = ${waitId}`
+        FROM subagent_waits w JOIN threads t ON t.id = w.child WHERE w.wait_id = ${waitId}`,
     ),
     (rows): WaitSnapshot | undefined => {
       const row = rows[0]
@@ -221,7 +221,7 @@ const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
         reason: text(row.run_reason),
         live: row.live > 0,
       }
-    }
+    },
   )
 
 // All wait SQL. Each function runs in its caller's transaction.

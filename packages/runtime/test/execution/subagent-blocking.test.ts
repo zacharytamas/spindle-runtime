@@ -45,7 +45,7 @@ const waits = (child: string) =>
         session_id: string | null
         outcome: string | null
         result: string | null
-      }>`SELECT wait_id,entry_seq,session_id,outcome,result FROM subagent_waits WHERE child=${child} ORDER BY entry_seq`
+      }>`SELECT wait_id,entry_seq,session_id,outcome,result FROM subagent_waits WHERE child=${child} ORDER BY entry_seq`,
   )
 
 // The store tests take the child's entries themselves. A fresh human send can still claim its parent normally.
@@ -55,8 +55,8 @@ const manualStarts = Layer.effect(
     Effect.succeed({
       ...store,
       claimStart: (id: string, c: Claim) => (c.stop ? Effect.succeed(false) : store.claimStart(id, c)),
-    })
-  )
+    }),
+  ),
 ).pipe(Layer.provideMerge(inMemory))
 
 const parentSteps = [{ toolCalls: [create()] }, { text: "parent settled" }]
@@ -88,13 +88,13 @@ const during = <A, E, R>(fiber: Fiber.Fiber<A, E>, predicate: Effect.Effect<bool
 const pendingCount = <A, E>(run: Fiber.Fiber<A, E>, child: string, count: number) =>
   during(
     run,
-    Effect.map(pending(child), (entries) => entries.length === count)
+    Effect.map(pending(child), (entries) => entries.length === count),
   )
 const admitted = Effect.gen(function* () {
   const { id, run } = yield* start
   yield* during(
     run,
-    Effect.map(childRefs(id), (rows) => rows.length > 0)
+    Effect.map(childRefs(id), (rows) => rows.length > 0),
   )
   const [child] = yield* childRefs(id)
   expect.assert(child, (yield* results(id))[0]?.content ?? "The handler returned without a child")
@@ -117,8 +117,8 @@ const take = (id: string, claim: Claim) =>
         id,
         { role: next.message.role, content: next.message.content, id: crypto.randomUUID(), created_at: 1 },
         { kind: "flow", flowId: claim.flowId },
-        { dequeue: next.seq, deliveredTo: "a" }
-      )
+        { dequeue: next.seq, deliveredTo: "a" },
+      ),
     )
     return next.seq
   })
@@ -128,12 +128,12 @@ const close = (id: string, claim: Claim, result: string) =>
       id,
       claim,
       { state: "idle", reason: "session_stop" },
-      { continueIfQueued: false, closing: "", upward: { result, secrets } }
-    )
+      { continueIfQueued: false, closing: "", upward: { result, secrets } },
+    ),
   )
 const park = (child: string, c: Claim, reason: "stop_on_response" | "handler_idle") =>
   RunStore.use((runs) =>
-    runs.settle(child, c, { state: "idle", reason }, { continueIfQueued: false, closing: "", due: "b" })
+    runs.settle(child, c, { state: "idle", reason }, { continueIfQueued: false, closing: "", due: "b" }),
   )
 const begin = (child: string) =>
   Effect.gen(function* () {
@@ -153,16 +153,16 @@ for (const mode of ["implicit", "explicit"] as const) {
       expect.assert(child)
       const messages = (yield* storedMessages(id)).messages.filter((m) => m.subagent_id === child.id)
       expect(messages).toMatchObject(
-        mode === "implicit" ? [{ content: resultText(child.id, "signed"), silent: true }] : []
+        mode === "implicit" ? [{ content: resultText(child.id, "signed"), silent: true }] : [],
       )
       expect(yield* waits(child.id)).toStrictEqual([])
     }).pipe(
       Effect.provide(
         setup([calls("signal", { stop: { result: "signed" } })], {
           setup: { side: { subagents: [{ agent: "asker", blocking: true, parentCommunication: mode }] } },
-        })
-      )
-    )
+        }),
+      ),
+    ),
   )
 }
 
@@ -175,7 +175,7 @@ it.effect("a limit returns the full limit diagnostic with the closing prompt's l
       tool_status: "error",
       content: limitText(child?.id ?? "missing", "draft"),
     })
-  }).pipe(Effect.provide(setup([{ text: "draft" }], { child: { maxSessionTurns: 1 } })))
+  }).pipe(Effect.provide(setup([{ text: "draft" }], { child: { maxSessionTurns: 1 } }))),
 )
 
 it.effect("a stopped child with an open session and no live subtree ends with the reachable-child error", () =>
@@ -188,7 +188,7 @@ it.effect("a stopped child with an open session and no live subtree ends with th
     const [child] = yield* childRefs(id)
     expect.assert(child)
     expect(yield* row(child.id)).toMatchObject({ run_reason: "max_total_steps", session_id: expect.any(String) })
-  }).pipe(Effect.provide(setup([calls("noop")])))
+  }).pipe(Effect.provide(setup([calls("noop")]))),
 )
 
 it.effect("a failed start answers all pending entries before a retry clears start_failed_at", () =>
@@ -207,7 +207,7 @@ it.effect("a failed start answers all pending entries before a retry clears star
         closing: "",
         startFailed: true,
         upward: { error: "cannot initialize closing-private-word", secrets },
-      }
+      },
     )
     const [answered] = yield* waits(child)
     expect(answered).toMatchObject({
@@ -222,7 +222,7 @@ it.effect("a failed start answers all pending entries before a retry clears star
       external,
       false,
       [],
-      true
+      true,
     )
     const retry = yield* begin(child)
     yield* take(child, retry)
@@ -233,7 +233,7 @@ it.effect("a failed start answers all pending entries before a retry clears star
       tool_status: "error",
       content: expect.stringContaining("cannot initialize [redacted]"),
     })
-  }).pipe(Effect.provide(setup([], {}, true)))
+  }).pipe(Effect.provide(setup([], {}, true))),
 )
 
 it.effect("quarantine and discard before observation still end the exact wait as failed delivery", () =>
@@ -249,7 +249,7 @@ it.effect("quarantine and discard before observation still end the exact wait as
         yield* sql`UPDATE queue SET payload='{}' WHERE seq=${q.seq}`
         expect(yield* runs.nextQueued(child, c)).toBeUndefined()
         expect(yield* runs.discardFailed(child, String(q.seq))).toBe("message")
-      })
+      }),
     )
     yield* advance
     yield* Fiber.join(run)
@@ -258,7 +258,7 @@ it.effect("quarantine and discard before observation still end the exact wait as
     expect(answer?.content).toMatch(/failed.delivery|delivery.*failed|failed to deliver/iu)
     expect(answer?.content).toContain("subagent_message")
     expect(yield* waits(child)).toStrictEqual([])
-  }).pipe(Effect.provide(setup([], {}, true)))
+  }).pipe(Effect.provide(setup([], {}, true))),
 )
 
 for (const end of [
@@ -284,7 +284,7 @@ for (const end of [
               yield* close(child, c, "")
             }
             yield* runs.terminate(child, external)
-          })
+          }),
         )
       } else if (end === "orphan poll") {
         const local = (yield* ThreadSupervisor).holderId
@@ -308,12 +308,12 @@ for (const end of [
           expect(answer?.content).not.toContain("subagent_message")
         } else {
           expect(answer?.content).toContain(
-            "Spindle lost the child's run before it settled, so it does not know the outcome."
+            "Spindle lost the child's run before it settled, so it does not know the outcome.",
           )
         }
       }
       expect(yield* waits(child)).toStrictEqual([])
-    }).pipe(Effect.provide(setup([], {}, true)))
+    }).pipe(Effect.provide(setup([], {}, true))),
   )
 }
 
@@ -334,7 +334,7 @@ it.effect(
         child,
         direct,
         { state: "failed", reason: "fatal_error" },
-        { continueIfQueued: false, closing: "", direct: { watermark: 0, wakeSenders: false } }
+        { continueIfQueued: false, closing: "", direct: { watermark: 0, wakeSenders: false } },
       )
       expect((yield* registryFromStore(id, child))?.status).toBe("awaiting_human")
       expect(yield* supervisor.stop(id)).toBe(true)
@@ -352,10 +352,10 @@ it.effect(
         setup(
           [],
           { layer: { toolTimeout: (name) => (name === "subagent_create" ? Duration.millis(20) : undefined) } },
-          true
-        )
-      )
-    )
+          true,
+        ),
+      ),
+    ),
 )
 
 const registryFromStore = (id: string, child: string) =>
@@ -384,14 +384,14 @@ for (const source of ["running", "start obligation", "awaiting human"] as const)
           external,
           false,
           [],
-          true
+          true,
         )
       }
       yield* runs.settle(
         child,
         c,
         { state: "idle", reason: "max_total_steps" },
-        { continueIfQueued: false, closing: "" }
+        { continueIfQueued: false, closing: "" },
       )
       yield* advance
       expect(run.pollUnsafe()).toBeUndefined()
@@ -403,7 +403,7 @@ for (const source of ["running", "start obligation", "awaiting human"] as const)
         tool_status: "error",
         content: expect.stringContaining("subagent_message"),
       })
-    }).pipe(Effect.provide(setup([], {}, true)))
+    }).pipe(Effect.provide(setup([], {}, true))),
   )
 }
 
@@ -438,7 +438,7 @@ const concurrent = (handler: (s: ThreadState) => Promise<void>, created: string[
         }),
       ],
     },
-    true
+    true,
   )
 
 const concurrentAdmissions = (id: string) =>
@@ -452,7 +452,7 @@ const concurrentAdmissions = (id: string) =>
     expect(before.map((w) => w.entry_seq)).toStrictEqual(entries.map((q) => q.seq))
     expect(new Set(before.map((w) => w.wait_id)).size).toBe(2)
     expect(entries).toMatchObject(
-      [0, 1].map(() => ({ wake: 1, payload: { role: "user", metadata: { forwarded_from: id } } }))
+      [0, 1].map(() => ({ wake: 1, payload: { role: "user", metadata: { forwarded_from: id } } })),
     )
     const topics = entries.map((q) => q.payload.content)
     expect([...topics].sort()).toStrictEqual(["first [redacted]", "second [redacted]"])
@@ -472,7 +472,7 @@ it.effect("two concurrent handler invocations bind separate entries and receive 
       ["first", "second"].map(async (topic) => {
         const answer = await s.invokeTool("subagent_create", create(`${topic} fixture-private-token`).arguments)
         observed.push({ topic, answer, waits: s.children[0] ? await afterReturn(s.children[0].reference) : [] })
-      })
+      }),
     )
   }, created)
   return Effect.gen(function* () {
@@ -484,7 +484,7 @@ it.effect("two concurrent handler invocations bind separate entries and receive 
     const queued = sql`SELECT seq FROM queue WHERE thread_id IN (SELECT id FROM threads WHERE parent_id=${id})`
     yield* during(
       run,
-      Effect.map(queued, (rows) => rows.length === 2)
+      Effect.map(queued, (rows) => rows.length === 2),
     )
     const { child, entries, topics } = yield* concurrentAdmissions(id)
     const first = yield* begin(child)
@@ -499,7 +499,7 @@ it.effect("two concurrent handler invocations bind separate entries and receive 
     yield* advance
     yield* during(
       run,
-      Effect.sync(() => observed.length > 0)
+      Effect.sync(() => observed.length > 0),
     )
     expect(observed).toMatchObject([{ answer: { result: topics[0] }, waits: [] }])
     expect(yield* waits(child)).toMatchObject([{ entry_seq: entries[1]?.seq, session_id: null, outcome: null }])
@@ -515,7 +515,7 @@ it.effect("two concurrent handler invocations bind separate entries and receive 
         topic: t.split(" ")[0],
         answer: expect.objectContaining({ status: "success", result: t }),
         waits: [],
-      }))
+      })),
     )
     expect(yield* waits(child)).toStrictEqual([])
   }).pipe(Effect.provide(layer))
@@ -544,7 +544,7 @@ it.effect(
       yield* advance
       yield* during(
         run,
-        Effect.map(pending(child), (p) => p.length > 0)
+        Effect.map(pending(child), (p) => p.length > 0),
       )
       expect(replies).toMatchObject([
         { status: "success", result: "first result" },
@@ -564,7 +564,7 @@ it.effect(
       })
       expect(created).toStrictEqual([child])
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("a continuation redacts a value only its target classifies, as subagent_message does (rule C5)", () => {
@@ -590,7 +590,7 @@ it.effect("a continuation redacts a value only its target classifies, as subagen
     yield* Fiber.join(run)
     const parent = yield* stateAtRest(id)
     yield* Effect.promise(() =>
-      parent.invokeTool("subagent_message", { reference: child, agent: "asker", content: token })
+      parent.invokeTool("subagent_message", { reference: child, agent: "asker", content: token }),
     )
     const messaged = (yield* pending(child))[0]?.payload.content
     expect(messaged).toBe("[redacted]")
@@ -602,7 +602,7 @@ it.effect("a failed start answers both pending handler waits and a later admissi
   const answers: unknown[] = []
   const layer = concurrent(async (s) => {
     answers.push(
-      ...(await Promise.all(["one", "two"].map((topic) => s.invokeTool("subagent_create", create(topic).arguments))))
+      ...(await Promise.all(["one", "two"].map((topic) => s.invokeTool("subagent_create", create(topic).arguments)))),
     )
   })
   return Effect.gen(function* () {
@@ -617,14 +617,14 @@ it.effect("a failed start answers both pending handler waits and a later admissi
           child,
           c,
           { state: "failed", reason: "fatal_error" },
-          { startFailed: true, closing: "", continueIfQueued: false, upward: { secrets, error: "start diagnostic" } }
+          { startFailed: true, closing: "", continueIfQueued: false, upward: { secrets, error: "start diagnostic" } },
         )
         expect(yield* waits(child)).toMatchObject(
           [1, 2].map(() => ({
             outcome: "start_failed",
             session_id: null,
             result: expect.stringContaining("start diagnostic"),
-          }))
+          })),
         )
         yield* runs.admit(
           child,
@@ -633,15 +633,15 @@ it.effect("a failed start answers both pending handler waits and a later admissi
           external,
           false,
           [],
-          true
+          true,
         )
         expect((yield* row(child))?.start_failed_at).toBeNull()
-      })
+      }),
     )
     yield* advance
     yield* Fiber.join(run)
     expect(answers).toMatchObject(
-      [1, 2].map(() => ({ status: "error", error: expect.stringContaining("start diagnostic") }))
+      [1, 2].map(() => ({ status: "error", error: expect.stringContaining("start diagnostic") })),
     )
     expect(yield* results(id)).toStrictEqual([])
     expect(yield* waits(child)).toStrictEqual([])
@@ -669,7 +669,7 @@ for (const mode of ["implicit", "explicit"] as const) {
               continueIfQueued: false,
               closing: "",
               upward: { secrets, result: "hello private-at-close", attachments: ["/private-at-close.txt"] },
-            }
+            },
           )
           const [answer] = yield* sql`SELECT * FROM subagent_waits WHERE child=${child}`
           expect(answer).toMatchObject({ outcome: "success", result: expect.stringContaining("hello [redacted]") })
@@ -677,7 +677,7 @@ for (const mode of ["implicit", "explicit"] as const) {
           const queued = yield* pending(id)
           expect(queued).toHaveLength(mode === "implicit" ? 1 : 0)
           expect(JSON.stringify(queued)).not.toContain("private-at-close")
-        })
+        }),
       )
       yield* advance
       yield* Fiber.join(run)
@@ -704,7 +704,7 @@ it.effect("handler peer participation at the same numeric sequence does not bind
         yield* sql`UPDATE queue SET seq=${collision} WHERE seq=${entry.seq}`
         yield* sql`UPDATE subagent_waits SET entry_seq=${collision} WHERE child=${child} AND entry_seq=${entry.seq}`
         yield* sql`INSERT INTO messages(seq,id,thread_id,role,content,created_at) VALUES(${collision},'peer',${child},'assistant','to peer',1)`
-      })
+      }),
     )
     expect(yield* runs.advanceDelivery(child, c.flowId, "b", collision)).toMatchObject({ id: "peer" })
     expect(yield* waits(child)).toMatchObject([{ entry_seq: collision, session_id: null }])
@@ -717,13 +717,13 @@ it.effect("handler peer participation at the same numeric sequence does not bind
         const session = (yield* row(child))?.session_id
         expect(session).toStrictEqual(expect.any(String))
         expect(yield* waits(child)).toMatchObject([{ entry_seq: collision, session_id: session }])
-      })
+      }),
     )
     yield* close(child, next, "taken")
     yield* advance
     yield* Fiber.join(run)
     expect((yield* results(id))[0]?.content).toBe("taken")
-  }).pipe(Effect.provide(setup([], {}, true)))
+  }).pipe(Effect.provide(setup([], {}, true))),
 )
 
 const pairedCommit = (child: string) =>
@@ -772,7 +772,7 @@ for (const dispatch of ["model", "queued"] as const) {
       const run = yield* Effect.forkScoped(sendMessage(id, "go"))
       yield* Effect.raceFirst(
         Effect.promise(() => park.opened),
-        Fiber.join(run)
+        Fiber.join(run),
       )
       const [child] = yield* childRefs(id)
       expect.assert(child, "Expected an answered child awaiting the caller's result insert")
@@ -785,7 +785,7 @@ for (const dispatch of ["model", "queued"] as const) {
       const sql = yield* SqlClient
       expect(answer).toMatchObject({ tool_status: "success", content: "committed" })
       expect(
-        yield* sql`SELECT p.tool_calls FROM messages m JOIN messages p ON m.caller_seq=p.seq WHERE m.thread_id=${id} AND m.role='tool'`
+        yield* sql`SELECT p.tool_calls FROM messages m JOIN messages p ON m.caller_seq=p.seq WHERE m.thread_id=${id} AND m.role='tool'`,
       ).toMatchObject([{ tool_calls: expect.stringContaining(String(answer?.tool_call_id)) }])
       expect(yield* waits(child.id)).toStrictEqual([])
     }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(layer))
@@ -823,7 +823,7 @@ it.effect("a hook timeout removes only its transient invocation before the survi
         agent: { sideA: { handler: "delegate", subagents: [relationship] }, sideB: { human: true }, hooks: ["inner"] },
       },
     },
-    true
+    true,
   )
   return Effect.gen(function* () {
     const { child, run } = yield* admitted
@@ -836,7 +836,7 @@ it.effect("a hook timeout removes only its transient invocation before the survi
     yield* Effect.promise(() => expired.opened)
     yield* during(
       run,
-      Effect.map(waits(child), (w) => w.length === 1)
+      Effect.map(waits(child), (w) => w.length === 1),
     )
     expect(yield* waits(child)).toMatchObject([{ wait_id: survivor }])
     expect(delivered).toBe(false)
@@ -869,7 +869,7 @@ it.effect(
       const { id, run } = yield* start
       yield* Effect.raceFirst(
         Effect.promise(() => entered.opened),
-        Fiber.join(run)
+        Fiber.join(run),
       )
       const [child] = yield* childRefs(id)
       expect.assert(child, "The nested tool returned without an answered child")
@@ -879,7 +879,7 @@ it.effect(
       leave.release()
       yield* advance
     }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(layer))
-  }
+  },
 )
 
 it.effect(
@@ -909,13 +909,13 @@ it.effect(
               writeCall: undefined,
               chain: [{ threadId: source, origin: { kind: "flow", flowId: live.flowId } }],
             },
-            external
-          )
-        )
+            external,
+          ),
+        ),
       )
       yield* during(
         call,
-        Effect.map(pending(child), (entries) => entries.length > 0)
+        Effect.map(pending(child), (entries) => entries.length > 0),
       )
       expect(yield* pending(child)).toStrictEqual([])
       const outcome = yield* Fiber.join(call)
@@ -923,7 +923,7 @@ it.effect(
       expect(diagnostic).toMatch(/execut|flow|superseded|expired|authority/iu)
       expect(yield* row(source)).toMatchObject({ flow_id: live.flowId })
       expect(yield* waits(child)).toStrictEqual([])
-    }).pipe(Effect.provide(setup([], {}, true)))
+    }).pipe(Effect.provide(setup([], {}, true))),
 )
 
 for (const backing of ["prompt", "handler"] as const) {
@@ -945,7 +945,7 @@ for (const backing of ["prompt", "handler"] as const) {
         const sql = yield* SqlClient
         yield* during(
           run,
-          Effect.map(sql`SELECT id FROM threads WHERE parent_id=${id} AND session_due='b'`, (r) => r.length === 1)
+          Effect.map(sql`SELECT id FROM threads WHERE parent_id=${id} AND session_due='b'`, (r) => r.length === 1),
         )
         const rest = yield* stateAtRest(id)
         expect(rest.children).toMatchObject([{ status: "awaiting_human", blocking: true }])
@@ -959,14 +959,14 @@ for (const backing of ["prompt", "handler"] as const) {
         yield* Fiber.join(run)
         expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "accepted yes" })
         expect((yield* storedMessages(ref)).messages).toContainEqual(
-          expect.objectContaining({ role: "user", content: "yes" })
+          expect.objectContaining({ role: "user", content: "yes" }),
         )
       }).pipe(
         Effect.provide(
-          setup([{ text: "Approve?" }, calls("finish", { result: "accepted yes" })], { child, handlers: { approve } })
-        )
+          setup([{ text: "Approve?" }, calls("finish", { result: "accepted yes" })], { child, handlers: { approve } }),
+        ),
       )
-    }
+    },
   )
 }
 
@@ -989,13 +989,13 @@ it.effect(
         const sql = yield* SqlClient
         yield* during(
           run,
-          Effect.map(sql`SELECT id FROM threads WHERE parent_id=${id} AND session_due='b'`, (r) => r.length === 1)
+          Effect.map(sql`SELECT id FROM threads WHERE parent_id=${id} AND session_due='b'`, (r) => r.length === 1),
         )
         const [parked] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE parent_id=${id} AND session_due='b'`
         expect.assert(parked, "The parent finished before its child could be answered remotely")
         yield* fs.writeFileString(
           s.at("remote.json"),
-          JSON.stringify({ responses: [calls("finish", { result: "remote commit" })] })
+          JSON.stringify({ responses: [calls("finish", { result: "remote commit" })] }),
         )
         const remote = yield* spindle(s.gate, [
           "send",
@@ -1017,7 +1017,7 @@ it.effect(
         expect(yield* results(id)).toMatchObject([{ tool_status: "success", content: "remote commit" }])
       }).pipe(Effect.provide(layer))
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  40_000
+  40_000,
 )
 
 it.effect("the blocking relationship still bounds user argument validation before creating a wait", () => {
@@ -1044,7 +1044,7 @@ it.effect("the blocking relationship still bounds user argument validation befor
     const { id, run } = yield* start
     yield* Effect.raceFirst(
       Effect.promise(() => entered.opened),
-      Fiber.join(run)
+      Fiber.join(run),
     )
     yield* TestClock.adjust("11 millis")
     yield* Fiber.join(run)
@@ -1072,7 +1072,7 @@ it.effect("a create and a continuation commit their wake entry and matching wait
     const { id, run } = yield* start
     yield* during(
       run,
-      Effect.map(sql`SELECT n FROM admitted_wait`, (r) => r.length === 2)
+      Effect.map(sql`SELECT n FROM admitted_wait`, (r) => r.length === 2),
     )
     const [child] = yield* childRefs(id)
     expect.assert(child)
@@ -1090,9 +1090,9 @@ it.effect("a create and a continuation commit their wake entry and matching wait
     Effect.provide(
       concurrent(async (s) => {
         await Promise.all(["one", "two"].map((topic) => s.invokeTool("subagent_create", create(topic).arguments)))
-      })
-    )
-  )
+      }),
+    ),
+  ),
 )
 
 it.effect("a runtime-authored retry retains the wait until the successful result insert", () => {
@@ -1110,7 +1110,7 @@ it.effect("a runtime-authored retry retains the wait until the successful result
             const [id, m] = args
             if (m.role === "tool" && m.name === "subagent_create" && (attempts.length || m.tool_status === "success")) {
               attempts.push(
-                yield* sql`SELECT w.result FROM subagent_waits w JOIN threads t ON t.id=w.child WHERE t.parent_id=${id}`
+                yield* sql`SELECT w.result FROM subagent_waits w JOIN threads t ON t.id=w.child WHERE t.parent_id=${id}`,
               )
               if (attempts.length === 1) {
                 return yield* new ValueNotJson({
@@ -1128,7 +1128,7 @@ it.effect("a runtime-authored retry retains the wait until the successful result
             return inserted
           }),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -1148,7 +1148,7 @@ it.effect(
     const observed: unknown[] = []
     const layer = concurrent(async (s) => {
       const responses = await Promise.all(
-        ["one", "two"].map((topic) => s.invokeTool("subagent_create", create(topic).arguments))
+        ["one", "two"].map((topic) => s.invokeTool("subagent_create", create(topic).arguments)),
       )
       observed.push(...responses)
     })
@@ -1165,7 +1165,7 @@ it.effect(
         external,
         false,
         [],
-        true
+        true,
       )
       const old = yield* begin(child)
       yield* take(child, old)
@@ -1194,7 +1194,7 @@ it.effect(
       ])
       expect(yield* childRefs(id)).toEqual([{ id: child }])
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("a hook observes its wait already acknowledged when invokeTool returns to user code", () => {
@@ -1237,7 +1237,7 @@ for (const blocking of [false, true]) {
       const run = yield* Effect.forkScoped(sendMessage(id, "go"))
       yield* during(
         run,
-        Effect.map(childRefs(id), (rows) => rows.length === 1)
+        Effect.map(childRefs(id), (rows) => rows.length === 1),
       )
       const [ref] = yield* childRefs(id)
       expect.assert(ref)
@@ -1250,11 +1250,11 @@ for (const blocking of [false, true]) {
       const parent = yield* stateAtRest(id)
       expect(parent.children).toMatchObject([{ reference: ref.id, blocking, status: "idle" }])
       const reached = yield* Effect.promise(() =>
-        parent.invokeTool("subagent_message", { reference: ref.id, agent: "asker", content: "later" })
+        parent.invokeTool("subagent_message", { reference: ref.id, agent: "asker", content: "later" }),
       )
       expect(reached).toMatchObject({ status: "success" })
       expect((yield* row(ref.id))?.terminated_at).toBeNull()
-    }).pipe(Effect.provide(setup([], { setup: { side: { subagents: [{ ...relationship, blocking }] } } }, true)))
+    }).pipe(Effect.provide(setup([], { setup: { side: { subagents: [{ ...relationship, blocking }] } } }, true))),
   )
 }
 
@@ -1280,7 +1280,7 @@ it.effect("a terminated child refuses new messages and starts no run", () =>
     expect((yield* pending(child)).map((entry) => entry.seq)).toStrictEqual([before.queued.seq])
     expect(yield* row(child)).toMatchObject({ terminated_at: stamp, run_state: "idle" })
     expect((yield* storedMessages(child)).messages).toStrictEqual([])
-  }).pipe(Effect.provide(setup()))
+  }).pipe(Effect.provide(setup())),
 )
 
 it.effect("a hook that expires during its wait's acknowledgement gets the expiry error and no answer", () => {
@@ -1294,7 +1294,7 @@ it.effect("a hook that expires during its wait's acknowledgement gets the expiry
       if (m.content === "ask from hook") {
         await s.invokeTool("subagent_create", create().arguments).then(
           (result) => observed.push(result),
-          () => observed.push("rejected")
+          () => observed.push("rejected"),
         )
       }
       return m
@@ -1310,11 +1310,11 @@ it.effect("a hook that expires during its wait's acknowledgement gets the expiry
             Effect.sync(() => acknowledging.release()),
             Effect.andThen(
               Effect.promise(() => release.opened),
-              store.acknowledgeWait(...args)
-            )
+              store.acknowledgeWait(...args),
+            ),
           ),
-      })
-    )
+      }),
+    ),
   ).pipe(Layer.provideMerge(inMemory))
   const layer = setup([calls("finish", { result: "hook answer" })], {
     hooks: [hook],
@@ -1332,7 +1332,7 @@ it.effect("a hook that expires during its wait's acknowledgement gets the expiry
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
     Effect.provide(layer),
-    Effect.provideService(HookTimeout, Duration.millis(100))
+    Effect.provideService(HookTimeout, Duration.millis(100)),
   )
 })
 
@@ -1346,8 +1346,8 @@ it.effect("limit settlement redacts the eligible last reply before storing the w
       s.insertMessage(
         child,
         { id: crypto.randomUUID(), created_at: 1, role: "assistant", content: text },
-        { kind: "flow", flowId: c.flowId }
-      )
+        { kind: "flow", flowId: c.flowId },
+      ),
     )
     const state = yield* stateAtRest(child)
     yield* Effect.promise(() => state.setEnv("PRIVATE", "restricted-value", { type: "secret" }))
@@ -1360,15 +1360,15 @@ it.effect("limit settlement redacts the eligible last reply before storing the w
           child,
           c,
           { state: "idle", reason: "max_session_turns" },
-          { continueIfQueued: false, closing: "", upward: { secrets, reply: { seq: m.seq, text } } }
+          { continueIfQueued: false, closing: "", upward: { secrets, reply: { seq: m.seq, text } } },
         )
         expect(yield* waits(child)).toMatchObject([{ outcome: "limit", result: expected }])
-      })
+      }),
     )
     yield* advance
     yield* Fiber.join(run)
     expect((yield* results(id))[0]).toMatchObject({ tool_status: "error", content: expected })
-  }).pipe(Effect.provide(setup([], {}, true)))
+  }).pipe(Effect.provide(setup([], {}, true))),
 )
 
 for (const cut of ["inserted", "recovered", "terminated"] as const) {
@@ -1381,7 +1381,7 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
       const run = yield* Effect.forkScoped(Effect.exit(sendMessage(id, "go")))
       yield* during(
         run,
-        Effect.map(childRefs(id), (rows) => rows.length === 1)
+        Effect.map(childRefs(id), (rows) => rows.length === 1),
       )
       const [ref] = yield* childRefs(id)
       expect.assert(ref)
@@ -1397,12 +1397,12 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
           if (cut === "terminated") {
             yield* runs.terminate(id, external)
           }
-        })
+        }),
       )
       yield* advance
       yield* Fiber.join(run)
       expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "answer [redacted]" })
-    }).pipe(Effect.provide(setup([], {}, true)))
+    }).pipe(Effect.provide(setup([], {}, true))),
   )
 }
 
@@ -1420,7 +1420,7 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
       const run = yield* Effect.forkScoped(Effect.exit(sendMessage(id, "go")))
       yield* during(
         run,
-        Effect.map(childRefs(id), (rows) => rows.length === 1)
+        Effect.map(childRefs(id), (rows) => rows.length === 1),
       )
       const [ref] = yield* childRefs(id)
       expect.assert(ref)
@@ -1436,12 +1436,12 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
           if (cut === "terminated") {
             yield* runs.terminate(id, external)
           }
-        })
+        }),
       )
       yield* advance
       yield* Fiber.join(run)
       expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "answer [redacted]" })
-    }).pipe(Effect.provide(setup([], { setup: { prompt: { variables: [declaredCatalog] } } }, true)))
+    }).pipe(Effect.provide(setup([], { setup: { prompt: { variables: [declaredCatalog] } } }, true))),
   )
 }
 
@@ -1456,12 +1456,12 @@ it.effect("a lost parent's unanswered call on a separately terminated child gets
         yield* runs.terminate(child, external)
         expect((yield* waits(child))[0]?.outcome).toBeNull()
         yield* runs.recoverThread(id, true)
-      })
+      }),
     )
     yield* advance
     yield* Effect.exit(Fiber.join(run))
     expect((yield* results(id))[0]).toMatchObject({ tool_status: "error", content: CLOSING.lost })
-  }).pipe(Effect.provide(setup([], {}, true)))
+  }).pipe(Effect.provide(setup([], {}, true))),
 )
 
 it.effect("review R10 a send whose admission check fails is refused inside the admission and admits nothing", () =>
@@ -1474,9 +1474,9 @@ it.effect("review R10 a send whose admission check fails is refused inside the a
     expect((yield* storedMessages(id)).messages).toStrictEqual([])
     yield* supervisor.send(id, "current answer", { admitIf: Effect.succeed(true) })
     expect((yield* storedMessages(id)).messages).toContainEqual(
-      expect.objectContaining({ role: "user", content: "current answer" })
+      expect.objectContaining({ role: "user", content: "current answer" }),
     )
-  }).pipe(Effect.provide(setup([], { setup: { provider: new ScriptedProvider([{ text: "ok" }]) } })))
+  }).pipe(Effect.provide(setup([], { setup: { provider: new ScriptedProvider([{ text: "ok" }]) } }))),
 )
 
 // Fix round 3, item 2: the first Ctrl-C still starts a child that an unanswered local wait depends on, read at the claim.
@@ -1499,7 +1499,7 @@ it.effect("after the first Ctrl-C an answered wait's child keeps a later entry q
     yield* Effect.promise(() => entered.opened)
     yield* during(
       run,
-      Effect.map(waits(child), ([wait]) => wait?.outcome === "success")
+      Effect.map(waits(child), ([wait]) => wait?.outcome === "success"),
     )
     expect(yield* (yield* ThreadSupervisor).stopAll).toBe(true)
     proceed.release()

@@ -61,7 +61,7 @@ describe("thread_env store and migration 0010", () => {
         yield* runs.terminate(id, external)
         expect(yield* threads.getEnv(id, "TOKEN", rest)).toStrictEqual(row)
         expect(yield* threads.listEnv(id, rest)).toStrictEqual([row])
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect(
@@ -113,7 +113,7 @@ describe("thread_env store and migration 0010", () => {
             for (const badType of ["plain", "SECRET", "TEXT", ""]) {
               const checkError = yield* Effect.flip(
                 sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-                  VALUES (${threadId}, ${`BAD_${badType}`}, 'v', ${badType})`
+                  VALUES (${threadId}, ${`BAD_${badType}`}, 'v', ${badType})`,
               )
               expect(checkError._tag).toBe("SqlError")
             }
@@ -121,12 +121,12 @@ describe("thread_env store and migration 0010", () => {
             // Foreign key rejects a thread_id that does not exist in threads(id).
             const fkError = yield* Effect.flip(
               sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-                VALUES ('missing-thread', 'TOKEN', 'v', 'secret')`
+                VALUES ('missing-thread', 'TOKEN', 'v', 'secret')`,
             )
             expect(fkError._tag).toBe("SqlError")
           }).pipe(Effect.provide(storeAt(filename)))
-        })
-      )
+        }),
+      ),
   )
 
   it.effect(
@@ -141,7 +141,7 @@ describe("thread_env store and migration 0010", () => {
           const runtimeFor = (provider: ScriptedProvider, tools: Record<string, ReturnType<typeof defineTool>> = {}) =>
             Layer.merge(
               registryOf(project({ provider, tools })),
-              Layer.provideMerge(supervisorLayer(), storeAt(filename))
+              Layer.provideMerge(supervisorLayer(), storeAt(filename)),
             )
 
           // Session 1: write thread_env rows and a same-named kv entry, then close the DB layer.
@@ -204,7 +204,7 @@ describe("thread_env store and migration 0010", () => {
             loneSurr: "head\uFFFDmid\uFFFDtail",
             emoji: emojiValue,
           })
-        })
-      )
+        }),
+      ),
   )
 })

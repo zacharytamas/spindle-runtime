@@ -83,7 +83,7 @@ export const Q11: Scenario = {
             null,
           ])
           expect(await session.send(thread, "again")).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        }
+        },
       )
     }
   },
@@ -216,7 +216,7 @@ export const Q18: Scenario = {
               /did not run/u.test(m.content ?? ""),
             ]),
           }
-        }
+        },
       )
     }
     const stopped = { entries: 0, outcome: ["idle", "aborted"], requests: 0, results: [[true, "error", true]] }
@@ -248,7 +248,7 @@ export const Q19: Scenario = {
           outcome: [outcome.status, outcome.reason],
           stored: (await session.messages(thread)).map((message) => message.content),
         }).toEqual({ requests: 1, outcome: ["idle", "aborted"], stored: ["go"] })
-      }
+      },
     )
   },
 }
@@ -286,7 +286,7 @@ export const Q20: Scenario = {
           "success",
           "saw it",
         ])
-      }
+      },
     )
   },
 }
@@ -342,7 +342,7 @@ export const Q21: Scenario = {
             outcome: [outcome.status, outcome.reason],
             results: results.map((m) => [m.tool_call_id, m.tool_status, /did not run/u.test(m.content ?? "")]),
           }
-        }
+        },
       )
     }
     const kept = {
@@ -390,7 +390,7 @@ export const Q22: Scenario = {
           "success",
           "recovered by the hook",
         ])
-      }
+      },
     )
   },
 }

@@ -48,7 +48,7 @@ it.effect("C22: deleteMessage preserves an open caller until its running tool se
   })
   const env = treeSetup(
     { byModel: { asker: { responses: [{ toolCalls: [{ name: "hold", arguments: {} }] }, { text: "done" }] } } },
-    { tools: { hold } }
+    { tools: { hold } },
   )
   return Effect.gen(function* () {
     const { ref, live, own } = yield* family
@@ -84,7 +84,7 @@ it.effect("C36: deleteMessage refuses a classified message id and preserves the 
       await expect(own.getMessage(a.id)).resolves.toMatchObject({ content: "protected" })
       await expect(own.getMessage(b.id)).resolves.toBeNull()
     })
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C25: notifyParent and setStatus act as the child, redact at commit and fence expired callers", () => {
@@ -151,7 +151,7 @@ it.effect("C36: upward signals redact a separate writer's value absent from the 
     ])
     expect(yield* admissions(ref)).toStrictEqual([])
     yield* settled(id)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C25: notifyParent and setStatus on a relayed root are no-ops", () =>
@@ -168,5 +168,5 @@ it.effect("C25: notifyParent and setStatus on a relayed root are no-ops", () =>
     expect(yield* admissions(id)).toStrictEqual([])
     expect(yield* admissions(ref)).toStrictEqual([])
     expect(yield* sql`SELECT reference,status_text FROM subagents`).toEqual([{ reference: ref, status_text: null }])
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )

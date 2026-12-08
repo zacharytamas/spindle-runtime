@@ -21,20 +21,20 @@ const withKeys = <A, E>(db: string, body: (sql: SqlClient) => Effect.Effect<A, E
 const addCommand = Command.make("add", keyArgs, ({ name, db }) =>
   withKeys(db, (sql) =>
     Effect.flatMap(addKey(sql, name), (credential) =>
-      credential === undefined ? fail(`a key named ${name} already exists`) : Console.log(credential)
-    )
-  )
+      credential === undefined ? fail(`a key named ${name} already exists`) : Console.log(credential),
+    ),
+  ),
 ).pipe(Command.withDescription("Create an API key, print it once, and store only its SHA-256"))
 
 const revokeCommand = Command.make("revoke", keyArgs, ({ name, db }) =>
   withKeys(db, (sql) =>
     Effect.flatMap(revokeKey(sql, name), (revoked) =>
-      revoked ? Console.error(`spindle: revoked the key ${name}`) : fail(`no active key named ${name}`)
-    )
-  )
+      revoked ? Console.error(`spindle: revoked the key ${name}`) : fail(`no active key named ${name}`),
+    ),
+  ),
 ).pipe(Command.withDescription("Revoke an API key. The server refuses it from its next request."))
 
 export const keyCommand = Command.make("key").pipe(
   Command.withSubcommands([addCommand, revokeCommand]),
-  Command.withDescription("Manage the API keys that spindle serve accepts")
+  Command.withDescription("Manage the API keys that spindle serve accepts"),
 )

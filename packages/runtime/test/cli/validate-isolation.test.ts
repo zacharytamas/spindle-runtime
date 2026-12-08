@@ -37,7 +37,7 @@ const validate = (root: string, flags: readonly string[] = []) =>
       Effect.timeoutOrElse({
         duration: LIMIT,
         orElse: () => Effect.die(new Error(`spindle validate did not exit within ${LIMIT}`)),
-      })
+      }),
     )
     return { exit, out: child.out, err: child.err }
   })
@@ -48,7 +48,7 @@ const ownFrames = (child: Pick<Child, "err">) =>
     const path = yield* Path.Path
     const runtime = yield* path.fromFileUrl(new URL("../../", import.meta.url))
     return child.err.filter(
-      (line) => /^\s*at\s/u.test(line) && (line.includes(runtime) || line.includes("node_modules"))
+      (line) => /^\s*at\s/u.test(line) && (line.includes(runtime) || line.includes("node_modules")),
     )
   })
 
@@ -73,7 +73,7 @@ describe("spindle validate with a definition file that reaches the process", () 
           expect(run.exit).toBe(1)
           expect(yield* ownFrames(run)).toStrictEqual([])
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      20_000
+      20_000,
     )
   }
 
@@ -89,7 +89,7 @@ describe("spindle validate with a definition file that reaches the process", () 
         expect(run.out.at(-1)).toBe("1 error, 0 warnings")
         expect(run.exit).toBe(1)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20_000
+    20_000,
   )
 
   // --load-timeout takes seconds, the format of --hook-timeout. With 0.3 seconds the run ends in about a second; the
@@ -102,13 +102,13 @@ describe("spindle validate with a definition file that reaches the process", () 
         const run = yield* validate(root, ["--load-timeout", "0.3"])
         expect(run.out.filter((line) => line.startsWith("definition_load_failed "))).toStrictEqual([
           expect.stringMatching(
-            /^definition_load_failed error agents\/tools\/stuck\.js .*exceeded the 0\.3 second time limit$/u
+            /^definition_load_failed error agents\/tools\/stuck\.js .*exceeded the 0\.3 second time limit$/u,
           ),
         ])
         expect(run.out.at(-1)).toBe("1 error, 0 warnings")
         expect(run.exit).toBe(1)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20_000
+    20_000,
   )
 
   it.live(
@@ -121,12 +121,12 @@ describe("spindle validate with a definition file that reaches the process", () 
           Effect.timeoutOrElse({
             duration: LIMIT,
             orElse: () => Effect.die(new Error(`spindle validate --help did not exit within ${LIMIT}`)),
-          })
+          }),
         )
         expect(child.out.filter((line) => line.includes("--load-timeout"))).toStrictEqual([
           expect.stringMatching(/--load-timeout\s+number\s+.*\bdefault is 30\b/iu),
         ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20_000
+    20_000,
   )
 })

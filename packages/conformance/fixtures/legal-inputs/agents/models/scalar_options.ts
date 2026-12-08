@@ -9,7 +9,7 @@ const provider = Object.assign(
           ? { success: true, data: options }
           : { success: false, error: new Error("Expected a string") },
     },
-  }
+  },
 )
 
 export default { name: "scalar_options", provider, model: "fixture-model", providerOptions: "low-latency" }

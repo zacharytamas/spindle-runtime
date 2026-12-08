@@ -42,8 +42,8 @@ const secretAt = (id: string) =>
           return undefined
         }
         throw error
-      })
-    )
+      }),
+    ),
   )
 
 describe("bootstrap routes", () => {
@@ -68,7 +68,7 @@ describe("bootstrap routes", () => {
       const state = yield* stateAtRest(app.id)
       yield* Effect.promise(() => state.setEnv("BOOT_VALUE", crypto.randomUUID()))
       expect(yield* get()).toStrictEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.live("rejects an unknown name or an incomplete or malformed value map without storing any part", () =>
@@ -93,7 +93,7 @@ describe("bootstrap routes", () => {
         expect(yield* children(app.id)).toStrictEqual([])
       }
       expect((yield* app.call(path, posted(headers, { BOOT_VALUE: value }))).status).toBe(201)
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -115,7 +115,7 @@ describe("bootstrap staged values", () => {
       expect(yield* reply(boot)).toStrictEqual([201, { reference: child.id }])
       expect(yield* secretAt(child.id)).toBe(value)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -148,7 +148,7 @@ describe("bootstrap transfer", () => {
       ])
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
       expect(yield* reply(yield* app.call(path, { headers }))).toStrictEqual([404, missing])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -176,7 +176,7 @@ describe("bootstrap atomicity", () => {
       ])
       expect(yield* secretAt(child.id)).toBe(replies[0].status === 201 ? a : b)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.live("rolls back a rejected boot at commit and lets the same pending request succeed on retry", () =>
@@ -197,7 +197,7 @@ describe("bootstrap atomicity", () => {
       expect(yield* reply(failed)).toStrictEqual([500, body("internal_error", "Internal server error.")])
       expect(retried.status).toBe(201)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -213,7 +213,7 @@ const storedText = SqlClient.use((sql) =>
       }
     }
     return chunks.join("\n")
-  })
+  }),
 )
 
 describe("bootstrap confidentiality", () => {

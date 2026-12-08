@@ -37,14 +37,14 @@ export interface SpawnOptions {
 const collectLines = (stream: Stream.Stream<string, unknown>, into: string[]) =>
   stream.pipe(
     Stream.splitLines,
-    Stream.runForEach((line) => Effect.sync(() => into.push(line)))
+    Stream.runForEach((line) => Effect.sync(() => into.push(line))),
   )
 
 export const startCommand = (
   gate: string,
   words: readonly string[],
   read: (channel: "out" | "err", text: Stream.Stream<string, unknown>) => Effect.Effect<void, unknown>,
-  options: Pick<ChildProcess.CommandOptions, "env" | "stdin" | "cwd"> = {}
+  options: Pick<ChildProcess.CommandOptions, "env" | "stdin" | "cwd"> = {},
 ) =>
   Effect.gen(function* () {
     const [name = "", ...args] = words
@@ -56,14 +56,14 @@ export const startCommand = (
     const reading = yield* Effect.forkScoped(
       Effect.all([read("out", Stream.decodeText(handle.stdout)), read("err", Stream.decodeText(handle.stderr))], {
         concurrency: 2,
-      })
+      }),
     )
     return {
       pid: Number(handle.pid),
       exit: handle.exitCode.pipe(
         Effect.map(Number),
         Effect.orElseSucceed(() => -1),
-        Effect.tap(() => Fiber.join(reading))
+        Effect.tap(() => Fiber.join(reading)),
       ),
       // kill waits until the process exits, so it runs on its own fiber.
       signal: (signal) => Effect.asVoid(Effect.forkScoped(Effect.ignore(handle.kill({ killSignal: signal })))),
@@ -99,13 +99,13 @@ const command = (name: string, args: readonly string[]) =>
     const handle = yield* spawner
       .spawn(ChildProcess.make(name, [...args]))
       .pipe(
-        Effect.catch((error) => Effect.die(new Error(`Could not start ${name} ${args.join(" ")}`, { cause: error })))
+        Effect.catch((error) => Effect.die(new Error(`Could not start ${name} ${args.join(" ")}`, { cause: error }))),
       )
     const out: string[] = []
     const err: string[] = []
     yield* Effect.all(
       [collectLines(Stream.decodeText(handle.stdout), out), collectLines(Stream.decodeText(handle.stderr), err)],
-      { concurrency: 2 }
+      { concurrency: 2 },
     )
     const code = yield* handle.exitCode
     if (code !== 0) {
@@ -132,7 +132,7 @@ export const linesOf = (text: string) => text.split("\n").slice(0, -1)
 export const printed = (what: string, text: () => string, line: string | RegExp) =>
   until(
     `the line ${what}`,
-    Effect.sync(() => linesOf(text()).some((found) => (typeof line === "string" ? found === line : line.test(found))))
+    Effect.sync(() => linesOf(text()).some((found) => (typeof line === "string" ? found === line : line.test(found)))),
   )
 
 const processState = (pid: number) =>
@@ -144,7 +144,7 @@ export const whileFrozen = <A, E, R>(child: Pick<Child, "pid">, body: Effect.Eff
     yield* command("kill", ["-STOP", String(child.pid)]).pipe(Effect.uninterruptible)
     yield* until(
       `process ${child.pid} to stop`,
-      Effect.map(processState(child.pid), (state) => state.startsWith("T"))
+      Effect.map(processState(child.pid), (state) => state.startsWith("T")),
     )
     const result = yield* body
     yield* resume
@@ -160,14 +160,14 @@ export const entries = (dir: string) => Effect.flatMap(FileSystem.FileSystem, (f
 
 export const lines = (file: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) =>
-    Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line !== ""))
+    Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line !== "")),
   )
 
 export const threadIn = (child: Child) =>
   Effect.gen(function* () {
     yield* until(
       "the thread id",
-      Effect.sync(() => child.err.some((line) => line.startsWith("spindle: thread ")))
+      Effect.sync(() => child.err.some((line) => line.startsWith("spindle: thread "))),
     )
     return child.err.find((line) => line.startsWith("spindle: thread "))?.slice("spindle: thread ".length) ?? ""
   })

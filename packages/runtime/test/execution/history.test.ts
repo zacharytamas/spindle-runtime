@@ -40,7 +40,7 @@ const countingStore = (reads: { count: number }) =>
             return store.history(threadId)
           }),
       })
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
 
 const runOnce = (setup: Setup, reads: { count: number }, outside?: (state: ThreadState) => void) =>
@@ -55,7 +55,9 @@ const runOnce = (setup: Setup, reads: { count: number }, outside?: (state: Threa
     }
     return outcome
   }).pipe(
-    Effect.provide(Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), countingStore(reads))))
+    Effect.provide(
+      Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), countingStore(reads))),
+    ),
   )
 
 describe("the history an execution keeps", () => {
@@ -98,13 +100,13 @@ describe("the history an execution keeps", () => {
         reads,
         (state) => {
           elsewhere = state
-        }
+        },
       )
       expect(outcome.steps).toBe(21)
       expect(perStep).toStrictEqual([...Array.from({ length: 20 }, () => 1), 2])
       expect(last.at(-1)).toBe("from another handle")
       expect(last).toHaveLength(42)
-    })
+    }),
   )
 
   it.effect("serves repeated reads of execution.messageHistory in one step without a whole read after the first", () =>
@@ -155,7 +157,7 @@ describe("the history an execution keeps", () => {
         reads,
         (state) => {
           elsewhere = state
-        }
+        },
       )
       expect(seen).toStrictEqual({
         quiet: {
@@ -165,7 +167,7 @@ describe("the history an execution keeps", () => {
         },
         written: { contents: ["go", null, "from another handle"], added: 1, more: 0 },
       })
-    })
+    }),
   )
 
   it.effect("stays current through the step's own assistant message and every tool result", () =>
@@ -222,7 +224,7 @@ describe("the history an execution keeps", () => {
         ["tool", 1, ["go", null, "looked", "looked"]],
         ["filter", 2, ["go", null, "looked", "looked", "looked", "from another handle"]],
       ])
-    })
+    }),
   )
 
   it.effect("keeps each own insert and its caller sequence in the new snapshot only", () =>
@@ -235,14 +237,14 @@ describe("the history an execution keeps", () => {
         thread.id,
         { kind: "message", message: { role: "user", content: "go" } },
         { flowId: "f", holder: "h" },
-        external
+        external,
       )
       const history = makeHistory(thread.id)
       const empty = yield* history.read
       const caller = yield* messages.insertMessage(
         thread.id,
         { role: "assistant", id: "call", created_at: 1 },
-        { kind: "flow", flowId: "f" }
+        { kind: "flow", flowId: "f" },
       )
       history.inserted(caller)
       const first = yield* history.read
@@ -250,7 +252,7 @@ describe("the history an execution keeps", () => {
         thread.id,
         { role: "tool", id: "result", created_at: 2 },
         { kind: "flow", flowId: "f" },
-        { callerSeq: caller.seq }
+        { callerSeq: caller.seq },
       )
       history.inserted(result)
       expect(empty.rows).toHaveLength(0)
@@ -259,7 +261,7 @@ describe("the history an execution keeps", () => {
         [caller.seq, null],
         [result.seq, caller.seq],
       ])
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("never holds an insert of the execution's that a caller's transaction rolled back", () =>
@@ -283,7 +285,7 @@ describe("the history an execution keeps", () => {
         "first",
         "from another writer",
       ])
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("never keeps a history it read inside a caller's transaction that rolled back", () =>
@@ -303,13 +305,13 @@ describe("the history an execution keeps", () => {
               "rolled back",
             ])
             return yield* Effect.fail("crash")
-          })
+          }),
         )
         expect(yield* savepoint ? store.transaction(Effect.flip(inner)) : Effect.flip(inner)).toBe("crash")
         yield* append("committed")
         expect(contents((yield* history.read).rows.map((row) => row.message))).toStrictEqual(["first", "committed"])
       }
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("reads the snapshot as the last thing before the first filter_messages hook runs", () =>
@@ -346,7 +348,7 @@ describe("the history an execution keeps", () => {
       }).pipe(Effect.provide(Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory))))
       expect(seen).toStrictEqual([[["go"], ["go"]]])
       expect(contents(stored)).toStrictEqual(["go", "gap", "done"])
-    })
+    }),
   )
 
   it("copies a message deeply, and keeps a __proto__ key of its metadata as an own key", () => {
@@ -379,11 +381,11 @@ it.effect("runs the committed claim when its sender is interrupted before execut
                   cut = false
                   fiber.interruptUnsafe()
                 }
-              })
-            )
+              }),
+            ),
           ),
       })
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const thread = yield* createThread("assistant")
@@ -418,7 +420,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
           reason: "stop_on_response",
           steps: 3,
         })
-      }
+      },
     )
     expect(historyOf(provider.requests[2]).map(sideOf)).toStrictEqual([])
   })
@@ -442,7 +444,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
       },
       async (session, thread) => {
         await expect(session.send(thread, "write")).resolves.toMatchObject({ reason: "max_session_turns", steps: 3 })
-      }
+      },
     )
     expect(historyOf(providerB.requests[0]).map(sideOf)).toStrictEqual([
       ["assistant", "write", []],
@@ -464,7 +466,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
     await using(
       spindleDriver,
       { provider, prompt: currentOnly, hooks: [hook], agent: { hooks: [hook.id] } },
-      (session, thread) => session.send(thread, "question")
+      (session, thread) => session.send(thread, "question"),
     )
     expect(historyOf(provider.requests[0]).map(sideOf)).toStrictEqual([
       ["user", "question"],
@@ -506,7 +508,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         const state = await session.state(thread)
         state.queueTool("work", {})
         await session.settled(thread)
-      }
+      },
     )
     const messages = historyOf(provider.requests[2])
     expect(messages.map((message) => message.role)).toStrictEqual(["assistant", "tool"])
@@ -542,7 +544,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
           sideA: { stopTool: "publish" },
           agent: { maxSessionTurns: 2 },
         },
-        (session, thread) => session.send(thread, "write")
+        (session, thread) => session.send(thread, "write"),
       )
       expect(historyOf(providerB.requests[0]).map(sideOf)).toStrictEqual([
         ["assistant", "write", []],
@@ -567,7 +569,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
     await using(
       spindleDriver,
       { provider, prompt: currentOnly, hooks: [prepend], agent: { hooks: [prepend.id] } },
-      (session, thread) => session.send(thread, "question")
+      (session, thread) => session.send(thread, "question"),
     )
     expect(historyOf(provider.requests[0]).map(sideOf)).toStrictEqual([
       ["user", "preamble"],
@@ -637,7 +639,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         ])
         // Side A turn 3: past history (< turnStartSeq) excluded; only B1 is in the current turn.
         expect(historyOf(providerA.requests[2]).map(sideOf)).toStrictEqual([["user", "B1"]])
-      })
+      }),
   )
 
   it.effect(
@@ -692,17 +694,17 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
                 Array.from({ length: seedCount }, (_, index) => ({
                   role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
                   content: `seeded ${index}`,
-                }))
+                })),
               )
               const { outcome } = yield* sendMessage(thread.id, "go").pipe(
-                Effect.provideService(Statement.CurrentTransformer, observeSql)
+                Effect.provideService(Statement.CurrentTransformer, observeSql),
               )
               perStepSql.push(stepSql)
               return outcome
             }).pipe(
               Effect.provide(
-                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads)))
-              )
+                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads))),
+              ),
             )
             expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 4 })
             return { totalSql, perStepSql, historyReads: reads.count }
@@ -714,6 +716,6 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         expect(long.totalSql).toBe(short.totalSql)
         expect(long.perStepSql).toStrictEqual(short.perStepSql)
         expect([short.historyReads, long.historyReads]).toStrictEqual([1, 1])
-      })
+      }),
   )
 })

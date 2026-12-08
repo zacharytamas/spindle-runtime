@@ -36,11 +36,11 @@ it.effect("refuses a write submitted by a hook before its timeout that reaches S
             yield* Effect.promise(() => release.opened)
             return yield* store.setValue(...args)
           }),
-      })
-    )
+      }),
+    ),
   ).pipe(Layer.provideMerge(inMemory))
   const registry = registryOf(
-    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hold], prompt: { hooks: ["write"] } })
+    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hold], prompt: { hooks: ["write"] } }),
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -53,7 +53,7 @@ it.effect("refuses a write submitted by a hook before its timeout that reaches S
     expect(yield* ThreadStore.use((store) => store.getValue(id, "late"))).toBeNull()
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
-    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores)))
+    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores))),
   )
 })
 
@@ -74,7 +74,7 @@ it.effect("refuses an inbound hook's write when recovery displaced its flow befo
     },
   })
   const registry = registryOf(
-    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hook], agent: { hooks: ["incoming"] } })
+    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hook], agent: { hooks: ["incoming"] } }),
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -87,7 +87,7 @@ it.effect("refuses an inbound hook's write when recovery displaced its flow befo
     expect(yield* ThreadStore.use((store) => store.getValue(id, "stale"))).toBeNull()
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
-    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), inMemory)))
+    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), inMemory))),
   )
 })
 
@@ -128,7 +128,7 @@ test("finishes inbound delivery on stop and runs the pending tool once on the ne
       await (await session.state(thread)).terminate()
       await expect(staleWrite()).resolves.toMatch(/^(HandleExpired|ThreadTerminated)$/u)
       expect((await session.messages(thread)).map((m) => m.content)).toStrictEqual(["first", null, "1", "next", "done"])
-    }
+    },
   )
 })
 

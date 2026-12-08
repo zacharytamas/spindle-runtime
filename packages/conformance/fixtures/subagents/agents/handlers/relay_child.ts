@@ -7,8 +7,8 @@ export default defineHandler({
     if (message.content === "review twice") {
       const answers = await Promise.all(
         ["first", "second"].map((topic) =>
-          state.invokeTool("subagent_create", { agent: "reviewer", name: topic, arguments: { topic } })
-        )
+          state.invokeTool("subagent_create", { agent: "reviewer", name: topic, arguments: { topic } }),
+        ),
       )
       await state.setValue("reviews", answers)
       return

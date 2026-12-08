@@ -31,14 +31,14 @@ const countingStore = (reads: { count: number }) =>
             return store.history(threadId)
           }),
       })
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
 
 const runHandler = (
   setup: HandlerSetup,
   content: string,
   options?: HandlerExecutionOptions,
-  defaults?: HandlerExecutionOptions
+  defaults?: HandlerExecutionOptions,
 ) =>
   Effect.gen(function* () {
     const thread = yield* createThread(setup.agent?.name ?? "relay")
@@ -48,9 +48,9 @@ const runHandler = (
     Effect.provide(
       Layer.merge(
         registryOf(handlerProject(setup)),
-        Layer.provideMerge(supervisorLayer(defaults as ExecutionOptions), inMemory)
-      )
-    )
+        Layer.provideMerge(supervisorLayer(defaults as ExecutionOptions), inMemory),
+      ),
+    ),
   )
 
 describe("handler runtime loading, turnCap, stopSession, and performance guard", () => {
@@ -71,13 +71,13 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
             sideB: { human: true },
             handlers: { plain: unbranded },
           },
-          "go"
+          "go",
         )
         expect(called).toBe(false)
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
         expect(outcome?.error?.message).toMatch(/defineHandler|brand|handler/iu)
         expect(outcome?.error?.message).not.toMatch(/does not yet execute handler/iu)
-      })
+      }),
   )
 
   it.effect("rule 13: validates turnCap options and enforces supervisor default turnCap on handler x handler", () =>
@@ -104,14 +104,14 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           })
         }
       }).pipe(
-        Effect.provide(Layer.merge(registryOf(handlerProject(setup)), Layer.provideMerge(supervisorLayer(), inMemory)))
+        Effect.provide(Layer.merge(registryOf(handlerProject(setup)), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
 
       // Supervisor default turnCap stops uncapped handler x handler ping-pong with max_total_turns.
       const { outcome } = yield* runHandler(setup, "go", undefined, { turnCap: 4 })
       expect(outcome).toMatchObject({ status: "idle", reason: "max_total_turns", steps: 0, modelCalls: [] })
       expect(outcome?.handlerCalls).toHaveLength(4)
-    })
+    }),
   )
 
   it.effect(
@@ -125,8 +125,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           const restMessage = yield* Effect.promise(() =>
             rest.stopSession().then(
               () => "resolved",
-              (error: unknown) => (error instanceof Error ? error.message : String(error))
-            )
+              (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            ),
           )
           expect(restMessage).not.toBe("resolved")
           expect(restMessage).not.toMatch(/not available in this version/iu)
@@ -134,9 +134,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider: new ScriptedProvider([]) })),
-              Layer.provideMerge(supervisorLayer(), inMemory)
-            )
-          )
+              Layer.provideMerge(supervisorLayer(), inMemory),
+            ),
+          ),
         )
 
         // Invalid options passed to stopSession() during an active execution reject cleanly.
@@ -170,9 +170,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider, tools: { check_stop } })),
-              Layer.provideMerge(supervisorLayer(), inMemory)
-            )
-          )
+              Layer.provideMerge(supervisorLayer(), inMemory),
+            ),
+          ),
         )
 
         // Rule 14.1 vs 14.2: cooperative stop() called before stopSession() settles aborted, not state_stop_session.
@@ -186,10 +186,10 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
             sideB: { human: true },
             handlers: { stop_then_session },
           },
-          "go"
+          "go",
         )
         expect(outcome).toMatchObject({ status: "idle", reason: "aborted", steps: 0 })
-      })
+      }),
   )
 
   it.effect(
@@ -220,16 +220,16 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
                 Array.from({ length: seedCount }, (_, index) => ({
                   role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
                   content: `seeded ${index}`,
-                }))
+                })),
               )
               const { outcome } = yield* sendMessage(thread.id, "live").pipe(
-                Effect.provideService(Statement.CurrentTransformer, observeSql)
+                Effect.provideService(Statement.CurrentTransformer, observeSql),
               )
               return outcome
             }).pipe(
               Effect.provide(
-                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads)))
-              )
+                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads))),
+              ),
             )
             expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
             expect(seen).toStrictEqual(["live"])
@@ -241,7 +241,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(short.totalSql).toBeGreaterThan(0)
         expect(long.totalSql).toBe(short.totalSql)
         expect([short.historyReads, long.historyReads]).toStrictEqual([0, 0])
-      })
+      }),
   )
 
   it.effect("intra-execution updateMessage and deleteMessage keep buffered peer-handler deliveries in sync", () => {
@@ -321,7 +321,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         })
         expect(received).toStrictEqual([{ content: "edited", metadata: { fromHook: true } }])
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
-    }
+    },
   )
 
   describe("a replacement that reuses a deleted message's id is not delivered in its place", () => {
@@ -405,7 +405,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(received).toStrictEqual(["first"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => firstDone.release())),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
     })
   })
@@ -455,7 +455,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       ])
     }).pipe(
       Effect.ensuring(Effect.sync(() => releaseFirst?.())),
-      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
+      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
     )
   })
 
@@ -540,9 +540,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(received).toStrictEqual([{ content: "after-ext-edit", metadata: { ext: 1 } }])
       }).pipe(
         Effect.ensuring(Effect.sync(() => releaseHook?.())),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
-    }
+    },
   )
 
   it.effect("handler-owned queued tool redacts declared agent-env secret in synthetic caller arguments", () => {
@@ -764,8 +764,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(peerReceived).toStrictEqual([])
       }).pipe(
         Effect.ensuring(Effect.sync(release.release)),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
       )
-    }
+    },
   )
 })

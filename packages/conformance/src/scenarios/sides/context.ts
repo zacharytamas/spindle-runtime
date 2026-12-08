@@ -10,7 +10,7 @@ const recordContext = (
   refs: Record<string, unknown>[],
   argsSeen: Record<string, unknown>[],
   state: ThreadState,
-  label: string
+  label: string,
 ) => {
   refs.push(state.context)
   argsSeen.push(structuredClone(state.arguments))
@@ -136,7 +136,7 @@ export const T12: Scenario = {
         const run2Refs = refs.slice(run1Count)
         expect(run2Refs.length).toBeGreaterThanOrEqual(3)
         expect(run2Refs.every((ref) => ref === run2Refs[0] && ref !== run1Ref)).toBe(true)
-      }
+      },
     )
     expect(observed).toEqual([
       ["delivery_before", []],

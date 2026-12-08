@@ -140,8 +140,8 @@ export const O02: Scenario = {
         expect(fromTool).toEqual(
           all(
             WRITES.filter((name) => name !== "terminate"),
-            "done"
-          )
+            "done",
+          ),
         )
         expect(fromHook).toEqual({ setValue: "done", updateMessage: "done", queueMessage: "done" })
         const stored = await session.inspect(thread)
@@ -150,7 +150,7 @@ export const O02: Scenario = {
         const texts = stored.messages.map((message) => message.content)
         expect(texts).not.toContain("seeded")
         expect(texts).toEqual(expect.arrayContaining(["owner injection", "owner queued", "hook queued"]))
-      }
+      },
     )
   },
 }
@@ -202,7 +202,7 @@ export const O03: Scenario = {
           exit.release()
         }
         await old
-      }
+      },
     )
   },
 }
@@ -265,7 +265,7 @@ export const O04: Scenario = {
         }
         await run
         expect((await contents(session, thread))[0]).toBe("A")
-      }
+      },
     )
   },
 }
@@ -357,7 +357,7 @@ export const O08: Scenario = {
           release.release()
         }
         expect(await run).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
-      }
+      },
     )
   },
 }
@@ -396,7 +396,7 @@ export const O09: Scenario = {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", steps: 2 })
         expect(outcomes).toEqual({ tool: "done", hook: "done" })
         expect((await session.inspect(thread)).values).toEqual({ tool: "wrote", hook: "wrote" })
-      }
+      },
     )
   },
 }
@@ -485,7 +485,7 @@ export const O11: Scenario = {
           first: "A",
           revision: before.revision,
         })
-      }
+      },
     )
   },
 }
@@ -536,7 +536,7 @@ export const O12: Scenario = {
         expect(await sent).toMatchObject({ status: "idle", reason: "aborted" })
         expect(await peer.inspect(thread)).toEqual(before)
         expect(await contents(peer, thread)).toEqual(["first", "done"])
-      }
+      },
     )
   },
 }

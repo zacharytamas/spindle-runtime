@@ -106,8 +106,8 @@ const seedChildren = (parentId: string, count: number, agentId: string) =>
           ids.push(id)
         }
         return ids
-      })
-    )
+      }),
+    ),
   )
 
 const THREAD_HOOKS = [
@@ -152,7 +152,7 @@ const parentHookRegistry = (count: number) =>
           id: `probe_${hook}`,
           hook,
           execute: (_state: unknown, ...args: readonly unknown[]) => args.at(-2),
-        })
+        }),
       )
       const child = defined("agent", "probe_child", {
         name: "probe_child",
@@ -176,7 +176,7 @@ const parentHookRegistry = (count: number) =>
           : definition
       const definitions = [...base.definitions.map(withRelationships), ...hooks, child]
       return { ...base, definitions, ...definitionIndex(definitions, base.packages, [...base.issues]) }
-    })
+    }),
   ).pipe(Layer.provide(Registry.layer(project)))
 
 // Only the first request is kept, so a long run holds no growing list.
@@ -194,7 +194,7 @@ const firstRequest = () => {
       (message) =>
         message.role === "user" &&
         Array.isArray(message.content) &&
-        message.content.some((part) => part.type === "image" && part.data === png.data)
+        message.content.some((part) => part.type === "image" && part.data === png.data),
     )
   return { observe, carriesImage }
 }
@@ -231,11 +231,11 @@ const run = async () => {
             parentHookRegistry(parentHooks),
             Layer.provideMerge(
               supervisorLayer(),
-              Layer.provideMerge(settingsStores(filename), SqliteLive({ filename }))
-            )
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+              Layer.provideMerge(settingsStores(filename), SqliteLive({ filename })),
+            ),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
     const ok =
       result.outcome.status === "idle" &&
@@ -257,7 +257,7 @@ const run = async () => {
         rows: result.rows,
         totalMs: Number(result.elapsed.toFixed(2)),
         perStepMs: Number((result.elapsed / result.outcome.steps).toFixed(4)),
-      })
+      }),
     )
     if (!ok) {
       process.exitCode = 1
@@ -301,7 +301,7 @@ const closingRun = async (parentMessages: number) => {
         const elapsed = performance.now() - started
         yield* supervisor.awaitQuiet(lead.id)
         const delivered = yield* SqlClient.use(
-          (sql) => sql`SELECT 1 FROM messages WHERE thread_id = ${lead.id} AND subagent_id = ${child}`
+          (sql) => sql`SELECT 1 FROM messages WHERE thread_id = ${lead.id} AND subagent_id = ${child}`,
         )
         return { outcome, elapsed, delivered: delivered.length }
       }).pipe(
@@ -312,12 +312,12 @@ const closingRun = async (parentMessages: number) => {
               supervisorLayer(),
               Layer.provideMerge(
                 settingsStores(path.join(dir, "probe.db")),
-                SqliteLive({ filename: path.join(dir, "probe.db") })
-              )
-            )
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+                SqliteLive({ filename: path.join(dir, "probe.db") }),
+              ),
+            ),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
     const { outcome, elapsed, delivered } = result
     const ok = outcome?.reason === "session_stop" && outcome.steps === 1 && delivered === 1
@@ -359,7 +359,7 @@ const interleaved = () => {
   for (const runtime of ["node", "bun"] as const) {
     const values = results[runtime]
     console.log(
-      `${runtime}: median ${median(values).toFixed(3)} ms per step, range ${Math.min(...values).toFixed(3)} to ${Math.max(...values).toFixed(3)} ms, ${values.length} rounds`
+      `${runtime}: median ${median(values).toFixed(3)} ms per step, range ${Math.min(...values).toFixed(3)} to ${Math.max(...values).toFixed(3)} ms, ${values.length} rounds`,
     )
   }
   console.log(`failed rounds: ${failures}`)
@@ -427,12 +427,12 @@ const quietRace = async () => {
               supervisorLayer({ provider: scriptedProvider({ responses: [{ text: "ok" }], repeat: true }) }),
               Layer.provideMerge(
                 settingsStores(path.join(dir, "race.db")),
-                SqliteLive({ filename: path.join(dir, "race.db") })
-              )
-            )
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+                SqliteLive({ filename: path.join(dir, "race.db") }),
+              ),
+            ),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
     console.log(JSON.stringify({ runtime: platformName, rounds, ...result, ok: result.early === 0 }))
     if (result.early !== 0) {
@@ -475,8 +475,8 @@ const fileLayer = (filename: string, remote: boolean) => {
         ...store,
         claimStart: (id: string, claim: Parameters<typeof store.claimStart>[1]) =>
           claim.stop ? Effect.succeed(false) : store.claimStart(id, claim),
-      })
-    )
+      }),
+    ),
   ).pipe(Layer.provideMerge(stores))
   const supervisor = supervisorLayer({ provider: blockingProvider() })
   // The supervisor takes over a tree's obligations only when it was built with a registry.
@@ -488,7 +488,7 @@ const fileLayer = (filename: string, remote: boolean) => {
 const blockingChild = async () => {
   const lead = option("--thread", "")
   const closed = SqlClient.use(
-    (sql) => sql`SELECT 1 FROM threads WHERE parent_id = ${lead} AND run_reason = 'session_stop'`
+    (sql) => sql`SELECT 1 FROM threads WHERE parent_id = ${lead} AND run_reason = 'session_stop'`,
   )
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -497,7 +497,7 @@ const blockingChild = async () => {
       while ((yield* closed).length === 0) {
         yield* Effect.sleep("10 millis")
       }
-    }).pipe(Effect.timeout("30 seconds"), Effect.provide(fileLayer(option("--db", ""), false)))
+    }).pipe(Effect.timeout("30 seconds"), Effect.provide(fileLayer(option("--db", ""), false))),
   )
 }
 
@@ -546,11 +546,12 @@ const blockingRound = async (remote: boolean) => {
           yield* Effect.promise(() => helper.exited)
         }
         const [answer] = yield* SqlClient.use(
-          (sql) => sql<{ content: string }>`SELECT content FROM messages WHERE thread_id = ${lead.id} AND role = 'tool'`
+          (sql) =>
+            sql<{ content: string }>`SELECT content FROM messages WHERE thread_id = ${lead.id} AND role = 'tool'`,
         )
         const ok = answer?.content === "done" && marks.call !== undefined && marks.result !== undefined
         return { ok, roundTripMs: roundMs((marks.result ?? 0) - (marks.call ?? 0)) }
-      }).pipe(Effect.provide(fileLayer(filename, remote)))
+      }).pipe(Effect.provide(fileLayer(filename, remote))),
     )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -579,7 +580,7 @@ const blocking = async () => {
       rounds,
       failures,
       medianRoundTripMs: roundMs(median(times)),
-    })
+    }),
   )
   if (failures > 0) {
     process.exitCode = 1

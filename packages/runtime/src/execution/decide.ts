@@ -53,7 +53,7 @@ class DecisionAborted extends Data.TaggedError("DecisionAborted") {
 // thread rows for credentials, and the registry's facts, and it holds no message store and no run store operation that
 // reads or changes history, so neither can compile.
 class CrossingSet extends Context.Service<CrossingSet, Pick<Context.Service.Shape<typeof RunStore>, "fullSet">>()(
-  "spindle/decide/CrossingSet"
+  "spindle/decide/CrossingSet",
 ) {}
 type Services = Registry | ThreadStore | CrossingSet
 
@@ -68,15 +68,15 @@ interface Caller {
 export const decisionCaller = (
   bridge: Omit<Caller, "read"> & {
     readonly read: <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => Promise<A>
-  }
+  },
 ): Caller => ({
   read: (effect) =>
     bridge.read(
       Effect.provideServiceEffect(
         effect,
         CrossingSet,
-        RunStore.useSync(({ fullSet }) => ({ fullSet }))
-      )
+        RunStore.useSync(({ fullSet }) => ({ fullSet })),
+      ),
     ),
   check: bridge.check,
   origin: bridge.origin,
@@ -132,7 +132,7 @@ const oneOrigin = (origins: readonly (string | null)[]) =>
 const resolveSlots = Effect.fnUntraced(function* (
   factory: DecisionProviderFactory,
   secrets: Secrets,
-  origin: WriteOrigin
+  origin: WriteOrigin,
 ) {
   const slots: unknown = factory.configSlots
   const config: Record<string, unknown> = {}
@@ -199,8 +199,8 @@ const build = (factory: DecisionProviderFactory, config: ProviderFactoryConfig, 
   }).pipe(
     Effect.filterOrFail(
       isDecisionProvider,
-      () => new SetupError({ message: "The decision provider must declare kind 'decision' and have a decide method" })
-    )
+      () => new SetupError({ message: "The decision provider must declare kind 'decision' and have a decide method" }),
+    ),
   )
 
 // The caller's signal ends the call, which interrupts it and so aborts the provider's signal. A signal that aborted
@@ -224,15 +224,15 @@ const dispatch = <Q extends DecisionQuestions>(
   instance: DecisionProviderInterface,
   request: DecisionRequest<Q>,
   signal: AbortSignal | undefined,
-  state: DecisionState
+  state: DecisionState,
 ) => {
   const call = Effect.scoped(
     Effect.flatMap(joinedSignal(signal), (joined) =>
       Effect.tryPromise({
         try: async () => instance.decide({ ...request, signal: joined }),
         catch: (cause) => new Thrown({ cause }),
-      })
-    )
+      }),
+    ),
   )
   return withinCall(state, call)
 }
@@ -241,12 +241,12 @@ const dispatch = <Q extends DecisionQuestions>(
 // flow of its chain. M4-4 fix round 3, F2: scheduleEffect bounds its schema's wait the same way.
 export const withinCall = <A, E, R>(
   state: Pick<StateContext, "authority" | "chain" | "call" | "callback" | "promptCallback">,
-  effect: Effect.Effect<A, E, R>
+  effect: Effect.Effect<A, E, R>,
 ) =>
   untilChainAbort(
     state.authority?.chain ?? state.chain ?? [],
     spanned(state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos, effect),
-    () => undefined
+    () => undefined,
   )
 
 // Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole. Fix
@@ -256,7 +256,7 @@ export const withinCall = <A, E, R>(
 const receipt = <Q extends DecisionQuestions>(
   settled: Result.Result<unknown, Thrown>,
   values: ReadonlySet<string>,
-  expected: ReturnType<typeof expectedOf>
+  expected: ReturnType<typeof expectedOf>,
 ): Result.Result<DecisionResult<Q>, DecisionSecret | DecisionFailed> => {
   const classified = classifiedText(values)
   if (Result.isFailure(settled)) {
@@ -266,7 +266,7 @@ const receipt = <Q extends DecisionQuestions>(
   const plain = plainJson(settled.success)
   if (plain === undefined) {
     return Result.fail(
-      new DecisionFailed({ message: "The decision provider returned a value that is not plain JSON data" })
+      new DecisionFailed({ message: "The decision provider returned a value that is not plain JSON data" }),
     )
   }
   if (screen(plain, classified, expected)) {
@@ -275,7 +275,7 @@ const receipt = <Q extends DecisionQuestions>(
   return answersRequest<Q>(plain, expected)
     ? Result.succeed(plain)
     : Result.fail(
-        new DecisionFailed({ message: "The decision provider returned a result that does not answer the request" })
+        new DecisionFailed({ message: "The decision provider returned a result that does not answer the request" }),
       )
 }
 
@@ -291,7 +291,7 @@ const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: Wri
     const instance = yield* build(options.provider, { ...resolved, fetch: yield* FetchHttpClient.Fetch }, values)
     const settled = yield* dispatch(instance, request, options.signal, state).pipe(
       Effect.map((result): Result.Result<unknown, Thrown> => Result.succeed(result)),
-      Effect.catchTag("Thrown", (thrown) => Effect.succeed(Result.fail(thrown)))
+      Effect.catchTag("Thrown", (thrown) => Effect.succeed(Result.fail(thrown))),
     )
     // What the crossing classified while the provider ran screens the receipt too.
     return yield* Effect.fromResult(receipt<Q>(settled, yield* screenSet(state, origin), expected))

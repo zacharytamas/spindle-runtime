@@ -46,14 +46,14 @@ for (const path of ["local", "relayed"] as const) {
     })
     const { setup } = treeSetup(
       {},
-      { hooks: [birth, fire], tools: { mark }, agent: { hooks: path === "local" ? [] : ["fire"] } }
+      { hooks: [birth, fire], tools: { mark }, agent: { hooks: path === "local" ? [] : ["fire"] } },
     )
     return Effect.gen(function* () {
       const { ref, own, root } = yield* family
       expect(yield* row(ref)).toMatchObject({ initialized_at: null, start_failed_at: null })
       try {
         yield* Effect.promise(() =>
-          (path === "local" ? own : root).injectMessage({ role: "assistant", content: "fire" })
+          (path === "local" ? own : root).injectMessage({ role: "assistant", content: "fire" }),
         )
       } finally {
         release.release()
@@ -67,7 +67,7 @@ for (const path of ["local", "relayed"] as const) {
           tool: yield* Effect.promise(() => own.getValue("tool")),
           thread: yield* row(ref),
         },
-        tag
+        tag,
       ).toMatchObject({
         births: 1,
         born: true,
@@ -75,7 +75,7 @@ for (const path of ["local", "relayed"] as const) {
         thread: { initialized_at: expect.any(Number), start_failed_at: null },
       })
     }).pipe(
-      Effect.provide(makeLayer(withAgentHooks(setup, { asker: path === "local" ? ["birth", "fire"] : ["birth"] })))
+      Effect.provide(makeLayer(withAgentHooks(setup, { asker: path === "local" ? ["birth", "fire"] : ["birth"] }))),
     )
   })
 }
@@ -131,8 +131,8 @@ it.effect("C35: initialization keeps its own hook limit after the caller deadlin
     Effect.provide(
       makeLayer(withAgentHooks(setup, { asker: ["birth"] }), {
         toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-      })
-    )
+      }),
+    ),
   )
 })
 

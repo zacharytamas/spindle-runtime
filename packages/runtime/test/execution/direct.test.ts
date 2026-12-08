@@ -43,7 +43,7 @@ test("a send admitted during a direct tool waits for the execution that delivers
       }
       await expect(send).resolves.toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
       expect((await peer.messages(thread)).map((message) => message.content)).toStrictEqual(["while held", "delivered"])
-    }
+    },
   )
 })
 
@@ -79,7 +79,7 @@ test("rule 47: direct invokeTool at rest learns secrets declared on the thread's
       await expect(rest.invokeTool("leaker", {})).resolves.toMatchObject({ status: "success", result: "done" })
       expect((await peer.messages(thread)).map((message) => message.content)).toStrictEqual(["leak=[redacted]"])
       expect(queueError).toMatchObject({ _tag: "SecretInArguments" })
-    }
+    },
   )
 })
 
@@ -109,7 +109,7 @@ test("at-rest before_create_message hook and direct invokeTool share learned sec
       const rest = await owner.state(thread)
       await rest.injectMessage({ role: "user", content: "hi" })
       expect((await peer.messages(thread)).map((message) => message.content)).toStrictEqual(["hi:found=[redacted]"])
-    }
+    },
   )
 })
 
@@ -165,10 +165,10 @@ test("a tool queued with side a after runAgent drains on a helper whose side a i
       expect((await peer.inspect(thread)).queue).toStrictEqual([])
       const messages = await peer.messages(thread)
       expect(messages.find((message) => message.name === "echo" && message.role === "tool")?.content).toBe(
-        "echo:[redacted]"
+        "echo:[redacted]",
       )
       expect(messages.at(-1)?.content).toBe("helper done")
-    }
+    },
   )
 })
 
@@ -216,7 +216,7 @@ test("an agent queued by runAgent interpolates its own text variable that the qu
       const outcome = await owner.send(thread, "go")
       expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       expect(helperProvider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "Region eu-west-1" })
-    }
+    },
   )
 })
 
@@ -281,6 +281,6 @@ test("delivers all buffered handler messages before switching to a queued runAge
       expect(seenByOriginal).toStrictEqual(["calling-tool", "buffered-1", "buffered-2"])
       expect(seenByHelper).toStrictEqual(["helper-reply"])
       expect((await peer.inspect(thread)).queue).toStrictEqual([])
-    }
+    },
   )
 })

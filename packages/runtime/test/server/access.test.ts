@@ -31,7 +31,7 @@ describe("endpoint access", () => {
         const r = yield* app.call(path, { headers: h })
         expect([r.status, yield* json(r)]).toStrictEqual([status, result])
       }
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   // M4-3b fix round 1, F10: the scheme is case-insensitive and one or more spaces separate it from the credential. Any
@@ -56,7 +56,7 @@ describe("endpoint access", () => {
           result,
         ])
       }
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.effect("answers 401 before looking up a missing thread on an authenticated route", () =>
@@ -64,7 +64,7 @@ describe("endpoint access", () => {
       const app = yield* open()
       const r = yield* app.send("missing/private")
       expect([r.status, yield* json(r)]).toStrictEqual([401, unauthorized])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -83,7 +83,7 @@ describe("thread access policy", () => {
       for (const h of [{}, headers]) {
         const r = yield* app.call("private", { method: "POST", headers: h, body: "oversized input" })
         expect([r.status, yield* json(r)]).toStrictEqual(
-          "authorization" in h ? [403, body("forbidden", "Thread access denied.")] : [401, unauthorized]
+          "authorization" in h ? [403, body("forbidden", "Thread access denied.")] : [401, unauthorized],
         )
       }
       expect(yield* ThreadStore.use((s) => s.getValue(app.id, "private-called"))).toBeNull()
@@ -93,6 +93,6 @@ describe("thread access policy", () => {
         ["key:operator", app.id],
         ["key:operator", app.id],
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })

@@ -41,7 +41,7 @@ it.effect("control C36: classifying the update id during its before hook preserv
         [
           await own.injectMessage({ role: "user", content: "original" }),
           await own.injectMessage({ role: "user", content: "ordinary" }),
-        ] as const
+        ] as const,
     )
     const separate = yield* stateAtRest(id)
     const update = attempt(() => live.updateMessage(protectedRow.id, { content: "edited" }))
@@ -137,7 +137,7 @@ for (const hooks of [true, false]) {
           defaults = 0
           entries = 0
           const refusal = yield* Effect.promise(() =>
-            attempt(() => live.updateMessage(message.id, { content: "late" }))
+            attempt(() => live.updateMessage(message.id, { content: "late" })),
           )
           expect({ refusal, defaults, entries }).toStrictEqual({
             refusal: reason === "terminated" ? "ThreadTerminated" : "SecretInValue",
@@ -146,7 +146,7 @@ for (const hooks of [true, false]) {
           })
           expect(yield* Effect.promise(() => own.getMessage(message.id))).toMatchObject({ content: "on time" })
         }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: hooks ? ["observe"] : [] }))))
-      }
+      },
     )
   }
 }
@@ -175,13 +175,13 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
   })
   const { layer } = treeSetup(
     { byModel: { lead: { responses: [{ toolCalls: [toolCall("relay")] }, { text: "complete" }, { text: "next" }] } } },
-    { tools: { relay, reportTitle } }
+    { tools: { relay, reportTitle } },
   )
   return Effect.gen(function* () {
     const { id, ref } = yield* family
     const supervisor = yield* ThreadSupervisor
     const first = yield* Effect.forkChild(
-      supervisor.send(id, "run report", { onHold: (label) => Effect.sync(() => held.resolve(label)) })
+      supervisor.send(id, "run report", { onHold: (label) => Effect.sync(() => held.resolve(label)) }),
     )
     let holdLabel: string
     let waitingLabel: string | undefined
@@ -191,7 +191,7 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
         supervisor.send(id, "next", {
           onWaiting: (holder) =>
             Effect.sync(() => waiting.resolve(holder.kind === "local" ? holder.operation : undefined)),
-        })
+        }),
       )
       waitingLabel = yield* Effect.promise(() => waiting.promise)
       release.release()
@@ -257,11 +257,11 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
               reading.release()
               return Effect.andThen(
                 Effect.promise(() => proceed.opened),
-                threads.getEnv(...params)
+                threads.getEnv(...params),
               )
             },
           }
-        })
+        }),
       ).pipe(Layer.provideMerge(inMemory))
       const { setup } = treeSetup()
       return Effect.gen(function* () {
@@ -277,7 +277,7 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
           yield* Effect.promise(() =>
             recipientDeclares
               ? separate.setEnv("RECIPIENT_LABEL", original.note, { type: "text" })
-              : classify(separate, original.note)
+              : classify(separate, original.note),
           )
         } finally {
           proceed.release()
@@ -302,11 +302,11 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
         Effect.provide(
           makeLayer(
             { ...setup, agents: [...(setup.agents ?? []), recipient], prompts: [...(setup.prompts ?? []), receive] },
-            { stores }
-          )
-        )
+            { stores },
+          ),
+        ),
       )
-    }
+    },
   )
 }
 
@@ -362,7 +362,7 @@ it.effect("control C43: a publication stays redacted after its only classified r
             return result
           }),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { id, live } = yield* family
@@ -418,10 +418,10 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
             Effect.promise(() => {
               copied.release()
               return receive.opened
-            })
+            }),
           ),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { id, ref: child, root, own } = yield* family
@@ -448,8 +448,8 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
     expect(outcome).toBe("HandleExpired")
   }).pipe(
     Effect.provide(
-      makeLayer(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { report } }).setup, { stores })
-    )
+      makeLayer(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { report } }).setup, { stores }),
+    ),
   )
 })
 
@@ -471,7 +471,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
           awaitingAdmission.release()
           return Effect.andThen(
             Effect.promise(() => release.opened),
-            write
+            write,
           )
         })
       const stores = Layer.effect(
@@ -487,7 +487,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
                 ? pause(store.get(...args))
                 : store.get(...args),
           }
-        })
+        }),
       ).pipe(Layer.provideMerge(inMemory))
       const blocking = operation === "create-as-continuation"
       const answer = defineHandler({
@@ -521,7 +521,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
       const prompts = (setup.prompts ?? []).map((p) =>
         p.name === "notes" && operation === "schema default"
           ? definePrompt({ ...p, requiredSchema: z.object({ topic: z.string().default(heading) }) })
-          : p
+          : p,
       )
       return Effect.gen(function* () {
         const { live, ref } = yield* family
@@ -572,7 +572,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
           expect(admissions).toHaveLength(1)
         }
       }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores })))
-    }
+    },
   )
 }
 
@@ -627,7 +627,7 @@ for (const phase of ["before", "after"] as const) {
         expect({ outcome, returned, stored: stored?.content }).toStrictEqual(
           phase === "before"
             ? { outcome: "HandleExpired", returned: undefined, stored: "old" }
-            : { outcome: "done", returned: "new", stored: "new" }
+            : { outcome: "done", returned: "new", stored: "new" },
         )
       } finally {
         finish.release()

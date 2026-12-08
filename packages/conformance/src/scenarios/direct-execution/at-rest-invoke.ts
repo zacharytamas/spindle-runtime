@@ -28,7 +28,7 @@ import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const verifyMinimalExecutionForSide = async (
   driver: RuntimeDriver,
-  config: { readonly label: string; readonly humanOn: "a" | "b"; readonly expectedSide: "a" | "b" }
+  config: { readonly label: string; readonly humanOn: "a" | "b"; readonly expectedSide: "a" | "b" },
 ) => {
   const firedStorage: string[] = []
   const hookEvents: string[] = []
@@ -131,7 +131,7 @@ const verifyMinimalExecutionForSide = async (
       const rest = await session.state(thread)
       expect(await attempt(() => Reflect.apply(rest.invokeTool, rest, [99, {}]))).toBe("InvalidArguments")
       expect(await attempt(() => Reflect.apply(rest.invokeTool, rest, ["direct_probe", "nope"]))).toBe(
-        "InvalidArguments"
+        "InvalidArguments",
       )
 
       const res1 = await rest.invokeTool("direct_probe", {})
@@ -192,7 +192,7 @@ const verifyMinimalExecutionForSide = async (
         reason: "max_session_turns",
         steps: 1,
       })
-    }
+    },
   )
 }
 
@@ -230,7 +230,7 @@ export const DE04: Scenario = {
           claim: null,
           values: { after_poll: true },
         })
-      }
+      },
     )
   },
 }
@@ -348,7 +348,7 @@ export const DE05: Scenario = {
         ])
         expect(refusedDepth).toEqual(["NestedWriteTooDeep"])
         expect(toolResults(await session.messages(thread))).toEqual([])
-      }
+      },
     )
 
     // Expired at-rest hook handle rejects invokeTool with HookExpired.
@@ -384,7 +384,7 @@ export const DE05: Scenario = {
         expect(expiredOutcome).toBe("HookExpired")
         expect(expiredRan).toBe(false)
       },
-      { hookTimeoutMs: 60 }
+      { hookTimeoutMs: 60 },
     )
   },
 }
@@ -463,7 +463,7 @@ export const DE06: Scenario = {
             releaseRun.release()
           }
           expect(await running).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        }
+        },
       )
 
       // Part 3: Claim from failed (after forced recovery -> execution_lost).
@@ -489,7 +489,7 @@ export const DE06: Scenario = {
           const afterLost = await lostPeer.state(lostThread)
           expect(await afterLost.invokeTool("quick", {})).toEqual({ status: "success", result: "quick-ok" })
           expect(await statusOf(lostPeer, lostThread)).toMatchObject({ state: "idle", reason: "direct_tool" })
-        }
+        },
       )
 
       // Part 4 (rule 43): Terminated thread rejects handles created before and after termination.
@@ -615,7 +615,7 @@ const runWatermarkAdmittedDuring = async (driver: RuntimeDriver, kind: "queueMes
       })
       const contents = (await session.messages(thread)).map((m) => m.content)
       expect(contents.at(-1)).toBe(kind === "runAgent" ? "helper-wakeup-reply" : `wakeup-${kind}`)
-    }
+    },
   )
 }
 

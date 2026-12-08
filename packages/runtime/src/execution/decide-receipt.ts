@@ -164,9 +164,9 @@ const Usage = specOf<ProviderUsage>()(
         inputPerMillion: optional(Schema.Finite),
         cachedInputPerMillion: optional(Schema.Finite),
         outputPerMillion: optional(Schema.Finite),
-      })
+      }),
     ),
-  })
+  }),
 )
 
 const Json: Schema.Codec<DecisionJson> = Schema.Union([
@@ -177,11 +177,11 @@ const Json: Schema.Codec<DecisionJson> = Schema.Union([
   Schema.mutable(Schema.Array(Schema.suspend(() => Json))),
   Schema.Record(
     Schema.String,
-    Schema.suspend(() => Json)
+    Schema.suspend(() => Json),
   ),
 ])
 const Context = specOf<DecisionContext>()(
-  Schema.Union([Schema.String, Schema.mutable(Schema.Array(Json)), Schema.Record(Schema.String, Json)])
+  Schema.Union([Schema.String, Schema.mutable(Schema.Array(Json)), Schema.Record(Schema.String, Json)]),
 )
 
 // A map keyed by the question's own option keys or level indices. Any of them may be absent, since a provider owns
@@ -197,7 +197,7 @@ const choiceAnswer = (ids: readonly string[]) =>
       choice: Schema.Literals(ids),
       probabilities: keyedBy(ids, Unit),
       confidence: optional(Unit),
-    })
+    }),
   )
 // A score weighs the zero-based level indices, so it lies between 0 and the top index.
 const scoreAnswer = (ids: readonly string[]) =>
@@ -208,7 +208,7 @@ const scoreAnswer = (ids: readonly string[]) =>
       probabilities: keyedBy(ids, Unit),
       legend: keyedBy(ids, Context),
       confidence: optional(Unit),
-    })
+    }),
   )
 type AnswerSchema =
   | typeof booleanAnswer
@@ -236,7 +236,7 @@ const answerSchema = (question: DecisionQuestion): AnswerSchema => {
 const resultSchema = (questions: DecisionQuestions) => {
   // Own entries only: an assignment loop would hand a question named `__proto__` to the prototype setter.
   const answers: Record<string, AnswerSchema> = Object.fromEntries(
-    Object.entries(questions).map(([id, question]) => [id, answerSchema(question)])
+    Object.entries(questions).map(([id, question]) => [id, answerSchema(question)]),
   )
   return specOf<DecisionResult>()(
     open({
@@ -244,7 +244,7 @@ const resultSchema = (questions: DecisionQuestions) => {
       answers: Schema.Struct(answers),
       usage: Usage,
       metadata: optional(Schema.Record(Schema.String, Schema.Unknown)),
-    })
+    }),
   )
 }
 
@@ -262,7 +262,7 @@ type Expected = ReturnType<typeof expectedOf>
 export const screen = (
   plain: unknown,
   classified: (text: string, echoed?: Pick<ReadonlySet<string>, "has">) => boolean,
-  { echo }: Expected
+  { echo }: Expected,
 ): boolean => {
   const visit = (item: unknown, at?: Echo): boolean =>
     typeof item === "string"
@@ -272,7 +272,7 @@ export const screen = (
         : Predicate.isObject(item) &&
           someIndex(
             Object.entries(item),
-            ([key, member]) => classified(key, at?.fields) || visit(member, at?.fields?.get(key))
+            ([key, member]) => classified(key, at?.fields) || visit(member, at?.fields?.get(key)),
           )
   return visit(plain, echo)
 }
@@ -291,7 +291,7 @@ const answersExactly = (plain: unknown, ids: readonly string[]) => {
 
 export const answersRequest = <Q extends DecisionQuestions>(
   plain: unknown,
-  { schema, ids }: Expected
+  { schema, ids }: Expected,
 ): plain is DecisionResult<Q> =>
   answersExactly(plain, ids) &&
   Result.isSuccess(Schema.decodeUnknownResult(schema, { onExcessProperty: "error" })(plain))

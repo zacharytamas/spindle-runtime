@@ -47,7 +47,7 @@ export interface ScriptedProviderOptions {
   readonly name?: string
   readonly getResponseMetadata?: (
     summary: ResponseSummary,
-    signal?: AbortSignal
+    signal?: AbortSignal,
   ) => Promise<Record<string, unknown> | null>
 }
 
@@ -106,7 +106,7 @@ export class ScriptedProvider implements LLMProviderInterface {
       const id = call.id ?? `call_${this.calls}`
       chunks.push(
         { type: "tool-call-start", id, name: call.name },
-        { type: "tool-call-delta", id, argumentsDelta: JSON.stringify(call.arguments) }
+        { type: "tool-call-delta", id, argumentsDelta: JSON.stringify(call.arguments) },
       )
       chunks.push({ type: "tool-call-done", id, arguments: call.arguments })
     }
@@ -144,7 +144,7 @@ export class ScriptedProvider implements LLMProviderInterface {
   async generate(request: ProviderRequest): Promise<ProviderResponse> {
     const step = await this.next(request)
     const chunks = ("chunks" in step ? step.chunks : this.chunksOf(step)).filter(
-      (chunk): chunk is ProviderStreamChunk => typeof chunk !== "function"
+      (chunk): chunk is ProviderStreamChunk => typeof chunk !== "function",
     )
     let content: string | null = null
     let reasoning: string | undefined

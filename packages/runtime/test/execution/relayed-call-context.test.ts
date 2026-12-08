@@ -48,7 +48,7 @@ it.effect("control C29: recovering a caller releases a target-owned blocking wai
           ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes", blocking: true }] } })
           : a.name === "notes"
             ? defineAgent({ ...a, sideA: { handler: "hold" } })
-            : a
+            : a,
       ),
     }
     return Effect.gen(function* () {
@@ -74,7 +74,7 @@ it.effect("control C29: recovering a caller releases a target-owned blocking wai
         yield* Effect.promise(() => outer)
       }
     }).pipe(Effect.provide(makeLayer(project, { filename })))
-  })
+  }),
 )
 
 it.effect(
@@ -92,7 +92,7 @@ it.effect(
             signalled = true
             finish.release()
           },
-          { once: true }
+          { once: true },
         )
         entered.release()
         await finish.opened
@@ -124,7 +124,7 @@ it.effect(
         expect((yield* row(thread))?.flow_id).toBeNull()
       }
     }).pipe(Effect.provide(treeSetup({}, { tools: { outerTool, inner, end } }).layer))
-  }
+  },
 )
 
 it.effect("C43: a direct setup timeout after caller expiry refuses the return", () => {
@@ -140,7 +140,7 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
       const child = await firstChild(s)
       outcome = await child.invokeTool("work", {}).then(
         (r) => r.error ?? r.status,
-        (error: Error) => error.name
+        (error: Error) => error.name,
       )
       received.release()
       return ok("done")
@@ -160,10 +160,10 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
                   reading.release()
                   return resume.opened
                 }),
-                store.listEnv(...args)
+                store.listEnv(...args),
               ),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { root, own, ref } = yield* family
@@ -185,8 +185,8 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
       makeLayer(treeSetup({}, { tools: { work, relay } }).setup, {
         stores,
         toolTimeout: (name) => (name === "relay" ? Duration.millis(100) : undefined),
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -204,7 +204,7 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
     SqlClient.use(
       (sql) => sql<{ path: string; content_id: string | null }>`
     SELECT path,content_id FROM files WHERE thread_id=${id}
-      AND (path='/attachments' OR path LIKE '/attachments/%') ORDER BY path`
+      AND (path='/attachments' OR path LIKE '/attachments/%') ORDER BY path`,
     )
   const published: Effect.Success<ReturnType<typeof paths>>[] = []
   const stores = Layer.effect(
@@ -218,10 +218,10 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
           Effect.onExit(runs.returnResult(...args), () =>
             Effect.gen(function* () {
               published.push(yield* paths(args[2]).pipe(Effect.provideService(SqlClient, sql), Effect.orDie))
-            })
+            }),
           ),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { root, own, ref, id } = yield* family
@@ -247,7 +247,7 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
 it.effect("C41: queueTool admits synchronously on the first call after handoff", () => {
   let asynchronous = false
   const config = ConfigProvider.make((path) =>
-    asynchronous && path.includes("BANNER") ? Effect.promise(() => Promise.resolve(undefined)) : Effect.undefined
+    asynchronous && path.includes("BANNER") ? Effect.promise(() => Promise.resolve(undefined)) : Effect.undefined,
   )
   const noop = defineTool({ description: "Acknowledge", execute: async () => ok("acknowledged") })
   const { setup } = treeSetup({}, { tools: { noop } })
@@ -261,7 +261,7 @@ it.effect("C41: queueTool admits synchronously on the first call after handoff",
             ...p,
             variables: [{ name: "BANNER", type: "text", required: false, description: "Optional heading" }],
           })
-        : p
+        : p,
     ) ?? []
   return Effect.gen(function* () {
     const { own, live, ref } = yield* family
@@ -315,7 +315,7 @@ for (const stage of [
         reading.release()
         return Effect.andThen(
           Effect.promise(() => resume.opened),
-          read
+          read,
         )
       })
     }
@@ -342,7 +342,7 @@ for (const stage of [
     })
     const { setup } = treeSetup({}, { tools: { worker, relay } })
     const agents = (setup.agents ?? []).map((a) =>
-      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
+      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
     )
     const services = Layer.effect(
       ThreadStore,
@@ -365,7 +365,7 @@ for (const stage of [
               ? holdOnce(threads.getEnv(...args))
               : threads.getEnv(...args),
         }
-      })
+      }),
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { ref, own, root } = yield* family
@@ -411,9 +411,9 @@ for (const stage of [
           {
             stores: services,
             toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-          }
-        )
-      )
+          },
+        ),
+      ),
     )
   })
 }
@@ -475,8 +475,8 @@ it.effect("C42: initialization finishes and releases its claim when the caller d
     Effect.provide(
       makeLayer(withAgentHooks(setup, { asker: ["birth"] }), {
         toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -512,7 +512,7 @@ it.effect("control C42: a pending tool releases its claim at its own limit", () 
       release.release()
     }
   }).pipe(
-    Effect.provide(makeLayer(treeSetup({}, { tools: { work } }).setup, { toolTimeout: () => Duration.millis(100) }))
+    Effect.provide(makeLayer(treeSetup({}, { tools: { work } }).setup, { toolTimeout: () => Duration.millis(100) })),
   )
 })
 
@@ -557,7 +557,7 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
           once = true
           acknowledgment = await child.injectMessage({ role: "user", content: "deadline fixture" }).then(
             (m) => m.id,
-            (error: Error) => error.name
+            (error: Error) => error.name,
           )
           return ok("done")
         },
@@ -578,7 +578,7 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
                   return Effect.andThen(suspend(), runs.precheck(...args))
                 }),
             }
-          })
+          }),
         ),
         Layer.effect(
           MessageStore,
@@ -597,8 +597,8 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
                 return sql.withTransaction(Effect.tap(insert, suspend))
               },
             }
-          })
-        )
+          }),
+        ),
       ).pipe(Layer.provideMerge(inMemory))
       const { setup } = treeSetup({}, { tools: { relay }, hooks: [before, after] })
       return Effect.gen(function* () {
@@ -639,10 +639,10 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
           makeLayer(withAgentHooks(setup, { asker: ["before", "after"] }), {
             stores,
             toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-          })
-        )
+          }),
+        ),
       )
-    }
+    },
   )
 }
 
@@ -723,24 +723,24 @@ const defaultCrossesDeadline = (installedOn: "sibling" | "invoked tool") =>
       Effect.provide(
         makeLayer(treeSetup({}, { tools }).setup, {
           toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-        })
+        }),
       ),
-      Effect.provideService(Clock.Clock, clock)
+      Effect.provideService(Clock.Clock, clock),
     )
   })
 
 it.effect("C42: setup stops after a synchronous schema default crosses the deadline", () =>
-  defaultCrossesDeadline("sibling")
+  defaultCrossesDeadline("sibling"),
 )
 
 it.effect("C42: a tool-argument default that fires during setup and crosses the deadline prevents tool entry", () =>
-  defaultCrossesDeadline("invoked tool")
+  defaultCrossesDeadline("invoked tool"),
 )
 
 const promiseExit = (pending: Promise<ToolResult>) =>
   pending.then(
     (result) => ({ kind: "fulfilled" as const, result }),
-    (error: Error) => ({ kind: "rejected" as const, tag: error.name })
+    (error: Error) => ({ kind: "rejected" as const, tag: error.name }),
   )
 
 for (const end of ["success", "error result", "timeout", "abort", "termination", "recovery"] as const) {
@@ -843,8 +843,8 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
             makeLayer(setup, {
               ...(filename && { filename }),
               toolTimeout: (name) => (end === "timeout" && name === "work" ? Duration.millis(100) : undefined),
-            })
-          )
+            }),
+          ),
         )
       }
       return end === "recovery" ? withDatabaseFile(exercise) : exercise()
@@ -907,7 +907,7 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
                   ? Effect.andThen(wait(), runs.fullSet(...args))
                   : runs.fullSet(...args),
             }
-          })
+          }),
         ),
         Layer.effect(
           ThreadStore,
@@ -923,12 +923,12 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
                   ? Effect.andThen(wait(), Effect.fail(failure))
                   : threads.listEnv(...args),
             }
-          })
-        )
+          }),
+        ),
       ).pipe(Layer.provideMerge(inMemory))
       const { setup } = treeSetup(
         { byModel: { lead: { responses: [{ toolCalls: [toolCall("relay")] }, { text: "done" }] } } },
-        { tools: { relay, work } }
+        { tools: { relay, work } },
       )
       return Effect.gen(function* () {
         const { id, ref } = yield* family
@@ -940,7 +940,7 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
             .send(id, "request", {
               onHold: () => Effect.sync(callerDone.release),
             })
-            .pipe(Effect.ensuring(Effect.sync(callerDone.release)))
+            .pipe(Effect.ensuring(Effect.sync(callerDone.release))),
         )
         try {
           yield* Effect.promise(() => reached(reachedExit, callerDone.opened, "producer decision"))
@@ -1018,7 +1018,7 @@ for (const handles of ["one handle", "two handles"] as const) {
                 return Effect.promise(() => finishGate.opened)
               }),
           }
-        })
+        }),
       )
       const writes = Layer.effect(
         ThreadStore,
@@ -1035,7 +1035,7 @@ for (const handles of ["one handle", "two handles"] as const) {
                 return yield* threads.setValue(thread, first ? older.value : newer.value, null, origin)
               }),
           } satisfies typeof threads
-        })
+        }),
       )
       const stores = Layer.mergeAll(readGates, writes).pipe(Layer.provideMerge(inMemory))
       return Effect.gen(function* () {
@@ -1073,7 +1073,7 @@ for (const handles of ["one handle", "two handles"] as const) {
         const verdicts = yield* Effect.promise(() => Promise.all([firstCall, secondCall]))
         expect(verdicts).toStrictEqual(["SecretInValue", "SecretInValue"])
       }).pipe(Effect.provide(makeLayer({ ...setup, prompts }, { stores })))
-    }
+    },
   )
 }
 
@@ -1086,7 +1086,7 @@ for (const timing of ["before the gate", "before the commit"] as const) {
     const setup = {
       ...base,
       agents: (base.agents ?? []).map((a) =>
-        a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
+        a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
       ),
       prompts: (base.prompts ?? []).map((p) =>
         p.name === "notes"
@@ -1094,7 +1094,7 @@ for (const timing of ["before the gate", "before the commit"] as const) {
               ...p,
               variables: [{ name: "REVIEW_LABEL", type: "secret", required: false, description: "Source label" }],
             })
-          : p
+          : p,
       ),
     }
     // Deleting an absent fixture key checks the identifier in the write transaction. The
@@ -1112,11 +1112,11 @@ for (const timing of ["before the gate", "before the commit"] as const) {
                 yield* Effect.promise(() => proceed.opened)
               }
               return yield* threads.transaction(
-                Effect.andThen(threads.setValue(args[0], marker, null, args[3]), threads.setValue(...args))
+                Effect.andThen(threads.setValue(args[0], marker, null, args[3]), threads.setValue(...args)),
               )
             }),
         }
-      })
+      }),
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { id, ref, root, own, live } = yield* family
@@ -1199,7 +1199,7 @@ it.effect("C41: the same source agent's current handoff entry supplies its commi
             return yield* threads.setValue(thread, secondLabel, null, origin)
           }),
       } satisfies typeof threads
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { id, ref } = yield* family
@@ -1241,7 +1241,7 @@ it.effect("control C41: same-named agents in separate registries apply their own
               { name: publicName, type: "text", required: false, description: "This registry's display label" },
             ],
           })
-        : p
+        : p,
     )
     return Effect.gen(function* () {
       const { live, own } = yield* family
@@ -1254,7 +1254,7 @@ it.effect("control C41: same-named agents in separate registries apply their own
       const publicValue = text(publicName)
       yield* Effect.promise(() => live.setValue("display", publicValue))
       expect(yield* Effect.promise(() => attempt(() => live.setValue("display", text(privateName))))).toBe(
-        "SecretInValue"
+        "SecretInValue",
       )
       expect(yield* Effect.promise(() => own.getValue("display"))).toBe(publicValue)
     }).pipe(Effect.provide(makeLayer({ ...setup, prompts })))

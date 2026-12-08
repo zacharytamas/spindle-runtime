@@ -64,8 +64,8 @@ const checkEntryAgents = (pkg: Package, issues: Issue[]) => {
         pkg.manifestFile,
         "standardagent.entryAgents",
         "The package.json entryAgents and __meta.entryAgents lists name different agents",
-        "warning"
-      )
+        "warning",
+      ),
     )
   }
 }
@@ -101,7 +101,7 @@ const loading = (file: string, name: string, at: string, loader: unknown) =>
     (cause) => {
       const prefix = `${name} ${at} failed to load: `
       return loadFailure(cause, file, at, prefix, prefix + describeCause(cause))
-    }
+    },
   )
 
 // Packaging, "Packed Thread Endpoints": an optional registry whose keys are endpoint paths with a method suffix, mounted
@@ -111,7 +111,7 @@ const collectEndpoints = (
   name: string,
   loaders: unknown,
   endpoints: DiscoveredEndpoint[],
-  issues: Issue[]
+  issues: Issue[],
 ) => {
   if (loaders === undefined) {
     return
@@ -132,7 +132,7 @@ const collectDefinitions = (
   name: string,
   exports: Record<string, unknown>,
   definitions: Discovered[],
-  issues: Issue[]
+  issues: Issue[],
 ) => {
   const { file, signature } = pkg
   for (const kind of KINDS) {
@@ -183,7 +183,7 @@ export const packageDirs = Effect.fn(function* (root: string, source: Source) {
         const file = path.relative(root, directory)
         issues.push(issue("package_invalid", file, "", `Spindle cannot read ${file} as a directory. ${error.message}`))
         return Effect.succeed([])
-      })
+      }),
     )
   if (yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => true))) {
     for (const entry of yield* entriesOf(dir)) {
@@ -206,7 +206,7 @@ export const packageDirs = Effect.fn(function* (root: string, source: Source) {
 export const loadPackages = Effect.fn("loadPackages")(function* (
   root: string,
   importFile: ImportFile,
-  npm: readonly string[]
+  npm: readonly string[],
 ) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -233,7 +233,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
     const read = yield* fs.readFileString(manifestFile).pipe(
       Effect.mapError(describeCause),
       Effect.flatMap((text) => Effect.try({ try: (): unknown => JSON.parse(text), catch: describeCause })),
-      Effect.result
+      Effect.result,
     )
     if (Result.isFailure(read) || !Predicate.isObject(read.success)) {
       const reason = Result.isFailure(read) ? read.failure : "It holds JSON that is not an object."
@@ -241,7 +241,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
         "package_invalid",
         relativeManifest,
         `${relativeManifest} is not a JSON object. ${reason}`,
-        source === "local" ? "error" : "warning"
+        source === "local" ? "error" : "warning",
       )
       return
     }
@@ -257,7 +257,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
       report(
         "package_keyword_missing",
         relativeManifest,
-        `${name} must list "standardagent" in its package.json keywords`
+        `${name} must list "standardagent" in its package.json keywords`,
       )
     }
     if (!(name.startsWith("@") ? name.slice(name.indexOf("/") + 1) : name).startsWith("standardagent-")) {
@@ -265,7 +265,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
         "package_name_prefix",
         relativeManifest,
         `${name} should have a name that starts with standardagent-`,
-        "warning"
+        "warning",
       )
     }
     return { manifest, name, relativeManifest }
@@ -328,10 +328,10 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
           report(
             "package_invalid",
             path.relative(root, path.join(dir, "package.json")),
-            `The package in ${path.relative(root, dir)} threw while Spindle read it. ${describeCause(cause)}`
-          )
-        )
-      )
+            `The package in ${path.relative(root, dir)} threw while Spindle read it. ${describeCause(cause)}`,
+          ),
+        ),
+      ),
     )
 
   for (const dir of npm) {

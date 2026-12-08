@@ -6,7 +6,7 @@ describe("redactor", () => {
 
   it("replaces a secret of at least 8 code points wherever it appears in text that holds JSON, property names included", () => {
     expect(redact('{"secret01_extra": "the secret01", "secret01": ["tok\\"en\\\\9"]}')).toBe(
-      '{"[redacted]_extra": "the [redacted]", "[redacted]": ["[redacted]"]}'
+      '{"[redacted]_extra": "the [redacted]", "[redacted]": ["[redacted]"]}',
     )
   })
 
@@ -25,13 +25,13 @@ describe("redactor", () => {
     // 8 code points containing a surrogate pair -> redacted.
     const unicode = redactor(new Set(["😀😀😀😀", "abcdef😀", "abcdefg😀", "😀😀😀😀😀😀😀😀"]))
     expect(unicode("four=😀😀😀😀 seven=abcdef😀 eight=abcdefg😀 emoji8=😀😀😀😀😀😀😀😀")).toBe(
-      "four=😀😀😀😀 seven=abcdef😀 eight=[redacted] emoji8=[redacted]"
+      "four=😀😀😀😀 seven=abcdef😀 eight=[redacted] emoji8=[redacted]",
     )
 
     // Whitespace-only strings of >= 8 code points are never redacted; mixed whitespace + non-whitespace >= 8 are.
     const spaces = redactor(new Set(["        ", "\t\n  \r   ", "\u00A0".repeat(8), "   abc  "]))
     expect(spaces(`a        b\t\n  \r   c${"\u00A0".repeat(8)}d   abc  e`)).toBe(
-      `a        b\t\n  \r   c${"\u00A0".repeat(8)}d[redacted]e`
+      `a        b\t\n  \r   c${"\u00A0".repeat(8)}d[redacted]e`,
     )
 
     // Eligibility is measured on the secret as stored, not on its longer JSON-escaped form.
@@ -49,7 +49,7 @@ describe("redactor", () => {
 
     expect(clean(`raw=${bidi} san=password123`)).toBe("raw=[redacted] san=[redacted]")
     expect(clean(`raw=${crlf} san=line1\nline2 json=${JSON.stringify("line1\nline2")}`)).toBe(
-      'raw=[redacted] san=[redacted] json="[redacted]"'
+      'raw=[redacted] san=[redacted] json="[redacted]"',
     )
     expect(clean(`raw=${ctrl} san=secret999`)).toBe("raw=[redacted] san=[redacted]")
 

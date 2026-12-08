@@ -41,7 +41,7 @@ function invocationHistory(
   turn: PromptSideValue,
   caller: HistoryRow,
   rows: readonly HistoryRow[],
-  depth: number
+  depth: number,
 ) {
   const durable = outer.durableHistory ?? outer.history
   const source = outer.history
@@ -50,10 +50,10 @@ function invocationHistory(
       ? rows
           .filter(
             (row) =>
-              row.seq !== caller.seq && row.callerSeq !== caller.seq && (outer.durableHistory || !row.message.depth)
+              row.seq !== caller.seq && row.callerSeq !== caller.seq && (outer.durableHistory || !row.message.depth),
           )
           .map((row) => row.seq)
-      : []
+      : [],
   )
   const ownRows = new Set<number>()
   const read = Effect.map(durable.read, (snapshot) => ({
@@ -80,7 +80,7 @@ export const initMessage = Effect.fnUntraced(function* (
   thread: ThreadScope,
   entry: SubpromptConfig | undefined,
   input: Readonly<Record<string, unknown>>,
-  attachments: readonly AttachmentRef[]
+  attachments: readonly AttachmentRef[],
 ) {
   const content = entry?.initUserMessageProperty === undefined ? undefined : input[entry.initUserMessageProperty]
   if (typeof content !== "string" && !attachments.length) {
@@ -94,7 +94,7 @@ export const initMessage = Effect.fnUntraced(function* (
       attachments: attachments.length ? [...attachments] : null,
       status: "completed",
     },
-    { fields: ["content", "attachments"] }
+    { fields: ["content", "attachments"] },
   )
   yield* thread.observe({ type: "message", message })
 })
@@ -117,7 +117,7 @@ const redactedCalls = (toolCalls: string, redact: (text: string) => string) => {
       const args = parseJson(text)
       const redacted = args === undefined ? redact(text) : JSON.stringify(mapStrings(args, redact, redact))
       return { ...call, function: { ...call.function, arguments: redacted } }
-    })
+    }),
   )
 }
 
@@ -154,7 +154,7 @@ const runNestedSteps = Effect.fnUntraced(
     thread: ThreadScope,
     options: ExecutionOptions,
     entry: SubpromptConfig | undefined,
-    initialize: ReturnType<typeof initMessage> | undefined
+    initialize: ReturnType<typeof initMessage> | undefined,
   ) {
     while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
       thread.counter.step++
@@ -180,7 +180,7 @@ const runNestedSteps = Effect.fnUntraced(
     }
   },
   // Decision D7 and fix rule F1: a composition refusal anywhere in the nested prompt ends it with that refusal.
-  (steps, _side, thread) => (thread.refused ? Effect.raceFirst(steps, Deferred.await(thread.refused)) : steps)
+  (steps, _side, thread) => (thread.refused ? Effect.raceFirst(steps, Deferred.await(thread.refused)) : steps),
 )
 
 export function promptRunner(
@@ -188,7 +188,7 @@ export function promptRunner(
   owner: AutomatedSide,
   options: ExecutionOptions,
   path: readonly string[],
-  scope: Scope.Scope
+  scope: Scope.Scope,
 ): NonNullable<ToolContext["runPrompt"]> {
   const { generation } = outer.run.turns
   return (prompt, entry, args, caller, inherited) =>
@@ -234,18 +234,18 @@ export function promptRunner(
         .within(
           work.pipe(
             Effect.catchTag(["SetupError", "ProviderFailure", "ResponseRejected", "FileRefused"], (error) =>
-              Effect.succeed(toolFailure(outer.redact(error.message)))
+              Effect.succeed(toolFailure(outer.redact(error.message))),
             ),
-            Effect.tapError((error) => Effect.sync(() => outer.run.failPrompt(error)))
+            Effect.tapError((error) => Effect.sync(() => outer.run.failPrompt(error))),
           ),
           options.toolTimeout?.(prompt.qualifiedName) ?? Duration.infinity,
-          () => new SetupError({ message: `Prompt tool ${prompt.qualifiedName} timed out` })
+          () => new SetupError({ message: `Prompt tool ${prompt.qualifiedName} timed out` }),
         )
         .pipe(
           Effect.catchTag("SetupError", (e) => Effect.succeed(toolFailure(outer.redact(e.message)))),
           Effect.raceFirst(Effect.as(generation.retired.await, toolFailure("The source agent handed off the thread."))),
           Effect.ensuring(Effect.sync(release)),
-          Effect.ensuring(Effect.sync(() => callback.expire()))
+          Effect.ensuring(Effect.sync(() => callback.expire())),
         )
     })
 }
@@ -253,7 +253,7 @@ export function promptRunner(
 export const prepareSide = Effect.fnUntraced(function* (
   thread: ThreadScope,
   turn: PromptSideValue,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const { run, history, secrets } = thread
   const { parent } = thread.delivery
@@ -268,7 +268,7 @@ export const prepareSide = Effect.fnUntraced(function* (
       deadlineNanos: thread.deadlineNanos,
       promptPath: path,
     },
-    parent
+    parent,
   )
   const write = { ...thread.delivery, hooks }
   const promptState = makeThreadState({
@@ -320,7 +320,7 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
   thread: ThreadScope,
   seq: number,
   pending: readonly ToolCall[],
-  done: Progress
+  done: Progress,
 ) {
   const { rows } = yield* (thread.durableHistory ?? thread.history).read
   for (const [index, call] of pending.entries()) {
@@ -329,11 +329,11 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
     if (!message) {
       const reason = side.toolContext.generation === thread.run.turns.generation ? "timed out" : "handed off"
       const result = failed(
-        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`)
+        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`),
       )
       const inserted = yield* commitMessage(
         { ...side.write, callerSeq: seq },
-        storedResult(side.turn, call, result).message
+        storedResult(side.turn, call, result).message,
       )
       message = inserted.message
       yield* thread.observe({ type: "message", message })
@@ -351,7 +351,7 @@ const sessionCall = (
   thread: ThreadScope,
   updates: readonly { readonly key: string; readonly text?: string | undefined }[],
   context: ToolContext<PromptSideValue>,
-  call: ToolCall
+  call: ToolCall,
 ) => {
   const labels = updates.flatMap((update) => (update.key === "sessionStatus" && update.text ? [update.text] : []))
   if (labels.length === 0 || thread.thread.parentId === null) {
@@ -365,17 +365,17 @@ const sessionCall = (
   const label = (text: string) =>
     SubagentStore.use((store) => store.setStatusText(thread.thread.id, text, origin, thread.secrets))
   const write = Effect.suspend(() =>
-    entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void
+    entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void,
   )
   // Review finding 4: an abort interrupts an entered call, whose label still commits before the result is synthesized.
   // Fix round 2: the fence's refusal of an ended flow is that flow's outcome, and a storage failure fails the run.
   const interrupted = write.pipe(
     Effect.catchTag("FlowEnded", () => Effect.void),
-    Effect.catch((error) => Effect.sync(() => thread.run.recordFailure(error)))
+    Effect.catch((error) => Effect.sync(() => thread.run.recordFailure(error))),
   )
   return runToolCall({ ...context, onEnter }, call).pipe(
     Effect.tap(() => write),
-    Effect.onInterrupt(() => interrupted)
+    Effect.onInterrupt(() => interrupted),
   )
 }
 
@@ -438,10 +438,10 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       completed < calls.length &&
       (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
         ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), done).pipe(
-            Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error)))
+            Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
           )
-        : Effect.void
-    )
+        : Effect.void,
+    ),
   )
 })
 
@@ -449,7 +449,7 @@ export const promptStep = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   options: ExecutionOptions,
-  initialize?: ReturnType<typeof initMessage>
+  initialize?: ReturnType<typeof initMessage>,
 ) {
   const { turn, provider, streamed } = side
   const { run, counter, record } = thread
@@ -487,7 +487,7 @@ export const promptStep = Effect.fnUntraced(function* (
         toolChoice: turn.prompt.value.toolChoice,
         ...(streamed && { streamed }),
       },
-      request
+      request,
     )
     if (side.toolContext.generation !== run.turns.generation) {
       if (completed && streamed) {
@@ -503,8 +503,8 @@ export const promptStep = Effect.fnUntraced(function* (
     Effect.ensuring(
       Effect.sync(() => {
         counter.inFlight--
-      })
-    )
+      }),
+    ),
   )
   if (!response) {
     return undefined

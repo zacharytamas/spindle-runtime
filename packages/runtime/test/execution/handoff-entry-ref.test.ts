@@ -70,12 +70,12 @@ describe("Handoff entry reference", () => {
 
         const next = new ScriptedProvider([{ text: "Here." }])
         const { outcome } = yield* sendMessage(id, "Third message").pipe(
-          Effect.provide(makeLayer({ ...setup(next, "billing-eu"), prompts }, { filename }))
+          Effect.provide(makeLayer({ ...setup(next, "billing-eu"), prompts }, { filename })),
         )
         expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
         expect(next.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "billing-eu" })
-      })
-    )
+      }),
+    ),
   )
 
   it.effect("redacts the entry secret in later requests and stored tool results without copying it to threads", () => {
@@ -88,7 +88,7 @@ describe("Handoff entry reference", () => {
       const { outcome } = yield* sendMessage(id, "Get receipt")
       expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
       expect(provider.requests[3]?.messages).toContainEqual(
-        expect.objectContaining({ role: "tool", content: "key [redacted]" })
+        expect.objectContaining({ role: "tool", content: "key [redacted]" }),
       )
       expect(holding(provider.requests, token)).toStrictEqual([])
       const { messages } = yield* storedMessages(id)
@@ -108,8 +108,8 @@ describe("Handoff entry reference", () => {
             },
           ],
           tools: { receipt: defineTool({ description: "Read receipt", execute: async () => ok(`key ${token}`) }) },
-        })
-      )
+        }),
+      ),
     )
   })
 
@@ -137,8 +137,8 @@ describe("Handoff entry reference", () => {
             { ...worker, tools: ["closer"] },
             { ...worker, name: "close", prompt: "Close tickets.", variables: [] },
           ],
-        })
-      )
+        }),
+      ),
     )
   })
 
@@ -149,7 +149,7 @@ describe("Handoff entry reference", () => {
         const id = yield* transfer.pipe(Effect.provide(makeLayer(setup(first), { filename })))
         const next = new ScriptedProvider([{ text: "Should not run." }])
         const { outcome } = yield* sendMessage(id, "Follow up").pipe(
-          Effect.provide(makeLayer({ ...setup(next), prompt: { name: "router", tools: [] } }, { filename }))
+          Effect.provide(makeLayer({ ...setup(next), prompt: { name: "router", tools: [] } }, { filename })),
         )
         expect(next.requests).toStrictEqual([])
         expect(outcome).toMatchObject({
@@ -157,8 +157,8 @@ describe("Handoff entry reference", () => {
           reason: "fatal_error",
           error: { message: `Thread ${id} was handed off by router's entry for billing, which no longer exists` },
         })
-      })
-    )
+      }),
+    ),
   )
 
   it.effect("keeps the owner's prompt defaults for a pre-migration thread", () =>
@@ -173,13 +173,13 @@ describe("Handoff entry reference", () => {
         const provider = new ScriptedProvider([{ text: "Ready." }])
         const { outcome } = yield* sendMessage(id, "Follow up").pipe(
           Effect.provide(
-            makeLayer({ ...setup(provider), prompts: [{ ...worker, env: { QUEUE: "owner-default" } }] }, { filename })
-          )
+            makeLayer({ ...setup(provider), prompts: [{ ...worker, env: { QUEUE: "owner-default" } }] }, { filename }),
+          ),
         )
         expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
         expect(provider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "owner-default" })
-      })
-    )
+      }),
+    ),
   )
 
   it.effect("keeps the owner's entry queue out of a queued agent's request", () => {

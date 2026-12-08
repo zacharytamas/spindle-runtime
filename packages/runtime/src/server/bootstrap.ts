@@ -57,7 +57,7 @@ export const variables = (method: string, parentId: string, requestId: string, b
           Effect.fail(new BootstrapRefused({ code: "invalid_variables", missing: [...missing] })),
         // Another live instance holds the relationship's cap, so this create cannot happen now. Nothing was written.
         SubagentMaxInstances: () => refuse("env_request_conflict"),
-      })
+      }),
     )
     if (typeof booted === "string") {
       return yield* refuse(endedCode(booted, method))

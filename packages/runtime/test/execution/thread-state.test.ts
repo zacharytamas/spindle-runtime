@@ -232,7 +232,7 @@ describe("ThreadState", () => {
         await rest.setEnv("LABEL", "public-label", { type: "text" })
         await expect(rest.invokeTool("inspect", {})).resolves.toMatchObject({ status: "success", result: "secret" })
         await expect(rest.envType("LABEL")).resolves.toBe("text")
-      }
+      },
     )
   })
 
@@ -266,7 +266,7 @@ describe("ThreadState", () => {
     await using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, thread) => {
       const state = await session.state(thread)
       await expect(Reflect.apply(state.queueMessage, state, [{ role: "system", content: "go" }])).rejects.toMatchObject(
-        { _tag: "QueueRefused" }
+        { _tag: "QueueRefused" },
       )
       for (const metadata of [
         new Date(0),
@@ -276,11 +276,11 @@ describe("ThreadState", () => {
         })(),
       ]) {
         await expect(
-          Reflect.apply(state.queueMessage, state, [{ role: "user", content: "go", metadata }])
+          Reflect.apply(state.queueMessage, state, [{ role: "user", content: "go", metadata }]),
         ).rejects.toMatchObject({ _tag: "QueueRefused" })
       }
       expect(() => Reflect.apply(state.queueTool, state, ["noop", null])).toThrow(
-        expect.objectContaining({ _tag: "InvalidArguments" })
+        expect.objectContaining({ _tag: "InvalidArguments" }),
       )
       for (const options of [{ limit: -1 }, { offset: -1 }, { maxDepth: -1 }]) {
         await expect(state.getMessages(options)).rejects.toMatchObject({ _tag: "InvalidMessagesQuery" })
@@ -324,10 +324,10 @@ describe("ThreadState", () => {
       Effect.provide(
         Layer.merge(
           registryOf(project({ provider: new ScriptedProvider([]), tools: { noop: stubTool("Do nothing", "ok") } })),
-          Layer.provideMerge(supervisorLayer(), inMemory)
-        )
-      )
-    )
+          Layer.provideMerge(supervisorLayer(), inMemory),
+        ),
+      ),
+    ),
   )
 
   it.effect(
@@ -363,7 +363,7 @@ describe("ThreadState", () => {
         expect(providerB.requests).toHaveLength(0)
         expect(providerA.requests).toHaveLength(1)
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
-    }
+    },
   )
 
   it.effect("an at-rest writer learns the valid side's secrets when its peer cannot prepare", () => {
@@ -382,9 +382,9 @@ describe("ThreadState", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
-          Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SIDE_TOKEN: "marker-one" })))
-        )
-      )
+          Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SIDE_TOKEN: "marker-one" }))),
+        ),
+      ),
     )
   })
 
@@ -411,12 +411,12 @@ describe("ThreadState", () => {
               ConfigProvider.make((path) =>
                 path[0] === "UNREADABLE"
                   ? Effect.fail(new ConfigProvider.SourceError({ message: "read failed" }))
-                  : Effect.succeed(path[0] === "READABLE" ? ConfigProvider.makeValue("marker-two") : undefined)
-              )
-            )
-          )
-        )
-      )
+                  : Effect.succeed(path[0] === "READABLE" ? ConfigProvider.makeValue("marker-two") : undefined),
+              ),
+            ),
+          ),
+        ),
+      ),
     )
   })
 
@@ -431,7 +431,7 @@ describe("ThreadState", () => {
         const settle = (name: string) =>
           (state.instanceEnv?.(name) ?? Promise.resolve("no instanceEnv")).then(
             (value) => ({ resolved: value }),
-            () => ({ rejected: true })
+            () => ({ rejected: true }),
           )
         await expect(settle("SPINDLE_PRESENT")).resolves.toStrictEqual({ resolved: "present value" })
         await expect(settle("SPINDLE_ABSENT")).resolves.toStrictEqual({ resolved: undefined })
@@ -448,12 +448,12 @@ describe("ThreadState", () => {
             ConfigProvider.make((path) =>
               path[0] === "SPINDLE_UNREADABLE"
                 ? Effect.fail(new ConfigProvider.SourceError({ message: "the configuration store is offline" }))
-                : Effect.succeed(path[0] === "SPINDLE_PRESENT" ? ConfigProvider.makeValue("present value") : undefined)
-            )
-          )
-        )
-      )
-    )
+                : Effect.succeed(path[0] === "SPINDLE_PRESENT" ? ConfigProvider.makeValue("present value") : undefined),
+            ),
+          ),
+        ),
+      ),
+    ),
   )
 
   // Only the read that a caller asks for rejects. A variable that a prompt declares and nobody reads must not fail
@@ -476,19 +476,19 @@ describe("ThreadState", () => {
               prompt: {
                 variables: [{ name: "SPINDLE_UNREADABLE", type: "text", required: false, description: "Never read" }],
               },
-            })
+            }),
           ),
           Layer.provideMerge(supervisorLayer(), inMemory),
           ConfigProvider.layer(
             ConfigProvider.make((path) =>
               path[0] === "SPINDLE_UNREADABLE"
                 ? Effect.fail(new ConfigProvider.SourceError({ message: "the configuration store is offline" }))
-                : Effect.undefined
-            )
-          )
-        )
-      )
-    )
+                : Effect.undefined,
+            ),
+          ),
+        ),
+      ),
+    ),
   )
 
   it("refuses an unknown message order and reads each legal order", async () => {
@@ -660,13 +660,13 @@ describe("ThreadState", () => {
             "invokeTool(noop, 42)": 0,
             "invokeTool(noop, [])": 0,
             "invokeTool(noop, text)": 0,
-          })
+          }),
         )
         expect(legal).toStrictEqual([
           { status: "success", result: "ok" },
           { status: "success", result: "ok" },
         ])
-      }
+      },
     )
   })
 
@@ -741,12 +741,12 @@ describe("ThreadState", () => {
                 hooks,
                 agent: { hooks: ["ctx_delivery"] },
                 prompt: { hooks: ["ctx_prompt"] },
-              })
+              }),
             ),
-            Layer.provideMerge(supervisorLayer(), inMemory)
-          )
-        )
+            Layer.provideMerge(supervisorLayer(), inMemory),
+          ),
+        ),
       )
-    }
+    },
   )
 })

@@ -21,7 +21,7 @@ export class Registry extends Service {
       Effect.gen(function* () {
         const [local, npm, api] = yield* Effect.all(
           [loadDirectory(root, importFile), packageDirs(root, "npm"), discoverEndpoints(root, importFile)],
-          { concurrency: 3 }
+          { concurrency: 3 },
         )
         const packed = yield* loadPackages(root, importFile, npm.directories)
         const found = [...local.definitions, ...packed.definitions]
@@ -47,7 +47,7 @@ export class Registry extends Service {
           endpoints,
           ...definitionIndex(definitions, packed.packages, issues, packed.declared),
         })
-      })
+      }),
     )
 }
 
@@ -74,8 +74,8 @@ const finishLoad = (source: Definition, result: Result.Result<unknown, LoadError
         source.file,
         [source.path, field].filter((part) => part !== "").join("."),
         `${source.kind} ${declared} has the ${origin} ${source.name}. Spindle finds it by its ${field}, ${declared}. Rename the ${origin} to match.`,
-        "warning"
-      )
+        "warning",
+      ),
     )
     return {
       ...source,
@@ -95,6 +95,6 @@ const importFile: ImportFile = (file, url) => {
     loadFailure(cause, file, "", "The file failed to load. ", describeImportFailure(cause))
   return url.pipe(
     Effect.mapError(failure),
-    Effect.flatMap((href) => readDefinition(file, (): Promise<Record<string, unknown>> => import(href.href), failure))
+    Effect.flatMap((href) => readDefinition(file, (): Promise<Record<string, unknown>> => import(href.href), failure)),
   )
 }

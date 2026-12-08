@@ -29,10 +29,10 @@ it.effect("a refused idle settlement reaches the sender without a second settlem
     Effect.provide(
       Layer.merge(
         registryOf(project({ provider: new ScriptedProvider([{ text: "done" }]) })),
-        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" }))))
-      )
-    )
-  )
+        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" })))),
+      ),
+    ),
+  ),
 )
 
 it.effect("refuses a stop during an abort hold and runs queued work when the tool returns", () => {
@@ -50,7 +50,7 @@ it.effect("refuses a stop during an abort hold and runs queued work when the too
     project({
       provider: new ScriptedProvider([{ toolCalls: [{ id: "1", name: "wait", arguments: {} }] }, { text: "resumed" }]),
       tools: { wait: tool },
-    })
+    }),
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -70,9 +70,9 @@ it.effect("refuses a stop during an abort hold and runs queued work when the too
     Effect.provide(
       Layer.merge(
         registry,
-        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-      )
-    )
+        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))),
+      ),
+    ),
   )
 })
 
@@ -115,9 +115,9 @@ it.effect("an exiting abort followed by a holding abort leaves queued work for t
     Effect.provide(
       Layer.merge(
         registryOf(project({ provider, tools: { wait } })),
-        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-      )
-    )
+        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))),
+      ),
+    ),
   )
 })
 
@@ -142,9 +142,9 @@ for (const mode of ["abort", "terminate", "abort after provider failure"] as con
                 await release.opened
                 return {}
               },
-            }
+            },
           ),
-        })
+        }),
       )
       const stores = Layer.effect(
         RunStore,
@@ -156,11 +156,11 @@ for (const mode of ["abort", "terminate", "abort after provider failure"] as con
                 .settle(...args)
                 .pipe(
                   Effect.tap(() =>
-                    Effect.flatMap(Scheduler.PreventSchedulerYield, (guarded) => Deferred.succeed(committed, guarded))
-                  )
+                    Effect.flatMap(Scheduler.PreventSchedulerYield, (guarded) => Deferred.succeed(committed, guarded)),
+                  ),
                 ),
-          })
-        )
+          }),
+        ),
       ).pipe(Layer.provideMerge(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))))
       yield* Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
@@ -187,9 +187,9 @@ for (const mode of ["abort", "terminate", "abort after provider failure"] as con
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", trace: [], modelCalls: [] })
       }).pipe(
         Effect.ensuring(Effect.sync(release.release)),
-        Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores)))
+        Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores))),
       )
-    })
+    }),
   )
 }
 
@@ -214,8 +214,8 @@ it.effect("a queue that repeatedly asks to continue without a delivery still let
             }
             return Effect.succeed("continue" as const)
           },
-        })
-      )
+        }),
+      ),
     ).pipe(Layer.provideMerge(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))))
     yield* Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -230,11 +230,11 @@ it.effect("a queue that repeatedly asks to continue without a delivery still let
       Effect.provide(
         Layer.merge(
           registryOf(project({ provider: new ScriptedProvider([]) })),
-          Layer.provideMerge(supervisorLayer(), stores)
-        )
-      )
+          Layer.provideMerge(supervisorLayer(), stores),
+        ),
+      ),
     )
-  })
+  }),
 )
 
 // M1c-4 rule 1: a sender whose entry is set aside as unreadable is told so, and is not told it was taken.
@@ -265,7 +265,7 @@ it.effect("a sender whose queued entry fails delivery learns that it was not del
       supervisor.send(id, "unreadable later", {
         onAdmitted: (seq) => Deferred.doneUnsafe(admitted, Effect.succeed(seq)),
         onWaiting: () => Effect.sync(waiting.release),
-      })
+      }),
     )
     const seq = yield* Deferred.await(admitted)
     yield* Effect.promise(() => waiting.opened)
@@ -281,9 +281,9 @@ it.effect("a sender whose queued entry fails delivery learns that it was not del
     Effect.provide(
       Layer.merge(
         registryOf(project({ provider, tools: { wait } })),
-        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" }))))
-      )
-    )
+        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" })))),
+      ),
+    ),
   )
 })
 
@@ -334,9 +334,9 @@ for (const [title, stop] of [
       Effect.provide(
         Layer.merge(
           registryOf(setup),
-          Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-        )
-      )
+          Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))),
+        ),
+      ),
     )
   })
 }
@@ -369,8 +369,8 @@ it.effect("a forceTurn from a delivery to a human expires before queued work con
                 id,
                 { kind: "message", message: { role: "user", content: "for prompt" } },
                 { holder: "waiting", flowId: "waiting" },
-                { kind: "external" }
-              )
+                { kind: "external" },
+              ),
             ).pipe(Effect.orDie)
           : Effect.void,
     })
@@ -482,7 +482,7 @@ it.live("rule 63: a missing handler with a queued tool ahead of the send returns
     expect(yield* RunStore.use((store) => store.queueLength(id))).toBe(2)
   }).pipe(
     Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
-    Effect.timeout("2 seconds")
+    Effect.timeout("2 seconds"),
   )
 })
 
@@ -498,7 +498,7 @@ it.live("rule 63: a rolled-back queue delivery makes no progress and returns its
     expect(yield* RunStore.use((store) => store.queueLength(id))).toBe(1)
   }).pipe(
     Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
-    Effect.timeout("2 seconds")
+    Effect.timeout("2 seconds"),
   )
 })
 
@@ -523,7 +523,7 @@ it.live("rule 63: a provider that stops before the drain is called once and leav
     expect(yield* RunStore.use((store) => store.queueLength(id))).toBe(1)
   }).pipe(
     Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
-    Effect.timeout("2 seconds")
+    Effect.timeout("2 seconds"),
   )
 })
 
@@ -547,8 +547,8 @@ it.live("rule 64: an exiting abort before the drain returns the abort and leaves
               }
               return yield* store.nextQueued(...args)
             }),
-        })
-      )
+        }),
+      ),
     ).pipe(Layer.provideMerge(inMemory))
     const { delivery, aborted, requests, pending } = yield* Effect.gen(function* () {
       const thread = yield* createThread("assistant")
@@ -563,7 +563,7 @@ it.live("rule 64: an exiting abort before the drain returns the abort and leaves
     }).pipe(
       Effect.ensuring(Effect.sync(releaseSetup.release)),
       Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), stores))),
-      Effect.timeout("2 seconds")
+      Effect.timeout("2 seconds"),
     )
     expect({
       aborted,
@@ -580,7 +580,7 @@ it.live("rule 64: an exiting abort before the drain returns the abort and leaves
       pending: 1,
       attempts: 1,
     })
-  })
+  }),
 )
 
 it.live("rule 65: a sender behind older aborted work receives the successor's delivery failure", () =>
@@ -627,7 +627,7 @@ it.live("rule 65: a sender behind older aborted work receives the successor's de
     }).pipe(
       Effect.ensuring(Effect.sync(releaseB.release)),
       Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
-      Effect.timeout("2 seconds")
+      Effect.timeout("2 seconds"),
     )
     expect({
       status: delivery.status.state,
@@ -638,7 +638,7 @@ it.live("rule 65: a sender behind older aborted work receives the successor's de
       statusReason: "step_error",
       outcomeReason: "step_error",
     })
-  })
+  }),
 )
 
 for (const [title, terminate] of [
@@ -672,7 +672,7 @@ for (const [title, terminate] of [
               queued.release()
               return resumeSender.opened
             }),
-        })
+        }),
       )
       yield* Effect.promise(() => queued.opened)
       releaseModel.release()
@@ -694,9 +694,9 @@ for (const [title, terminate] of [
         Effect.sync(() => {
           releaseModel.release()
           resumeSender.release()
-        })
+        }),
       ),
-      Effect.provide(Layer.merge(registryOf(project({ provider })), Layer.provideMerge(supervisorLayer(), inMemory)))
+      Effect.provide(Layer.merge(registryOf(project({ provider })), Layer.provideMerge(supervisorLayer(), inMemory))),
     )
   })
 }
@@ -726,16 +726,16 @@ it.effect(
       const first = yield* Effect.forkChild(supervisor.send(id, "first"))
       yield* Effect.promise(() => delivered.opened)
       const second = yield* Effect.forkChild(
-        supervisor.send(id, "second", { onWaiting: () => Effect.sync(queued.release) })
+        supervisor.send(id, "second", { onWaiting: () => Effect.sync(queued.release) }),
       )
       expect((yield* Fiber.join(first)).outcome).toMatchObject({ reason: "aborted", steps: 0 })
       expect((yield* Fiber.join(second)).outcome).toMatchObject({ reason: "stop_on_response", steps: 1 })
       expect(provider.requests).toHaveLength(1)
     }).pipe(
       Effect.ensuring(Effect.sync(queued.release)),
-      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
+      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
     )
-  }
+  },
 )
 
 it.effect("a stop requested on side A's turn-ending trace ends before preparing side B", () => {
@@ -803,7 +803,7 @@ it.effect(
               queued.release()
               return resumePeer.opened
             }),
-        })
+        }),
       )
       yield* Effect.promise(() => queued.opened)
       releaseFirst.release()
@@ -824,11 +824,11 @@ it.effect(
           releaseFirst.release()
           resumePeer.release()
           releaseTool.release()
-        })
+        }),
       ),
-      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
+      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
     )
-  }
+  },
 )
 
 it.live("a waiting send ignores a stale local execution whose flow_id does not match the running thread", () => {
@@ -862,7 +862,7 @@ it.live("a waiting send ignores a stale local execution whose flow_id does not m
     }
 
     const remote = yield* Effect.forkChild(
-      supB.send(id, "from B").pipe(Effect.provide(registryOf(project({ provider: providerB }))))
+      supB.send(id, "from B").pipe(Effect.provide(registryOf(project({ provider: providerB })))),
     )
     yield* Effect.promise(() => remoteStarted.opened)
 
@@ -875,7 +875,7 @@ it.live("a waiting send ignores a stale local execution whose flow_id does not m
             seenHolder = holder
             waiting.release()
           }),
-      })
+      }),
     )
     yield* Effect.promise(() => waiting.opened)
     releaseRemote.release()
@@ -891,10 +891,10 @@ it.live("a waiting send ignores a stale local execution whose flow_id does not m
       Effect.sync(() => {
         releaseMeta.release()
         releaseRemote.release()
-      })
+      }),
     ),
     Effect.provide(
-      Layer.merge(registryOf(project({ provider: providerA })), Layer.provideMerge(supervisorLayer(), inMemory))
-    )
+      Layer.merge(registryOf(project({ provider: providerA })), Layer.provideMerge(supervisorLayer(), inMemory)),
+    ),
   )
 })

@@ -179,7 +179,7 @@ const runPromptAndDeliveryHookInvoke = async (driver: RuntimeDriver) => {
       expect(toolResults(stored)).toEqual([])
       expect(stored.some((m) => m.tool_calls !== null)).toBe(false)
       expect(stored.find((m) => m.role === "system")?.content).toBe("leaked=[redacted]:[redacted]")
-    }
+    },
   )
 }
 
@@ -250,7 +250,7 @@ const runHandlerAgentHookInvoke = async (driver: RuntimeDriver) => {
       const stored = await session.messages(thread)
       expect(toolResults(stored)).toEqual([])
       expect(stored.some((m) => m.tool_calls !== null)).toBe(false)
-    }
+    },
   )
 }
 
@@ -437,7 +437,7 @@ const runHookValidationAndErrors = async (driver: RuntimeDriver) => {
         error: expect.stringContaining("stopped before the call started"),
       })
       expect(toolResults(await session.messages(thread))).toEqual([])
-    }
+    },
   )
 
   // Expired hook handle rejects invokeTool with HookExpired before lookup or execution.
@@ -469,7 +469,7 @@ const runHookValidationAndErrors = async (driver: RuntimeDriver) => {
       expect(expiredResult).toBe("HookExpired")
       expect(expiredToolRan).toBe(false)
     },
-    { hookTimeoutMs: 60 }
+    { hookTimeoutMs: 60 },
   )
 }
 
@@ -533,7 +533,7 @@ const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
         "bounce 8",
       ])
       expect(refusedTags).toEqual(["NestedWriteTooDeep"])
-    }
+    },
   )
 }
 

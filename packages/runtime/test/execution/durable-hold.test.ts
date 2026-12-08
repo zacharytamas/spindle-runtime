@@ -39,7 +39,7 @@ const stoppedTree = Effect.gen(function* () {
   yield* run.signal("SIGINT")
   yield* until(
     "first Ctrl-C acknowledged",
-    Effect.sync(() => run.err.some((line) => line.includes("Press Ctrl-C again")))
+    Effect.sync(() => run.err.some((line) => line.includes("Press Ctrl-C again"))),
   )
   const child = yield* Effect.gen(function* () {
     const child = yield* seedChild(id)
@@ -61,7 +61,7 @@ const scriptOwner = Effect.gen(function* () {
     JSON.stringify({
       responses: [{ text: "installed locally" }],
       repeat: true,
-    })
+    }),
   )
   const owner = yield* chat(gate, ["assistant", "--db", db, ...queueFixtureArgs, "--script", at("local.json")])
   const id = yield* threadOf(owner)
@@ -140,7 +140,7 @@ const checkScriptOwner = (ending: "orderly exit" | "process death") =>
               hold: (yield* row(id))?.work_held,
             },
           }
-        })
+        }),
       )
       if (ending === "orderly exit") {
         yield* owner.end
@@ -179,14 +179,14 @@ describe("durable tree hold", () => {
   it.live(
     "a foreign scanner leaves the stopped root's child queued until a human sends to the tree",
     resumeStoppedChild,
-    30_000
+    30_000,
   )
 
   for (const ending of ["orderly exit", "process death"] as const) {
     it.live(
       `a live --script tree refuses a foreign claim and is held after ${ending}`,
       () => checkScriptOwner(ending),
-      30_000
+      30_000,
     )
   }
 })

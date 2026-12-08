@@ -134,7 +134,7 @@ type RepairedResult = Pick<Message, "role" | "tool_status" | "content" | "attach
 // R1: a repaired call's parent-local references get the protections that a live insert gives them.
 const repairRefs = (
   repair: { readonly attachments?: readonly AttachmentRef[] | undefined },
-  secrets: ReadonlySet<string>
+  secrets: ReadonlySet<string>,
 ) => {
   const refs = repair.attachments?.flatMap((ref) => projectAttachment(ref, redactor(secrets)) ?? [])
   return refs?.length ? refs : undefined
@@ -172,7 +172,7 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
     sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
       start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
       run_since = ${status.since}, holder_id = NULL, flow_id = NULL WHERE id = ${threadId}`,
-    { session, failedStart, sessionId: row.session_id } satisfies Released
+    { session, failedStart, sessionId: row.session_id } satisfies Released,
   )
 }
 
@@ -202,13 +202,13 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
         // Rule C41: the gate reads the identity of every thread of the crossing, which gives the call's declarations.
         const identities = yield* identitiesAt(
           sql,
-          crossingThreads(threadId, (origin.kind === "handle" && origin.chain) || [])
+          crossingThreads(threadId, (origin.kind === "handle" && origin.chain) || []),
         )
         return { agentId: run.agent_id, terminated: run.terminated_at, identities }
       },
       sql.withTransaction,
       Effect.provideService(BeginTransaction, "BEGIN"),
-      unyielding
+      unyielding,
     ),
 
     // Design note rule C44: the liveness target code reads after its read, the gate's check without the identities.
@@ -216,7 +216,7 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
       (threadId: string, origin: WriteOrigin) => Effect.asVoid(held(threadId, origin)),
       sql.withTransaction,
       Effect.provideService(BeginTransaction, "BEGIN"),
-      unyielding
+      unyielding,
     ),
 
     // Design note rule C36: a crossing's identifier, refused with the full set before a synchronous member resolves it.
@@ -224,7 +224,7 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
       (origin: WriteOrigin, ...data: readonly unknown[]) => refuseHeld(sql, origin, Effect.succeed(data)),
       sql.withTransaction,
       Effect.provideService(BeginTransaction, "BEGIN"),
-      unyielding
+      unyielding,
     ),
 
     // Design note rule C38: before a relayed message write runs a target hook, it checks against the store what the fence of
@@ -239,7 +239,7 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
       },
       sql.withTransaction,
       Effect.provideService(BeginTransaction, "BEGIN"),
-      unyielding
+      unyielding,
     ),
 
     // Design note rules C36 and C43: the full set of a crossing, read where a value is stored or returned.
@@ -249,7 +249,7 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
       },
       sql.withTransaction,
       Effect.provideService(BeginTransaction, "BEGIN"),
-      unyielding
+      unyielding,
     ),
 
     // Design note rule C37: a direct run's result crosses back to its writer's thread. Its text is redacted with the full set,
@@ -288,7 +288,7 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
         return crossed
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
   }
 }
@@ -304,7 +304,7 @@ const ownTermination = (refusal: Effect.Success<ReturnType<Database["fence"]>>) 
 // here, so the caller cancels the local ones after the commit.
 const cascade = <E>(
   { sql, selectRun, fence }: Database,
-  settle: (threadId: string, row: RunRow) => Effect.Effect<unknown, E>
+  settle: (threadId: string, row: RunRow) => Effect.Effect<unknown, E>,
 ) =>
   Effect.fn("RunStore.terminate")(
     function* (
@@ -312,7 +312,7 @@ const cascade = <E>(
       origin: WriteOrigin,
       settled?: (threadId: string) => void,
       // Fix round 1, S2: each thread this call terminates, so the caller can end the target hooks it governs.
-      terminated?: (threadId: string, at: number) => void
+      terminated?: (threadId: string, at: number) => void,
     ) {
       const now = yield* nowMicros
       const run = yield* selectRun(threadId)
@@ -344,7 +344,7 @@ const cascade = <E>(
       return run.terminated_at ?? now
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // What a queue row stores: the entry and the new files of a message.
@@ -374,7 +374,7 @@ const rootFacts = (sql: SqlClient, threadId: string) =>
       scriptHolder: root?.script_holder ?? null,
       settings: root?.settings_json ?? null,
       settingsSeq: root?.settings_seq ?? null,
-    })
+    }),
   )
 
 // Server rule 23 and bootstrap fix round 2, F6: the root that a claim of this thread would read, for work outside one.
@@ -392,7 +392,7 @@ const holdTrees = (sql: SqlClient) =>
         r.settings_seq FROM threads t JOIN threads r ON r.id = t.root_id WHERE ${sql.in("t.id", threadIds)}`
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // How a claim starts its thread: a direct run, which starts no obligation, an ordinary start, an ordinary start whose
@@ -451,7 +451,7 @@ const admissions = (db: Database) => {
       given: readonly PendingFile[] = [],
       wake = false,
       // Server rule 23: a human send stores its settings on its tree's root and clears the tree's hold.
-      human?: HumanSend
+      human?: HumanSend,
     ) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
@@ -473,7 +473,7 @@ const admissions = (db: Database) => {
           threadId,
           { content: message.content, attachments: listed.filter(isAttachmentRef) },
           files,
-          { redact }
+          { redact },
         )
         const content = kept.content ?? ""
         admitted = {
@@ -504,7 +504,7 @@ const admissions = (db: Database) => {
       return { queued, claimed, root: root?.id }
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
   return { claimRun, admit }
 }
@@ -519,7 +519,7 @@ export const makeRunStore = (db: Database) => {
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
       sql`SELECT 1 FROM queue WHERE ${pendingIn(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
-      (rows) => rows.length > 0
+      (rows) => rows.length > 0,
     )
   const queueDisposition = Effect.fn("RunStore.queueDisposition")(function* (threadId: string, seq: number) {
     const [row] = yield* sql<{ disposition: "pending" | "failed_delivery" }>`
@@ -533,7 +533,7 @@ export const makeRunStore = (db: Database) => {
   const keptRepair = (
     threadId: string,
     message: RepairedResult,
-    redact: (text: string) => string
+    redact: (text: string) => string,
   ): Effect.Effect<RepairedResult, SqlError> =>
     message.attachments?.length
       ? writeRefs(threadId, { content: message.content, attachments: message.attachments }, [], { redact }).pipe(
@@ -545,7 +545,7 @@ export const makeRunStore = (db: Database) => {
             },
             // A repair writes no pending file, so no file metadata can fail to encode.
             ValueNotJson: Effect.die,
-          })
+          }),
         )
       : Effect.succeed(message)
   // Ownership decision 4 and review R9: a wait's answer repairs its call with the text the parent's own classification
@@ -599,7 +599,7 @@ export const makeRunStore = (db: Database) => {
                 parent_id: text(caller.parent_id),
                 depth: caller.depth,
               },
-              { attachments: repair?.attachments ? JSON.stringify(repair.attachments) : null, metadata: "{}" }
+              { attachments: repair?.attachments ? JSON.stringify(repair.attachments) : null, metadata: "{}" },
             ),
           })}`
         }
@@ -614,7 +614,7 @@ export const makeRunStore = (db: Database) => {
     closing: string,
     tookEntry = false,
     direct?: DirectSettlement,
-    facts: SessionFacts = {}
+    facts: SessionFacts = {},
   ) =>
     Effect.gen(function* () {
       const now = yield* nowMicros
@@ -669,13 +669,13 @@ export const makeRunStore = (db: Database) => {
   const removeUnclaimed = (row: HolderRow) =>
     Effect.andThen(
       holdScripted(row.holder_id),
-      sql`DELETE FROM holders WHERE id = ${row.holder_id} AND pid = ${row.pid} AND ${unclaimed}`
+      sql`DELETE FROM holders WHERE id = ${row.holder_id} AND pid = ${row.pid} AND ${unclaimed}`,
     ).pipe(
       // A constraint can keep the row. Recovery must still release the thread, and the poll can retry deletion.
       Effect.catchIf(
         (error) => error.reason._tag === "ConstraintError",
-        () => Effect.void
-      )
+        () => Effect.void,
+      ),
     )
 
   const settleLost = (threadId: string, row: RunRow & HolderRow, dead: boolean, delivered?: Woke) =>
@@ -689,7 +689,7 @@ export const makeRunStore = (db: Database) => {
 
   return {
     terminate: cascade(db, (threadId, row) =>
-      settleWith(threadId, row, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated)
+      settleWith(threadId, row, { type: "settle", state: "idle", reason: "aborted" }, CLOSING.terminated),
     ),
 
     admit,
@@ -698,7 +698,7 @@ export const makeRunStore = (db: Database) => {
       function* (
         threadId: string,
         claim: Claim,
-        after?: { seq: number; flowId: string | null } | { watermark: number }
+        after?: { seq: number; flowId: string | null } | { watermark: number },
       ) {
         if (after && "seq" in after) {
           const [eligible] = yield* sql`SELECT 1 FROM waiting_senders WHERE seq = ${after.seq}
@@ -717,7 +717,7 @@ export const makeRunStore = (db: Database) => {
         )
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     claimDirect: Effect.fn("RunStore.claimDirect")(
@@ -736,7 +736,7 @@ export const makeRunStore = (db: Database) => {
         return last?.watermark ?? 0
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     // Ownership decision 6: claims a thread that is at rest and holds a start obligation, which this read proves.
@@ -747,7 +747,7 @@ export const makeRunStore = (db: Database) => {
         return row !== undefined && (yield* claimRun(threadId, row, claim, yield* nowMicros, "obliged"))
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     // The threads that hold a start obligation and no live run, in the tree that holds threadId, or with null in the
@@ -766,9 +766,9 @@ export const makeRunStore = (db: Database) => {
             : sql<{ id: string }>`WITH RECURSIVE tree(id) AS (SELECT root_id FROM threads WHERE id = ${threadId}
                 UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
               SELECT t.id FROM tree JOIN threads t ON t.id = tree.id WHERE ${startable(holder)}`,
-          (rows) => rows.map((row) => row.id)
+          (rows) => rows.map((row) => row.id),
         ),
-      unyielding
+      unyielding,
     ),
 
     holdTrees: holdTrees(sql),
@@ -802,7 +802,7 @@ export const makeRunStore = (db: Database) => {
       },
       sql.withTransaction,
       Effect.provideService(BeginTransaction, "BEGIN"),
-      unyielding
+      unyielding,
     ),
 
     // Ownership decision 7: after_thread_created ran for the child under this flow.
@@ -815,7 +815,7 @@ export const makeRunStore = (db: Database) => {
         yield* sql`UPDATE threads SET initialized_at = ${yield* nowMicros} WHERE id = ${threadId}`
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     consumeQueued: Effect.fn("RunStore.consumeQueued")(
@@ -832,7 +832,7 @@ export const makeRunStore = (db: Database) => {
         yield* takePart(threadId, origin.flowId)
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     advanceDelivery: Effect.fn("RunStore.advanceDelivery")(
@@ -863,7 +863,7 @@ export const makeRunStore = (db: Database) => {
         return null
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     completeTurn: Effect.fn("RunStore.completeTurn")(function* (threadId: string, flowId: string, needBoundary = true) {
@@ -920,7 +920,7 @@ export const makeRunStore = (db: Database) => {
     }, unyielding),
     releaseSender: Effect.fn("RunStore.releaseSender")(
       (seq: number, holder: string) => sql`DELETE FROM waiting_senders WHERE seq = ${seq} AND holder_id = ${holder}`,
-      unyielding
+      unyielding,
     ),
     isQueued: (threadId: string, seq: number) =>
       Effect.map(queueDisposition(threadId, seq), (disposition) => disposition === "pending"),
@@ -929,7 +929,7 @@ export const makeRunStore = (db: Database) => {
       (threadId: string) => sql<Pick<QueueRow, "kind" | "queued_at"> & { seq: string }>`
         SELECT CAST(seq AS TEXT) AS seq, kind, queued_at FROM queue WHERE thread_id = ${threadId} AND disposition = 'failed_delivery'
         ORDER BY queue.seq`,
-      unyielding
+      unyielding,
     ),
 
     discardFailed: Effect.fn("RunStore.discardFailed")(
@@ -944,7 +944,7 @@ export const makeRunStore = (db: Database) => {
         return removed?.kind
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     nextQueued: Effect.fn("RunStore.nextQueued")(function* (threadId: string, origin: { readonly flowId: string }) {
@@ -970,7 +970,7 @@ export const makeRunStore = (db: Database) => {
               yield* wait.endDelivery(threadId, row.seq, failedDeliveryText(threadId))
             }
             return marked
-          })
+          }),
         )
         if (!changed.length) {
           return undefined
@@ -984,9 +984,9 @@ export const makeRunStore = (db: Database) => {
           sql<{
             count: number
           }>`SELECT count(*) AS count FROM queue WHERE ${pendingIn(sql, threadId)}`,
-          (rows) => rows[0]?.count ?? 0
+          (rows) => rows[0]?.count ?? 0,
         ),
-      unyielding
+      unyielding,
     ),
 
     settle: Effect.fn("RunStore.settle")(
@@ -1001,7 +1001,7 @@ export const makeRunStore = (db: Database) => {
           readonly settleOnly?: boolean
           readonly atCap?: boolean
           readonly closing: string
-        } & SessionFacts
+        } & SessionFacts,
       ) {
         const [row] = yield* runRows(threadId)
         if (row === undefined || row.flow_id !== origin.flowId || row.run_state !== "running") {
@@ -1021,7 +1021,7 @@ export const makeRunStore = (db: Database) => {
               options.closing,
               options.tookEntry,
               undefined,
-              options
+              options,
             )
             return "capped" as const
           }
@@ -1033,19 +1033,19 @@ export const makeRunStore = (db: Database) => {
           options.closing,
           options.tookEntry,
           options.direct,
-          options
+          options,
         )
         return "settled" as const
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     recoverLost: (threadId?: string, delivered?: Woke) =>
       Effect.gen(function* () {
         const candidates = heldRows<RunRow & { id: string }>(
           `id, ${runColumns}`,
-          sql.and([running, ...(threadId === undefined ? [] : [sql`id = ${threadId}`])])
+          sql.and([running, ...(threadId === undefined ? [] : [sql`id = ${threadId}`])]),
         )
         const ids = new Set<string | null>()
         for (const row of yield* candidates) {
@@ -1067,7 +1067,7 @@ export const makeRunStore = (db: Database) => {
               recovered.push(row.id)
             }
             return recovered
-          })
+          }),
         )
       }).pipe(Effect.withSpan("RunStore.recoverLost"), unyielding),
 
@@ -1077,8 +1077,8 @@ export const makeRunStore = (db: Database) => {
           threadId,
           yield* heldRows<ThreadRow & RunRow>(
             `${threadColumns}, flow_id, revision, session_flow, session_id`,
-            sql`id = ${threadId}`
-          )
+            sql`id = ${threadId}`,
+          ),
         )
         const thread = toThread(row)
         if (row.run_state !== "running") {
@@ -1095,7 +1095,7 @@ export const makeRunStore = (db: Database) => {
           : { kind: "recovered", thread: settled, pid: row.pid }
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     pruneHolders: Effect.fn("RunStore.pruneHolders")(function* () {
@@ -1107,7 +1107,7 @@ export const makeRunStore = (db: Database) => {
               if (yield* lost(row)) {
                 yield* removeUnclaimed(row)
               }
-            })
+            }),
           )
         }
       }
@@ -1126,15 +1126,15 @@ export const makeRunStore = (db: Database) => {
             Effect.gen(function* () {
               yield* Effect.ignore(
                 sql.withTransaction(
-                  Effect.andThen(holdScripted(holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`)
-                )
+                  Effect.andThen(holdScripted(holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`),
+                ),
               )
               if (holder.pid === processId) {
                 localHolders.delete(holder.id)
               }
-            })
+            }),
         ),
-      unyielding
+      unyielding,
     ),
 
     holderOf: Effect.fn("RunStore.holderOf")(function* (threadId: string) {
@@ -1149,9 +1149,9 @@ export const makeRunStore = (db: Database) => {
         Effect.map(
           sql<{ id: string; flow_id: string }>`
             SELECT id, flow_id FROM threads WHERE ${running} AND holder_id = ${holderId}`,
-          (rows) => new Map(rows.map((row) => [row.id, row.flow_id]))
+          (rows) => new Map(rows.map((row) => [row.id, row.flow_id])),
         ),
-      unyielding
+      unyielding,
     ),
   }
 }

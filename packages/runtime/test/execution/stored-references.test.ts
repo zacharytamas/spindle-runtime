@@ -122,7 +122,7 @@ describe("Stored attachment references", () => {
       await other.writeFile(missing.path, "x", "text/plain")
       const state = await session.state(thread)
       await expect(
-        state.queueMessage({ role: "assistant", content: "report", attachments: [missing] })
+        state.queueMessage({ role: "assistant", content: "report", attachments: [missing] }),
       ).rejects.toMatchObject(refusal(missing.path))
       await expect(session.inspect(thread)).resolves.toMatchObject({ queue: [], messages: [], claim: null })
     })
@@ -135,7 +135,7 @@ describe("Stored attachment references", () => {
       async (session, thread) => {
         await expect(inject(await session.state(thread))).rejects.toMatchObject(refusal(missing.path))
         await expect(session.messages(thread)).resolves.toStrictEqual([])
-      }
+      },
     )
   })
 
@@ -148,7 +148,7 @@ describe("Stored attachment references", () => {
         await state.mkdirFile(missing.path)
         await expect(inject(state)).rejects.toMatchObject(refusal(missing.path))
         await expect(session.messages(thread)).resolves.toStrictEqual([])
-      }
+      },
     )
   })
 
@@ -268,7 +268,7 @@ describe("Stored attachment references", () => {
         expect(result.attachments?.map((ref) => ref.mimeType)).toStrictEqual(["application/octet-stream"])
         expect(holding([await session.messages(thread), provider.requests], secret)).toStrictEqual([])
       },
-      { instanceEnv: { MARK: secret } }
+      { instanceEnv: { MARK: secret } },
     )
   })
 
@@ -311,7 +311,7 @@ describe("Stored attachment references", () => {
         expect(result.content).toContain(secretNote)
         expect(holding([await session.messages(thread), provider.requests], secretDir)).toStrictEqual([])
       },
-      { instanceEnv: { MARK: secretDir } }
+      { instanceEnv: { MARK: secretDir } },
     )
   })
 

@@ -20,7 +20,7 @@ const Response = Schema.Struct({
       code: Schema.optionalKey(ProviderErrorCodeSchema),
       statusCode: Schema.optionalKey(Schema.Finite),
       retryAfter: Schema.optionalKey(Schema.Finite),
-    })
+    }),
   ),
 })
 
@@ -54,7 +54,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
     if (response === undefined) {
       throw new ProviderError(
         `The script has no response left for request ${index + 1}${keyed ? ` of model ${model}` : ""}`,
-        "invalid_request"
+        "invalid_request",
       )
     }
     if (response.error !== undefined) {
@@ -63,7 +63,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
         response.error.code ?? "unknown",
         response.error.statusCode,
         response.error.retryAfter,
-        { origin: "provider:script" }
+        { origin: "provider:script" },
       )
     }
     if (response.chunks !== undefined) {
@@ -81,7 +81,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
       const id = call.id ?? `call_${calls}`
       chunks.push(
         { type: "tool-call-start", id, name: call.name },
-        { type: "tool-call-delta", id, argumentsDelta: JSON.stringify(call.arguments) }
+        { type: "tool-call-delta", id, argumentsDelta: JSON.stringify(call.arguments) },
       )
       chunks.push({ type: "tool-call-done", id, arguments: { ...call.arguments } })
     }

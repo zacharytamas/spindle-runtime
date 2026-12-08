@@ -10,7 +10,7 @@ import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const memoryBinding = () =>
   SqlClient.use((sql) => Effect.map(sql<{ key_id: string }>`SELECT key_id FROM binding`, ([row]) => row?.key_id)).pipe(
-    Effect.provide(storeAt(":memory:"))
+    Effect.provide(storeAt(":memory:")),
   )
 
 Effect.gen(function* () {
@@ -36,13 +36,13 @@ Effect.gen(function* () {
         yield* store.setEnv(id, "TOKEN", "from peer", "secret", external)
       }
       return row?.value
-    }).pipe(Effect.provide(openDatabase(db, snapshot.settings)))
+    }).pipe(Effect.provide(openDatabase(db, snapshot.settings))),
   )
   yield* Console.log(
     JSON.stringify(
       Result.isFailure(result)
         ? { runtime: platformName, error: result.failure._tag, message: result.failure.message }
-        : { runtime: platformName, value: result.success }
-    )
+        : { runtime: platformName, value: result.success },
+    ),
   )
 }).pipe(Effect.provide(PlatformLive), runMain)

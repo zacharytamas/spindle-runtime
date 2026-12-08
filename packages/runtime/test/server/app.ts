@@ -26,7 +26,7 @@ export const appLayer = (logs: string[] = []) =>
   layer({}, { scanScope: "database" }).pipe(
     Layer.provideMerge(Layer.merge(inMemory, Registry.layer(fixture))),
     Layer.provideMerge(PlatformLive),
-    Layer.provideMerge(Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))]))
+    Layer.provideMerge(Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))])),
   )
 
 type Requirements = Services | HttpServerRequest.HttpServerRequest | Scope.Scope
@@ -35,10 +35,10 @@ type App = Effect.Effect<HttpServerResponse.HttpServerResponse, never, Requireme
 export const open = Effect.fn(function* (options: Options = {}, agentId = "assistant") {
   const { id } = yield* ThreadStore.use((store) => store.createThread({ agentId }))
   const { requestApp }: { requestApp: (options: Options) => App } = yield* Effect.promise(
-    () => import("#runtime/server/request.ts")
+    () => import("#runtime/server/request.ts"),
   )
   const handle = HttpEffect.toWebHandlerWith<Services, Requirements>(yield* Effect.context<Services>())(
-    requestApp(options)
+    requestApp(options),
   )
   const base = `http://test${options.prefix ?? ""}/threads/`
   const send = (path: string, init?: RequestInit) => Effect.promise(() => handle(new Request(base + path, init)))

@@ -53,7 +53,7 @@ const validatedParent = () => {
     },
   })
   const prompts = (base.setup.prompts ?? []).map((prompt) =>
-    definePrompt({ ...prompt, requiredSchema: z.object({ topic }) })
+    definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }),
   )
   return { entered, release, provider: base.provider, setup: { ...base.setup, prompts } }
 }
@@ -117,12 +117,12 @@ const pausedSecondSend = (committed: ReturnType<typeof gate>, resume: ReturnType
             args[7] !== undefined && ++sends === 2
               ? Effect.andThen(
                   Effect.sync(committed.release),
-                  Effect.promise(() => resume.opened)
+                  Effect.promise(() => resume.opened),
                 )
-              : Effect.void
+              : Effect.void,
           ),
       })
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
 
 describe("quality review, the durable stop", () => {

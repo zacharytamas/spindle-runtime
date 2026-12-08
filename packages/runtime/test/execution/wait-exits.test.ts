@@ -84,9 +84,9 @@ for (const [stepCap, abort] of [
       }).pipe(
         Effect.ensuring(Effect.sync(leave.release)),
         Effect.provide(Layer.merge(registry, Layer.provideMerge(layer, inMemory))),
-        Effect.timeout("5 seconds")
+        Effect.timeout("5 seconds"),
       )
-    }
+    },
   )
 }
 
@@ -97,7 +97,7 @@ it.live("delivers no queued work and calls no model when the supervisor closes d
     const scope = yield* Scope.make()
     const running = yield* Layer.buildWithScope(
       Layer.merge(registry, layer).pipe(Layer.provide(Layer.succeedContext(stores))),
-      scope
+      scope,
     )
     const { id } = yield* start.pipe(Effect.provideContext(running), Effect.provideContext(stores))
     const closed = yield* Effect.forkDetach(Scope.close(scope, Exit.void))

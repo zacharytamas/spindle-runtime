@@ -26,7 +26,7 @@ export const attachmentRefs = Effect.fnUntraced(function* (
   threadId: string,
   origin: WriteOrigin,
   entry: SubpromptConfig | undefined,
-  input: Readonly<Record<string, unknown>>
+  input: Readonly<Record<string, unknown>>,
 ) {
   const refs: AttachmentRef[] = []
   if (entry?.initAttachmentsProperty === undefined) {
@@ -52,7 +52,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
   target: Loaded<AgentDefinition>,
   entry: ToolEntry | undefined,
   input: unknown,
-  onExecute?: () => void
+  onExecute?: () => void,
 ) {
   const run = context.execution
   if (run.waitingOn !== undefined) {
@@ -110,14 +110,14 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       yield* renderSystemPrompt(
         active,
         promptSecrets(active, secrets),
-        creation ? { ...(validated ?? args), ...creation } : validated
+        creation ? { ...(validated ?? args), ...creation } : validated,
       )
     }
     const attachments = yield* attachmentRefs(
       context.thread.id,
       { kind: "flow", flowId: run.flowId },
       entry,
-      validated ?? args
+      validated ?? args,
     )
     if (expired()) {
       return undefined
@@ -140,9 +140,9 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
           crossing.call,
           store.transaction(
             Effect.flatMap(crossing.stores(args), (allowed) =>
-              allowed ? Effect.as(commit, true) : Effect.succeed(false)
-            )
-          )
+              allowed ? Effect.as(commit, true) : Effect.succeed(false),
+            ),
+          ),
         )
       : Effect.as(commit, true)
     const done = yield* committed.pipe(
@@ -163,10 +163,10 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
             previous: run.turns.retire(),
           }
           onExecute?.()
-        })
+        }),
       ),
       Effect.uninterruptible,
-      run.turns.transferLock.withPermits(1)
+      run.turns.transferLock.withPermits(1),
     )
     if (!done) {
       return undefined
@@ -181,8 +181,8 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
       work,
       context.toolTimeout?.(target.qualifiedName) ?? Duration.infinity,
       () => new SetupError({ message: `Handoff to ${target.qualifiedName} timed out` }),
-      context.scope
-    )
+      context.scope,
+    ),
   )
   if (Result.isSuccess(outcome)) {
     return outcome.success

@@ -169,7 +169,7 @@ describe("Session tools (M2b-4)", () => {
 
         expect(providerB.requests).toHaveLength(0)
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -385,7 +385,7 @@ describe("Session tools (M2b-4)", () => {
             },
           ],
         },
-        { logs }
+        { logs },
       )
 
       return Effect.gen(function* () {
@@ -427,17 +427,17 @@ describe("Session tools (M2b-4)", () => {
         const statusSurface = {
           outcome: outcomeSurface(statusRes.outcome),
           observed: observed.filter(
-            (e) => e.type !== "request" && (e.type !== "message" || e.message.tool_calls === null)
+            (e) => e.type !== "request" && (e.type !== "message" || e.message.tool_calls === null),
           ),
           nonCallMessages,
         }
         expect(holding(statusSurface, "phase-sync [redacted]").length).toBeGreaterThan(0)
         expect(holding(statusSurface, "unrelated-status-extra")).toStrictEqual([])
         expect(
-          holding({ statusSurface, observed, requests: localStatusProvider.requests }, secretStatus)
+          holding({ statusSurface, observed, requests: localStatusProvider.requests }, secretStatus),
         ).toStrictEqual([])
         const replay = localStatusProvider.requests[1]?.messages.flatMap((message) =>
-          "toolCalls" in message ? (message.toolCalls ?? []) : []
+          "toolCalls" in message ? (message.toolCalls ?? []) : [],
         )
         expect(replay?.[0]?.arguments).toStrictEqual({
           status: "phase-sync [redacted]",
@@ -464,7 +464,7 @@ describe("Session tools (M2b-4)", () => {
         expect(holding(outcomeSurface(pFailRes.outcome), "packed-fail [redacted]").length).toBeGreaterThan(0)
         expect(holding(pFailRes.outcome, secretFail)).toStrictEqual([])
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -717,7 +717,7 @@ describe("Session tools (M2b-4)", () => {
         expect(scopedProviderB.requests).toHaveLength(2)
         expect(scopedProviderA.requests).toHaveLength(2)
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -860,6 +860,6 @@ describe("Session tools (M2b-4)", () => {
         const dFail3 = yield* sendMessage(tFail.id, "after-fail-2")
         expect(dFail3.outcome).toMatchObject({ status: "idle", reason: "max_session_turns" })
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 })

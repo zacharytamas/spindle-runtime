@@ -60,7 +60,7 @@ export const using = async <A>(
   driver: RuntimeDriver,
   setup: Setup,
   body: (session: RuntimeSession, thread: string) => Promise<A>,
-  options?: LoadOptions
+  options?: LoadOptions,
 ): Promise<A> => {
   const session = await driver.load(project(setup), options)
   try {
@@ -77,7 +77,7 @@ export const usingPeer = async (
   driver: RuntimeDriver,
   setup: Setup,
   body: (session: RuntimeSession, thread: string, peer: RuntimeSession) => Promise<void>,
-  options: LoadOptions = {}
+  options: LoadOptions = {},
 ) => {
   const session = await driver.load(project(setup), options)
   const peer = await session.peer()

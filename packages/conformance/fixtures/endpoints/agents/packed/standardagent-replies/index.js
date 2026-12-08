@@ -62,13 +62,13 @@ export const threadEndpoints = {
             const call = (name) =>
               target.scheduleEffect(name, { key: crypto.randomUUID() }, 100_000).then(
                 () => "scheduled",
-                (error) => error._tag
+                (error) => error._tag,
               )
             return { local: await call("alarm"), qualified: await call("replies/alarm") }
           }
         }
       },
-      { access: "public" }
+      { access: "public" },
     ),
 }
 

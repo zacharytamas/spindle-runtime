@@ -20,7 +20,7 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 const askerWith = (
   base: ReturnType<typeof treeSetup>,
   field: "sideA" | "env",
-  get: (asker: AgentDefinition) => unknown
+  get: (asker: AgentDefinition) => unknown,
 ) =>
   (base.setup.agents ?? []).map((agent) => {
     if (agent.name !== "asker") {
@@ -40,7 +40,7 @@ it.effect("regression 2 rule C18 a relayed env read returns the public default t
           ...prompt,
           variables: [{ name: "RECHECK_CITY", type: "text", required: false, description: "City" }],
         })
-      : prompt
+      : prompt,
   )
   return Effect.gen(function* () {
     const root = yield* createThread("assistant")
@@ -65,7 +65,7 @@ it.effect("finding 3 rule C18 a getter-supplied side with a missing tool keeps i
           tools: ["retired_tool"],
           variables: [{ name: "CITY", type: "secret", required: false, description: "City" }],
         })
-      : prompt
+      : prompt,
   )
   return Effect.gen(function* () {
     const root = yield* createThread("assistant")
@@ -81,14 +81,14 @@ it.effect("regression 3 rule C1 a schema loaded through a handle keeps its descr
   const base = treeSetup()
   const registered = z.object({ topic: z.string().describe("A topic") }).describe("A research request")
   const prompts = (base.setup.prompts ?? []).map((prompt) =>
-    prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: registered }) : prompt
+    prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: registered }) : prompt,
   )
   return Effect.gen(function* () {
     const root = yield* createThread("assistant")
     const child = yield* seedChild(root.id)
     const state = yield* stateAtRest(root.id)
     const loaded = yield* Effect.promise(async () =>
-      (await childHandle(state, child.id)).loadPrompt<{ requiredSchema: z.ZodType }>("researcher")
+      (await childHandle(state, child.id)).loadPrompt<{ requiredSchema: z.ZodType }>("researcher"),
     )
     expect(z.toJSONSchema(loaded.requiredSchema)).toStrictEqual(z.toJSONSchema(registered))
     expect(z.toJSONSchema(loaded.requiredSchema)).toMatchObject({ description: "A research request" })
@@ -105,8 +105,8 @@ const holdConnection = Effect.gen(function* () {
       Effect.promise(async () => {
         held.release()
         await release.opened
-      })
-    )
+      }),
+    ),
   )
   yield* Effect.promise(() => held.opened)
   return { release: Effect.andThen(Effect.sync(release.release), Fiber.join(fiber)) }
@@ -137,7 +137,7 @@ it.effect(
     })
     const base = treeSetup()
     const agents = (base.setup.agents ?? []).map((agent) =>
-      agent.name === "asker" ? defineAgent({ ...agent, hooks: ["read_language"] }) : agent
+      agent.name === "asker" ? defineAgent({ ...agent, hooks: ["read_language"] }) : agent,
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -158,7 +158,7 @@ it.effect(
         queued: yield* sql`SELECT seq FROM queue WHERE thread_id = ${ref}`,
       }).toStrictEqual({ initialized: true, failed: null, queued: [] })
     }).pipe(Effect.provide(makeLayer({ ...base.setup, agents, hooks: [read] })))
-  }
+  },
 )
 
 it.effect(
@@ -181,7 +181,7 @@ it.effect(
           try {
             return Promise.resolve(call()).then(
               () => [key, "answered"] as [string, string],
-              (error: Error) => [key, error.message] as [string, string]
+              (error: Error) => [key, error.message] as [string, string],
             )
           } catch (error) {
             return Promise.resolve([key, (error as Error).message] as [string, string])
@@ -197,7 +197,7 @@ it.effect(
       const answers = yield* Effect.promise(() => Promise.all(outcomes))
       expect(answers.length).toBeGreaterThan(30)
       expect(answers.filter(([, message]) => message === asyncRunSync)).toStrictEqual([])
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect(
@@ -235,9 +235,11 @@ it.effect(
       expect(warnings).toStrictEqual(["older command"])
     }).pipe(
       as("supervisor default"),
-      Effect.provide(Layer.merge(routed, treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer))
+      Effect.provide(
+        Layer.merge(routed, treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer),
+      ),
     )
-  }
+  },
 )
 
 it.effect(
@@ -263,16 +265,16 @@ it.effect(
           [{ nested: faulty }, faulty].map((metadata) =>
             handle.queueMessage({ role: "user", content: "sample", metadata }).then(
               () => ({ _tag: "written" }),
-              (error: { _tag?: string; message: string; path?: string; found?: string }) => error
-            )
-          )
-        )
+              (error: { _tag?: string; message: string; path?: string; found?: string }) => error,
+            ),
+          ),
+        ),
       )
       expect(errors.map((error) => error._tag)).toStrictEqual(["ValueNotJson", "ValueNotJson"])
       expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toStrictEqual([])
       expect(reads).toBe(2)
     }).pipe(Effect.provide(treeSetup().layer))
-  }
+  },
 )
 
 it.effect(
@@ -298,15 +300,15 @@ it.effect(
           ["metadata", "content", "role"].map((field) =>
             handle.queueMessage(throwing(field) as never).then(
               () => ({ _tag: "written" }),
-              (error: { _tag?: string }) => error
-            )
-          )
-        )
+              (error: { _tag?: string }) => error,
+            ),
+          ),
+        ),
       )
       expect(errors.map((error) => error._tag)).toStrictEqual(["ValueNotJson", "ValueNotJson", "ValueNotJson"])
       expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
-  }
+  },
 )
 
 it.effect(
@@ -321,7 +323,7 @@ it.effect(
         side: {
           subagents: [{ agent: "researcher", initUserMessageProperty: "topic", description: `About ${secret}` }],
         },
-      }
+      },
     )
     const prompts = (base.setup.prompts ?? []).map((prompt) =>
       prompt.name === "researcher"
@@ -332,10 +334,10 @@ it.effect(
               await finishValidation.opened
             }),
           })
-        : prompt
+        : prompt,
     )
     const agents = (base.setup.agents ?? []).map((agent) =>
-      agent.name === "researcher" ? defineAgent({ ...agent, title: `Researcher for ${secret}` }) : agent
+      agent.name === "researcher" ? defineAgent({ ...agent, title: `Researcher for ${secret}` }) : agent,
     )
     return Effect.gen(function* () {
       const root = yield* createThread("assistant")
@@ -348,8 +350,8 @@ it.effect(
             agent: "researcher",
             name: "case",
             arguments: { topic: `tides ${secret}` },
-          })
-        )
+          }),
+        ),
       )
       yield* Effect.promise(() => validating.opened)
       const { release } = yield* holdConnection
@@ -377,7 +379,7 @@ it.effect(
         first: "tides [redacted]",
       })
     }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts, agents })))
-  }
+  },
 )
 
 // A synchronous member's throw, read outside the Effect generator.
@@ -404,5 +406,5 @@ it.effect("rule C9 a queueTool that throws while another transaction holds the c
     yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(thrown).toMatchObject({ message: asyncRunSync })
     expect(yield* sql`SELECT seq FROM queued`).toStrictEqual([])
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )

@@ -20,7 +20,7 @@ const loadDefault = Effect.fn(function* (
   kind: Kind,
   file: string,
   module: ReturnType<ImportFile>,
-  exists: Effect.Effect<boolean>
+  exists: Effect.Effect<boolean>,
 ) {
   const result = yield* Effect.result(module)
   if (Result.isFailure(result)) {
@@ -64,7 +64,7 @@ export const loadDirectory = Effect.fn("loadDirectory")(function* (root: string,
       const entries = (yield* exists(dir)) ? yield* Effect.result(fs.readDirectory(dir)) : Result.succeed([])
       return { kind, dir, entries }
     }),
-    { concurrency: KINDS.length }
+    { concurrency: KINDS.length },
   )
   for (const { kind, dir, entries } of directories) {
     if (Result.isFailure(entries)) {

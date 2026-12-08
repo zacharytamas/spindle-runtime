@@ -102,7 +102,7 @@ const sideScope = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition, "agent">,
   config: SideConfig | undefined,
   sides: readonly DeclaredTurn[],
-  shared: Secrets
+  shared: Secrets,
 ) {
   const prompt = typeof config?.prompt === "string" ? yield* lookup("prompt", config.prompt, agent) : undefined
   const turn = sides.find((side) => side.prompt.qualifiedName === prompt?.qualifiedName)
@@ -117,7 +117,7 @@ const immediateAgent = Effect.fnUntraced(function* (
   parent: Parent,
   { name, declared }: Relationship,
   scope: EnvScope,
-  secrets: Secrets
+  secrets: Secrets,
 ) {
   if (!declared.immediate) {
     return undefined
@@ -144,7 +144,7 @@ const independentOf = Effect.fnUntraced(function* (
   parent: Parent,
   variable: string,
   found: { readonly value: string; readonly secret: boolean; readonly fromInstance: boolean },
-  transfers: readonly Transfer[]
+  transfers: readonly Transfer[],
 ) {
   const rows = [...(parent.named ?? []), ...parent.env, ...transfers]
   const exempt: SecretExemption = { name: variable, value: found.value, fromInstance: found.fromInstance }
@@ -160,7 +160,7 @@ const independentOf = Effect.fnUntraced(function* (
     (value) =>
       value !== found.value ||
       !found.secret ||
-      (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value, found.fromInstance))
+      (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value, found.fromInstance)),
   )
   const independent = newSecrets(new Set([...(parent.caller ?? []), ...historical, ...other]), exempt)
   yield* learnRegistrySecrets(independent, exemptAgents)
@@ -173,7 +173,7 @@ const childRows = Effect.fnUntraced(function* (
   { name, declared }: Relationship,
   child: Loaded<AgentDefinition, "agent">,
   { scope, secrets, side }: { readonly scope: EnvScope; readonly secrets: Secrets; readonly side: "a" | "b" },
-  parent: Parent
+  parent: Parent,
 ) {
   const at = parent.gaps && {
     gaps: parent.gaps,
@@ -217,7 +217,7 @@ const childRows = Effect.fnUntraced(function* (
 // spawn group per parent.
 export const spawnImmediate = (
   sql: SqlClient,
-  parent: Parent
+  parent: Parent,
 ): Effect.Effect<readonly Spawned[], ImmediateRefused, Registry> =>
   Effect.gen(function* () {
     const { secrets: shared, sides } = yield* parentSecrets(parent)
@@ -273,8 +273,8 @@ export const announceChildren = Effect.fnUntraced(
   },
   Effect.catchIf(
     (error) => !(error instanceof SetupError),
-    (error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`)
-  )
+    (error) => Effect.logWarning(`Spindle could not run after_subagent_created: ${error.message}`),
+  ),
 )
 
 // R2: a child's initialization announces its own immediate children before it records its start. They are the only
@@ -287,7 +287,7 @@ export const announceImmediate = Effect.fnUntraced(function* (hooks: HookScope, 
   const rows = yield* (yield* SubagentStore).list(threadId)
   yield* announceChildren(
     hooks,
-    rows.flatMap((row) => (row.spawn_group_id === null ? [] : [row.reference]))
+    rows.flatMap((row) => (row.spawn_group_id === null ? [] : [row.reference])),
   )
 })
 
@@ -297,12 +297,12 @@ export const startImmediate = Effect.fnUntraced(function* (
   hooks: HookScope,
   control: ThreadControl,
   ownerId: string,
-  spawned: readonly Spawned[]
+  spawned: readonly Spawned[],
 ) {
   const wake = Effect.forEach(spawned, ({ reference }) => control.of(reference).wake, { concurrency: 1, discard: true })
   // Each committed descendant owes its own start, even when the root's announcement is refused (fix rule F1).
   yield* announceChildren(
     hooks,
-    spawned.flatMap((child) => (child.parentId === ownerId ? [child.reference] : []))
+    spawned.flatMap((child) => (child.parentId === ownerId ? [child.reference] : [])),
   ).pipe(Effect.ensuring(wake))
 })

@@ -137,7 +137,7 @@ export const Q16: Scenario = {
         toolState = state
         injection = state.injectMessage({ role: "user", content: "from the tool" }).then(
           () => "stored",
-          (error: Error) => `rejected: ${error.message}`
+          (error: Error) => `rejected: ${error.message}`,
         )
         toolStarted.release()
         await new Promise(() => {})
@@ -157,7 +157,7 @@ export const Q16: Scenario = {
         expect(await injection).toMatch(/^rejected: /u)
         await expect(toolState?.getValue("anything")).rejects.toThrow(/has ended, so Spindle refused this call/u)
         expect((await session.messages(thread)).map((m) => m.content)).not.toContain("from the tool")
-      }
+      },
     )
   },
 }
@@ -212,7 +212,7 @@ export const Q35: Scenario = {
       await session.breakSettlement(thread)
       const reported = await session.send(thread, "go").then(
         (outcome) => outcome.status,
-        () => "rejected"
+        () => "rejected",
       )
       const stored = await session.inspect(thread)
       expect([stored.status.state, reported === "idle" ? "idle" : "a failure"]).toEqual(["running", "a failure"])
@@ -288,7 +288,7 @@ export const Q39: Scenario = {
           ])
           for (const result of results) {
             expect(result.content).toBe(
-              "Spindle lost the execution before it stored a result for this call. It does not know whether the tool ran, and it did not run the tool again."
+              "Spindle lost the execution before it stored a result for this call. It does not know whether the tool ran, and it did not run the tool again.",
             )
             expect(result.content).not.toContain("whether the tool finished")
           }
@@ -297,7 +297,7 @@ export const Q39: Scenario = {
           await peer.close()
         }
       },
-      {}
+      {},
     )
   },
 }

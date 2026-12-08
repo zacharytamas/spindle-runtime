@@ -86,7 +86,7 @@ const orientation = async (driver: RuntimeDriver, humanOn: "a" | "b") => {
         expect(JSON.stringify(request)).not.toContain("call_other")
         expect(JSON.stringify(request)).not.toContain("other side result")
       }
-    }
+    },
   )
 }
 
@@ -211,7 +211,7 @@ export const S02c: Scenario = {
           { role: "assistant", content: description },
           { role: "assistant", content: null, toolCalls: [call] },
         ])
-      }
+      },
     )
   },
 }
@@ -256,7 +256,7 @@ export const S03: Scenario = {
     const render = async (
       agentEnv: Record<string, string> | undefined,
       promptEnv: Record<string, string> | undefined,
-      instance: Record<string, string>
+      instance: Record<string, string>,
     ) => {
       const provider = new ScriptedProvider([{ text: "ok" }])
       const otherProvider = new ScriptedProvider([])
@@ -272,7 +272,7 @@ export const S03: Scenario = {
           ...project(setup),
           prompts: [{ ...parts, ...(promptEnv === undefined ? { env: {} } : { env: promptEnv }) }, middle, leaf],
         },
-        { instanceEnv: instance }
+        { instanceEnv: instance },
       )
       try {
         const thread = await session.createThread("assistant")
@@ -291,7 +291,7 @@ export const S03: Scenario = {
     expect(all.request?.tools?.map((tool) => tool.function.name)).toEqual(["root_tool"])
     expect(all.other).toBe(0)
     expect(
-      (await render(undefined, { tone: "prompt-tone" }, { tone: "instance-tone" })).request?.messages[0]?.content
+      (await render(undefined, { tone: "prompt-tone" }, { tone: "instance-tone" })).request?.messages[0]?.content,
     ).toContain("tone=prompt-tone")
     const instanceOnly = await render(undefined, undefined, { tone: "instance-tone" })
     expect(instanceOnly.outcome.error?.message).toMatch(/^Prompt assistant interpolates variable tone, whose value/u)
@@ -354,7 +354,7 @@ export const S04: Scenario = {
                   message.role,
                   message.content,
                   message.silent,
-                ])
+                ]),
               )
               await state.injectMessage({ role: "user", content: "injected quietly", silent: true })
             }
@@ -487,7 +487,7 @@ export const S06a: Scenario = {
         prompt: { providerOptions: { b: 2, shared: "prompt" } } as Partial<PromptDefinition>,
         model: { providerOptions: { a: 1, shared: "model", nested: { keep: true } } },
       },
-      "hi"
+      "hi",
     )
     expect(provider.requests[0]?.providerOptions).toEqual({ a: 1, shared: "prompt", nested: { keep: true }, b: 2 })
     const plain = new ScriptedProvider([{ text: "ok" }])
@@ -508,7 +508,7 @@ export const S06b: Scenario = {
     }
     const full = await requestFor(
       { reasoning: { level: 57, maxTokens: 512, exclude: true, include: false } },
-      { capabilities: { reasoningLevels: levels } }
+      { capabilities: { reasoningLevels: levels } },
     )
     expect(full?.reasoning).toEqual({ level: 57, levels, maxTokens: 512, exclude: true })
     const zero = await requestFor({ reasoning: { level: 0 } }, { capabilities: { reasoningLevels: levels } })
@@ -558,7 +558,7 @@ export const S24: Scenario = {
         expect(seeded).toEqual([chart, notes].map((ref) => ({ ...ref, id: expect.any(String) })))
         await session.send(thread, "what is in it?")
         expect((await session.messages(thread))[0]?.attachments).toEqual(seeded)
-      }
+      },
     )
     expect(history(provider.requests[0]).map(sideOf)).toEqual([
       [

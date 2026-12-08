@@ -21,7 +21,7 @@ const prompt = (name: string, tools: string[]) =>
 function nested(
   action: (s: ThreadState) => Promise<void>,
   steps: ScriptStep[] = [calls("probe"), { text: "nested done" }],
-  extra: Partial<ExtendedSetup> = {}
+  extra: Partial<ExtendedSetup> = {},
 ) {
   const base = treeSetup(
     {
@@ -30,7 +30,7 @@ function nested(
         asker: { responses: [calls("finish"), { text: "ready" }] },
       },
     },
-    { tools: { probe: fnTool(action), finish: fnTool((s) => s.stopSession({ result: "child result" })) } }
+    { tools: { probe: fnTool(action), finish: fnTool((s) => s.stopSession({ result: "child result" })) } },
   )
   const p = new ScriptedProvider(steps)
   const setup: ExtendedSetup = {
@@ -50,7 +50,7 @@ const children = (id: string) =>
         side: string
         relationship: string
         thread_name: string
-      }>`SELECT s.reference,s.side,s.relationship,s.thread_name FROM subagents s JOIN threads t ON t.id=s.reference WHERE t.parent_id=${id} ORDER BY t.rowid`
+      }>`SELECT s.reference,s.side,s.relationship,s.thread_name FROM subagents s JOIN threads t ON t.id=s.reference WHERE t.parent_id=${id} ORDER BY t.rowid`,
   )
 
 it.effect("trail 2026-12-02 nested code lists, creates, messages and queues children with the owning side A", () => {
@@ -65,7 +65,7 @@ it.effect("trail 2026-12-02 nested code lists, creates, messages and queues chil
     const ref = JSON.parse(created.result).reference
     observed.push(
       await s.invokeTool("subagents", {}),
-      await s.invokeTool("subagent_message", { agent: "asker", reference: ref, content: "finish" })
+      await s.invokeTool("subagent_message", { agent: "asker", reference: ref, content: "finish" }),
     )
     await s.queueTool("subagent_create", make("work_notes", "queued"))
   })
@@ -94,7 +94,7 @@ it.effect("row 27 the nested model cannot create a child that its own tool code 
     async (s) => {
       await s.invokeTool("subagent_create", make("asker", "code"))
     },
-    [calls("subagent_create", make("asker", "model")), calls("probe"), { text: "done" }]
+    [calls("subagent_create", make("asker", "model")), calls("probe"), { text: "done" }],
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -104,7 +104,7 @@ it.effect("row 27 the nested model cannot create a child that its own tool code 
       expect(req.tools?.map((t) => t.function.name)).toStrictEqual(["probe"])
     }
     expect(
-      (yield* storedMessages(id)).messages.find((m) => m.depth === 1 && m.name === "subagent_create")
+      (yield* storedMessages(id)).messages.find((m) => m.depth === 1 && m.name === "subagent_create"),
     ).toMatchObject({ tool_status: "error", content: expect.stringContaining("does not offer") })
     expect(yield* children(id)).toMatchObject([{ thread_name: "code" }])
   }).pipe(Effect.provide(env.layer))
@@ -117,7 +117,7 @@ it.effect(
     const env = nested(async (s) => {
       outcomes.push(
         await s.invokeTool("subagent_create", make("watcher", "hidden")),
-        await s.invokeTool("subagent_create", make("helper", "disabled"))
+        await s.invokeTool("subagent_create", make("helper", "disabled")),
       )
       await s.setEnv("HELPER_ON", "yes", { type: "text" })
       outcomes.push(await s.invokeTool("subagent_create", make("helper", "enabled")))
@@ -131,7 +131,7 @@ it.effect(
         { relationship: "helper", thread_name: "enabled" },
       ])
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("section 9 a prompt two levels deep can create through the outer side's relationships", () => {
@@ -140,7 +140,7 @@ it.effect("section 9 a prompt two levels deep can create through the outer side'
     async (s) => {
       result = await s.invokeTool("subagent_create", make("asker", "deep"))
     },
-    [calls("inner2"), { text: "first done" }]
+    [calls("inner2"), { text: "first done" }],
   )
   const deeper = new ScriptedProvider([calls("probe"), { text: "second done" }])
   return Effect.gen(function* () {
@@ -158,8 +158,8 @@ it.effect("section 9 a prompt two levels deep can create through the outer side'
           prompt("inner2", ["probe"]),
         ],
         models: [...(env.setup.models ?? []), model("inner2", deeper)],
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -193,8 +193,8 @@ it.effect("section 9 a handler-queued prompt can create a researcher on side B",
           }),
         ],
         handlers: { delegate: handler },
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -207,7 +207,7 @@ it.effect("section 9 nested code resolves subagents exactly when its owning side
           result = await s.invokeTool("subagents", {})
         },
         undefined,
-        { side: { stopOnResponse: true, subagents: declared ? [{ agent: "asker" }] : [] } }
+        { side: { stopOnResponse: true, subagents: declared ? [{ agent: "asker" }] : [] } },
       )
       yield* Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
@@ -215,12 +215,12 @@ it.effect("section 9 nested code resolves subagents exactly when its owning side
         expect(result).toMatchObject(
           declared
             ? { status: "success" }
-            : { status: "error", error: expect.stringContaining("No tool named subagents is defined") }
+            : { status: "error", error: expect.stringContaining("No tool named subagents is defined") },
         )
         expect(yield* children(id)).toStrictEqual([])
       }).pipe(Effect.provide(env.layer))
     }
-  })
+  }),
 )
 
 it.effect(
@@ -282,7 +282,7 @@ it.effect(
         expect(side).toBe("b")
         expect(queueError).toBeUndefined()
         expect(
-          yield* sql`SELECT json_extract(payload,'$.side') AS side FROM queue WHERE thread_id=${id} AND kind='tool'`
+          yield* sql`SELECT json_extract(payload,'$.side') AS side FROM queue WHERE thread_id=${id} AND kind='tool'`,
         ).toEqual([{ side: "a" }])
       } finally {
         resumeB.release()
@@ -298,5 +298,5 @@ it.effect(
       yield* settled(id)
       expect((yield* storedMessages(id)).messages.find((m) => m.subagent_id === ref)).toMatchObject({ role: "user" })
     }).pipe(Effect.provide(makeLayer(setup)))
-  }
+  },
 )

@@ -26,7 +26,7 @@ describe("bootstrap expiry", () => {
       const post = yield* app.call(path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       expect([get.status, yield* json(get), post.status, yield* json(post)]).toStrictEqual([404, missing, 410, gone])
       expect(yield* children(app.id)).toStrictEqual([])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -67,7 +67,7 @@ describe("bootstrap owner changes", () => {
         expect(yield* json(post)).toStrictEqual(post.status === 409 ? conflict : gone)
         expect([later.status, yield* json(later)]).toStrictEqual([404, missing])
         expect(yield* children(app.id)).toStrictEqual([])
-      }).pipe(Effect.provide(appLayer()))
+      }).pipe(Effect.provide(appLayer())),
     )
   }
 
@@ -91,6 +91,6 @@ describe("bootstrap owner changes", () => {
         [{ status: "pending", sealed_values: atRest.envelope }],
         [{ status: "expired", sealed_values: null }],
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })

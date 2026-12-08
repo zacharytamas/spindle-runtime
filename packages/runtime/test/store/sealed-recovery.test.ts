@@ -30,7 +30,7 @@ const pendingRepair = (db: string, key: string) =>
         VALUES ('w',${child.id},'lost',${wire.seq},'call',1,'[]','success',${`answer ${secret}`})`
         yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,disposition)
         VALUES (${child.id},'message','{}',1,'failed_delivery')`
-      })
+      }),
     )
     return parent
   }).pipe(Effect.provide(opened(db, key)))
@@ -45,7 +45,7 @@ const snapshot = (db: string) =>
         contents.push([name, yield* sql`SELECT * FROM ${sql(name)}`])
       }
       return { schema, contents }
-    })
+    }),
   )
 
 describe("key checks before migration and recovery", () => {
@@ -58,12 +58,12 @@ describe("key checks before migration and recovery", () => {
         // Force an observable migration if an opener checks the key too late. The real 0017 cannot run twice.
         const removed = yield* raw(
           db,
-          (sql) => sql`DELETE FROM spindle_migrations WHERE migration_id=17 RETURNING name`
+          (sql) => sql`DELETE FROM spindle_migrations WHERE migration_id=17 RETURNING name`,
         )
         expect(removed).toEqual([{ name: "sealed_env" }])
         const before = yield* snapshot(db)
         const result = yield* Effect.result(
-          RunStore.use((s) => s.recoverThread(id, true)).pipe(Effect.provide(opened(db, wrong)))
+          RunStore.use((s) => s.recoverThread(id, true)).pipe(Effect.provide(opened(db, wrong))),
         )
         expect(yield* snapshot(db)).toStrictEqual(before)
         expect(result._tag, "opening a bound database with another key").toBe("Failure")
@@ -74,8 +74,8 @@ describe("key checks before migration and recovery", () => {
             expect(JSON.stringify(result.failure)).not.toContain(hidden)
           }
         }
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -98,7 +98,7 @@ describe("CLI recovery", () => {
               platformName,
               main,
               [command, id, "--db", db],
-              supplied === "with a wrong key" ? wrong : undefined
+              supplied === "with a wrong key" ? wrong : undefined,
             )
             expect.soft(result.code, "CLI accepted a file without the matching key").not.toBe(0)
             expect.soft(result.err).toMatch(/encryption.key/iu)
@@ -106,9 +106,9 @@ describe("CLI recovery", () => {
               expect(result.err + result.out).not.toContain(hidden)
             }
             expect(yield* snapshot(db)).toStrictEqual(before)
-          })
+          }),
         ),
-      10_000
+      10_000,
     )
   }
 
@@ -125,10 +125,10 @@ describe("CLI recovery", () => {
             { run_state: "failed", run_reason: "execution_lost" },
           ])
           expect(
-            yield* raw(db, (sql) => sql`SELECT tool_status,content FROM messages WHERE tool_call_id='call'`)
+            yield* raw(db, (sql) => sql`SELECT tool_status,content FROM messages WHERE tool_call_id='call'`),
           ).toEqual([{ tool_status: "success", content: "answer [redacted]" }])
-        })
+        }),
       ),
-    10_000
+    10_000,
   )
 })

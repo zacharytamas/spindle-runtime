@@ -56,7 +56,7 @@ const schema = Effect.gen(function* () {
       "spawn_group_id",
       "parent_communication",
       "status_text",
-    ].sort()
+    ].sort(),
   )
   expect((yield* cols("threads")).map((c) => c.name)).toStrictEqual(
     expect.arrayContaining([
@@ -67,7 +67,7 @@ const schema = Effect.gen(function* () {
       "session_flow",
       "initialized_at",
       "start_failed_at",
-    ])
+    ]),
   )
   expect(yield* cols("queue")).toContainEqual(expect.objectContaining({ name: "wake", dflt_value: "0" }))
   expect((yield* cols("messages")).map((c) => c.name)).toContain("subagent_id")
@@ -95,8 +95,8 @@ it.effect("section 1 upgrades version 12 and keeps existing threads and queue en
           { thread_id: "old", wake: 0, payload: '{"role":"user","content":"saved"}' },
         ])
       }).pipe(Effect.provide(storeAt(filename)))
-    })
-  )
+    }),
+  ),
 )
 
 const root = () => ThreadStore.use((s) => s.createThread({ agentId: "assistant" }))
@@ -105,7 +105,7 @@ const registryStore = Effect.gen(function* () {
   const sql = yield* SqlClient
   expect(yield* sql`SELECT name FROM sqlite_master WHERE name='subagents'`, "durable child registry").toHaveLength(1)
   const { SubagentStore } = yield* Effect.promise(
-    (): Promise<typeof import("#runtime/store/SubagentStore.ts")> => import(storeModule)
+    (): Promise<typeof import("#runtime/store/SubagentStore.ts")> => import(storeModule),
   )
   return yield* SubagentStore
 })
@@ -127,12 +127,12 @@ const create = (parentId: string, origin: WriteOrigin = external) =>
         creationArguments: { topic: "tides" },
         firstMessage: { role: "user", content: "tides", metadata: { forwarded_from: parentId } },
       },
-      origin
+      origin,
     )
   })
 const counts = SqlClient.use(
   (sql) =>
-    sql`SELECT (SELECT COUNT(*) FROM threads WHERE parent_id IS NOT NULL) AS children,(SELECT COUNT(*) FROM subagents) AS registry,(SELECT COUNT(*) FROM queue) AS queued`
+    sql`SELECT (SELECT COUNT(*) FROM threads WHERE parent_id IS NOT NULL) AS children,(SELECT COUNT(*) FROM subagents) AS registry,(SELECT COUNT(*) FROM queue) AS queued`,
 )
 
 it.effect("rule 17 commits one child, registry row and forwarded user wake entry together", () =>
@@ -162,7 +162,7 @@ it.effect("rule 17 commits one child, registry row and forwarded user wake entry
       content: "tides",
       metadata: { forwarded_from: id },
     })
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect("rule 15 competing connections share a cap and termination releases the slot", () =>
@@ -193,8 +193,8 @@ it.effect("rule 15 competing connections share a cap and termination releases th
       expect(yield* counts).toEqual([{ children: 1, registry: 1, queued: 1 }])
       yield* RunStore.use((s) => s.terminate(ref, external))
       expect((yield* create(id)).reference).not.toBe(ref)
-    }).pipe(Effect.provide(storeAt(filename)))
-  )
+    }).pipe(Effect.provide(storeAt(filename))),
+  ),
 )
 
 it.effect("rule 17 a displaced origin, expiry at commit and termination roll back every child row", () =>
@@ -212,7 +212,7 @@ it.effect("rule 17 a displaced origin, expiry at commit and termination roll bac
     yield* RunStore.use((s) => s.terminate(id, external))
     expect(yield* Effect.flip(create(id))).toMatchObject({ _tag: "ThreadTerminated" })
     expect(yield* counts).toEqual([{ children: 0, registry: 0, queued: 0 }])
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect("section 1 lists in creation order and resolves only direct children of the addressed parent", () =>
@@ -229,7 +229,7 @@ it.effect("section 1 lists in creation order and resolves only direct children o
     expect(yield* store.get(parent.id, a.reference)).toMatchObject(a)
     expect(yield* store.get(parent.id, g.reference)).toBeUndefined()
     expect(yield* store.get(parent.id, b.reference)).toBeUndefined()
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect(
@@ -255,7 +255,7 @@ it.effect(
           expect(yield* registry(parent.id)).toMatchObject([{ reference: ref, status: display, statusText: label }])
         }
       }
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("rule 3 a stop_on_response to asker's human side is visible through subagents from code", () =>
@@ -265,5 +265,5 @@ it.effect("rule 3 a stop_on_response to asker's human side is visible through su
     yield* settled(child)
     expect((yield* ThreadStore.use((s) => s.getThread(child))).status.reason).toBe("stop_on_response")
     expect(yield* registry(parent.id)).toMatchObject([{ reference: child, status: "awaiting_human" }])
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )

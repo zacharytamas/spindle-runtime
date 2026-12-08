@@ -28,7 +28,7 @@ export const definitionIndex = (
   packages: readonly Package[],
   issues: Issue[],
   // Fix rule F3: the entry agents that package.json files declare, loaded or not.
-  declared: readonly string[] = []
+  declared: readonly string[] = [],
 ) => {
   const agents = new Map(packages.map((pkg) => [pkg, new Map<string, Definition<"agent">>()]))
   for (const definition of definitions) {

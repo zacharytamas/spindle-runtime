@@ -28,7 +28,7 @@ for (const end of ["abort", "terminate"] as const) {
             stopped = true
             finish.release()
           },
-          { once: true }
+          { once: true },
         )
         entered.release()
         await finish.opened
@@ -134,7 +134,7 @@ it.effect("C29: a direct run a relayed message hook starts holds its caller's fl
           signalled = true
           finish.release()
         },
-        { once: true }
+        { once: true },
       )
       entered.release()
       await finish.opened

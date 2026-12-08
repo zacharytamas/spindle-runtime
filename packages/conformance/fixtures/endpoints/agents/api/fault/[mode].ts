@@ -13,7 +13,7 @@ export default defineThreadEndpoint(
         () => {
           void mark("aborted")
         },
-        { once: true }
+        { once: true },
       )
       await mark("entered")
       await wait("release")
@@ -27,12 +27,12 @@ export default defineThreadEndpoint(
           new ReadableStream({
             start: (controller) => controller.enqueue(new TextEncoder().encode(detail)),
             cancel: () => mark("cancelled"),
-          })
+          }),
         )
       }
       return new Response(detail)
     }
     return JSON.parse("{}")
   },
-  { access: "public" }
+  { access: "public" },
 )

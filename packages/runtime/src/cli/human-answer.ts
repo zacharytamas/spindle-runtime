@@ -32,7 +32,7 @@ type SendOptions = Parameters<ThreadSupervisor["Service"]["send"]>[2]
 const current = (shown: Parked) =>
   Effect.map(
     SubagentStore.use((store) => store.parkedHumans([shown.id], false)),
-    (rows) => rows.find((row) => row.id === shown.id)
+    (rows) => rows.find((row) => row.id === shown.id),
   )
 
 type Sent = "sent" | "stale" | "failed"
@@ -51,8 +51,8 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
           row.id === shown.id &&
           row.session === shown.session &&
           row.due === shown.due &&
-          row.position === shown.position
-      )
+          row.position === shown.position,
+      ),
     )
     const outcome = yield* Deferred.make<Sent>()
     const settle = (sent: Sent) => Deferred.doneUnsafe(outcome, Effect.succeed(sent))
@@ -61,7 +61,7 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
       settle("sent")
     }
     yield* ThreadSupervisor.use((supervisor) =>
-      supervisor.send(shown.id, line, { ...options, admitIf, onAdmitted })
+      supervisor.send(shown.id, line, { ...options, admitIf, onAdmitted }),
     ).pipe(
       Effect.catchTag("QueueRefused", () => Effect.sync(() => settle("stale"))),
       Effect.catch((error) =>
@@ -69,11 +69,11 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
           ? identify(`the answer to child ${shown.id} was sent, but its run could not finish: ${describeCause(error)}`)
           : Effect.andThen(
               identify(`the answer to child ${shown.id} was not sent: ${describeCause(error)}`),
-              Effect.sync(() => settle("failed"))
-            )
+              Effect.sync(() => settle("failed")),
+            ),
       ),
       Effect.ensuring(Effect.sync(() => settle("failed"))),
-      Effect.forkScoped
+      Effect.forkScoped,
     )
     return yield* Deferred.await(outcome)
   })
@@ -106,7 +106,7 @@ type Asked = Effect.Success<ReturnType<typeof answer>>
 const parkedBelow = (threadId: string) =>
   Effect.map(
     SubagentStore.use((store) => store.parkedHumans([threadId], false)),
-    (rows) => rows.filter((row) => row.id !== threadId)
+    (rows) => rows.filter((row) => row.id !== threadId),
   )
 
 // What every command shares: holding asks beside delivery from the moment the thread exists (review R1), and settle
@@ -117,7 +117,7 @@ export const humanAnswers = Effect.fnUntraced(function* (
   db: string,
   identify: typeof note,
   terminal: Terminal,
-  closed?: Effect.Effect<never>
+  closed?: Effect.Effect<never>,
 ) {
   const supervisor = yield* ThreadSupervisor
   const memory = db === ":memory:"
@@ -128,7 +128,7 @@ export const humanAnswers = Effect.fnUntraced(function* (
       ? Effect.void
       : Effect.andThen(
           Effect.sync(() => printed.add(row.id)),
-          identify(line)
+          identify(line),
         )
   // With no terminal, a wait holds the tree: a file-backed line prints once, and an in-memory tree aborts.
   const unattended = (row: Parked) =>
@@ -154,8 +154,8 @@ export const humanAnswers = Effect.fnUntraced(function* (
   const holding = Effect.forever(
     Effect.andThen(
       Effect.flatMap(heldAsks, (rows) => Effect.forEach(rows, held, { concurrency: 1, discard: true })),
-      Effect.sleep(POLL)
-    )
+      Effect.sleep(POLL),
+    ),
   )
   const settle = (threadId: string, ask: typeof direct = direct) =>
     Effect.gen(function* () {
@@ -187,7 +187,7 @@ export const chatAsks = Effect.fnUntraced(function* (
   identify: typeof note,
   offer: (event: AskEvent) => Effect.Effect<unknown>,
   options: SendOptions,
-  human: Effect.Success<ReturnType<typeof humanAnswers>>
+  human: Effect.Success<ReturnType<typeof humanAnswers>>,
 ) {
   // A read that fails ends this ask, and the next poll offers it again.
   let reading: Fiber.Fiber<Asked, unknown> | undefined
@@ -198,13 +198,13 @@ export const chatAsks = Effect.fnUntraced(function* (
   }
   const read = (row: Parked) =>
     Effect.tap(answer(terminal, identify, row, options), (ended) =>
-      ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void
+      ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void,
     ).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           reading = undefined
-        })
-      )
+        }),
+      ),
     )
   const start = (row: Parked) =>
     Effect.suspend(() =>
@@ -213,12 +213,12 @@ export const chatAsks = Effect.fnUntraced(function* (
         : Effect.map(Effect.forkScoped(read(row)), (fiber) => {
             reading = fiber
             return fiber
-          })
+          }),
     )
   // An ask already reading answers first, and the settle loop asks again once the subtree is quiet.
   const ask = (row: Parked) =>
     Effect.flatMap(start(row), (fiber) =>
-      Effect.map(Fiber.await(fiber), (exit) => (exit._tag === "Success" ? exit.value : ("gone" as const)))
+      Effect.map(Fiber.await(fiber), (exit) => (exit._tag === "Success" ? exit.value : ("gone" as const))),
     )
   return {
     start: (row: Parked) => Effect.asVoid(start(row)),

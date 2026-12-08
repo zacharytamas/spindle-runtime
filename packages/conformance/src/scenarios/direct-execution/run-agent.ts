@@ -83,7 +83,7 @@ const runValidationAndTermination = async (driver: RuntimeDriver) => {
       expect(await peer.inspect(thread)).toEqual(snapshot)
       expect(snapshot.queue).toEqual([])
     },
-    { hookTimeoutMs: 60 }
+    { hookTimeoutMs: 60 },
   )
 }
 
@@ -166,7 +166,7 @@ const runAtRestAndPackedNamespace = async (driver: RuntimeDriver) => {
         content: "primary-2",
         prompt: "assistant",
       })
-    }
+    },
   )
 
   // Rule 54: packed entry agent resolves from global, internal agent rejects with SetupError from global.
@@ -275,7 +275,7 @@ export const DE09: Scenario = {
         expect((await session.state(thread)).agentId).toBe("assistant")
         expect(await session.send(thread, "next")).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(order.at(-1)).toBe("primary-next-send")
-      }
+      },
     )
 
     // Part 2: External peer calls runAgent while primary run holds the thread -> queues without concurrent flow.
@@ -340,7 +340,7 @@ export const DE09: Scenario = {
         expect(overlapped).toBe(false)
         expect(extOrder).toEqual(["primary-tool-start", "primary-reply", "target-ran"])
         expect((await peer.state(thread)).agentId).toBe("assistant")
-      }
+      },
     )
   },
 }
@@ -408,7 +408,7 @@ export const DE10: Scenario = {
         await running
         await waitForAdmission(
           async () =>
-            (await peer.inspect(thread)).status.state === "idle" && (await peer.inspect(thread)).queue.length === 0
+            (await peer.inspect(thread)).status.state === "idle" && (await peer.inspect(thread)).queue.length === 0,
         )
         expect(receivedSingle).toEqual(["for-single"])
         expect(receivedDual).toEqual(["a:for-dual", "b:from-dual-a"])
@@ -418,7 +418,7 @@ export const DE10: Scenario = {
         // Next send returns to primary agent.
         expect(await session.send(thread, "check-owner")).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect((await session.messages(thread)).at(-1)?.content).toBe("primary-still-owner")
-      }
+      },
     )
   },
 }

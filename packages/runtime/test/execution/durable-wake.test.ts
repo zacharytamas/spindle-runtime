@@ -115,7 +115,7 @@ describe("durable wake", () => {
   it.live(
     "a database poll delivers an at-rest admission behind a killed holder to exactly one successor",
     recoverOutsideAdmission,
-    45_000
+    45_000,
   )
 
   it.effect("a database poll starts outside work and leaves the capped flow's own queueMessage parked", parkAtCap)

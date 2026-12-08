@@ -30,7 +30,7 @@ describe("ThreadStore", () => {
               role: "user",
               content: "x",
             },
-            external
+            external,
           )
           revisions.push(yield* messageStore.revision(thread.id))
           yield* messageStore.updateMessage(thread.id, first?.id ?? "", { content: "edited" }, external)
@@ -52,7 +52,7 @@ describe("ThreadStore", () => {
           expect(inserted.revision).toBe(3)
           expect(yield* messageStore.revision(other.id)).toBe(1)
           expect((yield* Effect.flip(messageStore.revision("missing")))._tag).toBe("ThreadNotFound")
-        }).pipe(Effect.provide(inMemory))
+        }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("a message write inside a transaction that rolls back leaves the revision as it was", () =>
@@ -67,7 +67,7 @@ describe("ThreadStore", () => {
           messageStore.insertMessage(
             thread.id,
             { id: "inserted", created_at: 1, role: "user", content: "x" },
-            external
+            external,
           ),
           messageStore.updateMessage(thread.id, id, { content: "edited" }, external),
           messageStore.deleteMessage(thread.id, id, external),
@@ -79,7 +79,7 @@ describe("ThreadStore", () => {
           revision: 1,
           rows: [{ message: kept, seq: 1, callerSeq: null }],
         })
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("insertMessage reports the revision after its insert, and none inside a caller's transaction", () =>
@@ -90,13 +90,13 @@ describe("ThreadStore", () => {
         const alone = yield* messageStore.insertMessage(
           thread.id,
           { id: "alone", created_at: 1, role: "user", content: "x" },
-          external
+          external,
         )
         const nested = yield* threadStore.transaction(
-          messageStore.insertMessage(thread.id, { id: "nested", created_at: 2, role: "user", content: "y" }, external)
+          messageStore.insertMessage(thread.id, { id: "nested", created_at: 2, role: "user", content: "y" }, external),
         )
         expect([alone.revision, nested.revision, yield* messageStore.revision(thread.id)]).toStrictEqual([1, null, 2])
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect(
@@ -124,8 +124,8 @@ describe("ThreadStore", () => {
               contents: ["first", "quiet", "from another connection"],
             })
             expect((yield* Effect.flip(messageStore.history("missing")))._tag).toBe("ThreadNotFound")
-          }).pipe(Effect.provide(storeAt(filename)))
-        )
+          }).pipe(Effect.provide(storeAt(filename))),
+        ),
     )
 
     it.effect("getMessages orders newest first by default and pages with limit and offset", () =>
@@ -135,7 +135,7 @@ describe("ThreadStore", () => {
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         yield* appendMessages(
           thread.id,
-          ["m1", "m2", "m3", "m4", "m5"].map((c) => user(c))
+          ["m1", "m2", "m3", "m4", "m5"].map((c) => user(c)),
         )
         const page = (options: Parameters<typeof messageStore.getMessages>[1]) =>
           Effect.map(messageStore.getMessages(thread.id, options), (r) => ({
@@ -160,7 +160,7 @@ describe("ThreadStore", () => {
           total: 5,
           hasMore: true,
         })
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("getMessages counts and pages from one snapshot while another connection inserts between the reads", () =>
@@ -179,7 +179,7 @@ describe("ThreadStore", () => {
             inserted = true
             return Effect.as(
               Effect.orDie(appendMessages(thread.id, [user("second")]).pipe(Effect.provideContext(writerContext))),
-              statement
+              statement,
             )
           }
           const read = yield* Effect.gen(function* () {
@@ -199,8 +199,8 @@ describe("ThreadStore", () => {
             hasMore: false,
           })
           expect((yield* messageStore.getMessages(thread.id)).total).toBe(2)
-        }).pipe(Effect.provide(storeAt(filename)))
-      )
+        }).pipe(Effect.provide(storeAt(filename))),
+      ),
     )
 
     it.effect(
@@ -229,7 +229,7 @@ describe("ThreadStore", () => {
             total: 3,
             hasMore: true,
           })
-        }).pipe(Effect.provide(inMemory))
+        }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("getMessages omits silent messages unless includeSilent is true", () =>
@@ -245,7 +245,7 @@ describe("ThreadStore", () => {
         expect(all.messages.map((m) => m.id)).toStrictEqual([visible?.id, silent?.id])
         expect(all.messages[1]?.silent).toBe(true)
         expect(yield* messageStore.getMessage(thread.id, silent?.id ?? "")).toStrictEqual(silent)
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("getMessages with maxDepth omits deeper messages", () =>
@@ -256,7 +256,7 @@ describe("ThreadStore", () => {
         yield* appendMessages(thread.id, [user("top"), user("sub", { depth: 1 }), user("subsub", { depth: 2 })])
         const contents = (maxDepth: number) =>
           Effect.map(messageStore.getMessages(thread.id, { maxDepth, order: "asc" }), (r) =>
-            r.messages.map((m) => m.content)
+            r.messages.map((m) => m.content),
           )
         expect(yield* contents(0)).toStrictEqual(["top"])
         expect(yield* contents(1)).toStrictEqual(["top", "sub"])
@@ -272,7 +272,7 @@ describe("ThreadStore", () => {
           total: 2,
           hasMore: true,
         })
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("getMessages and getMessage never return another thread's messages", () =>
@@ -284,7 +284,7 @@ describe("ThreadStore", () => {
         const [message] = yield* appendMessages(a.id, [user("for a")])
         expect((yield* messageStore.getMessages(b.id)).total).toBe(0)
         expect(yield* messageStore.getMessage(b.id, message?.id ?? "")).toBeNull()
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("getMessages fails with InvalidMessagesQuery for a maxDepth that is not a non-negative integer", () =>
@@ -294,11 +294,11 @@ describe("ThreadStore", () => {
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         for (const maxDepth of [-1, 1.5, Number.NaN]) {
           expect((yield* Effect.flip(messageStore.getMessages(thread.id, { maxDepth })))._tag).toBe(
-            "InvalidMessagesQuery"
+            "InvalidMessagesQuery",
           )
         }
         expect((yield* messageStore.getMessages(thread.id, { maxDepth: 0 })).total).toBe(0)
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("getMessages fails with InvalidMessagesQuery for a limit or offset beyond a safe integer", () =>
@@ -307,12 +307,12 @@ describe("ThreadStore", () => {
         const messageStore = yield* MessageStore
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         expect((yield* Effect.flip(messageStore.getMessages(thread.id, { limit: 1e20 })))._tag).toBe(
-          "InvalidMessagesQuery"
+          "InvalidMessagesQuery",
         )
         expect((yield* Effect.flip(messageStore.getMessages(thread.id, { offset: 1e20 })))._tag).toBe(
-          "InvalidMessagesQuery"
+          "InvalidMessagesQuery",
         )
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
   })
 })

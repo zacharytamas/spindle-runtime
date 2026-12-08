@@ -36,7 +36,7 @@ export class Callback {
     effect: Effect.Effect<A, E, R>,
     timeout: Duration.Duration,
     onTimeout: () => T,
-    toolScope?: Scope.Scope
+    toolScope?: Scope.Scope,
   ) {
     const bounded = Effect.gen({ self: this }, function* () {
       const clock = yield* Clock.Clock
@@ -73,8 +73,8 @@ export class Callback {
               if (this.pastDeadline) {
                 this.expire()
               }
-            })
-          )
+            }),
+          ),
         )
   }
 

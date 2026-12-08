@@ -137,7 +137,7 @@ export const claimSelection = (defaults: ExecutionOptions, holderId: string, per
 // its tree's printing set, and the set starts with every value its tree's admissions classified.
 export const runSecrets = (
   settings: ExecutionOptions,
-  { secrets, classified = [] }: { readonly secrets?: Set<string>; readonly classified?: readonly string[] }
+  { secrets, classified = [] }: { readonly secrets?: Set<string>; readonly classified?: readonly string[] },
 ) => {
   const set =
     secrets && settings.secrets && secrets !== settings.secrets

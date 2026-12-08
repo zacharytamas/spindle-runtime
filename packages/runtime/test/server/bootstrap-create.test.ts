@@ -42,7 +42,7 @@ const requests = SqlClient.use((sql) =>
       status: string
     }>`
     SELECT id,input_json,validated_json,created_at,expires_at,status FROM env_requests ORDER BY rowid`
-  })
+  }),
 )
 
 const worker = defineAgent({ name: "worker", sideA: { prompt: "notes", stopOnResponse: true }, sideB: { human: true } })
@@ -101,8 +101,8 @@ const scenario = (entries: string[], changes: Partial<ExtendedSetup> = {}) => {
     yield* Effect.raceFirst(
       Effect.promise(() => ready.opened),
       Effect.flatMap(Fiber.join(sending), (run) =>
-        Effect.die(new Error(`Parent stopped before the create: ${JSON.stringify(run.outcome)}`))
-      )
+        Effect.die(new Error(`Parent stopped before the create: ${JSON.stringify(run.outcome)}`)),
+      ),
     )
   })
   return { results, layer, run }
@@ -135,7 +135,7 @@ describe("bootstrap create", () => {
           expect(r.error).toBe("Spindle copied none of the attachments, because /missing does not exist.")
         }
         expect(r.error_data ?? {}).not.toHaveProperty("requestId")
-      }).pipe(Effect.provide(appLayer()))
+      }).pipe(Effect.provide(appLayer())),
     )
   }
 })
@@ -165,10 +165,10 @@ describe("bootstrap attachments", () => {
       const contents = yield* Effect.forEach(
         copies.entries,
         (entry) => Effect.promise(async () => new TextDecoder().decode(await target.readFile(entry.path))),
-        { concurrency: 1 }
+        { concurrency: 1 },
       )
       expect(contents).toStrictEqual(["meeting agenda"])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.live("ends a request of the previous format, whose input names files without the sealed selector", () =>
@@ -180,11 +180,11 @@ describe("bootstrap attachments", () => {
       const files = ["/agenda.txt"]
       const id = requestId(
         yield* invoke(app.id, "subagent_create", { ...payload(), arguments: { topic: "t", files } }),
-        ["BOOT_VALUE"]
+        ["BOOT_VALUE"],
       )
       // The previous build kept only the selector in the stored arguments.
       yield* SqlClient.use(
-        (sql) => sql`UPDATE env_requests SET input_json = json_remove(input_json, '$.files') WHERE id = ${id}`
+        (sql) => sql`UPDATE env_requests SET input_json = json_remove(input_json, '$.files') WHERE id = ${id}`,
       )
       const boot = yield* app.call(`variables/${id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       expect([boot.status, yield* json(boot)]).toStrictEqual([409, conflict])
@@ -192,7 +192,7 @@ describe("bootstrap attachments", () => {
       expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}" }])
       const get = yield* app.call(`variables/${id}`, { headers })
       expect([get.status, yield* json(get)]).toStrictEqual([404, missing])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -211,12 +211,12 @@ describe("bootstrap identity", () => {
       ])
       const rows = yield* requests
       expect(
-        rows.map((r) => [r.id, JSON.parse(r.input_json), JSON.parse(r.validated_json), r.expires_at - r.created_at])
+        rows.map((r) => [r.id, JSON.parse(r.input_json), JSON.parse(r.validated_json), r.expires_at - r.created_at]),
       ).toStrictEqual(
         [
           [west, "west"],
           [east, "east"],
-        ].map(([id, name]) => [id, { ...payload(`  ${name} topic  `), name }, { topic: `${name} topic` }, dayMicros])
+        ].map(([id, name]) => [id, { ...payload(`  ${name} topic  `), name }, { topic: `${name} topic` }, dayMicros]),
       )
       expect(yield* children(app.id)).toStrictEqual([])
       const entered = crypto.randomUUID()
@@ -296,7 +296,7 @@ const restarted = (
   before: Partial<ExtendedSetup>,
   after: Partial<ExtendedSetup>,
   missing: string[],
-  writes: { readonly first?: ParentWrite; readonly later?: ParentWrite } = {}
+  writes: { readonly first?: ParentWrite; readonly later?: ParentWrite } = {},
 ) =>
   withDatabaseFile((db) => {
     const layerOf = (changes: Partial<ExtendedSetup>) =>
@@ -308,7 +308,7 @@ const restarted = (
           side: { subagents: [relation] },
           ...changes,
         },
-        { filename: db }
+        { filename: db },
       )
     const refuse = Effect.gen(function* () {
       const app = yield* open()
@@ -353,20 +353,20 @@ describe("bootstrap binding", () => {
       const seen = yield* restarted(one, one, ["BOOT_PIN"])
       expect(seen.replies.map(([status]) => status)).toStrictEqual([200, 201, 201, 404])
       expect(seen.statuses).toStrictEqual(["consumed", "consumed"])
-    })
+    }),
   )
 
   it.live("ends a request whose relationship requires another name after a restart", () =>
     Effect.gen(function* () {
       const more = { side: { subagents: [{ ...relation, scopedEnv: ["BOOT_PIN", "LOCALE"] }] } }
       expect(yield* restarted(one, more, ["BOOT_PIN"])).toStrictEqual(unbound)
-    })
+    }),
   )
 
   it.live("ends a request whose immediate descendant changed target with the same names after a restart", () =>
     Effect.gen(function* () {
       const leaves = ["leaf_a", "leaf_b"].map((name) =>
-        defineAgent({ name, sideA: { prompt: "notes" }, sideB: { human: true } })
+        defineAgent({ name, sideA: { prompt: "notes" }, sideB: { human: true } }),
       )
       const graph = (leaf: string): Partial<ExtendedSetup> => ({
         agents: [
@@ -379,7 +379,7 @@ describe("bootstrap binding", () => {
         side: { subagents: [{ ...relation, scopedEnv: [] }] },
       })
       expect(yield* restarted(graph("leaf_a"), graph("leaf_b"), ["DEEP"])).toStrictEqual(unbound)
-    })
+    }),
   )
 
   it.live("ends a request whose relationship was switched off", () =>
@@ -389,7 +389,7 @@ describe("bootstrap binding", () => {
         ThreadStore.use((s) => s.setEnv(parent, "WORK_ON", value, "text", external))
       const writes = { first: flag("true"), later: flag("false") }
       expect(yield* restarted(optional, optional, ["BOOT_PIN"], writes)).toStrictEqual(unbound)
-    })
+    }),
   )
 })
 
@@ -432,7 +432,7 @@ describe("bootstrap activation", () => {
       // The answer that leaves the child off boots at once.
       const off = yield* app.call(`variables/${yield* create}`, posted(headers, { ENABLE_LEAF: "no" }))
       expect([off.status, (yield* requests).map((row) => row.status)]).toStrictEqual([201, ["consumed", "consumed"]])
-    }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(layer)),
   )
 })
 
@@ -461,9 +461,9 @@ describe("bootstrap refusal fence", () => {
       const first = yield* Effect.raceFirst(
         Effect.as(
           Effect.promise(() => entered.opened),
-          "validation"
+          "validation",
         ),
-        Effect.as(Fiber.await(call), "refusal")
+        Effect.as(Fiber.await(call), "refusal"),
       )
       expect(first, "the missing variables must not bypass child validation").toBe("validation")
       yield* RunStore.use((s) => s.terminate(app.id, external))
@@ -503,7 +503,7 @@ describe("bootstrap refusal redaction", () => {
         yield* threads.setEnv(app.id, "EARLY", early, "secret", external)
         const args = { topic: "plain", note: `note ${late}`, [late]: "key" }
         const call = yield* Effect.forkScoped(
-          invoke(app.id, "subagent_create", { agent: "work", name: `name ${early}`, arguments: args })
+          invoke(app.id, "subagent_create", { agent: "work", name: `name ${early}`, arguments: args }),
         )
         yield* Effect.addFinalizer(() => Effect.sync(release.release))
         yield* Effect.promise(() => entered.opened)
@@ -523,7 +523,7 @@ describe("bootstrap refusal redaction", () => {
         yield* RunStore.use((s) => s.terminate(app.id, external))
         expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}", validated_json: "{}" }])
       }).pipe(Effect.provide(setup))
-    }
+    },
   )
 })
 
@@ -555,7 +555,7 @@ describe("bootstrap confidentiality", () => {
           models: [model],
           side: { subagents: [{ ...relation, scopedEnv: ["PIN", "TOKEN"] }] },
         },
-        { filename: db }
+        { filename: db },
       )
       return Effect.gen(function* () {
         const app = yield* open()
@@ -586,7 +586,7 @@ describe("bootstrap confidentiality", () => {
         const after = yield* fileText(db)
         expect([after.includes(token), after.includes(late)]).toStrictEqual([false, false])
       }).pipe(Effect.provide(layer))
-    })
+    }),
   )
 })
 
@@ -602,7 +602,7 @@ describe("bootstrap deeper values", () => {
           prompts: [notes],
           side: { subagents: [{ ...relation, scopedEnv: [] }] },
         },
-        { filename: db }
+        { filename: db },
       )
       return Effect.gen(function* () {
         const app = yield* open()
@@ -620,7 +620,7 @@ describe("bootstrap deeper values", () => {
         const env = (id: string) =>
           Effect.map(
             ThreadStore.use((s) => s.getEnv(id, "DEEP")),
-            (row) => row?.value
+            (row) => row?.value,
           )
         expect([yield* env(middle.id), yield* env(grandchild.id)]).toStrictEqual([undefined, value])
         const rows = yield* sql<{
@@ -642,7 +642,7 @@ describe("bootstrap deeper values", () => {
         yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`
         expect(yield* fileText(db)).not.toContain(value)
       }).pipe(Effect.provide(layer))
-    })
+    }),
   )
 })
 

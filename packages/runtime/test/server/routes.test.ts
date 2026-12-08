@@ -19,7 +19,7 @@ describe("endpoint definitions", () => {
         expect(issues.filter((i) => i.message.includes(key))).toStrictEqual([
           expect.objectContaining({ code: "endpoint_route_conflict", severity: "error" }),
         ])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
   }
 })
@@ -46,7 +46,7 @@ describe("thread routing", () => {
           200,
           { label, params, method: "GET", thread: app.id },
         ])
-      }).pipe(Effect.provide(appLayer()))
+      }).pipe(Effect.provide(appLayer())),
     )
   }
 })
@@ -63,7 +63,7 @@ describe("reserved runtime routes", () => {
         200,
         { label: "variables", thread: app.id, params: { "*": "one/two" }, method: "GET" },
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -95,7 +95,7 @@ describe("reserved runtime routes before package specificity", () => {
             ])
           }
         }
-      }).pipe(Effect.provide(appLayer()))
+      }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -112,7 +112,7 @@ describe("thread request paths", () => {
         const app = yield* open()
         const r = yield* app.call(path)
         expect([r.status, yield* json(r)]).toStrictEqual([400, invalid])
-      }).pipe(Effect.provide(appLayer()))
+      }).pipe(Effect.provide(appLayer())),
     )
   }
 
@@ -130,7 +130,7 @@ describe("thread request paths", () => {
         const r = yield* app.call(path, { method })
         expect([r.status, yield* json(r)]).toStrictEqual([200, { thread: app.id, label, method, params: {} }])
       }
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.effect("returns the specified status and error envelope for missing id, route, method and thread", () =>
@@ -147,6 +147,6 @@ describe("thread request paths", () => {
         const r = yield* app.send(path, { method })
         expect([r.status, yield* json(r)], path).toStrictEqual([status, error])
       }
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })

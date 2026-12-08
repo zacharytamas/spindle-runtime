@@ -33,7 +33,7 @@ const closeText = (
   cause: string,
   facts: UpwardFacts | undefined,
   reply: string | undefined,
-  note: string
+  note: string,
 ) => {
   const header = `Subagent (reference: ${ref})`
   if (cause === "execution_lost") {
@@ -72,7 +72,7 @@ const answerWaits =
     facts: UpwardFacts | undefined,
     text: string,
     secrets: ReadonlySet<string>,
-    files: CloseFiles
+    files: CloseFiles,
   ) => {
     const wait = waits(sql)
     const redact = (value: string) => redactor(secrets)(stored(value))
@@ -92,7 +92,7 @@ const linkOf = (sql: SqlClient) => (childId: string) =>
   Effect.map(
     sql<Link>`SELECT s.side, s.parent_communication, t.parent_id, p.terminated_at FROM subagents s
       JOIN threads t ON t.id = s.reference JOIN threads p ON p.id = t.parent_id WHERE s.reference = ${childId}`,
-    (rows) => rows[0]
+    (rows) => rows[0],
   )
 
 // Rule 22: the registry row's side decides the role. The policy runs inside the caller's transaction, so it redacts
@@ -106,7 +106,7 @@ const entryOf =
     content: string,
     secrets: ReadonlySet<string>,
     now: number,
-    attachments: readonly AttachmentRef[] = []
+    attachments: readonly AttachmentRef[] = [],
   ) =>
     Effect.gen(function* () {
       const role = link.side === "a" ? "user" : "assistant"
@@ -124,7 +124,7 @@ const lastReply = (sql: SqlClient, childId: string, reply: NonNullable<UpwardFac
     sql<{ content: Uint8Array | string }>`SELECT ${sql.literal(textColumn("content"))} FROM messages
       WHERE thread_id = ${childId} AND seq = ${reply.seq}
         AND seq >= (SELECT session_seq FROM threads WHERE id = ${childId})`,
-    (rows) => (rows[0] !== undefined && text(rows[0].content) === reply.text ? reply.text : undefined)
+    (rows) => (rows[0] !== undefined && text(rows[0].content) === reply.text ? reply.text : undefined),
   )
 
 // A settlement with no facts never quotes a reply, because it has no live set to redact one with.
@@ -175,7 +175,7 @@ export const upward = (db: Database) => {
     childId: string,
     released: Released,
     facts: UpwardFacts | undefined,
-    woke: ((parentId: string) => void) | undefined
+    woke: ((parentId: string) => void) | undefined,
   ) =>
     Effect.gen(function* () {
       if (released.session.kind !== "close" && !released.failedStart) {
@@ -236,7 +236,7 @@ export const upward = (db: Database) => {
       return live ? parent.parent_id : undefined
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
   return { settled, notifyParent }

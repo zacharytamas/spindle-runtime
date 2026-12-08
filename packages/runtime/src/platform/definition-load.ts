@@ -45,12 +45,12 @@ const listen = (seconds: number) => {
         // A propagated exit goes through the ordinary loader diagnostic. A caught exit is still a load fault.
         exits.delete(cause)
         return failure(cause)
-      }
+      },
     ).pipe(
       Effect.timeoutOrElse({
         duration: Duration.seconds(seconds),
         orElse: () => Effect.fail(failure(new Error(`Loading ${file} exceeded the ${seconds} second time limit`))),
-      })
+      }),
     )
   const restore = () => {
     process.exit = exit
@@ -65,7 +65,7 @@ const listen = (seconds: number) => {
 export const isolateDefinitionLoads = <A, E, R>(
   seconds: number,
   load: Effect.Effect<A, E, R>,
-  describe: (cause: unknown) => string
+  describe: (cause: unknown) => string,
 ) =>
   Effect.acquireUseRelease(
     Effect.sync(() => listen(seconds)),
@@ -78,5 +78,5 @@ export const isolateDefinitionLoads = <A, E, R>(
         }
         return { value, faults: faults.map(({ file, cause }) => ({ file, reason: describe(cause) })) }
       }),
-    ({ restore }) => Effect.sync(restore)
+    ({ restore }) => Effect.sync(restore),
   ).pipe(Semaphore.withPermit(lock))

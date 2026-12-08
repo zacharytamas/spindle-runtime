@@ -41,15 +41,15 @@ const seedMarkColumn = SqlClient.use((sql) =>
     if (!columns.find((c) => c.name === "transfer")) {
       yield* sql`ALTER TABLE thread_env ADD COLUMN transfer INTEGER NOT NULL DEFAULT 0 CHECK (transfer IN (0,1))`
     }
-  })
+  }),
 )
 const seedValue = (id: string, name: string, value: string, mark = 1, type = "text") =>
   SqlClient.use((sql) =>
     Effect.flatMap(
       sealedFor(sql, id, name, value),
       (sealed) =>
-        sql`INSERT OR REPLACE INTO thread_env(thread_id,name,sealed,type,transfer) VALUES(${id},${name},${sealed},${type},${mark})`
-    )
+        sql`INSERT OR REPLACE INTO thread_env(thread_id,name,sealed,type,transfer) VALUES(${id},${name},${sealed},${type},${mark})`,
+    ),
   )
 const scoped = {
   agent: "notes",
@@ -111,11 +111,11 @@ it.effect("a manual create transfers the winning values and display types withou
           ["INSTANCE", "instance-INSTANCE", "secret"],
           ["PROMPT", "prompt-PROMPT", "text"],
           ["ROW", "stored-ROW", "text"],
-        ].map(([name, value, type]) => ({ name, value, type, transfer: 1 }))
+        ].map(([name, value, type]) => ({ name, value, type, transfer: 1 })),
       )
       expect(yield* query(filename, "SELECT key FROM kv WHERE thread_id=?", [ref])).toStrictEqual([])
     }).pipe(Effect.provide(makeLayer(setup, { filename, instanceEnv: defaults("instance", names) })))
-  })
+  }),
 )
 
 it.effect("missing transfers name every absent value and leave the whole subtree empty", () =>
@@ -138,11 +138,11 @@ it.effect("missing transfers name every absent value and leave the whole subtree
       Effect.provide(
         makeLayer(
           treeSetup({}, { side: { subagents: [{ ...scoped, scopedEnv: ["FIRST", "HAVE", "LAST", "FIRST"] }] } }).setup,
-          { filename }
-        )
-      )
-    )
-  )
+          { filename },
+        ),
+      ),
+    ),
+  ),
 )
 
 it.effect("ordinary create fields redact transferred text while the child keeps its verbatim row", () =>
@@ -152,7 +152,7 @@ it.effect("ordinary create fields redact transferred text while the child keeps 
       {
         side: { subagents: [{ ...scoped, description: `for ${token}` }] },
         agents: [{ ...plain("notes", "notes"), title: `book ${token}` }],
-      }
+      },
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -161,13 +161,13 @@ it.effect("ordinary create fields redact transferred text while the child keeps 
       const result = yield* invoke(
         id,
         "subagent_create",
-        createCall("notebook", token, { topic: `read ${token}`, label: `label ${token}` }).arguments
+        createCall("notebook", token, { topic: `read ${token}`, label: `label ${token}` }).arguments,
       )
       expect(result, result.error).toMatchObject({ status: "success" })
       const ref = JSON.parse(result.result ?? "{}").reference
       yield* settled(ref)
       expect(
-        yield* query(filename, "SELECT title,description,thread_name FROM subagents WHERE reference=?", [ref])
+        yield* query(filename, "SELECT title,description,thread_name FROM subagents WHERE reference=?", [ref]),
       ).toEqual([{ title: "book [redacted]", description: "for [redacted]", thread_name: "label [redacted]" }])
       const [thread] = yield* query(filename, "SELECT creation_arguments FROM threads WHERE id=?", [ref])
       expect(JSON.parse(String(thread?.creation_arguments))).toStrictEqual({
@@ -181,7 +181,7 @@ it.effect("ordinary create fields redact transferred text while the child keeps 
         { name: "WORK_ID", value: token, type: "text", transfer: 1 },
       ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 it.effect("a create's first message and copied attachment redact a transferred text value", () =>
@@ -239,7 +239,7 @@ it.effect("a create's first message and copied attachment redact a transferred t
       expect(JSON.parse(String(queued[0]?.payload)).attachments).toMatchObject([{ name: "notes [redacted]" }])
       expect(JSON.stringify([queued, copies])).not.toContain(shade)
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 for (const mode of ["immediate", "by-name caller"] as const) {
@@ -277,7 +277,7 @@ for (const mode of ["immediate", "by-name caller"] as const) {
         yield* sendMessage(id, "work")
       }
       const rows = yield* SqlClient.use((sql) =>
-        plainSelect(sql, ["value", "type", "transfer"], (r) => r.thread_id !== id)
+        plainSelect(sql, ["value", "type", "transfer"], (r) => r.thread_id !== id),
       )
       expect(rows).toStrictEqual([{ value: "blue", type: "text", transfer: 1 }])
     }).pipe(Effect.provide(makeLayer(setup)))
@@ -286,7 +286,7 @@ for (const mode of ["immediate", "by-name caller"] as const) {
 
 const pageSetup = (
   requiredSchema: NonNullable<PromptDefinition["requiredSchema"]>,
-  relationship: object
+  relationship: object,
 ): ExtendedSetup => ({
   provider: new ScriptedProvider(Array.from({ length: 4 }, () => ({ text: "done" }))),
   side: { stopOnResponse: true, subagents: [{ agent: "worker", ...relationship }] },
@@ -329,7 +329,7 @@ it.effect("a manual create transfers a value the parent committed while the chil
         { name: "COLOR", value: "green", type: "text", transfer: 1 },
       ])
     }).pipe(Effect.provide(makeLayer(pageSetup(schema, { scopedEnv: ["COLOR"] }), { filename })))
-  })
+  }),
 )
 
 it.effect("a create refuses an argument that a transferred value redacts before the child's schema reads it", () =>
@@ -354,10 +354,10 @@ it.effect("a create refuses an argument that a transferred value redacts before 
       }
     }).pipe(
       Effect.provide(
-        makeLayer(pageSetup(z.object({ label: z.literal("storybook") }), { scopedEnv: ["LABEL"] }), { filename })
-      )
-    )
-  )
+        makeLayer(pageSetup(z.object({ label: z.literal("storybook") }), { scopedEnv: ["LABEL"] }), { filename }),
+      ),
+    ),
+  ),
 )
 
 it.effect("a blocking singleton continues at rest without the value its launcher transferred", () =>
@@ -409,7 +409,7 @@ it.effect("a blocking singleton continues at rest without the value its launcher
         { name: "COLOR", value: "blue", type: "secret", transfer: 1 },
       ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 it.effect("a blocking singleton continues with an argument equal to the parent's rotated scoped value", () =>
@@ -459,7 +459,7 @@ it.effect("a blocking singleton continues with an argument equal to the parent's
         { name: "COLOR", value: "blue", type: "text", transfer: 1 },
       ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 it.effect("a create whose transfers hid an argument refuses a singleton another call made while it validated", () =>
@@ -527,13 +527,13 @@ it.effect("a create whose transfers hid an argument refuses a singleton another 
       const [worker] = yield* query(filename, "SELECT reference FROM subagents")
       expect(yield* query(filename, "SELECT reference FROM subagents")).toHaveLength(1)
       expect(yield* query(filename, "SELECT payload FROM queue WHERE thread_id=?", [worker?.reference])).toStrictEqual(
-        []
+        [],
       )
       expect(
-        yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [worker?.reference])
+        yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [worker?.reference]),
       ).toEqual([{ content: JSON.stringify({ topic: "first" }) }])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 // M4-6, defect 17: the child's schema runs before a missing transfer refuses, so a create that would fail anyway records
@@ -556,10 +556,10 @@ it.effect(
         }
       }).pipe(
         Effect.provide(
-          makeLayer(pageSetup(z.object({ topic: z.string() }), { scopedEnv: ["COLOR", "REGION"] }), { filename })
-        )
-      )
-    )
+          makeLayer(pageSetup(z.object({ topic: z.string() }), { scopedEnv: ["COLOR", "REGION"] }), { filename }),
+        ),
+      ),
+    ),
 )
 
 const interpolation: Partial<PromptDefinition> = {
@@ -600,8 +600,8 @@ for (const [variant, value] of [
           prompt: top,
           prompts: [prompt("inside", interpolation)],
           side: { stopOnResponse: true },
-        })
-      )
+        }),
+      ),
     )
   })
 }
@@ -615,7 +615,7 @@ for (const kind of ["nested", "handoff"] as const) {
         async () => {
           // Isolate the execution's learned name from a fresh lookup. The target has only its public argument.
           await Effect.runPromise(
-            query(filename, "DELETE FROM thread_env WHERE thread_id=? AND name='WORK_ID'", [threadId])
+            query(filename, "DELETE FROM thread_env WHERE thread_id=? AND name='WORK_ID'", [threadId]),
           )
           return calls(entry, { WORK_ID: "public argument" })
         },
@@ -651,11 +651,11 @@ for (const kind of ["nested", "handoff"] as const) {
               models: [defineModel({ name: "other", model: "other", provider: target.factory })],
               agents: [{ ...plain("target", "inside"), exposeAsTool: true, toolDescription: "Take over" }],
             },
-            { filename }
-          )
-        )
+            { filename },
+          ),
+        ),
       )
-    })
+    }),
   )
 }
 
@@ -721,8 +721,8 @@ it.effect("stored results, final provider requests and observed requests redact 
         side: { stopOnResponse: true },
         hooks: [after, history],
         agent: { hooks: ["decorate", "history"] },
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -805,8 +805,8 @@ it.effect("a running child's stored result and next request redact values its pa
         prompt: { tools: ["probe"] },
         side: { subagents: [{ agent: "worker", immediate: true, scopedEnv: ["COLOR"] }] },
         agents: [{ ...plain("worker"), hooks: ["late"] }],
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -863,8 +863,8 @@ it.effect("a tool result stores and reports a value its parent rotated during be
         prompt: { tools: ["probe"] },
         side: { subagents: [{ agent: "worker", immediate: true, scopedEnv: ["COLOR"] }] },
         agents: [{ ...plain("worker"), hooks: ["rotation", "done", "stored"] }],
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -887,8 +887,8 @@ it.effect("an at-rest hook warning redacts the thread's transferred value", () =
     expect(logs.join("\n")).not.toContain(token)
   }).pipe(
     Effect.provide(
-      makeLayer({ provider: new ScriptedProvider([]), hooks: [hook], agent: { hooks: [token] } }, { logs })
-    )
+      makeLayer({ provider: new ScriptedProvider([]), hooks: [hook], agent: { hooks: [token] } }, { logs }),
+    ),
   )
 })
 
@@ -970,8 +970,8 @@ it.effect("a fresh connection repairing a wait treats the parent's transferred t
       expect(yield* query(filename, "SELECT tool_status,content FROM messages WHERE tool_call_id='call'")).toEqual([
         { tool_status: "success", content: "answer [redacted]" },
       ])
-    })
-  )
+    }),
+  ),
 )
 
 it.live(
@@ -1015,7 +1015,7 @@ it.live(
       expect.soft(printed).toContain("incoming [redacted]")
       expect.soft(printed).not.toContain(token)
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  35_000
+  35_000,
 )
 
 const treeNode = (parentId: string, agentId: string) =>
@@ -1082,7 +1082,7 @@ it.effect(
             "WORK_ID",
             `old-${thread}`,
             thread === id ? 1 : 0,
-            thread === grand ? "secret" : "text"
+            thread === grand ? "secret" : "text",
           )
           yield* seedValue(thread, "MODE", "slow", thread === plain ? 1 : 0, "secret")
         }
@@ -1109,8 +1109,8 @@ it.effect(
             },
           ])
         }
-      }).pipe(Effect.provide(makeLayer(graphSetup, { filename })))
-    )
+      }).pipe(Effect.provide(makeLayer(graphSetup, { filename }))),
+    ),
 )
 
 it.effect("setEnv switches the scoped boundary when the child hands off to a new agent", () =>
@@ -1131,10 +1131,10 @@ it.effect("setEnv switches the scoped boundary when the child hands off to a new
       yield* Effect.promise(() => parent.setEnv("WORK_ID", "second", { type: "text" }))
       expect(before.map((r) => r.thread_id)).toStrictEqual([id, child, grand].sort())
       expect(
-        yield* plainSelectAt(filename, ["value"], (r) => [child, grand].includes(r.thread_id) && r.name === "WORK_ID")
+        yield* plainSelectAt(filename, ["value"], (r) => [child, grand].includes(r.thread_id) && r.name === "WORK_ID"),
       ).toStrictEqual([{ value: "first" }, { value: "first" }])
-    }).pipe(Effect.provide(makeLayer(graphSetup, { filename })))
-  )
+    }).pipe(Effect.provide(makeLayer(graphSetup, { filename }))),
+  ),
 )
 
 for (const bad of ["missing_agent", "missing_tool"] as const) {
@@ -1150,8 +1150,8 @@ for (const bad of ["missing_agent", "missing_tool"] as const) {
         const result = yield* Effect.promise(() =>
           parent.setEnv("MODE", "after").then(
             () => "",
-            (error) => String(error)
-          )
+            (error) => String(error),
+          ),
         )
         expect(yield* plainSelectAt(filename, ["thread_id", "value"], (r) => r.name === "MODE")).toStrictEqual([
           { thread_id: id, value: "before" },
@@ -1165,11 +1165,11 @@ for (const bad of ["missing_agent", "missing_tool"] as const) {
               agents: [...(graphSetup.agents ?? []), plain("broken", "broken_prompt")],
               prompts: [...(graphSetup.prompts ?? []), prompt("broken_prompt", { tools: ["missing_tool"] })],
             },
-            { filename }
-          )
-        )
-      )
-    )
+            { filename },
+          ),
+        ),
+      ),
+    ),
   )
 }
 
@@ -1194,13 +1194,13 @@ it.effect("setEnv rechecks an origin that expires during the write and rolls bac
             terminated: null,
             expired: () => expired,
           })
-          .pipe(Effect.provideService(Statement.CurrentTransformer, expireOnWrite))
+          .pipe(Effect.provideService(Statement.CurrentTransformer, expireOnWrite)),
       )
       expect(expired).toBe(true)
       expect(yield* query(filename, "SELECT * FROM thread_env")).toStrictEqual([])
       expect(Result.isFailure(write) && write.failure._tag).toBe("HandleExpired")
-    }).pipe(Effect.provide(makeLayer(graphSetup, { filename })))
-  )
+    }).pipe(Effect.provide(makeLayer(graphSetup, { filename }))),
+  ),
 )
 
 it.effect("already prepared prompts recheck a freshly marked variable before using a validated argument", () =>
@@ -1209,7 +1209,7 @@ it.effect("already prepared prompts recheck a freshly marked variable before usi
     const provider = new ScriptedProvider([
       async () => {
         await Effect.runPromise(
-          query(filename, "UPDATE thread_env SET transfer=1 WHERE thread_id=? AND name='WORK_ID'", [id])
+          query(filename, "UPDATE thread_env SET transfer=1 WHERE thread_id=? AND name='WORK_ID'", [id]),
         )
         return calls("noop")
       },
@@ -1232,11 +1232,11 @@ it.effect("already prepared prompts recheck a freshly marked variable before usi
             tools: { noop: defineTool({ description: "Go to next step", execute: async () => ok("ok") }) },
             prompt: { ...interpolation, requiredSchema: z.object({ WORK_ID: z.string() }) },
           },
-          { filename }
-        )
-      )
+          { filename },
+        ),
+      ),
     )
-  })
+  }),
 )
 
 it.effect("trusted code can store and hand off raw values while the target request redacts them", () =>
@@ -1278,11 +1278,11 @@ it.effect("trusted code can store and hand off raw values while the target reque
             agents: [{ ...plain("reader", "read"), exposeAsTool: true, toolDescription: "Read the notebook" }],
             prompts: [prompt("read", { includeChat: true, requiredSchema: z.object({ notebook: z.string() }) })],
           },
-          { filename }
-        )
-      )
+          { filename },
+        ),
+      ),
     )
-  })
+  }),
 )
 
 it.effect("a rejected descendant write rolls back the ancestor and every earlier eligible write", () =>
@@ -1306,15 +1306,15 @@ it.effect("a rejected descendant write rolls back the ancestor and every earlier
       const status = yield* Effect.promise(() =>
         root.setEnv("MODE", "after").then(
           () => "committed",
-          () => "rejected"
-        )
+          () => "rejected",
+        ),
       )
       expect(status).toBe("rejected")
       expect(yield* plainSelectAt(filename, ["value"], (r) => r.name === "MODE")).toStrictEqual(
-        Array.from({ length: 3 }, () => ({ value: "before" }))
+        Array.from({ length: 3 }, () => ({ value: "before" })),
       )
-    }).pipe(Effect.provide(makeLayer(graphSetup, { filename })))
-  )
+    }).pipe(Effect.provide(makeLayer(graphSetup, { filename }))),
+  ),
 )
 
 it.effect("reopening the same tree with a different registry uses its current scoped declarations", () =>
@@ -1326,7 +1326,7 @@ it.effect("reopening the same tree with a different registry uses its current sc
           agents: [plain("notebook", "page")],
           prompts: [prompt("page", { variables: [textVariable("WORK_ID", scoped)] })],
         },
-        { filename }
+        { filename },
       )
     return Effect.gen(function* () {
       const { id, child } = yield* Effect.gen(function* () {
@@ -1349,7 +1349,7 @@ it.effect("reopening the same tree with a different registry uses its current sc
       ])
       expect(yield* plainSelectAt(filename, ["value"], (r) => r.thread_id === id)).toStrictEqual([{ value: "third" }])
     })
-  })
+  }),
 )
 
 // Copilot Thread 1 on PR #70: a short variable rendered in renderSystemPrompt that becomes transfer=1 during a request
@@ -1407,7 +1407,7 @@ it.effect("refuses dispatch when an interpolated short variable becomes transfer
         agents: [mid, leaf],
         agent: { env: { COLOR: "us" } },
         side: { subagents: [{ agent: "mid", immediate: true, scopedEnv: ["COLOR"] }] },
-      })
-    )
+      }),
+    ),
   )
 })

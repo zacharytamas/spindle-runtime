@@ -149,7 +149,7 @@ export const sealRequestScope = (
   sql: SqlClient,
   requestId: string,
   part: string,
-  record: Readonly<Record<string, string>>
+  record: Readonly<Record<string, string>>,
 ) => sealFor(keyOf(sql), requestScope(requestId, part), JSON.stringify(record))
 export const openRequestScope = (sql: SqlClient, requestId: string, part: string, envelope: string) =>
   stringsOf(openFor(keyOf(sql), requestScope(requestId, part), envelope), requestId)
@@ -208,7 +208,7 @@ export const envRows = (sql: SqlClient, threadId: string, name?: string) =>
     sql<SealedRow>`SELECT ${sql.literal(columns)} FROM thread_env
       WHERE ${name === undefined ? sql`thread_id = ${threadId}` : sql`thread_id = ${threadId} AND name = ${name}`}
       ORDER BY name`,
-    (rows) => Effect.forEach(rows, (row) => Effect.fromResult(openRow(keyOf(sql), row)), { concurrency: 1 })
+    (rows) => Effect.forEach(rows, (row) => Effect.fromResult(openRow(keyOf(sql), row)), { concurrency: 1 }),
   )
 
 // Rule 33: the identifier binding records, and the check of the key against it. Before migrating, a database without
@@ -256,5 +256,5 @@ export const bindProject = (sql: SqlClient, root: string) =>
       if (row !== undefined && row.project_root !== root) {
         return yield* new ProjectMismatch({ recorded: row.project_root })
       }
-    })
+    }),
   )

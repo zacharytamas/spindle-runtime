@@ -27,8 +27,8 @@ function blockingFixture(db: string) {
         FROM env_requests r JOIN threads t ON t.parent_id=r.parent_id
         JOIN subagents s ON s.reference=t.id JOIN subagent_waits w ON w.child=s.reference
         WHERE t.id=? AND w.outcome IS NULL`,
-        [child]
-      )
+        [child],
+      ),
     )
   const hook = defineHook({
     id: "observe",
@@ -66,7 +66,7 @@ function blockingFixture(db: string) {
   const worker = defineAgent({ name: "bootstrap_worker", sideA: { handler: "handle" }, sideB: { human: true } })
   const layer = makeLayer(
     { provider: new ScriptedProvider([]), agents: [parent, worker], hooks: [hook], handlers: { handle } },
-    { filename: db }
+    { filename: db },
   )
   return { announced, waiting, release, observed, layer }
 }
@@ -87,7 +87,7 @@ describe("blocking bootstrap", () => {
           const row = yield* seedPending(app.id, flowId)
           const { headers } = yield* credential
           const send = yield* Effect.forkScoped(
-            app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
+            app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() })),
           )
           yield* Effect.addFinalizer(() => Effect.sync(release.release))
           const both = Effect.promise(() => Promise.all([announced.opened, waiting.opened]))
@@ -105,7 +105,7 @@ describe("blocking bootstrap", () => {
           expect([done.status, yield* json(done)]).toStrictEqual([201, { reference: child.id }])
         }).pipe(Effect.provide(layer))
       }),
-    15_000
+    15_000,
   )
 })
 

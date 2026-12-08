@@ -41,7 +41,7 @@ const dir = ["--dir", queue]
 const toolRows = (db: string, thread: string) =>
   Effect.map(
     query(db, "SELECT tool_status, content FROM messages WHERE thread_id = ? AND role = 'tool' ORDER BY seq", [thread]),
-    (rows) => rows.map((row) => [row.tool_status, row.content])
+    (rows) => rows.map((row) => [row.tool_status, row.content]),
   )
 
 describe("spindle chat beside other processes", () => {
@@ -69,7 +69,7 @@ describe("spindle chat beside other processes", () => {
         const script = at("remote.json")
         yield* (yield* FileSystem.FileSystem).writeFileString(
           script,
-          JSON.stringify({ responses: [{ text: content }] })
+          JSON.stringify({ responses: [{ text: content }] }),
         )
         const other = yield* spindleWith(gate, [
           "send",
@@ -91,7 +91,7 @@ describe("spindle chat beside other processes", () => {
         expect(session.out()).not.toContain(previous)
         expect(session.out()).not.toContain(current)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -117,7 +117,7 @@ describe("spindle chat beside other processes", () => {
           expect(yield* queuedIn(db, thread)).toStrictEqual([])
         }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -133,14 +133,14 @@ describe("spindle chat beside other processes", () => {
         expect(yield* terminator.exit).toBe(0)
         yield* until(
           "termination or a new prompt",
-          Effect.sync(() => session.err().includes(note.terminated(thread)) || session.out().endsWith("> "))
+          Effect.sync(() => session.err().includes(note.terminated(thread)) || session.out().endsWith("> ")),
         )
         expect(session.out()).not.toMatch(/\n> $/u)
         expect(yield* session.exit).toBe(1)
         expect(linesOf(session.err())).toStrictEqual([note.thread(thread), note.terminated(thread)])
         expect(yield* toolRows(db, thread)).toStrictEqual([["error", CLOSING.terminated]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -166,7 +166,7 @@ describe("spindle chat beside other processes", () => {
         yield* session.end
         expect(yield* session.exit).toBe(0)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -182,7 +182,7 @@ describe("spindle chat beside other processes", () => {
         const other = yield* spindleWith(gate, ["send", thread, "-m", "beta", ...dir, "--db", db])
         yield* until(
           "the other process to queue its message",
-          Effect.sync(() => other.err().includes("so the message waits in its queue"))
+          Effect.sync(() => other.err().includes("so the message waits in its queue")),
         )
         expect(yield* requesters(gate)).toStrictEqual([session.pid])
         yield* touch(at("release-a"))
@@ -206,7 +206,7 @@ describe("spindle chat beside other processes", () => {
         yield* session.end
         expect(yield* session.exit).toBe(0)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -237,7 +237,7 @@ describe("spindle chat beside other processes", () => {
           "> ",
         ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -283,7 +283,7 @@ describe("spindle chat beside other processes", () => {
         ])
         expect(yield* lines(at("tool-log"))).toStrictEqual(["a"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -316,7 +316,7 @@ describe("spindle chat beside other processes", () => {
         expect(yield* lines(at("tool-log"))).toStrictEqual(["a"])
         expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -349,7 +349,7 @@ describe("spindle chat beside other processes", () => {
         ])
         expect(linesOf(session.err()).at(-1)).toBe(note.resume("assistant", thread, db, queue))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    90_000
+    90_000,
   )
 
   it.live(
@@ -374,7 +374,7 @@ describe("spindle chat beside other processes", () => {
         yield* until("the command to exit", exists(exitFile))
         yield* until(
           "the exit code",
-          Effect.map(lines(exitFile), (codes) => codes.length > 0)
+          Effect.map(lines(exitFile), (codes) => codes.length > 0),
         )
         expect(yield* lines(exitFile)).toStrictEqual(["1"])
         yield* session.end
@@ -386,6 +386,6 @@ describe("spindle chat beside other processes", () => {
         expect(yield* toolRows(db, thread)).toStrictEqual([["success", "released a, aborted false"]])
         expect(yield* exists(at("tool-aborted-a"))).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 })

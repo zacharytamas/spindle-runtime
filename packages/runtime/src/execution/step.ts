@@ -146,7 +146,7 @@ function stepLog(threadId: string, run: Execution, secrets: Secrets, options: Ex
     options.observe?.(
       event.type === "message" && secrets.values.size
         ? { ...event, message: observedMessage(event.message, redact) }
-        : event
+        : event,
     ) ?? Effect.void
   // Only the text a tool, a provider, or a model wrote is redacted, never a field that the runtime reads back.
   const redactError = <E extends { readonly message: string; readonly upstream?: string }>(error: E): E => ({
@@ -214,7 +214,7 @@ const afterStep = Effect.fnUntraced(function* (
   thread: ThreadScope,
   step: Exclude<Effect.Success<ReturnType<typeof promptStep>>, undefined | string>,
   sideSteps: number,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const { run, sides, stepCap } = thread
   const { calls, results, response } = step
@@ -245,7 +245,7 @@ const afterStep = Effect.fnUntraced(function* (
     thread.thread.id,
     side.view,
     sides.agent.value.maxSessionTurns,
-    options.turnCap ?? 1000
+    options.turnCap ?? 1000,
   )
   if (sessionEnd) {
     return sessionEnd
@@ -265,7 +265,7 @@ const promptTurn = Effect.fnUntraced(function* (
   side: SideScope,
   thread: ThreadScope,
   options: ExecutionOptions,
-  handoff: boolean
+  handoff: boolean,
 ) {
   const { run, record, stepCap } = thread
   let steps = 0
@@ -311,7 +311,7 @@ const promptTurn = Effect.fnUntraced(function* (
       thread.thread.id,
       side.view,
       thread.sides.agent.value.maxSessionTurns,
-      options.turnCap ?? 1000
+      options.turnCap ?? 1000,
     )
     if (end) {
       return end
@@ -326,7 +326,7 @@ const promptTurn = Effect.fnUntraced(function* (
 const prepareHandler = Effect.fnUntraced(function* (
   thread: ThreadScope,
   turn: HandlerSideValue,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const cached = thread.run.turns.handlerScopes.get(turn)
   if (cached) {
@@ -345,7 +345,7 @@ const prepareHandler = Effect.fnUntraced(function* (
 const preparedSide = Effect.fnUntraced(function* (
   scoped: ThreadScope,
   active: PromptSideValue,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const cached = scoped.run.turns.scopes.get(active)
   if (cached) {
@@ -360,7 +360,7 @@ const takeTurn = Effect.fnUntraced(function* (
   thread: ThreadScope,
   active: SideValue,
   reason: string,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   if (active.kind === "human") {
     return idle("awaiting_human")
@@ -384,7 +384,7 @@ const advance = Effect.fnUntraced(function* (
   thread: ThreadScope,
   options: ExecutionOptions,
   head: Queued | undefined,
-  agentEntry: boolean
+  agentEntry: boolean,
 ) {
   const { run } = thread
   const entry = queueRecipient(thread.sides, undefined)
@@ -435,7 +435,7 @@ const advance = Effect.fnUntraced(function* (
 const transferredScope = Effect.fnUntraced(function* (
   source: ThreadScope,
   transfer: NonNullable<Execution["turns"]["handoff"]>,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const { turns } = source.run
   yield* transfer.previous.drained.await
@@ -452,7 +452,7 @@ const transferredScope = Effect.fnUntraced(function* (
   const thread = yield* agentScope(
     { ...source, thread: stored, secrets: transfer.secrets, executionStartSeq: start },
     transfer.sides,
-    options
+    options,
   )
   turns.agentName = stored.agentId
   turns.agents.set(stored.agentId, thread)
@@ -468,7 +468,7 @@ const transferredScope = Effect.fnUntraced(function* (
       thread,
       transfer.entry,
       transfer.args,
-      transfer.attachments
+      transfer.attachments,
     )
     thread.deliveries.finish(target, !turns.handoff)
   }
@@ -478,7 +478,7 @@ const transferredScope = Effect.fnUntraced(function* (
 const prepareAgentScope = Effect.fnUntraced(function* (
   base: Omit<ThreadScope, "delivery" | "sides">,
   name: string,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const agent = yield* loadAgent(name, true)
   const secrets: Secrets = { ...base.secrets, names: new Set(), agentText: new Set(), declaredText: new Set() }
@@ -506,13 +506,13 @@ const prepareAgentScope = Effect.fnUntraced(function* (
 const agentScope = Effect.fnUntraced(function* (
   scoped: Omit<ThreadScope, "delivery" | "sides">,
   sides: AgentSides,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const { hooks } = yield* makeToolScope(
     scoped,
     { kind: "agent", agent: sides.agent },
     yield* agentParentHooks(sides, scoped.secrets, scoped.thread.id),
-    options
+    options,
   )
   const delivery: WriteContext = {
     threadId: scoped.thread.id,
@@ -529,7 +529,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
   threadId: string,
   run: Execution,
   control: ThreadControl,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) {
   const secrets = newSecrets(run.secrets)
   const log = stepLog(threadId, run, secrets, options)
@@ -563,7 +563,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
         deliveries,
         executionStartSeq,
       }
-    })
+    }),
   )
   const dispatch = Effect.gen(function* () {
     if (run.stopAtBoundary()) {
@@ -586,7 +586,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
       }
       yield* store.consumeQueued(threadId, entry.seq, run).pipe(
         Effect.tap(() => Effect.sync(() => run.recordTaken(entry.seq))),
-        Effect.uninterruptible
+        Effect.uninterruptible,
       )
       head = yield* nextDelivery(threadId, run)
     }

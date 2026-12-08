@@ -4,14 +4,14 @@ import type { Scope } from "effect"
 
 const listen = (
   signals: EventEmitter,
-  signal: "SIGINT" | "SIGTERM" = "SIGINT"
+  signal: "SIGINT" | "SIGTERM" = "SIGINT",
 ): Effect.Effect<Queue.Dequeue<void>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const queue = yield* Queue.make<void>()
     const offer = () => Queue.offerUnsafe(queue, undefined)
     yield* Effect.acquireRelease(
       Effect.sync(() => signals.on(signal, offer)),
-      () => Effect.sync(() => signals.off(signal, offer))
+      () => Effect.sync(() => signals.off(signal, offer)),
     )
     return queue
   })
@@ -48,7 +48,7 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   })(
     effect.pipe(
       Effect.provideService(Interrupts, { listen: listen(keyboard) }),
-      Effect.provideService(Terminations, { listen: listen(keyboard, "SIGTERM") })
-    )
+      Effect.provideService(Terminations, { listen: listen(keyboard, "SIGTERM") }),
+    ),
   )
 }

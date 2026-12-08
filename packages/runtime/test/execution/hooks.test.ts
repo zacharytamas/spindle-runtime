@@ -92,7 +92,7 @@ describe("an interrupted hook", () => {
   it.effect("in before_create_message stores nothing of the message and leaves no transaction open", () =>
     Effect.gen(function* () {
       expect(yield* run("before_create_message")).toStrictEqual({ stored: ["go"], after: ["go", "later"] })
-    })
+    }),
   )
 
   it.effect("in after_create_message keeps the whole stored message and leaves no transaction open", () =>
@@ -101,7 +101,7 @@ describe("an interrupted hook", () => {
         stored: ["go", "reply"],
         after: ["go", "reply", "later"],
       })
-    })
+    }),
   )
 })
 
@@ -124,7 +124,7 @@ describe("an attachment with a throwing size getter", () => {
     execute: async (_state, message) => ({ ...message, attachments: [file] }),
   })
   const registry = registryOf(
-    project({ provider: new ScriptedProvider([]), hooks: [hook], agent: { hooks: ["attach"] } })
+    project({ provider: new ScriptedProvider([]), hooks: [hook], agent: { hooks: ["attach"] } }),
   )
   const stores = layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))
   const live = Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores))
@@ -134,9 +134,9 @@ describe("an attachment with a throwing size getter", () => {
       const thread = yield* createThread("assistant")
       const state = yield* stateAtRest(thread.id)
       yield* Effect.promise(() =>
-        expect(state.queueMessage({ role: "user", content: "x", attachments: [file] })).rejects.toBe(failure)
+        expect(state.queueMessage({ role: "user", content: "x", attachments: [file] })).rejects.toBe(failure),
       )
-    }).pipe(Effect.provide(live))
+    }).pipe(Effect.provide(live)),
   )
 
   it.effect("refuses the hook return as a hook failure", () =>
@@ -147,8 +147,8 @@ describe("an attachment with a throwing size getter", () => {
         expect(state.injectMessage({ role: "user", content: "x" })).rejects.toMatchObject({
           _tag: "HookFailed",
           hook: "attach",
-        })
+        }),
       )
-    }).pipe(Effect.provide(live))
+    }).pipe(Effect.provide(live)),
   )
 })

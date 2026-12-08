@@ -11,5 +11,5 @@ export default defineThreadEndpoint(
         })
       : new Response("ok")
   },
-  { access: "public" }
+  { access: "public" },
 )

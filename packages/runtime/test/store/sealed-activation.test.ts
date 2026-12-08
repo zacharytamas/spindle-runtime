@@ -51,20 +51,20 @@ describe("sealed database activation", () => {
         ])
         for (const [i, row] of rows.entries()) {
           expect(yield* Effect.promise(() => referenceOpen(key, row.thread_id, row.name, row.payload))).toBe(
-            env[i]?.value
+            env[i]?.value,
           )
         }
         expect(yield* sql`SELECT name FROM sqlite_schema WHERE name='effect_sql_migrations'`).toStrictEqual([])
         expect(yield* sql`SELECT * FROM spindle_migrations WHERE migration_id<=16 ORDER BY migration_id`).toStrictEqual(
-          history
+          history,
         )
         expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=17`).toEqual([{ name: "sealed_env" }])
         expect(yield* sql`SELECT key_id FROM binding`).toEqual([
           { key_id: yield* Effect.promise(() => referenceKeyId(key)) },
         ])
         expect((yield* sql<{ name: string }>`PRAGMA table_info(thread_env)`).map((c) => c.name)).not.toContain("value")
-      }).pipe(Effect.provide(SqliteLive({ filename: db })))
-    )
+      }).pipe(Effect.provide(SqliteLive({ filename: db }))),
+    ),
   )
 })
 
@@ -87,10 +87,10 @@ describe("pre-M4 CLI compatibility", () => {
         })
         expect(yield* raw(db, (sql) => sql`SELECT * FROM effect_sql_migrations`)).toStrictEqual([])
         expect(
-          yield* ThreadStore.use((s) => s.getEnv("old", "LABEL")).pipe(Effect.provide(opened(db, key)))
+          yield* ThreadStore.use((s) => s.getEnv("old", "LABEL")).pipe(Effect.provide(opened(db, key))),
         ).toMatchObject({ value: "before" })
-      })
-    )
+      }),
+    ),
   )
 
   it.effect("an already-open pre-M4 reader and writer fail immediately after activation", () =>
@@ -115,10 +115,10 @@ describe("pre-M4 CLI compatibility", () => {
         const [row] = yield* rawRows(sql)
         expect.assert(row)
         expect(yield* Effect.promise(() => referenceOpen(key, row.thread_id, row.name, row.payload))).toBe(
-          "last committed"
+          "last committed",
         )
-      }).pipe(Effect.provide(SqliteLive({ filename: db })))
-    )
+      }).pipe(Effect.provide(SqliteLive({ filename: db }))),
+    ),
   )
 })
 
@@ -144,17 +144,17 @@ describe("activated backups", () => {
           yield* fs.copyFile(db + suffix, copy + suffix)
           const bytes = yield* fs.readFile(copy + suffix)
           expect(new TextDecoder("latin1").decode(bytes).includes(canary), "env-only plaintext in backup bytes").toBe(
-            false
+            false,
           )
         }
         const restored = yield* ThreadStore.use((store) => store.getEnv("old", "TOKEN")).pipe(
-          Effect.provide(opened(copy, key))
+          Effect.provide(opened(copy, key)),
         )
         expect(restored?.value).toBe(canary)
         const wrong = yield* Effect.result(activate(copy, randomKey()))
         expect(wrong).toMatchObject({ _tag: "Failure", failure: { _tag: "EncryptionKeyMismatch" } })
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -215,14 +215,14 @@ describe("activation scrub", () => {
               Effect.gen(function* () {
                 yield* Layer.build(opened(db, key))
                 expect(yield* leaked(db), "while the activating connection is open").toStrictEqual([])
-              })
+              }),
             )
             expect(yield* leaked(db), "after the activating connection closed").toStrictEqual([])
           }).pipe(Effect.provide(SqliteLive({ filename: db })))
           expect(yield* leaked(db), "after every connection closed").toStrictEqual([])
           yield* readsBack(db, key)
-        })
-      )
+        }),
+      ),
   )
 
   // Recheck 1: a checkpoint that a reader holds busy must not let the open report success with legacy bytes on disk.
@@ -247,9 +247,9 @@ describe("activation scrub", () => {
           }).pipe(Effect.provide(SqliteLive({ filename: db })))
           expect(yield* leaked(db), "after the next open and every connection closed").toStrictEqual([])
           yield* readsBack(db, key)
-        })
+        }),
       ),
-    20_000
+    20_000,
   )
 
   // Fix round 1, item 15: a file the open creates holds no legacy bytes, so a peer's read during its first open, as when
@@ -269,8 +269,8 @@ describe("activation scrub", () => {
             { scrubbed: 1 },
           ])
         }).pipe(Effect.provide(SqliteLive({ filename: db })))
-      })
-    )
+      }),
+    ),
   )
 
   it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
@@ -293,13 +293,13 @@ describe("activation scrub", () => {
             Effect.gen(function* () {
               yield* Layer.build(opened(db, key))
               expect(yield* leaked(db), "while the next open's connection is open").toStrictEqual([])
-            })
+            }),
           )
         }).pipe(Effect.provide(SqliteLive({ filename: db })))
         expect(yield* leaked(db), "after every connection closed").toStrictEqual([])
         yield* readsBack(db, key)
-      })
-    )
+      }),
+    ),
   )
 })
 
@@ -334,9 +334,9 @@ describe("activation scrub beside a pre-M4 opener", () => {
                     return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
                       Effect.andThen(preM4, target.withTransaction(effect))
                   },
-                })
-              )
-            )
+                }),
+              ),
+            ),
           ).pipe(Layer.provide(SqliteLive({ filename: db, disableWAL: true })))
           yield* Effect.scoped(Layer.build(sealedLayer(bytesOf(randomKey())).pipe(Layer.provide(traced))))
           expect({
@@ -352,8 +352,8 @@ describe("activation scrub beside a pre-M4 opener", () => {
             vacuums: 1,
             checkpoints: 1,
           })
-        })
-      )
+        }),
+      ),
   )
 })
 
@@ -375,7 +375,7 @@ describe("quality review, the switch to WAL", () => {
         yield* peer`ROLLBACK`
         const [after] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
         expect({ failed, timeout: after?.timeout }).toStrictEqual({ failed: true, timeout: 225 })
-      }).pipe(Effect.scoped)
-    )
+      }).pipe(Effect.scoped),
+    ),
   )
 })

@@ -71,8 +71,8 @@ function liveSlots() {
       env.FIXTURE_DECISION_KEY = credential
       calls.push(
         yield* Effect.promise(() =>
-          attempt(() => state.decide({ ...optionsFor(provider.factory), context: credential }))
-        )
+          attempt(() => state.decide({ ...optionsFor(provider.factory), context: credential })),
+        ),
       )
     }
     expect({
@@ -93,7 +93,7 @@ function liveSlots() {
     }
   }).pipe(
     Effect.provide(makeLayer({ provider: chat }, { instanceEnv: env })),
-    Effect.provideService(FetchHttpClient.Fetch, transport)
+    Effect.provideService(FetchHttpClient.Fetch, transport),
   )
 }
 
@@ -162,7 +162,7 @@ function processRotation() {
     expect(provider.requests.map(({ config }) => config.timeout)).toStrictEqual([101, 202])
   }).pipe(
     Effect.ensuring(Effect.sync(variable.restore)),
-    Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { configProvider: commandEnvironment }))
+    Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { configProvider: commandEnvironment })),
   )
 }
 
@@ -186,9 +186,9 @@ function reusedOptions() {
               reading.release()
               return resume.opened
             }),
-            read(threadId, name, origin)
+            read(threadId, name, origin),
           )
-        : read(threadId, name, origin)
+        : read(threadId, name, origin),
     )
     const options = optionsFor(first.factory)
     try {
@@ -205,7 +205,7 @@ function reusedOptions() {
       {
         first: [100],
         second: 0,
-      }
+      },
     )
   }).pipe(Effect.provide(decisionLayer))
 }
@@ -383,26 +383,26 @@ function originPairs() {
 describe("decision provider", () => {
   it.effect(
     "dispatches through one factory with the current credential and destination of each thread",
-    threadCredentials
+    threadCredentials,
   )
 
   it.effect("reads instance slots live even for a name captured at startup and passes the host transport", liveSlots)
 
   it.effect(
     "reads a process value that changed after startup through the CLI's configuration provider",
-    processRotation
+    processRotation,
   )
 
   it.effect("dispatches only after every destination and credential slot comes from the same scope", mixedScopes)
 
   it.effect(
     "counts a credential that an ancestor propagated or transferred as inherited, so a child destination never gets it",
-    ancestorCopies
+    ancestorCopies,
   )
 
   it.effect(
     "pairs a destination only with credentials whose value the same thread or the instance chose, at every depth",
-    originPairs
+    originPairs,
   )
 
   it.effect("refuses a credential whose origin cannot be told with any destination", unknownOrigin)
@@ -411,7 +411,7 @@ describe("decision provider", () => {
 
   it.effect(
     "takes a call's factory, model and questions at the call on a relayed handle and a local one",
-    editedOptions
+    editedOptions,
   )
 
   it.effect("requires both the decision kind and a callable decide on the instance", () =>
@@ -426,8 +426,8 @@ describe("decision provider", () => {
         // These factories come from JavaScript, beyond the spec's static check.
         calls.push(
           yield* Effect.promise(() =>
-            attempt(() => Reflect.apply(state.decide, state, [{ ...optionsFor(decision.factory), provider: factory }]))
-          )
+            attempt(() => Reflect.apply(state.decide, state, [{ ...optionsFor(decision.factory), provider: factory }])),
+          ),
         )
       }
       expect({ calls, decision: decision.requests, chat: chat.requests }).toStrictEqual({
@@ -435,6 +435,6 @@ describe("decision provider", () => {
         decision: [],
         chat: [],
       })
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 })

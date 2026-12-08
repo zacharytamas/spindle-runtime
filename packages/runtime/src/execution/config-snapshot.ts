@@ -19,7 +19,7 @@ const current = (options?: { readonly preserveEmptyStrings: boolean }) =>
 const keepsEmpty = current({ preserveEmptyStrings: true })
 const environment = current()
 export const commandEnvironment = ConfigProvider.make((path) =>
-  (path.length === 1 && RUNTIME_SETTINGS.has(String(path[0])) ? keepsEmpty : environment).load(path)
+  (path.length === 1 && RUNTIME_SETTINGS.has(String(path[0])) ? keepsEmpty : environment).load(path),
 )
 
 // A provider's answer for one name: a value, absent, or the read error.
@@ -38,7 +38,7 @@ const read = (name: string): Effect.Effect<Answer> =>
   Config.option(Config.String(name)).pipe(
     Effect.map(Option.getOrUndefined),
     Effect.mapError(() => new SetupError({ message: `Instance environment read failed for ${name}` })),
-    Effect.result
+    Effect.result,
   )
 
 // Rule 26: the provider every reader but the process gets.
@@ -67,7 +67,7 @@ const relationshipNames = (definition: Definition) =>
         relationshipsOf(side).flatMap(({ declared }) => {
           const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
           return [declared.optional, form.nameEnv, form.descriptionEnv, ...transferredNames(declared)]
-        })
+        }),
       )
     : []
 
@@ -134,7 +134,7 @@ export const snapshotEnv = (name: string): Effect.Effect<string | undefined, Set
       return Effect.fromResult(answer)
     }
     const defect = new Error(
-      `Spindle read ${name} inside a transaction, and the configuration snapshot does not hold it`
+      `Spindle read ${name} inside a transaction, and the configuration snapshot does not hold it`,
     )
     const record = Effect.provideService(Metric.update(misses, 1), Metric.CurrentMetricAttributes, {})
     return Effect.andThen(record, Effect.die(defect))
@@ -157,5 +157,5 @@ export const instanceEnv = (name: string): Effect.Effect<string | undefined, Set
             }
             return Effect.fromResult(found)
           })
-        })
+        }),
   )

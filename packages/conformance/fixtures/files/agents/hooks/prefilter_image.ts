@@ -17,7 +17,7 @@ export default defineHook({
               { type: "image", data: png.data, mediaType },
             ],
           }
-        : message
+        : message,
     )
   },
 })

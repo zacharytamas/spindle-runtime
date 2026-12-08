@@ -48,7 +48,7 @@ describe("ThreadStore", () => {
         const stopTool = yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_tool" })
         expect(stopTool).toStrictEqual({ state: "idle", since: 5_000_000, reason: "stop_tool" })
         expect((yield* store.getThread(thread.id)).status).toStrictEqual(stopTool)
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("the run status survives a restart with its since time, including a failed execution_lost status", () =>
@@ -70,8 +70,8 @@ describe("ThreadStore", () => {
             return (yield* store.getThread(written.threadId)).status
           }).pipe(Effect.provide(storeAt(filename)))
           expect(status).toStrictEqual(written.status)
-        })
-      )
+        }),
+      ),
     )
   })
 
@@ -90,7 +90,7 @@ describe("ThreadStore", () => {
             kind: "message",
             message: { role: "assistant", content: "third", silent: true },
           },
-          claim
+          claim,
         )
         const taken = yield* drainEntries(thread.id, claim.flowId)
         expect(taken.map(({ seq: _, queuedAt: __, ...entry }) => entry)).toStrictEqual([
@@ -100,7 +100,7 @@ describe("ThreadStore", () => {
         ])
         expect(yield* drainEntries(thread.id, claim.flowId)).toStrictEqual([])
         expect(yield* drainEntries(other.id, claim.flowId)).toHaveLength(1)
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect("takeQueue inside a failed transaction leaves the entries queued", () =>
@@ -109,10 +109,10 @@ describe("ThreadStore", () => {
         const thread = yield* store.createThread({ agentId: "assistant" })
         yield* admitEntry(thread.id, { kind: "tool", toolName: "lookup", args: {} }, claim)
         yield* Effect.flip(
-          store.transaction(Effect.andThen(drainEntries(thread.id, claim.flowId), Effect.fail("crash")))
+          store.transaction(Effect.andThen(drainEntries(thread.id, claim.flowId), Effect.fail("crash"))),
         )
         expect(yield* drainEntries(thread.id, claim.flowId)).toHaveLength(1)
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
   })
 
@@ -121,8 +121,8 @@ describe("ThreadStore", () => {
       SqlClient.use((sql) =>
         Effect.map(
           sql<{ session_turns: number }>`SELECT session_turns FROM threads WHERE id = ${threadId}`,
-          (rows) => rows[0]?.session_turns
-        )
+          (rows) => rows[0]?.session_turns,
+        ),
       )
 
     it.effect("migration 0007 initializes threads.session_turns to 0", () =>
@@ -130,7 +130,7 @@ describe("ThreadStore", () => {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "assistant" })
         expect(yield* readSessionTurns(thread.id)).toBe(0)
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect(
@@ -172,10 +172,10 @@ describe("ThreadStore", () => {
               yield* sql`UPDATE threads SET session_turns = 3 WHERE id = ${thread.id}`
               yield* settleRun(thread.id, claim, { state, reason })
               const terminal = ["max_session_turns", "state_stop_session", "session_stop", "session_fail"].includes(
-                reason
+                reason,
               )
               expect(yield* readSessionTurns(thread.id), `${reason}, tookPart=${tookPart}`).toBe(
-                tookPart || terminal ? 0 : 3
+                tookPart || terminal ? 0 : 3,
               )
             }
           }
@@ -203,7 +203,7 @@ describe("ThreadStore", () => {
               expect(yield* readSessionTurns(thread.id), `${mode}, tookPart=${tookPart}`).toBe(tookPart ? 0 : 4)
             }
           }
-        }).pipe(Effect.provide(inMemory))
+        }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect(
@@ -231,15 +231,15 @@ describe("ThreadStore", () => {
                 | import("#runtime/store/MessageStore.ts").MessageStore
                 | import("#runtime/store/FileStore.ts").FileStore
                 | import("#runtime/store/SubagentStore.ts").SubagentStore
-              >
+              >,
             ) =>
               body.pipe(
                 Effect.provide(
                   Layer.merge(
                     registryOf(project({ provider, tools: { stopper }, agent: { maxSessionTurns: 3 } })),
-                    Layer.provideMerge(supervisorLayer(), storeAt(filename))
-                  )
-                )
+                    Layer.provideMerge(supervisorLayer(), storeAt(filename)),
+                  ),
+                ),
               )
             const threadId = yield* runCommand(
               new ScriptedProvider([{ text: "turn 1" }]),
@@ -253,7 +253,7 @@ describe("ThreadStore", () => {
                 expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
                 expect(yield* readSessionTurns(thread.id)).toBe(1)
                 return thread.id
-              })
+              }),
             )
             // Second reopened connection: cooperative stop() preserves session_turns at 1.
             yield* runCommand(
@@ -263,7 +263,7 @@ describe("ThreadStore", () => {
                 const { outcome } = yield* sendMessage(threadId, "second")
                 expect(outcome).toMatchObject({ status: "idle", reason: "aborted" })
                 expect(yield* readSessionTurns(threadId)).toBe(1)
-              })
+              }),
             )
             // Third reopened connection: awaiting_human (no prompt work) preserves session_turns, then turn 2 increments to 2.
             yield* runCommand(
@@ -276,7 +276,7 @@ describe("ThreadStore", () => {
                 const { outcome } = yield* sendMessage(threadId, "third")
                 expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
                 expect(yield* readSessionTurns(threadId)).toBe(2)
-              })
+              }),
             )
             // Fourth reopened connection: turn 3 hits maxSessionTurns and resets session_turns to 0.
             yield* runCommand(
@@ -285,10 +285,10 @@ describe("ThreadStore", () => {
                 const { outcome } = yield* sendMessage(threadId, "fourth")
                 expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns" })
                 expect(yield* readSessionTurns(threadId)).toBe(0)
-              })
+              }),
             )
-          })
-        )
+          }),
+        ),
     )
 
     it.effect("rule 9: a displaced flow cannot increment session_turns after forced recovery", () =>
@@ -321,11 +321,11 @@ describe("ThreadStore", () => {
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider, tools: { hold }, agent: { maxSessionTurns: 5 } })),
-              Layer.provideMerge(supervisorLayer(), inMemory)
-            )
-          )
+              Layer.provideMerge(supervisorLayer(), inMemory),
+            ),
+          ),
         )
-      })
+      }),
     )
   })
 
@@ -335,16 +335,16 @@ describe("ThreadStore", () => {
         Effect.map(
           sql<{ side_a_delivered_seq: number; side_b_delivered_seq: number; session_turns: number }>`
             SELECT side_a_delivered_seq, side_b_delivered_seq, session_turns FROM threads WHERE id = ${threadId}`,
-          (rows) => rows[0]
-        )
+          (rows) => rows[0],
+        ),
       )
 
     const messageSeqOf = (threadId: string, id: string) =>
       SqlClient.use((sql) =>
         Effect.map(
           sql<{ seq: number }>`SELECT seq FROM messages WHERE thread_id = ${threadId} AND id = ${id}`,
-          (rows) => rows[0]?.seq
-        )
+          (rows) => rows[0]?.seq,
+        ),
       )
 
     it.effect("migration 0008 initializes side_a_delivered_seq and side_b_delivered_seq to 0", () =>
@@ -356,7 +356,7 @@ describe("ThreadStore", () => {
           side_b_delivered_seq: 0,
           session_turns: 0,
         })
-      }).pipe(Effect.provide(inMemory))
+      }).pipe(Effect.provide(inMemory)),
     )
 
     it.effect(
@@ -400,10 +400,12 @@ describe("ThreadStore", () => {
                 | import("#runtime/store/MessageStore.ts").MessageStore
                 | import("#runtime/store/FileStore.ts").FileStore
                 | import("#runtime/store/SubagentStore.ts").SubagentStore
-              >
+              >,
             ) =>
               body.pipe(
-                Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), storeAt(filename))))
+                Effect.provide(
+                  Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), storeAt(filename))),
+                ),
               )
 
             yield* runWith(
@@ -419,7 +421,7 @@ describe("ThreadStore", () => {
                       const msgSeq = yield* messageSeqOf(threadId, messageId)
                       const queueLeft = yield* RunStore.use((r) => r.queueLength(threadId))
                       return { msgSeq, cursorA: cursors?.side_a_delivered_seq, queueLeft }
-                    })
+                    }),
                   )
                 const first = yield* sendMessage(threadId, "ok")
                 expect(first.outcome).toMatchObject({ status: "idle", reason: "handler_idle" })
@@ -434,7 +436,7 @@ describe("ThreadStore", () => {
                   cursorA: observedInHandler[0]?.msgSeq,
                   queueLeft: 0,
                 })
-              })
+              }),
             )
 
             // Reopen DB: throwing handler still advances side_a_delivered_seq before throwing and preserves session_turns = 2.
@@ -449,7 +451,7 @@ describe("ThreadStore", () => {
                       const msgSeq = yield* messageSeqOf(threadId, messageId)
                       const queueLeft = yield* RunStore.use((r) => r.queueLength(threadId))
                       return { msgSeq, cursorA: cursors?.side_a_delivered_seq, queueLeft }
-                    })
+                    }),
                   )
                 const second = yield* sendMessage(threadId, "throws")
                 expect(second.outcome).toMatchObject({ status: "failed", reason: "handler_error" })
@@ -463,10 +465,10 @@ describe("ThreadStore", () => {
                   side_b_delivered_seq: 0,
                   session_turns: 2,
                 })
-              })
+              }),
             )
-          })
-        )
+          }),
+        ),
     )
 
     it.effect("rule 21: advances side_b_delivered_seq before each peer-produced message invocation in seq order", () =>
@@ -480,7 +482,7 @@ describe("ThreadStore", () => {
           }[] = []
           let readSnapshot: (
             content: string | null,
-            messageId: string
+            messageId: string,
           ) => Promise<{
             readonly content: string | null
             readonly msgSeq: number | undefined
@@ -520,7 +522,7 @@ describe("ThreadStore", () => {
                   const cursors = yield* readCursors(threadId)
                   const msgSeq = yield* messageSeqOf(threadId, messageId)
                   return { content, msgSeq, cursorB: cursors?.side_b_delivered_seq }
-                })
+                }),
               )
             const { outcome } = yield* sendMessage(threadId, "go")
             expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 2 })
@@ -531,10 +533,10 @@ describe("ThreadStore", () => {
             expect(observed[1]?.cursorB).toBe(observed[1]?.msgSeq)
             expect(observed[1]?.msgSeq ?? 0).toBeGreaterThan(observed[0]?.msgSeq ?? 0)
           }).pipe(
-            Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), storeAt(filename))))
+            Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), storeAt(filename)))),
           )
-        })
-      )
+        }),
+      ),
     )
 
     it.effect(
@@ -547,8 +549,8 @@ describe("ThreadStore", () => {
                 sql<{
                   payload: string
                 }>`SELECT payload FROM queue WHERE thread_id = ${threadId} AND kind = 'tool' ORDER BY seq`,
-                (rows) => rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>)
-              )
+                (rows) => rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>),
+              ),
             )
           const noop = stubTool("No-op", "ok")
           // Observe queue payloads while a handler holds the thread so entries stay in queue until inspected.
@@ -584,9 +586,9 @@ describe("ThreadStore", () => {
                 Effect.die(
                   exit._tag === "Failure"
                     ? `execution failed before ${label}`
-                    : `execution settled before ${label}: ${JSON.stringify(exit.value)}`
-                )
-              )
+                    : `execution settled before ${label}: ${JSON.stringify(exit.value)}`,
+                ),
+              ),
             )
           yield* Effect.gen(function* () {
             const thread = yield* createThread("relay")
@@ -606,9 +608,9 @@ describe("ThreadStore", () => {
               Effect.sync(() => {
                 releaseA.release()
                 releaseB.release()
-              })
+              }),
             ),
-            Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
+            Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
           )
           expect(capturedSideA).toStrictEqual([
             { toolName: "noop", toolKind: "tool", args: { who: "a" }, side: "a" },
@@ -654,12 +656,12 @@ describe("ThreadStore", () => {
             yield* Fiber.join(running)
           }).pipe(
             Effect.ensuring(Effect.sync(releasePromptB.release)),
-            Effect.provide(Layer.merge(registryOf(dual), Layer.provideMerge(supervisorLayer(), inMemory)))
+            Effect.provide(Layer.merge(registryOf(dual), Layer.provideMerge(supervisorLayer(), inMemory))),
           )
           expect(promptBPayloads).toStrictEqual([
             { toolName: "noop", toolKind: "tool", args: { who: "prompt-b" }, side: "b" },
           ])
-        })
+        }),
     )
 
     it.effect(
@@ -722,12 +724,12 @@ describe("ThreadStore", () => {
                 SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'queue' AND name = 'queue_by_thread'`
               expect(indexes).toHaveLength(1)
               const fkError = yield* Effect.flip(
-                sql`INSERT INTO queue (thread_id, kind, payload, queued_at) VALUES ('missing-thread', 'agent', '{}', 2000)`
+                sql`INSERT INTO queue (thread_id, kind, payload, queued_at) VALUES ('missing-thread', 'agent', '{}', 2000)`,
               )
               expect(fkError._tag).toBe("SqlError")
             }).pipe(Effect.provide(storeAt(filename)))
-          })
-        )
+          }),
+        ),
     )
   })
 })

@@ -80,7 +80,7 @@ describe("decision handles", () => {
             const provider = new ScriptedDecisionProvider([answer(), answer()])
             const options = { ...optionsFor(provider.factory), context: { kind } }
             const receipts = yield* Effect.promise(() =>
-              Promise.allSettled([state.decide(options), decide(state, options)])
+              Promise.allSettled([state.decide(options), decide(state, options)]),
             )
             expect.soft(receipts, kind).toEqual([answer(), answer()].map((value) => ({ status: "fulfilled", value })))
             const requests = provider.requests.map(({ request: { signal: _, ...request } }) => request)
@@ -92,7 +92,7 @@ describe("decision handles", () => {
           yield* Effect.promise(() => flow.done)
         }
       }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
-    }
+    },
   )
 })
 
@@ -126,7 +126,7 @@ describe("decision history", () => {
             root.threadId,
             { kind: "tool", toolKind: "tool", toolName: "sentinel", args: {}, side: null },
             undefined,
-            { kind: "external" }
+            { kind: "external" },
           )
           yield* historyCheck(flow?.state ?? root)
           expect(ran).not.toHaveBeenCalled()

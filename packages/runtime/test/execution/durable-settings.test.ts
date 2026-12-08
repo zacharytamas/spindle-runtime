@@ -46,11 +46,11 @@ const pauseAfterCommit = (db: string) => {
                 first = false
                 committed.release()
                 return Effect.promise(() => resume.opened)
-              })
-            )
+              }),
+            ),
           ),
-      })
-    )
+      }),
+    ),
   ).pipe(Layer.provideMerge(storeAt(db)))
   return { paused, committed, resume }
 }
@@ -80,7 +80,7 @@ const resultOf = (threadId: string) =>
     Effect.gen(function* () {
       const roles = yield* sql<{ role: string }>`SELECT role FROM messages WHERE thread_id=${threadId} ORDER BY seq`
       return { reason: (yield* row(threadId))?.run_reason, roles: roles.map((m) => m.role) }
-    })
+    }),
   )
 const capped = { reason: "max_total_steps", roles: ["user", "assistant", "tool"] }
 
@@ -114,7 +114,7 @@ describe("durable tree settings", () => {
   it.live(
     "two processes with different defaults claim siblings with the step cap stored by the root send",
     claimSiblings,
-    30_000
+    30_000,
   )
 
   it.live(
@@ -135,7 +135,7 @@ describe("durable tree settings", () => {
             const [old] = yield* query(
               db,
               "SELECT q.seq,t.* FROM queue q JOIN threads t ON t.id=q.thread_id WHERE t.id=?",
-              [root]
+              [root],
             )
             expect(old?.seq).toStrictEqual(expect.any(Number))
             visible = old
@@ -160,6 +160,6 @@ describe("durable tree settings", () => {
           expect(visible?.settings_seq).toBe(visible?.seq)
         }).pipe(Effect.provide(settingsRuntime(db, paused)), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30_000
+    30_000,
   )
 })

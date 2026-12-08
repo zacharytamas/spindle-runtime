@@ -31,7 +31,7 @@ export const seedEffect = Effect.fn(function* (
     due?: number
     created?: number
     flow?: string
-  } = {}
+  } = {},
 ) {
   yield* seedSchema
   const sql = yield* SqlClient
@@ -45,7 +45,7 @@ export const seedEffect = Effect.fn(function* (
 export const rowsOf = (id: string) =>
   SqlClient.use(
     (sql) =>
-      sql`SELECT id,name,target,args,flow_id,scheduled_at,created_at FROM effects WHERE thread_id=${id} ORDER BY scheduled_at,created_at`
+      sql`SELECT id,name,target,args,flow_id,scheduled_at,created_at FROM effects WHERE thread_id=${id} ORDER BY scheduled_at,created_at`,
   )
 
 export const own = Effect.gen(function* () {
@@ -55,13 +55,13 @@ export const own = Effect.gen(function* () {
 
 export const alarm = (run: (state: ThreadState, label: string) => Promise<void> | void = () => {}) =>
   defineEffect("Record the alarm", z.object({ label: z.string() }), (state: ThreadState, { label }) =>
-    run(state, label)
+    run(state, label),
   )
 
 export const worker = (
   effects: NonNullable<ExtendedSetup["effects"]> = { alarm: alarm() },
   setup: Partial<ExtendedSetup> = {},
-  options: Parameters<typeof makeLayer>[1] = {}
+  options: Parameters<typeof makeLayer>[1] = {},
 ) => makeLayer({ provider: new ScriptedProvider([]), effects, ...setup }, options)
 
 // The messages of the warnings the runtime logs.

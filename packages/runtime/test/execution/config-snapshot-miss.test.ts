@@ -28,17 +28,17 @@ describe("transaction snapshot misses", () => {
                   if (Cause.hasDies(cause)) {
                     defect = Cause.squash(cause)
                   }
-                })
+                }),
               ),
-              Effect.ignoreCause
-            )
-          )
+              Effect.ignoreCause,
+            ),
+          ),
         )
         expect(String(defect)).toContain(name)
         const checked = yield* Effect.exit(check())
         expect.assert(Exit.isFailure(checked))
         expect(String(Cause.squash(checked.cause))).toContain("Snapshot misses inside a transaction")
-      })
+      }),
     ).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
   })
 
@@ -53,14 +53,14 @@ describe("transaction snapshot misses", () => {
         const { snapshotEnv } = yield* Effect.promise(() => import("#runtime/execution/config-snapshot.ts"))
         const check = yield* checkSnapshotMisses
         yield* ThreadStore.use((threads) => threads.transaction(Effect.ignoreCause(snapshotEnv(name)))).pipe(
-          Effect.provideService(Metric.CurrentMetricAttributes, { component: "store" })
+          Effect.provideService(Metric.CurrentMetricAttributes, { component: "store" }),
         )
         const checked = yield* Effect.exit(check())
         expect.assert(Exit.isFailure(checked))
         expect(String(Cause.squash(checked.cause))).toContain("Snapshot misses inside a transaction")
         // The miss was made on purpose. Taking it back leaves this test's own teardown check to report any other.
         yield* Metric.update(Metric.counter("spindle.config.snapshot_misses"), -1)
-      })
+      }),
     )
   })
 })

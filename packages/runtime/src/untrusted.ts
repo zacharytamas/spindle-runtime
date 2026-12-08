@@ -15,7 +15,7 @@ export const describeCause = (cause: unknown, fallback = "The thrown value canno
 export function everyIndex<A, B extends A>(list: A[], check: (value: A, index: number) => value is B): list is B[]
 export function everyIndex<A, B extends A>(
   list: readonly A[],
-  check: (value: A, index: number) => value is B
+  check: (value: A, index: number) => value is B,
 ): list is readonly B[]
 export function everyIndex<A>(list: readonly A[], check: (value: A, index: number) => boolean): boolean
 export function everyIndex<A>(list: readonly A[], check: (value: A, index: number) => boolean): boolean {

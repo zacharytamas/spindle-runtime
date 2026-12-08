@@ -109,7 +109,7 @@ export const HD08: Scenario = {
           expect(next).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 0 })
           expect(seen).toEqual(["boom", "after-error"])
         },
-        { instanceEnv: { HANDLER_SECRET: secret } }
+        { instanceEnv: { HANDLER_SECRET: secret } },
       )
     }
   },
@@ -175,7 +175,7 @@ export const HD09: Scenario = {
           { side: "b", handler: "throw_first_b", messageId: assistantIds[1], status: "success" },
           { side: "b", handler: "throw_first_b", messageId: assistantIds[2], status: "success" },
         ])
-      }
+      },
     )
 
     // Part 2: Prompt persists M1 and M2; handler B throws on BOTH M1 and M2 -> still receives M2,
@@ -225,7 +225,7 @@ export const HD09: Scenario = {
         const second = await sendWith(session, thread, "continue")
         expect(second).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 1 })
         expect(seen2).toEqual(["M1", "M2"])
-      }
+      },
     )
 
     // Part 3: Throwing on queued message 1 while queued message 2 is pending delivers message 2 next.
@@ -255,7 +255,7 @@ export const HD09: Scenario = {
             quiet(
               run.then((outcome) => {
                 throw new Error(`run settled before entering q1 handler: ${outcome.status} (${outcome.reason})`)
-              })
+              }),
             ),
           ])
           await (await peer.state(thread)).queueMessage({ role: "user", content: "q2" })
@@ -269,7 +269,7 @@ export const HD09: Scenario = {
           { side: "a", handler: "throw_q1", status: "failed", error: { origin: "runtime" } },
           { side: "a", handler: "throw_q1", status: "success" },
         ])
-      }
+      },
     )
   },
 }

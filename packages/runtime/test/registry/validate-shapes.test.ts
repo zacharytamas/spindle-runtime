@@ -12,7 +12,7 @@ import { validate } from "#runtime/registry/validate.ts"
 
 const fixture = (name: string) =>
   Path.Path.pipe(
-    Effect.flatMap((path) => path.fromFileUrl(new URL(`../../../conformance/fixtures/${name}`, import.meta.url)))
+    Effect.flatMap((path) => path.fromFileUrl(new URL(`../../../conformance/fixtures/${name}`, import.meta.url))),
   )
 
 const validateRoot = (root: string) => validate.pipe(Effect.provide(Registry.layer(root)))
@@ -143,7 +143,7 @@ describe("validate shapes", () => {
       Effect.gen(function* () {
         const { issues } = yield* validateFixture(`invalid/${name}`)
         expect(located(issues)).toStrictEqual([...expected].sort())
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
   }
 
@@ -156,7 +156,7 @@ describe("validate shapes", () => {
       expect(issues.map(location)).toStrictEqual([
         "agents/packed/standardagent-disagree/package.json:standardagent.entryAgents",
       ])
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 })
 
@@ -173,14 +173,14 @@ describe("validate messages", () => {
           error("agents/agents/gate.ts:sideB"),
           error("agents/packed/standardagent-colon/index.js:tools.lookup"),
           error("agents/tools/flaky.ts"),
-        ].sort()
+        ].sort(),
       )
       const message = (file: string) => issues.find((issue) => location(issue) === file)?.message
       expect(message("agents/tools/flaky.ts")).toContain("timeout: the upstream did not answer")
       expect(message("agents/packed/standardagent-colon/index.js:tools.lookup")).toContain(
-        "network: the registry is unreachable"
+        "network: the registry is unreachable",
       )
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 
   // A broken link is a fault of the project, so the message names the link and nothing inside Spindle's own build,
@@ -195,7 +195,7 @@ describe("validate messages", () => {
       yield* fs.makeDirectory(path.join(root, "agents", "shared"), { recursive: true })
       yield* fs.writeFileString(
         path.join(root, "agents", "shared", "lookup.ts"),
-        'export default { description: "Looks a word up", execute: async () => ({ status: "success" }) }\n'
+        'export default { description: "Looks a word up", execute: async () => ({ status: "success" }) }\n',
       )
       yield* fs.symlink("../shared/lookup.ts", path.join(root, "agents", "tools", "linked.ts"))
       yield* fs.symlink("./missing-target.ts", path.join(root, "agents", "tools", "dangling.ts"))
@@ -204,7 +204,7 @@ describe("validate messages", () => {
       const [broken] = issues
       expect(broken?.message).toContain("dangling.ts")
       expect(broken?.message).not.toContain(runtime)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   // A project resolves its own copy of zod, which is not the copy Spindle resolves, so a class check against
@@ -220,13 +220,13 @@ describe("validate messages", () => {
       yield* fs.copy(yield* fs.realPath(path.join(modules, "zod")), path.join(root, "node_modules", "zod"))
       yield* fs.symlink(
         yield* fs.realPath(path.join(modules, "@standardagents", "spec")),
-        path.join(root, "node_modules", "@standardagents", "spec")
+        path.join(root, "node_modules", "@standardagents", "spec"),
       )
       const report = yield* validateRoot(root)
       expect(located(report.issues)).toStrictEqual([
         error("agents/tools/json_schema_args.ts:args"),
         error("agents/tools/string_args.ts:args"),
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })

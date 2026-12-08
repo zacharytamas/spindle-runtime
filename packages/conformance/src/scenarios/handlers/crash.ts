@@ -41,7 +41,7 @@ export const HD15: Scenario = {
           quiet(
             running.then((out) => {
               throw new Error(`run settled before entering handler: ${out.status} (${out.reason})`)
-            })
+            }),
           ),
         ])
         // Queue a second entry while "in-flight" holds the thread; its dequeue has not run.
@@ -74,7 +74,7 @@ export const HD15: Scenario = {
           reason: "max_session_turns",
           steps: 0,
         })
-      }
+      },
     )
 
     // Part 2 (rule 21): crash during prompt -> handler delivery after cursor advance for M1.
@@ -118,7 +118,7 @@ export const HD15: Scenario = {
           quiet(
             running.then((out) => {
               throw new Error(`run settled before entering M1: ${out.status} (${out.reason})`)
-            })
+            }),
           ),
         ])
         try {
@@ -136,7 +136,7 @@ export const HD15: Scenario = {
           steps: 1,
         })
         expect(seenB).toEqual(["M1", "M3"])
-      }
+      },
     )
   },
 }

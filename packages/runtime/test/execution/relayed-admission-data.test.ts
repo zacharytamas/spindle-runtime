@@ -44,7 +44,7 @@ it.effect("C36: queueMessage redacts new writer and target classifications in th
         role: "user",
         content: `notice ${secret} and ${targetOnly}`,
         metadata: { control: "plain", extra: [secret, targetOnly] },
-      })
+      }),
     )
     const entries = (yield* admissions(ref)).map((r) => JSON.parse(r.payload))
     expect(entries).toMatchObject([
@@ -54,7 +54,7 @@ it.effect("C36: queueMessage redacts new writer and target classifications in th
       },
     ])
     yield* settled(ref)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C36: queueTool refuses newly classified arguments and tool names before admission", () =>
@@ -78,7 +78,7 @@ it.effect("C36: queueTool refuses newly classified arguments and tool names befo
       "SecretInValue",
     ])
     expect((yield* admissions(id)).filter((r) => r.kind === "tool")).toHaveLength(1)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C36: setValue refuses newly classified values and keys without changing stored data", () =>
@@ -91,9 +91,9 @@ it.effect("C36: setValue refuses newly classified values and keys without changi
     ])
     expect(results).toStrictEqual(["done", "SecretInValue", "SecretInValue"])
     expect(
-      yield* Effect.promise(async () => [await root.getValue("answer"), await root.getValue(`key-${secret}`)])
+      yield* Effect.promise(async () => [await root.getValue("answer"), await root.getValue(`key-${secret}`)]),
     ).toStrictEqual([{ note: "plain" }, null])
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C36: queueMessage and setValue take mutable arguments before the gate", () =>
@@ -110,7 +110,7 @@ it.effect("C36: queueMessage and setValue take mutable arguments before the gate
         input.metadata.note = "reused"
         value.list[0] = "later"
         return { queued, stored }
-      })
+      }),
     )
     expect(yield* Effect.promise(() => Promise.all([queued, stored]))).toStrictEqual(["done", "done"])
     expect({
@@ -121,7 +121,7 @@ it.effect("C36: queueMessage and setValue take mutable arguments before the gate
       stored: { list: ["first"] },
     })
     yield* settled(ref)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C36: setValue includes late classifications on an intermediate link and the target", () => {
@@ -135,7 +135,7 @@ it.effect("C36: setValue includes late classifications on an intermediate link a
             { name: "TARGET_TOKEN", type: "text", required: false, scoped: true, description: "Keep this row local" },
           ],
         })
-      : p
+      : p,
   )
   return Effect.gen(function* () {
     const { ref, id, own, root } = yield* family
@@ -174,7 +174,7 @@ const askerDeclares = (name: string) => {
   return makeLayer({
     ...setup,
     prompts: (setup.prompts ?? []).map((p) =>
-      p.name === "asker" ? definePrompt({ ...p, variables: [...variables] }) : p
+      p.name === "asker" ? definePrompt({ ...p, variables: [...variables] }) : p,
     ),
   })
 }
@@ -193,7 +193,7 @@ it.effect("C36: a name only the writer declares leaves the target's public text 
     })
     expect(outcome).toStrictEqual(["text", "done"])
     expect(yield* Effect.promise(() => root.getValue("title"))).toBe("public-quarterly-plan")
-  }).pipe(Effect.provide(askerDeclares("WORKSPACE_LABEL")))
+  }).pipe(Effect.provide(askerDeclares("WORKSPACE_LABEL"))),
 )
 
 it.effect("C36: a name only the target declares classifies its text row after a second handle changes it", () =>
@@ -211,7 +211,7 @@ it.effect("C36: a name only the target declares classifies its text row after a 
     })
     expect(outcome).toStrictEqual(["secret", "SecretInValue", "done"])
     expect(yield* Effect.promise(() => own.getValue("copy"))).toBe("public")
-  }).pipe(Effect.provide(askerDeclares("TARGET_LABEL")))
+  }).pipe(Effect.provide(askerDeclares("TARGET_LABEL"))),
 )
 
 // Fix round 1, R2: another writer classifies the tool name after the call's own check. The admission's transaction checks
@@ -264,5 +264,5 @@ it.effect("C36: queueMessage refuses a classified attachment selector before it 
     expect([...refused, accepted]).toStrictEqual(["SecretInValue", "SecretInValue", "done"])
     expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toStrictEqual(["public"])
     yield* settled(ref)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )

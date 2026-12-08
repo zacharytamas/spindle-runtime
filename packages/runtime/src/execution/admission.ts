@@ -150,7 +150,7 @@ export const codeMessage = (input: unknown, secrets: ReadonlySet<string>, proven
     codeSnapshot(input, secrets),
     ({ snapshot, items }) =>
       (full?: ReadonlySet<string>) =>
-        codePolicy(snapshot, items, full ?? secrets, provenance, undefined)
+        codePolicy(snapshot, items, full ?? secrets, provenance, undefined),
   )
 
 // A crossing's attachments stay as the writer named them, and the queue's transaction copies them from its tree (rule
@@ -159,7 +159,7 @@ const crossingMessage = (
   input: unknown,
   secrets: ReadonlySet<string>,
   provenance: Provenance = {},
-  crossing?: Writer
+  crossing?: Writer,
 ) =>
   Effect.map(
     codeSnapshot(input, secrets),
@@ -167,7 +167,7 @@ const crossingMessage = (
       (full?: ReadonlySet<string>) =>
         full !== undefined && crossing?.identifiers === true && holdsSecret(full, undefined, ...selectors(items))
           ? Effect.fail(new SecretInValue())
-          : codePolicy(snapshot, items, full ?? secrets, provenance, crossing)
+          : codePolicy(snapshot, items, full ?? secrets, provenance, crossing),
   )
 
 // The selectors of a relayed message's attachments in the writer's tree, each path as given and in its canonical form.
@@ -196,7 +196,7 @@ const messageOf =
   ({ role, content, silent, metadata }: CodeSnapshot, provenance: Provenance) =>
   (redact: (text: string) => string, refs: readonly AttachmentRef[] = []): QueuedMessage => {
     const trusted = Object.entries(provenance).filter(
-      (field): field is [string, string] => typeof field[1] === "string"
+      (field): field is [string, string] => typeof field[1] === "string",
     )
     const kept = metadata && Object.entries(metadata).filter(([key]) => !Object.hasOwn(provenance, key))
     const merged =
@@ -220,7 +220,7 @@ const codePolicy = (
   attachments: readonly unknown[],
   secrets: ReadonlySet<string>,
   provenance: Provenance,
-  writer: Writer | undefined
+  writer: Writer | undefined,
 ): Effect.Effect<Admitted & { readonly entry: Extract<QueueEntry, { kind: "message" }> }, QueueRefused> => {
   const redact = redactor(secrets)
   const message = messageOf(snapshot, provenance)
@@ -273,7 +273,7 @@ type Policy = (full?: ReadonlySet<string>) => Effect.Effect<Admitted, QueueRefus
 // canonical human message keeps what the person typed. An agent entry holds only a qualified name the registry resolved.
 export const admissionPolicy = (
   admission: Admission,
-  secrets: ReadonlySet<string>
+  secrets: ReadonlySet<string>,
 ): Effect.Effect<Policy, QueueRefused | ValueNotJson> => {
   if (admission.kind === "tool") {
     return toolEntry(admission, secrets)

@@ -91,7 +91,7 @@ const effectApp = Effect.gen(function* () {
   }
   return HttpServerResponse.stream(
     Stream.fromReadableStream({ evaluate: () => body, onError: (cause) => cause }),
-    options
+    options,
   )
 }).pipe(Effect.scoped, Effect.interruptible)
 
@@ -176,7 +176,7 @@ const run = async (port: number) => {
   await exchange(port, get("/hang"), 50)
   await pause(400)
   console.log(
-    `${listener} disconnect 50 ms after the request: ${seen.aborted === undefined ? "not seen" : `seen ${Math.round(seen.aborted)} ms after the handler started`}`
+    `${listener} disconnect 50 ms after the request: ${seen.aborted === undefined ? "not seen" : `seen ${Math.round(seen.aborted)} ms after the handler started`}`,
   )
 }
 
@@ -187,7 +187,7 @@ const serveEffect = (layer: Layer.Layer<HttpServer.HttpServer, unknown>) =>
       yield* server.serve(effectApp)
       const address = server.address as { port: number }
       yield* Effect.promise(() => run(address.port))
-    }).pipe(Effect.scoped, Effect.provide(layer))
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   )
 
 if (listener === "bun") {

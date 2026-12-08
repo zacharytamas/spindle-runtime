@@ -28,5 +28,5 @@ export const converted = (value: unknown): Response => {
 export const controllerContext = (
   base: Pick<ControllerContext, "req" | "caller" | "params">,
   env: { readonly threadId: string; readonly state: unknown },
-  names: Pick<ControllerContext, "agentNames" | "promptNames" | "modelNames" | "handlerNames">
+  names: Pick<ControllerContext, "agentNames" | "promptNames" | "modelNames" | "handlerNames">,
 ): ControllerContext => ({ ...base, url: new URL(base.req.url), env: { ...env }, ...names })

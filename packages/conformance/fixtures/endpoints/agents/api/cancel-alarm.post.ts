@@ -10,5 +10,5 @@ export default defineThreadEndpoint(
     }
     return Response.json(await state.removeScheduledEffect(id))
   },
-  { access: "public" }
+  { access: "public" },
 )

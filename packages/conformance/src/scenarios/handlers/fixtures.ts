@@ -59,7 +59,7 @@ export const handlerProject = (setup: HandlerSetup): HandlerProject => {
       ? []
       : [defineModel({ name: "scripted", provider: setup.provider.factory, model: "scripted-model-v1" })]),
     ...Object.entries(setup.providers ?? {}).map(([name, provider]) =>
-      defineModel({ name, provider: provider.factory, model: `scripted-${name}` })
+      defineModel({ name, provider: provider.factory, model: `scripted-${name}` }),
     ),
   ]
   const prompts =
@@ -98,7 +98,7 @@ export const usingHandler = async <A>(
   driver: RuntimeDriver,
   setup: HandlerSetup,
   body: (session: RuntimeSession, thread: string) => Promise<A>,
-  options?: LoadOptions
+  options?: LoadOptions,
 ): Promise<A> => {
   const session = await driver.load(handlerProject(setup), options)
   try {
@@ -112,7 +112,7 @@ export const usingHandlerPeer = async (
   driver: RuntimeDriver,
   setup: HandlerSetup,
   body: (session: RuntimeSession, thread: string, peer: RuntimeSession) => Promise<void>,
-  options: LoadOptions = {}
+  options: LoadOptions = {},
 ) => {
   const session = await driver.load(handlerProject(setup), options)
   const peer = await session.peer()
@@ -128,7 +128,7 @@ export const sendWith = (
   session: RuntimeSession,
   thread: string,
   content: string,
-  options?: HandlerSendOptions
+  options?: HandlerSendOptions,
 ): Promise<HandlerRunOutcome> => session.send(thread, content, options) as Promise<HandlerRunOutcome>
 
 export const settledWith = (session: RuntimeSession, thread: string): Promise<HandlerRunOutcome | undefined> =>

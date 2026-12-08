@@ -41,7 +41,7 @@ const snapshotArgs = () => {
         const saved = state.scheduleEffect("capture", input).catch(String)
         input.names[0] = "during wait"
         return { saved }
-      })
+      }),
     )
     const id = yield* Effect.promise(() => pending.saved)
     input.names.push("after resolve")
@@ -77,8 +77,8 @@ const asynchronousAdmission = () => {
         alarm: alarm((_s, label) => {
           seen.push(label)
         }),
-      })
-    )
+      }),
+    ),
   )
 }
 
@@ -105,7 +105,7 @@ const packedNames = () => {
       expect(yield* Effect.promise(() => local.scheduleEffect(name, { label: name }, i).catch(String))).toMatch(uuid)
     }
     expect(yield* Effect.promise(() => attempt(() => global.scheduleEffect(target, { label: "hidden" })))).toBe(
-      "QueueRefused"
+      "QueueRefused",
     )
     expect((yield* rowsOf(id)).map((r) => [r.name, r.target])).toStrictEqual([
       ["alarm", target],
@@ -124,9 +124,9 @@ const packedNames = () => {
             seen.push("wrong global alarm")
           }),
         },
-        { packages: [pack] }
-      )
-    )
+        { packages: [pack] },
+      ),
+    ),
   )
 }
 
@@ -136,7 +136,7 @@ const handlerName = () => {
     const state = yield* own
     yield* seedSchema
     expect(yield* Effect.promise(() => attempt(() => state.scheduleEffect(["re", "lay"].join(""), {})))).toBe(
-      "QueueRefused"
+      "QueueRefused",
     )
     expect(yield* rowsOf(state.threadId)).toStrictEqual([])
   }).pipe(Effect.provide(worker({}, { handlers: { relay } })))
@@ -163,9 +163,9 @@ const effectDispatch = () => {
             calls.push("effect")
           }),
         },
-        { handlers: { relay } }
-      )
-    )
+        { handlers: { relay } },
+      ),
+    ),
   )
 }
 
@@ -193,7 +193,7 @@ const secretArgs = () =>
         const saved = attempt(() => state.scheduleEffect("alarm", { label: marker }))
         secrets.add(marker)
         return { saved }
-      })
+      }),
     )
     const early = yield* Effect.promise(() => attempt(() => state.scheduleEffect("alarm", { label: marker })))
     expect([yield* Effect.promise(() => queued.saved), early]).toStrictEqual(["SecretInArguments", "SecretInArguments"])
@@ -211,7 +211,7 @@ const expiredOrigin = () =>
         const saved = attempt(() => state.scheduleEffect("alarm", { label: "late" }))
         callback.expire()
         return { saved }
-      })
+      }),
     )
     expect(yield* Effect.promise(() => pending.saved)).toBe("HandleExpired")
     expect(yield* rowsOf(thread.id)).toStrictEqual([])
@@ -224,7 +224,7 @@ const unstorableDelay = () =>
     yield* Effect.promise(async () => {
       const id = await state.scheduleEffect("alarm", { label: "soon" }, 1000)
       await expect(attempt(() => state.scheduleEffect("alarm", { label: "far" }, 1e13))).resolves.toBe(
-        "InvalidArguments"
+        "InvalidArguments",
       )
       expect((await state.getScheduledEffects()).map((effect) => effect.id)).toStrictEqual([id])
     })
@@ -271,7 +271,7 @@ const inspectAndCancel = () =>
           args: { label: "original" },
           scheduledAt: 100,
           createdAt: (i + 1) * 10,
-        }))
+        })),
       )
       for (const [id, answer] of [
         [other, false],
@@ -338,9 +338,9 @@ const writerNamespace = () => {
             seen.push(`global ${label}`)
           }),
         },
-        { packages: [pack], provider: new ScriptedProvider([]) }
-      )
-    )
+        { packages: [pack], provider: new ScriptedProvider([]) },
+      ),
+    ),
   )
 }
 
@@ -410,7 +410,7 @@ const relayedHeldInsert = () => {
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
         yield* TestClock.adjust("251 millis")
         return yield* Effect.promise(() => Promise.race([receipt, Promise.resolve("pending")]))
-      })
+      }),
     )
     expect({ held, rows: yield* rowsOf(child.id) }).toStrictEqual({ held: "HandleExpired", rows: [] })
   }).pipe(Effect.provide(worker({ waiting })))
@@ -465,7 +465,7 @@ const endedDuringSchema = (ending: SchemaEnding) => {
     expect({ outcome, rows: yield* rowsOf(state.threadId) }).toStrictEqual({ outcome: expected, rows: [] })
   }).pipe(
     Effect.ensuring(Effect.sync(go.release)),
-    Effect.provide(worker({ waiting }, { provider, tools: { schedule } }))
+    Effect.provide(worker({ waiting }, { provider, tools: { schedule } })),
   )
 }
 
@@ -503,7 +503,7 @@ const olderHandle = () =>
     const marker = crypto.randomUUID()
     yield* Effect.promise(() => state.setEnv("KEY", marker, { type: "secret" }))
     const refusals = yield* Effect.promise(() =>
-      Promise.all([state, older].map((s) => attempt(() => s.scheduleEffect("alarm", { label: marker }, 99_999))))
+      Promise.all([state, older].map((s) => attempt(() => s.scheduleEffect("alarm", { label: marker }, 99_999)))),
     )
     expect(refusals).toStrictEqual(["SecretInArguments", "SecretInArguments"])
     expect(yield* rowsOf(state.threadId)).toStrictEqual([])
@@ -540,7 +540,7 @@ const marker = "zq_secret_43809"
 const rejection = (call: () => Promise<unknown>) =>
   call().then(
     () => "done",
-    (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`
+    (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`,
   )
 
 // Fix round 1, F8: a classified value in the name is refused like one in the arguments, through every handle and at
@@ -559,7 +559,7 @@ const classifiedName = () =>
         attempt(() => handle.scheduleEffect(`${marker}_job`, { label: "ordinary" })),
         rejection(() => older.scheduleEffect(marker, { label: "ordinary" })),
         rejection(() => older.scheduleEffect("checked", { label: marker })),
-      ])
+      ]),
     )
     expect(results.slice(0, 3)).toStrictEqual(["SecretInArguments", "SecretInArguments", "SecretInArguments"])
     expect(results.slice(3)).toStrictEqual([
@@ -582,10 +582,10 @@ const classifiedName = () =>
               throw new Error(`invalid ${label}`)
             }),
           }),
-          () => {}
+          () => {},
         ),
-      })
-    )
+      }),
+    ),
   )
 
 // Fix round 1, F8: a warning names the effect with the classifications that apply when it is logged.
@@ -607,8 +607,8 @@ const classifiedWarning = () => {
         [`${marker}_job`]: alarm(() => {
           throw new Error("ordinary failure")
         }),
-      }).pipe(Layer.provideMerge(warnings(logs)))
-    )
+      }).pipe(Layer.provideMerge(warnings(logs))),
+    ),
   )
 }
 
@@ -629,7 +629,7 @@ const classifiedLater = () =>
     yield* Effect.promise(() => sibling.setEnv("KEY", sealed, { type: "secret" }))
     yield* Effect.promise(() => sibling.queueMessage({ role: "user", content: "ordinary" }))
     const listed = yield* Effect.promise(() =>
-      Promise.all([state, relay].map((s) => s.getScheduledEffects(`${marker}_job`)))
+      Promise.all([state, relay].map((s) => s.getScheduledEffects(`${marker}_job`))),
     )
     const record = { id, name: "[redacted]_job", args: { label: "[redacted]", nested: { "[redacted]": "[redacted]" } } }
     expect(listed).toStrictEqual([[expect.objectContaining(record)], [expect.objectContaining(record)]])
@@ -663,8 +663,8 @@ const classifiedDuringRun = () => {
           await leave.opened
           throw new Error("ordinary failure")
         }),
-      }).pipe(Layer.provideMerge(warnings(logs)))
-    )
+      }).pipe(Layer.provideMerge(warnings(logs))),
+    ),
   )
 }
 
@@ -685,7 +685,7 @@ const notJsonText = () =>
       Promise.all([
         rejection(() => older.scheduleEffect("alarm", { [marker]: 1n })),
         rejection(() => older.scheduleEffect("alarm", throwing)),
-      ])
+      ]),
     )
     expect(results).toStrictEqual([
       expect.stringMatching(/^ValueNotJson: /u),
@@ -736,7 +736,7 @@ describe("scheduled effect admission", () => {
     "terminated direct run",
   ] as const) {
     it.effect(`a schedule whose run ends during its schema gets what ended it, ${ending}`, () =>
-      endedDuringSchema(ending)
+      endedDuringSchema(ending),
     )
   }
 

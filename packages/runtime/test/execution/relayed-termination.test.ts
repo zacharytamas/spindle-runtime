@@ -54,7 +54,7 @@ it.effect("C38: terminating a thread in a backup ends no relayed hook of the ori
         messages: 1,
       })
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 // Fix round 2, T2: a relayed hook's lifetime follows the target's durable termination across processes. Once another
@@ -121,7 +121,7 @@ for (const phase of ["before", "after"] as const) {
           readAllowed: false,
         })
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
-    })
+    }),
   )
 }
 
@@ -157,5 +157,5 @@ it.effect("C38: a before hook that throws after another store's termination give
       const sql = yield* SqlClient
       expect(yield* sql`SELECT id FROM messages WHERE thread_id=${ref}`).toStrictEqual([])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )

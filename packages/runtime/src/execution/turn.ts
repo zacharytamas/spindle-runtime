@@ -74,7 +74,7 @@ export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): r
             declared: entry,
           },
         ]
-      : []
+      : [],
   )
 }
 
@@ -236,7 +236,7 @@ const resolveRaw = <K extends Kind>(
   registry: Registry["Service"],
   kind: K,
   name: string,
-  from: Definition | undefined
+  from: Definition | undefined,
 ): Loaded<unknown, K> | undefined => {
   const resolution = registry.resolve(kind, name, namespaceOf(from))
   return resolution._tag === "Found" && hasValue(resolution.definition) ? resolution.definition : undefined
@@ -245,7 +245,7 @@ const resolveRaw = <K extends Kind>(
 export const lookupRaw = Effect.fn("lookupRaw")(function* <K extends Kind>(
   kind: K,
   name: string,
-  from: Definition | undefined
+  from: Definition | undefined,
 ): Effect.fn.Return<Loaded<unknown, K> | undefined, never, Registry> {
   return resolveRaw(yield* Registry, kind, name, from)
 })
@@ -253,7 +253,7 @@ export const lookupRaw = Effect.fn("lookupRaw")(function* <K extends Kind>(
 export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   kind: K,
   name: string,
-  from: Definition | undefined
+  from: Definition | undefined,
 ): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
   const found = resolveRaw(yield* Registry, kind, name, from)
   return found !== undefined && isLoaded(found, kind) ? found : undefined
@@ -292,7 +292,7 @@ const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinitio
 export const resolveAssignedRaw = <K extends Kind>(
   registry: Pick<Registry["Service"], "resolve">,
   kind: K,
-  name: string
+  name: string,
 ): Loaded<unknown, K> | undefined => {
   const [packageId] = parseQualifiedName(name)
   const match = registry.resolve(kind, name, packageId ? { type: "packed", packageId } : { type: "global" })
@@ -302,14 +302,14 @@ export const resolveAssignedRaw = <K extends Kind>(
 // Durable owners and admitted queue entries were resolved at their original visibility boundary.
 export const lookupAssignedRaw = Effect.fnUntraced(function* <K extends Kind>(
   kind: K,
-  name: string
+  name: string,
 ): Effect.fn.Return<Loaded<unknown, K> | undefined, never, Registry> {
   return resolveAssignedRaw(yield* Registry, kind, name)
 })
 
 const lookupAssigned = Effect.fnUntraced(function* <K extends Kind>(
   kind: K,
-  name: string
+  name: string,
 ): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
   const found = resolveAssignedRaw(yield* Registry, kind, name)
   return found !== undefined && isLoaded(found, kind) ? found : undefined
@@ -320,7 +320,7 @@ export const assignedAgent = (name: string) => lookupAssigned("agent", name)
 export const handoffFromThread = Effect.fnUntraced(function* (
   ownerName: string,
   source: Loaded<AgentDefinition> | undefined,
-  target: Loaded<AgentDefinition>
+  target: Loaded<AgentDefinition>,
 ) {
   const owner = source?.qualifiedName === ownerName ? source : yield* assignedAgent(ownerName)
   if (!owner) {
@@ -370,7 +370,7 @@ const parametersOf = (args: ToolArgs | null): Record<string, unknown> => {
 const exposedTools = Effect.fn("exposedTools")(function* (
   prompt: Loaded<PromptDefinition>,
   model: Loaded<ModelDefinition>,
-  agent: Loaded<AgentDefinition>
+  agent: Loaded<AgentDefinition>,
 ) {
   const tools = new Map<string, ExposedTool>()
   for (const entry of prompt.value.tools ?? []) {
@@ -429,7 +429,7 @@ const exposedTools = Effect.fn("exposedTools")(function* (
 const exposedStopTool = Effect.fn("exposedStopTool")(function* (
   config: PromptSide,
   agent: Loaded<AgentDefinition>,
-  tools: ReadonlyMap<string, ExposedTool>
+  tools: ReadonlyMap<string, ExposedTool>,
 ) {
   const resolved = { ...config }
   for (const key of ["stopTool", "sessionStop", "sessionFail", "sessionStatus"] as const) {
@@ -461,7 +461,7 @@ export const requiredToolsProblem = (turn: PromptSideValue) =>
 export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
   agent: Loaded<AgentDefinition>,
   side: Side,
-  entryEnv?: PromptToolConfig["env"]
+  entryEnv?: PromptToolConfig["env"],
 ) {
   const config = side === "a" ? agent.value.sideA : agent.value.sideB
   if (!hasBacking(config)) {
@@ -504,7 +504,7 @@ export const preparePrompt = Effect.fnUntraced(function* (
   side: Side,
   config: PromptSide,
   prompt: Loaded<PromptDefinition>,
-  entryEnv?: PromptToolConfig["env"]
+  entryEnv?: PromptToolConfig["env"],
 ) {
   const role = roleOf(side)
   const rawModel = yield* lookupRaw("model", prompt.value.model, prompt)

@@ -18,7 +18,7 @@ import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.
 
 const makeLayer = (setup: Setup, instanceEnv: Readonly<Record<string, string>> = {}) =>
   Layer.mergeAll(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
-    Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv)))
+    Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv))),
   )
 
 describe("Final assembly check and provider boundary (M2b-2)", () => {
@@ -163,7 +163,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           model: { model: `model-${secret}` },
           prompt: { hooks: ["sys_hook", "prefilter_all_roles"] },
         },
-        { LONG_SEC: secret, SHORT_SEC: shortSecret }
+        { LONG_SEC: secret, SHORT_SEC: shortSecret },
       )
 
       return Effect.gen(function* () {
@@ -275,7 +275,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           })
         }
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect("keeps only declared fields of valid reasoning details from matching history", () => {
@@ -333,7 +333,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                 role,
                 tool_calls: JSON.stringify([{ id: "one", function: { name: "sample", arguments: "{}" } }]),
               },
-              external
+              external,
             )
             yield* store.insertMessage(
               thread.id,
@@ -345,7 +345,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                 content: "done",
               },
               external,
-              linked ? { callerSeq: caller.seq } : {}
+              linked ? { callerSeq: caller.seq } : {},
             )
             const { outcome } = yield* sendMessage(thread.id, "go")
             expect(outcome?.error?.message).toContain("orphan or mismatched tool result")
@@ -356,12 +356,12 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                 provider,
                 hooks: [filter],
                 prompt: { hooks: [filter.id], includeChat: true, includePastTools: true },
-              })
-            )
+              }),
+            ),
           )
         }
       }
-    })
+    }),
   )
 
   it.effect(
@@ -396,7 +396,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               hooks: [hook],
               prompt: { prompt: `System mentions ${lateSecret}.`, hooks: ["learn_late"] },
             },
-            { LATE_KEY: lateSecret }
+            { LATE_KEY: lateSecret },
           )
           yield* Effect.gen(function* () {
             const thread = yield* createThread("assistant")
@@ -425,7 +425,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             expect(holding([observed, provider.requests], lateSecret), position).toStrictEqual([])
           }).pipe(Effect.provide(live))
         }
-      })
+      }),
   )
 
   it.effect(
@@ -525,7 +525,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           ])
         }
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -593,7 +593,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           const provider = new ScriptedProvider([{ text: "never" }])
           const live = makeLayer(
             { provider, hooks: [hook], prompt: { hooks: ["break_group"] } },
-            { CALL_SECRET: callSecret }
+            { CALL_SECRET: callSecret },
           )
           yield* Effect.gen(function* () {
             const thread = yield* createThread("assistant")
@@ -612,7 +612,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             expect(observed, label).toHaveLength(0)
             expect(
               (yield* storedMessages(thread.id)).messages.map((m) => [m.role, m.content]),
-              label
+              label,
             ).toStrictEqual([["user", "go"]])
           }).pipe(Effect.provide(live))
         }
@@ -655,7 +655,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             "tool",
           ])
         }).pipe(Effect.provide(filterLive))
-      })
+      }),
   )
 
   it.effect("rules 8, 11: accepts valid multi-call tool groups in original and reordered contiguous order", () =>
@@ -689,7 +689,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           expect(provider.requests, label).toHaveLength(1)
         }).pipe(Effect.provide(live))
       }
-    })
+    }),
   )
 
   it.effect(
@@ -781,7 +781,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           expect(delivery.outcome?.modelCalls[0]?.metadata).toBeNull()
           expect(holding(delivery.outcome, secret)).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer({ provider: nonPlainProvider, tools: declares }, { PROV_SEC: secret })))
-      })
+      }),
   )
 
   it.effect("rule 6: an observer that edits the request cannot change what the provider receives", () => {

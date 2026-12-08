@@ -94,7 +94,7 @@ export const O14: Scenario = {
           leave.release()
         }
         await run
-      }
+      },
     )
   },
 }
@@ -145,7 +145,7 @@ const pairAfterRecovery =
       id: "copy",
       execute: async (_state, messages) =>
         structuredClone(messages).map((message) =>
-          message.content === "again" ? { ...message, content: "copied" } : message
+          message.content === "again" ? { ...message, content: "copied" } : message,
         ),
     })
     await usingPeer(
@@ -177,7 +177,7 @@ const pairAfterRecovery =
           ["tool", "dup"],
           ["user", copy ? "copied" : "again"],
         ])
-      }
+      },
     )
   }
 

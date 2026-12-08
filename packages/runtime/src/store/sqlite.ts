@@ -43,7 +43,7 @@ const migrate = Effect.suspend(() => {
         threads,
         Effect.sync(() => {
           created = true
-        })
+        }),
       ),
       "0002_revision": revisions,
       "0003_claims": claims,
@@ -83,7 +83,7 @@ const moveRecord = (sql: SqlClient) =>
       if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations") {
         yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
       }
-    })
+    }),
   )
 
 // Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
@@ -130,7 +130,7 @@ const walMode = (sql: SqlClient) =>
         while: (error) => error.reason._tag === "LockTimeoutError" && Effect.map(remaining, (millis) => millis > 0),
         schedule: Schedule.spaced("10 millis"),
       }),
-      Effect.ensuring(Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`)))
+      Effect.ensuring(Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`))),
     )
   })
 
@@ -141,7 +141,7 @@ const stores = (db: Database) =>
     Context.add(MessageStore, makeMessageStore(db)),
     Context.add(RunStore, makeRunStore(db)),
     Context.add(FileStore, makeFileStore(db)),
-    Context.add(SubagentStore, makeSubagentStore(db))
+    Context.add(SubagentStore, makeSubagentStore(db)),
   )
 
 // Audit finding 9: records the project root of a file that has none. A command runs it once its project has loaded, so
@@ -172,7 +172,7 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* scrub(sql)
       const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)
       return Context.add(stores(database(keyed(marked(sql), key))), ProjectBinding, { bind })
-    })
+    }),
   )
 
 // A database opened without settings, as a :memory: database is, seals with the process's own key (rule 33).

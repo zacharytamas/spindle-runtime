@@ -18,15 +18,15 @@ for (const commits of [true, false]) {
       const commit = Effect.uninterruptible(
         Effect.andThen(
           Effect.sleep("10 millis"),
-          Effect.sync(() => (committed = "stored"))
-        )
+          Effect.sync(() => (committed = "stored")),
+        ),
       )
       const work = commits ? Effect.andThen(commit, Effect.never) : Effect.andThen(Effect.never, commit)
       const fiber = yield* Effect.forkChild(
         untilChainAbort(chainOf(controller.signal), work, () => committed),
         {
           startImmediately: true,
-        }
+        },
       )
       controller.abort()
       // A commit under way holds the call open until it finishes.
@@ -40,7 +40,7 @@ for (const commits of [true, false]) {
         onSuccess: (value) => value,
       })
       expect({ outcome, committed }).toEqual(
-        commits ? { outcome: "stored", committed: "stored" } : { outcome: "HandleExpired" }
+        commits ? { outcome: "stored", committed: "stored" } : { outcome: "HandleExpired" },
       )
     })
   })

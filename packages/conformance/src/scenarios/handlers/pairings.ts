@@ -114,7 +114,7 @@ export const HD01: Scenario = {
             })
             expect(typeof entry.execution?.flowId).toBe("string")
           }
-        }
+        },
       )
     }
   },
@@ -224,9 +224,9 @@ export const HD02: Scenario = {
             handler: "side_b_handler",
             messageId,
             status: "success",
-          }))
+          })),
         )
-      }
+      },
     )
 
     // Part 2: handler (side A) x prompt (side B).
@@ -310,7 +310,7 @@ export const HD02: Scenario = {
           ["assistant", "start", []],
           ["user", "A to B"],
         ])
-      }
+      },
     )
   },
 }
@@ -384,7 +384,7 @@ export const HD03: Scenario = {
           { side: "b", handler: "handler_b", messageId: stored[2]?.id, status: "success" },
           { side: "a", handler: "handler_a", messageId: stored[3]?.id, status: "success" },
         ])
-      }
+      },
     )
   },
 }

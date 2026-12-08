@@ -19,7 +19,7 @@ test("a renamed caller with metadata too deep to compare does not end the run", 
     id: "deep",
     execute: async (_state, messages) =>
       (messages as Message[]).map((message) =>
-        message.tool_calls ? { ...message, id: `${message.id}-renamed`, metadata: nested(15_000) } : message
+        message.tool_calls ? { ...message, id: `${message.id}-renamed`, metadata: nested(15_000) } : message,
       ),
   })
   const provider = new ScriptedProvider([{ toolCalls: [{ id: "c1", name: "first", arguments: {} }] }, { text: "done" }])
@@ -30,6 +30,6 @@ test("a renamed caller with metadata too deep to compare does not end the run", 
       const outcome = await session.send(thread, "go")
       expect(outcome.status).toBe("idle")
       expect(provider.requests).toHaveLength(2)
-    }
+    },
   )
 })

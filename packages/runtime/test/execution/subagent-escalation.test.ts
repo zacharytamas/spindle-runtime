@@ -34,7 +34,7 @@ const label = (parent: string, ref: string) =>
 const returned = (fn: () => Promise<unknown>) =>
   fn().then(
     () => null,
-    (error: unknown) => error
+    (error: unknown) => error,
   )
 function heldTool(action: (state: ThreadState) => Promise<void>) {
   const entered = gate()
@@ -92,7 +92,7 @@ it.effect("rule 40 rejects invalid child notifications and accepts root strings 
         returned(() => Reflect.apply(local.notifyParent, local, [42])),
         returned(() => root.notifyParent("x")),
         returned(() => root.notifyParent("")),
-      ])
+      ]),
     )
     expect(observed).toMatchObject([
       { _tag: "InvalidArguments", message: expect.stringContaining("non-empty") },
@@ -165,7 +165,7 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
         expect(retained).toHaveLength(2)
         for (const state of retained) {
           const outcomes = yield* Effect.promise(() =>
-            Promise.all([returned(() => state.notifyParent("gone")), returned(() => state.setStatus("gone"))])
+            Promise.all([returned(() => state.notifyParent("gone")), returned(() => state.setStatus("gone"))]),
           )
           fenced.push(...outcomes)
         }
@@ -199,8 +199,8 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
             armed = false
           }
           return statement
-        })
-      )
+        }),
+      ),
     )
   })
 })
@@ -239,7 +239,7 @@ it.effect("row 19 a remotely terminated running tool gets FlowEnded and an at-re
       }
       yield* Fiber.await(send)
       const after = yield* Effect.promise(() =>
-        Promise.all([returned(() => rest.notifyParent("late")), returned(() => rest.setStatus("late"))])
+        Promise.all([returned(() => rest.notifyParent("late")), returned(() => rest.setStatus("late"))]),
       )
       expect(answers).toMatchObject([
         { _tag: "FlowEnded", why: "terminated" },
@@ -249,7 +249,7 @@ it.effect("row 19 a remotely terminated running tool gets FlowEnded and an at-re
       expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
       yield* verifyDelivery(parent, [])
     }).pipe(Effect.provide(env.layer))
-  })
+  }),
 )
 
 it.effect("rule 41 setStatus is visible through a fresh parent handle before the child returns", () => {
@@ -306,7 +306,7 @@ it.effect(
     })
     const env = upwardSetup(
       [statusCall("before result"), { text: "done" }, statusCall("self stop"), statusCall("skipped")],
-      { tools: { update_status: update } }
+      { tools: { update_status: update } },
     )
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -334,7 +334,7 @@ it.effect(
       }
       expect(captured).toEqual([[{ label: "before result" }], [{ label: "self stop" }], [{ label: null }]])
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 const options = { result: "r", notifyParent: "n", status: "waiting for clarification" }
@@ -402,7 +402,7 @@ it.effect(
       expect((yield* invoke(parent.id, "signal", { stop: { notifyParent: "" } })).status).toBe("success")
       expect((yield* row(parent.id))?.run_reason).toBe("state_stop_session")
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect(
@@ -428,8 +428,8 @@ it.effect(
               shift += 20_000_000n
               return "late"
             },
-          })
-        )
+          }),
+        ),
       )
     })
     const env = upwardSetup([calls("hostile"), { text: "paused" }], {
@@ -452,10 +452,10 @@ it.effect(
           ...clock,
           monotonicTimeNanosUnsafe: now,
           monotonicTimeNanos: Effect.sync(now),
-        })
+        }),
       )
     })
-  }
+  },
 )
 
 it.effect("section 1 a failure masks the label and the next session clears it", () => {
@@ -487,7 +487,7 @@ it.effect("rules 28 and C25 a relayed handle refuses stopSession and signals the
         returned(() => handle.setStatus("x")),
         returned(() => handle.notifyParent("x")),
         returned(() => handle.stopSession()),
-      ])
+      ]),
     )
     expect(outcomes).toMatchObject([
       null,
@@ -523,7 +523,7 @@ it.effect(
         terminated_at: null,
       })
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("rule 5 a bound call and its hooks retain the stored arguments after provider and schema mutation", () => {
@@ -557,7 +557,7 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
         }
         return v
       },
-      z.object({ result: z.string(), files: z.array(z.string()) })
+      z.object({ result: z.string(), files: z.array(z.string()) }),
     ),
   }
   const env = upwardSetup([calls("noop", new Proxy({ x: "input" }, {})), calls("finish", args)], {
@@ -582,7 +582,7 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
     yield* verifyDelivery(parent, [
       delivery(
         child,
-        `${resultText(child, "original")}\n\nSpindle did not copy /original, because /original does not exist.`
+        `${resultText(child, "original")}\n\nSpindle did not copy /original, because /original does not exist.`,
       ),
     ])
   }).pipe(Effect.provide(env.layer))
@@ -604,7 +604,7 @@ it.effect("N3 abort settles before validation returns and only a later entered s
       })
       const env = upwardSetup(
         [calls(name, { status: "value" }), calls(name, { status: "entered" }), { text: "done" }],
-        { tools: { [name]: tool } }
+        { tools: { [name]: tool } },
       )
       yield* Effect.gen(function* () {
         const parent = yield* env.park
@@ -626,7 +626,7 @@ it.effect("N3 abort settles before validation returns and only a later entered s
         })
       }).pipe(Effect.provide(env.layer))
     }
-  })
+  }),
 )
 
 it.effect(
@@ -640,7 +640,7 @@ it.effect(
       expect(yield* row(child)).toMatchObject({ run_reason: "stop_on_response", session_id: expect.any(String) })
       yield* verifyDelivery(parent, [delivery(child, "escalated")])
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("review finding 4 an entered sessionStatus tool keeps its label when an abort ends the run", () => {

@@ -60,7 +60,7 @@ export const invoke = Effect.fnUntraced(function* ({ endpoint, request, thread, 
   const context = controllerContext(
     { req: request, caller: auth.caller, params },
     { threadId: thread.id, state },
-    names
+    names,
   )
   return settle(() => endpoint.value(context), converted)
 })

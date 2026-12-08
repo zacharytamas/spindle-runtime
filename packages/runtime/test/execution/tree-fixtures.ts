@@ -29,7 +29,7 @@ interface ModelScript {
 }
 export function treeSetup(
   script: { byModel?: Readonly<Record<string, ModelScript>> } = {},
-  options: Partial<ExtendedSetup> = {}
+  options: Partial<ExtendedSetup> = {},
 ) {
   const provider = (name: string) =>
     new ScriptedProvider(script.byModel?.[name]?.responses ?? [{ text: `${name} reply` }])
@@ -48,7 +48,7 @@ export function treeSetup(
     model: { model: "lead" },
     side: { subagents: relationships },
     models: [...names, "phase_worker" as const].map((name) =>
-      defineModel({ name, model: name, provider: providers[name].factory })
+      defineModel({ name, model: name, provider: providers[name].factory }),
     ),
     prompts: names.map((name) =>
       definePrompt({
@@ -60,7 +60,7 @@ export function treeSetup(
         ...(name === "researcher"
           ? { requiredSchema: z.object({ topic: z.string(), label: z.string().optional() }) }
           : {}),
-      })
+      }),
     ),
     agents: names.map((name) =>
       defineAgent({
@@ -69,7 +69,7 @@ export function treeSetup(
         toolDescription: `${name} description`,
         sideA: { prompt: name, stopOnResponse: true },
         sideB: { human: true },
-      })
+      }),
     ),
     ...options,
   }
@@ -97,8 +97,8 @@ export const selecting = (setup: ExtendedSetup, seen: (readonly [string, unknown
           store.claim(thread, spy(thread, claim), after),
         admit: <E = never>(...[thread, admission, claim, ...rest]: Parameters<typeof store.admit<E>>) =>
           store.admit<E>(thread, admission, claim && spy(thread, claim), ...rest),
-      })
-    )
+      }),
+    ),
   ).pipe(Layer.provideMerge(inMemory))
   return makeLayer(setup, { stores })
 }
@@ -117,7 +117,7 @@ export const createChild = (
   id: string,
   agent = "researcher",
   name = "r1",
-  args: Record<string, unknown> = { topic: "tides" }
+  args: Record<string, unknown> = { topic: "tides" },
 ) =>
   Effect.gen(function* () {
     const result = yield* invoke(id, "subagent_create", { agent, name, arguments: args })
@@ -154,7 +154,7 @@ export const seedChild = (parentId: string, agent = "asker") =>
         yield* sql`UPDATE threads SET creation_arguments='{}' WHERE id=${child.id}`
         yield* sql`INSERT INTO subagents(reference,side,relationship,agent,description,blocking,thread_name,parent_communication) VALUES(${child.id},'a',${agent},${agent},'Ask a question',0,${agent},'implicit')`
         return child
-      })
+      }),
     )
   })
 
@@ -175,7 +175,7 @@ export const heldSend = () => {
         const holder = (yield* seedChild(root, "watcher")).id
         yield* SqlClient.use((sql) => sql`UPDATE threads SET initialized_at=1 WHERE id=${holder}`)
         const sending = yield* Effect.forkChild(
-          ThreadSupervisor.use((supervisor) => supervisor.send(holder, "hold the tree", { secrets }))
+          ThreadSupervisor.use((supervisor) => supervisor.send(holder, "hold the tree", { secrets })),
         )
         yield* Effect.promise(() => entered.opened)
         const result = yield* Effect.ensuring(body, Effect.sync(leave.release))

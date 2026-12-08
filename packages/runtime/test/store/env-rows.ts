@@ -10,7 +10,7 @@ import { processKey } from "#runtime/store/sealed.ts"
 // does it here, with the key the store used: the process's own for a :memory: database, the suite's for a file
 // (vitest.config.ts).
 const encoded = Effect.runSync(
-  Config.String("SPINDLE_ENCRYPTION_KEY").pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv())))
+  Config.String("SPINDLE_ENCRYPTION_KEY").pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv()))),
 )
 const suiteKey = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
 
@@ -50,20 +50,20 @@ const plainRows = (sql: SqlClient) =>
 export const plainSelect = <K extends keyof PlainRow>(
   sql: SqlClient,
   columns: readonly K[],
-  where: (row: PlainRow) => boolean = () => true
+  where: (row: PlainRow) => boolean = () => true,
 ) =>
   Effect.map(plainRows(sql), (rows) =>
-    rows.filter(where).map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])) as Pick<PlainRow, K>)
+    rows.filter(where).map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])) as Pick<PlainRow, K>),
   )
 
 // The same, on a connection of the test's own to a database file.
 export const plainSelectAt = <K extends keyof PlainRow>(
   db: string,
   columns: readonly K[],
-  where?: (row: PlainRow) => boolean
+  where?: (row: PlainRow) => boolean,
 ) =>
   SqlClient.use((sql) => plainSelect(sql, columns, where)).pipe(
-    Effect.provide(Layer.fresh(SqliteLive({ filename: db })))
+    Effect.provide(Layer.fresh(SqliteLive({ filename: db }))),
   )
 
 // A value sealed for its row, for a test that writes thread_env itself.

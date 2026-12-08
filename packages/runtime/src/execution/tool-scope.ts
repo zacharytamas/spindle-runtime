@@ -39,7 +39,7 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
   set: HookSet,
   options: ExecutionOptions,
   nested?: Pick<ToolContext, "runPrompt" | "deadlineNanos" | "promptPath">,
-  parent?: WriteContext["parent"]
+  parent?: WriteContext["parent"],
 ) {
   const scope = scopeFor(turn, undefined)
   const executionScope = yield* Effect.scope
@@ -60,7 +60,7 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
             }
           })
           yield* Effect.andThen(sleepUntil(call.deadlineNanos), expire).pipe(
-            Effect.forkIn(executionScope, { startImmediately: true })
+            Effect.forkIn(executionScope, { startImmediately: true }),
           )
         }),
     }),

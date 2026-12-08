@@ -31,7 +31,7 @@ export const hookCall = (call: { readonly id: string; readonly name: string }, a
 export const callStarted = (
   hooks: HookScope,
   call: Pick<ToolCall, "name" | "id" | "argumentsText">,
-  progress?: string
+  progress?: string,
 ) => observeHooks(hooks, "tool_call_started", [hookCall(call, call.argumentsText), progress])
 
 // Decision D3 and fix rule F1: a stream cannot fail on a hook. The refusal has already failed its position's owner.
@@ -61,10 +61,10 @@ export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): Streamed
                       error: "Spindle did not run this call, because the model response that held it failed.",
                     },
                   ],
-                  { cleanup: true }
+                  { cleanup: true },
                 ),
-              { concurrency: 1, discard: true }
-            )
+              { concurrency: 1, discard: true },
+            ),
           ),
       }
     : undefined
@@ -97,7 +97,7 @@ export const completeCall = (
   callerSeq: number,
   call: ToolCall,
   outcome: Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>,
-  done?: Progress
+  done?: Progress,
 ) =>
   Effect.gen(function* () {
     const { hooks } = write
@@ -116,7 +116,7 @@ export const completeCall = (
           // The tool's own status picks the branch, even when its error data could not be kept.
           result.originalStatus === "success" ? "after_tool_call_success" : "after_tool_call_failure",
           [toolCall],
-          returned
+          returned,
         )
     const final = skipped ? returned : yield* transformHooks(hooks, "before_store_tool_result", [toolCall], branched)
     const read = (result: ToolResult) =>
@@ -133,8 +133,8 @@ export const completeCall = (
     const { message: stored } = yield* read(final).pipe(
       Effect.flatMap(commit),
       Effect.catchTag(["ValueNotJson", "ResultUnreadable"], (error) =>
-        Effect.flatMap(read(unstorableResult(final, error.message)), commit)
-      )
+        Effect.flatMap(read(unstorableResult(final, error.message)), commit),
+      ),
     )
     yield* record("persist-results", `${call.id} ${stored.tool_status}`)
     yield* observe({ type: "message", message: stored })

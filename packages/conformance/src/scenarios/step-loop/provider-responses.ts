@@ -47,8 +47,8 @@ export const S07: Scenario = {
       await runTurn(
         driver,
         { provider: required, tools, prompt: { toolChoice: "required" }, side: { maxSteps: 1 } },
-        "go"
-      )
+        "go",
+      ),
     ).toMatchObject({ status: "idle", reason: "max_side_steps" })
     expect(required.requests[0]?.toolChoice).toBe("required")
     expect(runs.count).toBe(2)
@@ -97,7 +97,7 @@ export const S08: Scenario = {
         expect(outcome).toMatchObject({ status: "idle", reason: "max_side_steps", steps: 1 })
         expect(outcome.modelCalls.map((call) => call.rejected === undefined)).toEqual([false, true])
         expect((await session.messages(thread)).map((message) => message.role)).toEqual(["user", "assistant", "tool"])
-      }
+      },
     )
     expect(provider.requests).toHaveLength(2)
     expect(runs.count).toBe(1)
@@ -224,7 +224,7 @@ export const S10: Scenario = {
           ])
           await session.send(thread, "q5")
           stored = await session.messages(thread)
-        }
+        },
       )
       return { request: provider.requests[4], stored }
     }
@@ -235,7 +235,7 @@ export const S10: Scenario = {
         message.role === "assistant" ? message.content : null,
         message.role === "assistant" ? (message.reasoning ?? null) : null,
         message.role === "assistant" ? (message.reasoningDetails ?? null) : null,
-      ])
+      ]),
     ).toEqual([
       ["t1", "r1", null],
       ["t2", null, [{ type: "text", text: "d2" }]],
@@ -250,7 +250,7 @@ export const S10: Scenario = {
     const explicit = await run({ includeChat: true, reasoning: { include: true } })
     expect(history(explicit.request)).toEqual(history(replayed.request))
     expect(
-      replayed.stored.filter((m) => m.role === "assistant").map((m) => [m.reasoning_content, m.reasoning_details])
+      replayed.stored.filter((m) => m.role === "assistant").map((m) => [m.reasoning_content, m.reasoning_details]),
     ).toEqual([
       ["r1", null],
       [null, JSON.stringify([{ type: "text", text: "d2" }])],
@@ -308,7 +308,7 @@ export const S11: Scenario = {
           }
           return { generation }
         },
-      }
+      },
     )
     const tools = { note: stubTool("Note", "noted") }
     await using(driver, { provider, tools }, async (session, thread) => {
@@ -358,7 +358,7 @@ export const S11b: Scenario = {
         expect(outcome.modelCalls.map((call) => call.metadata)).toEqual([null])
         expect(holding(outcome, secret)).toEqual([])
       },
-      { instanceEnv: { TOKEN: secret } }
+      { instanceEnv: { TOKEN: secret } },
     )
   },
 }

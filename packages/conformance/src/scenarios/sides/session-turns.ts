@@ -55,7 +55,7 @@ export const T05: Scenario = {
         expect((await session.inspect(thread)).queue).toEqual([])
         expect(history(providerA.requests[3]).map((m) => m.content)).toContain("A finished turn 1")
         expect(history(providerA.requests[3]).map((m) => m.content)).toContain("queued for session 2")
-      }
+      },
     )
   },
 }
@@ -91,7 +91,7 @@ export const T06: Scenario = {
         expect(await session.send(thread, "m4")).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
         expect(history(provider.requests[3]).map((m) => m.content)).toContain("reply 1")
         expect(await peer.send(thread, "m5")).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 1 })
-      }
+      },
     )
   },
 }
@@ -126,7 +126,7 @@ export const T07: Scenario = {
           reason: "max_total_steps",
           steps: 3,
         })
-      }
+      },
     )
     expect([endlessA.requests.length, endlessB.requests.length]).toEqual([3, 0])
   },
@@ -139,7 +139,7 @@ export const T08: Scenario = {
     const tools = { finish: stubTool("Finish", "done"), work: stubTool("Work", "worked") }
     const toolStop = new ScriptedProvider([{ toolCalls: [{ id: "c_f", name: "finish", arguments: {} }] }])
     expect(
-      await runTurn(driver, { provider: toolStop, tools, side: { stopTool: "finish" } }, "go", { stepCap: 1 })
+      await runTurn(driver, { provider: toolStop, tools, side: { stopTool: "finish" } }, "go", { stepCap: 1 }),
     ).toMatchObject({ status: "idle", reason: "stop_tool", steps: 1 })
     const textStop = new ScriptedProvider([{ text: "done" }])
     expect(await runTurn(driver, { provider: textStop, tools }, "go", { stepCap: 1 })).toMatchObject({
@@ -151,7 +151,7 @@ export const T08: Scenario = {
     expect(
       await runTurn(driver, { provider: sideLimit, tools, side: { stopOnResponse: false, maxSteps: 1 } }, "go", {
         stepCap: 1,
-      })
+      }),
     ).toMatchObject({ status: "idle", reason: "max_side_steps", steps: 1 })
     const dualA = new ScriptedProvider([{ text: "a1" }])
     const dualB = new ScriptedProvider([{ text: "b1" }])
@@ -164,7 +164,7 @@ export const T08: Scenario = {
           reason: "max_session_turns",
           steps: 2,
         })
-      }
+      },
     )
   },
 }

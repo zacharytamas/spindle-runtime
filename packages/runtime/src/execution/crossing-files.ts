@@ -168,7 +168,7 @@ const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string,
     const now = yield* nowMicros
     const occupied = yield* ensureAttachmentsDir(sql, target, now).pipe(
       Effect.as(undefined),
-      Effect.catchTag("FileRefused", Effect.succeed)
+      Effect.catchTag("FileRefused", Effect.succeed),
     )
     if (occupied) {
       return refused({ label: occupied.path, reason: `in the receiving thread ${occupied.reason}` })
@@ -197,7 +197,7 @@ const copiedRefs = (sql: SqlClient, crossing: Crossing, target: string, redact: 
     Result.match({
       onFailure: (refusal) => Effect.fail(new AttachmentRefused({ problem: refusal.problem })),
       onSuccess: Effect.succeed,
-    })
+    }),
   )
 
 // A create's first entry and a continuation: the message names the copies, or the write fails.
@@ -205,12 +205,12 @@ export const crossedMessage = <M extends QueueMessageInput>(
   sql: SqlClient,
   message: M,
   crossing: Crossing | undefined,
-  target: string
+  target: string,
 ): Effect.Effect<M, AttachmentRefused | SqlError> =>
   crossing === undefined || crossing.items.length === 0
     ? Effect.succeed(message)
     : Effect.flatMap(committed(sql, crossing), (redact) =>
-        Effect.map(copiedRefs(sql, crossing, target, redact), (refs) => ({ ...message, attachments: refs }))
+        Effect.map(copiedRefs(sql, crossing, target, redact), (refs) => ({ ...message, attachments: refs })),
       )
 
 // Rule 50: subagent_message and a relayed queueMessage. The message and its copies are sanitized with one set, read when
@@ -239,7 +239,7 @@ export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =
         note: `\n\nSpindle did not copy ${refusal.labels.join(", ")}, because ${refusal.problem}.`,
       }),
       onSuccess: (refs): CloseFiles => ({ refs, note: "" }),
-    })
+    }),
   )
 
 // Decision D3 and design note rule C20: the writer is the code that holds the handle, whose tree supplies the paths.
@@ -257,7 +257,7 @@ const returnedFiles = <E>(
   receiver: string,
   items: readonly unknown[],
   redact: Redact,
-  receive: Effect.Effect<void, E>
+  receive: Effect.Effect<void, E>,
 ) =>
   Effect.gen(function* () {
     const dropped: string[] = []
@@ -318,7 +318,7 @@ export const crossedResult = <E = never>(
   source: string,
   receiver: string,
   full: ReadonlySet<string>,
-  receive: Effect.Effect<void, E> = Effect.void
+  receive: Effect.Effect<void, E> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const { attachments, ...rest } = result
@@ -340,7 +340,7 @@ export const createSelector = (
   property: string | undefined,
   raw: Readonly<Record<string, unknown>>,
   seen: Readonly<Record<string, unknown>>,
-  validated: Readonly<Record<string, unknown>>
+  validated: Readonly<Record<string, unknown>>,
 ): Result.Result<readonly unknown[], string> => {
   if (property === undefined) {
     return Result.succeed([])
@@ -348,7 +348,7 @@ export const createSelector = (
   const dropped = raw[property] !== undefined && validated[property] === undefined
   if (dropped || !Equal.equals(validated[property], seen[property])) {
     return Result.fail(
-      "The requiredSchema of the child changed the attachment selector, so Spindle cannot tell which files to copy and created nothing."
+      "The requiredSchema of the child changed the attachment selector, so Spindle cannot tell which files to copy and created nothing.",
     )
   }
   return Result.succeed(itemsOf(raw[property]))
@@ -361,8 +361,8 @@ export const relayedMessage = (
   authority: Authority,
   relayed: RelayedControl,
   provenance: (
-    metadata: unknown
-  ) => Result.Result<{ readonly metadata?: Record<string, unknown>; readonly provenance: Provenance }, ValueNotJson>
+    metadata: unknown,
+  ) => Result.Result<{ readonly metadata?: Record<string, unknown>; readonly provenance: Provenance }, ValueNotJson>,
 ): Effect.Effect<void, AdmissionError, Registry | Stores> => {
   if (!Predicate.isObject(input)) {
     return relayed.queueMessage(input)

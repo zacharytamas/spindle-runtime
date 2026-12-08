@@ -42,7 +42,7 @@ const inject = async () => {
       const thread = yield* createThread(agent)
       const state = yield* stateAtRest(thread.id)
       const message = yield* Effect.promise(() =>
-        state.injectMessage({ role, content, silent: args.includes("--silent") })
+        state.injectMessage({ role, content, silent: args.includes("--silent") }),
       )
       const read = yield* Effect.promise(() => state.getMessage(message.id))
       console.log(`returned ${JSON.stringify(message)}`)
@@ -54,11 +54,11 @@ const inject = async () => {
           Registry.layer(root),
           Layer.provideMerge(
             supervisorLayer(),
-            Layer.provide(settingsStores(path.resolve(db)), SqliteLive({ filename: path.resolve(db) }))
-          )
-        ).pipe(Layer.provide(PlatformLive))
-      )
-    )
+            Layer.provide(settingsStores(path.resolve(db)), SqliteLive({ filename: path.resolve(db) })),
+          ),
+        ).pipe(Layer.provide(PlatformLive)),
+      ),
+    ),
   )
 }
 

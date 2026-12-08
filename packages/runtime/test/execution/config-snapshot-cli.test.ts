@@ -81,7 +81,7 @@ const immediateCreate = (names: Names, relationship: (typeof relationships)[keyo
         expect(state.reads.toSorted((a, b) => a.name.localeCompare(b.name))).toStrictEqual(
           Object.values(names)
             .sort()
-            .map((name) => ({ name, phase: "startup", held: false }))
+            .map((name) => ({ name, phase: "startup", held: false })),
         )
       })
       yield* onDisk(
@@ -89,18 +89,18 @@ const immediateCreate = (names: Names, relationship: (typeof relationships)[keyo
         immediateSetup(relationship),
         config,
         body,
-        openDatabase(filename, suiteSettings)
+        openDatabase(filename, suiteSettings),
       )
-    })
+    }),
   )
 
 describe("the CLI's database layer", () => {
   it.effect("a create reads punctuated relationship names from startup, never under the writer lock", () =>
-    immediateCreate(punctuated, relationships.punctuated)
+    immediateCreate(punctuated, relationships.punctuated),
   )
 
   it.effect("a create reads relationship names that class instances hold from startup, never under the lock", () =>
-    immediateCreate(byClass, relationships.byClass)
+    immediateCreate(byClass, relationships.byClass),
   )
 
   it.effect("a transaction reads a name outside the snapshot as a recorded miss, never from the provider", () => {
@@ -123,8 +123,8 @@ describe("the CLI's database layer", () => {
           expect(reads.slice(startup)).toStrictEqual([])
           expect(Exit.isFailure(yield* Effect.exit(check()))).toBe(true)
         }),
-        openDatabase(filename, suiteSettings)
-      )
+        openDatabase(filename, suiteSettings),
+      ),
     ).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
   })
 
@@ -139,7 +139,7 @@ describe("the CLI's database layer", () => {
         expect.assert(handle.instanceEnv)
         const read = handle.instanceEnv
         expect(yield* Effect.promise(() => read("UNDECLARED_LIVE"))).toBe("live value")
-      })
-    )
+      }),
+    ),
   )
 })

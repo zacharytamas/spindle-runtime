@@ -80,8 +80,8 @@ test("keeps shared call metadata shared inside a prefilter and isolates its fail
   expect(seen).toStrictEqual(["edited"])
   expect(
     provider.requests[0]?.messages.flatMap((m) =>
-      m.role === "assistant" ? (m.toolCalls?.map((c) => c.extraContent?.text) ?? []) : []
-    )
+      m.role === "assistant" ? (m.toolCalls?.map((c) => c.extraContent?.text) ?? []) : [],
+    ),
   ).toStrictEqual(["original", "original"])
 })
 
@@ -141,7 +141,7 @@ test("omits non-JSON tool metadata from a provider call", async () => {
   const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: [filter.id] } }, "go")
   expect(outcome?.reason).toBe("stop_on_response")
   expect(
-    provider.requests[0]?.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []))
+    provider.requests[0]?.messages.flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : [])),
   ).toStrictEqual([{ id: "one", name: "sample", arguments: {} }])
 })
 

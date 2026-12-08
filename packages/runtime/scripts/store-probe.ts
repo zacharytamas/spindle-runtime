@@ -152,7 +152,7 @@ const spawnProbe = (
   runtime = platformName,
   script = import.meta.filename,
   // A fixture's tools write into SPINDLE_GATE_DIR, so a lane gives each child a directory of its own.
-  gate?: string
+  gate?: string,
 ): Child => {
   const child = spawn(runtimeCommand(runtime), ["--conditions=spindle-source", script, subcommand, ...flags], {
     stdio: ["ignore", "pipe", "pipe"],
@@ -188,7 +188,7 @@ const spawnProbe = (
         console.error(`[${runtime} ${subcommand} stderr] ${problems.join("\n")}`)
       }
       resolve({ code, signal })
-    })
+    }),
   )
   const waitForLine = async (predicate: (line: string) => boolean): Promise<string> => {
     for (;;) {
@@ -255,7 +255,7 @@ const stepRecords = (step: number): NewMessage[] => [
 const createThread = (filename: string) =>
   withStore(
     filename,
-    ThreadStore.use((store) => store.createThread({ agentId: "probe" }))
+    ThreadStore.use((store) => store.createThread({ agentId: "probe" })),
   )
 
 const readThread = (threadId: string) =>
@@ -406,7 +406,7 @@ const separateFileCommit = Layer.effect(
         return yield* messages.insertMessage(threadId, message, origin, { ...link, files: undefined })
       })
     return { ...messages, insertMessage }
-  })
+  }),
 )
 
 // Kills one result-hold child at a cut point. True when the database kept no result, no new file, and every old file.
@@ -457,8 +457,8 @@ const fileRows = (threadId: string) =>
     Effect.map(
       sql<{ path: string; content_id: string | null; updated_at: number }>`
         SELECT path, content_id, updated_at FROM files WHERE thread_id = ${threadId} ORDER BY path`,
-      (rows) => rows.map((row) => ({ ...row }))
-    )
+      (rows) => rows.map((row) => ({ ...row })),
+    ),
   )
 
 // Every file in the database, keyed by thread and path, with the sha256 of the bytes that it reads back as.
@@ -927,7 +927,7 @@ const startedOnce = (children: readonly SpawnedChild[]) =>
       child.initialized_at !== null &&
       child.session_turns === 0 &&
       child.queued === 0 &&
-      child.messages === 0
+      child.messages === 0,
   )
 
 // After a kill between commit and claim, two sends to hub each take the tree over. Ownership decision 7: each child
@@ -983,10 +983,10 @@ const holdImmediate = (db: string, cut: string) =>
       Effect.provide(
         Layer.mergeAll(
           Registry.layer(subagentsProject),
-          Layer.provideMerge(supervisorLayer(), Layer.provide(settingsStores(db), SqliteLive({ filename: db })))
-        ).pipe(Layer.provide(PlatformLive))
-      )
-    )
+          Layer.provideMerge(supervisorLayer(), Layer.provide(settingsStores(db), SqliteLive({ filename: db }))),
+        ).pipe(Layer.provide(PlatformLive)),
+      ),
+    ),
   )
 
 // The setEnv perf rule: a tree whose levels have these widths, all of agent hub_leaf, and a tenth as many terminated
@@ -1056,7 +1056,7 @@ const copyBench = (rounds: number) =>
         bytes,
         "application/octet-stream",
         undefined,
-        external
+        external,
       )
       hashes.set(mib, sha256(bytes))
     }
@@ -1064,7 +1064,7 @@ const copyBench = (rounds: number) =>
     const message: QueueMessageInput = { role: "user", content: "bench" }
     const copy = (mib: number) =>
       sql.withTransaction(
-        crossedMessage(sql, message, { source: parent, items: [`/bench/${mib}.bin`], secrets }, child)
+        crossedMessage(sql, message, { source: parent, items: [`/bench/${mib}.bin`], secrets }, child),
       )
     const chunks = Effect.map(sql<{ n: number }>`SELECT count(*) AS n FROM file_chunks`, ([row]) => row?.n ?? 0)
     yield* copy(1)
@@ -1113,7 +1113,7 @@ const commands: Record<string, () => Promise<void>> = {
           { role: "tool", content: "42", name: "lookup", tool_call_id: "call-1", tool_status: "success" },
         ])
         return { thread: thread.id, messages }
-      })
+      }),
     )
     print({ runtime: platformName, pid: process.pid, ...written })
   },
@@ -1131,7 +1131,7 @@ const commands: Record<string, () => Promise<void>> = {
           { role: "tool", content: "42", name: "multiply", tool_call_id: "call-1", tool_status: "success" },
         ])
         return { thread: thread.id, messages: yield* readThread(thread.id) }
-      })
+      }),
     )
     print({ runtime: platformName, pid: process.pid, ...written })
     const second = await runProbe("read", ["--db", db, "--thread", written.thread])
@@ -1145,7 +1145,7 @@ const commands: Record<string, () => Promise<void>> = {
   append: async () => {
     const [message] = await withStore(
       required("db"),
-      appendMessages(required("thread"), [{ role: "user", content: option("content") ?? "appended" }])
+      appendMessages(required("thread"), [{ role: "user", content: option("content") ?? "appended" }]),
     )
     print({ runtime: platformName, pid: process.pid, appended: message })
     if (has("hold")) {
@@ -1188,7 +1188,7 @@ const commands: Record<string, () => Promise<void>> = {
                 print({ runtime: platformName, pid: process.pid, insideTransaction: true, written: 3, step })
                 return yield* Effect.never
               }
-            })
+            }),
           )
         if (has("loop")) {
           for (let step = 1; ; step++) {
@@ -1200,7 +1200,7 @@ const commands: Record<string, () => Promise<void>> = {
         }
         yield* oneStep(1, has("hold"))
         print({ runtime: platformName, pid: process.pid, committed: 1 })
-      })
+      }),
     )
   },
 
@@ -1256,7 +1256,7 @@ const commands: Record<string, () => Promise<void>> = {
         const value = { theme: "dark", locale: "en-US" }
         yield* store.setValue(thread.id, "preferences", value, external)
         return { thread: thread.id, key: "preferences", value }
-      })
+      }),
     )
     print({ runtime: platformName, pid: process.pid, ...result })
   },
@@ -1273,7 +1273,7 @@ const commands: Record<string, () => Promise<void>> = {
         yield* store.setValue(thread.id, "preferences", null, external)
         const second = yield* store.getValue(thread.id, "preferences")
         return { thread: thread.id, set: value, firstRead: first, secondRead: second }
-      })
+      }),
     )
     print({ ...result, firstEqualsSet: isDeepStrictEqual(result.firstRead, result.set) })
   },
@@ -1295,7 +1295,7 @@ const commands: Record<string, () => Promise<void>> = {
           reads[name] = yield* store.getValue(thread.id, "shared_key")
         }
         return { threads: Object.fromEntries(Object.entries(threads).map(([k, t]) => [k, t.id])), reads }
-      })
+      }),
     )
     print({ ...result, eachReadsOwn: Object.entries(result.reads).every(([name, value]) => value === `${name} value`) })
   },
@@ -1317,7 +1317,7 @@ const commands: Record<string, () => Promise<void>> = {
           kvRowsForKey: rows[0]?.n,
           getValue: yield* store.getValue(thread.id, "big_number"),
         }
-      })
+      }),
     )
     print(result)
   },
@@ -1341,7 +1341,7 @@ const commands: Record<string, () => Promise<void>> = {
           }
         }
         return { thread: thread.id, enqueued: labels }
-      })
+      }),
     )
     print({ runtime: platformName, pid: process.pid, ...result })
   },
@@ -1360,11 +1360,11 @@ const commands: Record<string, () => Promise<void>> = {
           const taken = yield* drainEntries(threadId, claim.flowId)
           yield* settleRun(threadId, claim, { state: "idle", reason: "awaiting_human" })
           return taken
-        })
-      )
+        }),
+      ),
     )
     const dequeued = taken.map((entry) =>
-      entry.kind === "tool" ? `tool:${entry.args.n}` : `message:${entry.message.content.replace("message ", "")}`
+      entry.kind === "tool" ? `tool:${entry.args.n}` : `message:${entry.message.content.replace("message ", "")}`,
     )
     print({ runtime: platformName, pid: process.pid, dequeued })
   },
@@ -1399,7 +1399,7 @@ const commands: Record<string, () => Promise<void>> = {
         yield* startRun(thread.id, claim)
         const third = yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_tool" })
         return { thread: thread.id, initial, first, second, third }
-      })
+      }),
     )
     print({
       ...result,
@@ -1424,7 +1424,7 @@ const commands: Record<string, () => Promise<void>> = {
           defaultRead: ordinary.messages.map((m) => m.content),
           includeSilentRead: all.messages.map((m) => m.content),
         }
-      })
+      }),
     )
     print({ ...result, defaultCount: result.defaultRead.length, includeSilentCount: result.includeSilentRead.length })
   },
@@ -1495,7 +1495,7 @@ const commands: Record<string, () => Promise<void>> = {
           read1000MedianMs: round(median(readMs)),
           read1000P95Ms: round(quantile(readMs, 0.95)),
         }
-      })
+      }),
     )
     print(result)
   },
@@ -1592,10 +1592,10 @@ const commands: Record<string, () => Promise<void>> = {
             bytes,
             "application/octet-stream",
             undefined,
-            external
-          )
+            external,
+          ),
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))))
-      })
+      }),
     )
   },
 
@@ -1619,7 +1619,7 @@ const commands: Record<string, () => Promise<void>> = {
               (SELECT 1 FROM files AS f WHERE f.content_id = c.content_id)) AS orphanChunks,
             (SELECT integrity_check FROM pragma_integrity_check) AS integrity`
         return { ...counts, sha256: yield* fileHashes }
-      })
+      }),
     )
     print({ runtime: platformName, pid: process.pid, thread: threadId, ...snapshot })
   },
@@ -1695,8 +1695,8 @@ const commands: Record<string, () => Promise<void>> = {
               new Uint8Array(randomBytes(100 * MiB)),
               "image/png",
               undefined,
-              external
-            )
+              external,
+            ),
           )
         }
         const cut = required("cut")
@@ -1708,11 +1708,11 @@ const commands: Record<string, () => Promise<void>> = {
             Registry.layer(filesProject),
             Layer.provideMerge(
               supervisorLayer({ provider }),
-              has("separate-file-commit") ? Layer.provideMerge(separateFileCommit, stores) : stores
-            )
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+              has("separate-file-commit") ? Layer.provideMerge(separateFileCommit, stores) : stores,
+            ),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
   },
 
@@ -1730,17 +1730,17 @@ const commands: Record<string, () => Promise<void>> = {
         // The child runs beside the lead, so the probe waits for the lead's subtree, not only for the lead.
         yield* Effect.andThen(
           sendMessage(lead, "create"),
-          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead))
+          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdCreate(cut)))
         fail(`the create finished without reaching the ${cut} cut`)
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores)
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
   },
 
@@ -1761,17 +1761,17 @@ const commands: Record<string, () => Promise<void>> = {
         // The lead parks in its hold, so the probe waits for the lead's subtree, where the finisher closes.
         yield* Effect.andThen(
           sendMessage(lead, "close"),
-          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead))
+          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdClose(db, cut)))
         fail(`the close finished without reaching the ${cut} cut`)
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores)
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
   },
 
@@ -1824,7 +1824,7 @@ const commands: Record<string, () => Promise<void>> = {
         yield* Effect.forkChild(send)
         const parked = SqlClient.use(
           (sql) => sql`SELECT 1 FROM subagent_waits w JOIN threads t ON t.id = w.child
-          WHERE t.parent_id = ${lead} AND t.session_due = 'b' AND w.session_id = t.session_id`
+          WHERE t.parent_id = ${lead} AND t.session_due = 'b' AND w.session_id = t.session_id`,
         )
         while ((yield* parked).length === 0) {
           yield* Effect.sleep("20 millis")
@@ -1836,10 +1836,10 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores)
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
   },
 
@@ -1877,7 +1877,7 @@ const commands: Record<string, () => Promise<void>> = {
     const results = []
     for (let round = 1; round <= rounds; round++) {
       results.push(
-        await killMidCreate(db, round, fixed ?? createCuts[(round - 1) % createCuts.length] ?? "after-claim")
+        await killMidCreate(db, round, fixed ?? createCuts[(round - 1) % createCuts.length] ?? "after-claim"),
       )
     }
     print({ rounds, everyRoundPassed: results.every(Boolean) })
@@ -1918,7 +1918,7 @@ const commands: Record<string, () => Promise<void>> = {
           Uint8Array.of(1),
           "text/plain",
           undefined,
-          stale
+          stale,
         )
         // Another holder takes the thread over, as `spindle recover --force` and a new claim do.
         yield* RunStore.use((store) => store.recoverThread(thread.id, true))
@@ -1943,7 +1943,7 @@ const commands: Record<string, () => Promise<void>> = {
         }
         const after = yield* fileRows(thread.id)
         return { thread: thread.id, firstFlow: first.flowId, secondFlow: second.flowId, kept, attempts, before, after }
-      })
+      }),
     )
     for (const attempt of result.attempts) {
       print({ thread: result.thread, staleFlow: result.firstFlow, ...attempt })
@@ -1992,7 +1992,7 @@ const commands: Record<string, () => Promise<void>> = {
         const lead = (yield* startThread("lead")).id
         const bytes = new Uint8Array(randomBytes(mib * MiB))
         yield* FileStore.use((store) =>
-          store.writeFile(lead, parseFilePath(copySource), bytes, "application/octet-stream", undefined, external)
+          store.writeFile(lead, parseFilePath(copySource), bytes, "application/octet-stream", undefined, external),
         )
         print({ runtime: platformName, pid: process.pid, thread: lead, ...copyState(db, lead) })
         yield* sendMessage(lead, "copy").pipe(Effect.provideService(Statement.CurrentTransformer, holdCopy()))
@@ -2001,10 +2001,10 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores)
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+            Layer.provideMerge(supervisorLayer({ provider }), stores),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
   },
   "subagent-kill-mid-copy": async () => {
@@ -2058,10 +2058,10 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+            Layer.provideMerge(settingsStores(required("db")), SqliteLive({ filename: required("db") })),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
     const medians = new Map([...measured].map(([live, times]) => [live, median(times)]))
     for (const [live, times] of measured) {
@@ -2105,7 +2105,7 @@ const commands: Record<string, () => Promise<void>> = {
           measured.push(round_)
         }
         return measured
-      })
+      }),
     )
     print({
       runtime: platformName,

@@ -32,7 +32,7 @@ describe("packed controllers", () => {
           handlerNames: [],
         },
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -52,7 +52,7 @@ describe("packed controller effects", () => {
       })
       expect(new Set(targets.map((row) => row.target))).toStrictEqual(new Set(["replies/alarm"]))
       expect(targets.map((row) => row.thread_id).sort()).toStrictEqual([app.id, app.id, child.id, child.id].sort())
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -68,7 +68,7 @@ describe("controller return values", () => {
         const app = yield* open()
         const r = yield* app.call(`packed/${form}`)
         expect([r.status, r.headers.get("content-type"), yield* text(r)]).toStrictEqual([status, type, contents])
-      }).pipe(Effect.provide(appLayer()))
+      }).pipe(Effect.provide(appLayer())),
     )
   }
 
@@ -77,7 +77,7 @@ describe("controller return values", () => {
       const app = yield* open()
       const r = yield* app.call("packed/response")
       expect([r.status, r.headers.get("x-owner"), yield* text(r)]).toStrictEqual([409, "package", "own"])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.effect("streams binary bytes as application/octet-stream", () =>
@@ -90,7 +90,7 @@ describe("controller return values", () => {
         "application/octet-stream",
         [0, 255],
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.effect("returns endpoint_failed for an object with no JSON representation", () =>
@@ -98,7 +98,7 @@ describe("controller return values", () => {
       const app = yield* open()
       const r = yield* app.call("packed/cycle")
       expect([r.status, yield* json(r)]).toStrictEqual([500, failed])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -117,7 +117,7 @@ const history = (id: string) =>
     const marker = crypto.randomUUID()
     yield* Effect.promise(() => state.injectMessage({ role: "user", content: "first" }))
     const last = yield* Effect.promise(() =>
-      state.injectMessage({ role: "assistant", content: `echo ${marker}`, metadata: { outer: { [marker]: marker } } })
+      state.injectMessage({ role: "assistant", content: `echo ${marker}`, metadata: { outer: { [marker]: marker } } }),
     )
     // A stored record may predate classification. Seed the provider fields that injectMessage cannot supply.
     yield* SqlClient.use((sql) => sql`UPDATE messages SET ${sql.update(historyFields(marker))} WHERE id=${last.id}`)
@@ -141,7 +141,7 @@ describe("endpoint output", () => {
           messages: page.messages,
         },
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   it.effect("publicMessages projects a page with current classifications and preserves its canonical records", () =>
@@ -163,7 +163,7 @@ describe("endpoint output", () => {
         ],
       })
       expect(yield* Effect.promise(() => state.getMessages({ order: "asc" }))).toStrictEqual(page)
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   // M4-3b fix round 1, F3: the store joins a lifecycle record's subagent labels from the registry row on every read.
@@ -190,7 +190,7 @@ describe("endpoint output", () => {
             blocking: 0,
             parent_communication: "implicit",
             ...labels,
-          })}`
+          })}`,
       )
       const lifecycle = yield* Effect.promise(() => state.injectMessage({ role: "assistant", content: "child update" }))
       yield* SqlClient.use((sql) => sql`UPDATE messages SET subagent_id=${child.id} WHERE id=${lifecycle.id}`)
@@ -220,7 +220,7 @@ describe("endpoint output", () => {
         leaked: false,
       })
       expect((yield* Effect.promise(() => state.getMessage(lifecycle.id))) ?? {}).toMatchObject(canonical)
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 
   // M4-3b fix round 2, F3: a hook chose a message's id, and a nested record's parent_id copies it, before the value the
@@ -235,7 +235,7 @@ describe("endpoint output", () => {
         const marker = crypto.randomUUID()
         const chosen = `message ${marker}`
         const parent = yield* Effect.promise(() =>
-          state.injectMessage({ role: "assistant", content: `choose id ${chosen}` })
+          state.injectMessage({ role: "assistant", content: `choose id ${chosen}` }),
         )
         const nested = yield* Effect.promise(() => state.injectMessage({ role: "assistant", content: "nested reply" }))
         // A nested prompt's record holds its caller's stored id. Seed the link that a model's prompt call would make.
@@ -251,8 +251,8 @@ describe("endpoint output", () => {
           Effect.promise(() =>
             runtime.publicMessages(state, options).then(
               (result) => JSON.stringify(result),
-              (error: unknown) => (error instanceof Error ? error.message : "not an Error")
-            )
+              (error: unknown) => (error instanceof Error ? error.message : "not an Error"),
+            ),
           )
         const refusal = "publicMessages cannot publish a message id that holds a classified value"
         expect([yield* page({ order: "asc" }), yield* page({ order: "desc", limit: 1 })]).toStrictEqual([
@@ -261,7 +261,7 @@ describe("endpoint output", () => {
         ])
         const canonical = yield* Effect.promise(() => state.getMessages({ order: "asc" }))
         expect(canonical.messages.map((m) => [m.id, m.parent_id])).toStrictEqual(links)
-      }).pipe(Effect.provide(appLayer()))
+      }).pipe(Effect.provide(appLayer())),
   )
 
   it.effect("passes package error status, headers and classified body bytes through unchanged", () =>
@@ -276,7 +276,7 @@ describe("endpoint output", () => {
         r.headers.get("content-type"),
         new Uint8Array(yield* Effect.promise(() => r.arrayBuffer())),
       ]).toStrictEqual([422, "receipt", "application/x-fixture", bytes])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -294,6 +294,6 @@ describe("endpoint state at rest", () => {
           { execution: null, id: app.id, prior, hook: input, result: input, after: "from tool" },
         ])
       }
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })

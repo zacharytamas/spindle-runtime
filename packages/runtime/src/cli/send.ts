@@ -9,9 +9,9 @@ export const sendCommand = Command.make(
     ...deliveryFlags,
     db: Flag.String("db").pipe(Flag.withDescription("The SQLite database file that holds the thread")),
   },
-  (args) => deliver(args, { thread: args.thread })
+  (args) => deliver(args, { thread: args.thread }),
 ).pipe(
   Command.withDescription(
-    "Send one message to a thread. An idle thread runs here, and a running thread takes it before its next model call."
-  )
+    "Send one message to a thread. An idle thread runs here, and a running thread takes it before its next model call.",
+  ),
 )

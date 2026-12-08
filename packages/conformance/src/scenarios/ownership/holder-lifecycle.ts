@@ -53,7 +53,7 @@ export const O05: Scenario = {
         expect(await run).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(await contents(session, thread)).toEqual(["go", "the real reply"])
       },
-      {}
+      {},
     )
   },
 }
@@ -270,7 +270,7 @@ export const O22: Scenario = {
         expect(await peer.inspect(thread)).toMatchObject({ claim: null })
         expect(await session.send(thread, "B")).toMatchObject({ status: "idle" })
       },
-      { hookTimeoutMs: 50 }
+      { hookTimeoutMs: 50 },
     )
   },
 }

@@ -29,12 +29,12 @@ const commandQuiet = () =>
     expect((yield* lease(f, first))[0]?.flow_id).toBeNull()
     yield* until(
       "the alarm deadline during the model step",
-      Effect.map(Clock.currentTimeMillis, (ms) => ms * 1000 >= due)
+      Effect.map(Clock.currentTimeMillis, (ms) => ms * 1000 >= due),
     )
     yield* touch(f.at("release-model"))
     yield* observe(
       "the alarm or the send's exit",
-      Effect.map(acted(f, cmd.pid), (done) => done || exit.pollUnsafe() !== undefined)
+      Effect.map(acted(f, cmd.pid), (done) => done || exit.pollUnsafe() !== undefined),
     )
     expect({ attempts: yield* attempts(f), exited: exit.pollUnsafe() !== undefined }).toStrictEqual({
       attempts: [{ pid: cmd.pid, key: f.key, flow: expect.any(String) }],
@@ -44,8 +44,8 @@ const commandQuiet = () =>
     expect(
       yield* observe(
         "the command to exit with a future alarm pending",
-        Effect.sync(() => exit.pollUnsafe() !== undefined)
-      )
+        Effect.sync(() => exit.pollUnsafe() !== undefined),
+      ),
     ).toBe(true)
     expect(yield* cmd.exit, cmd.err.join("\n")).toBe(0)
     expect(yield* lease(f, first)).toStrictEqual([])
@@ -74,7 +74,7 @@ const namedTimeout = () =>
     const exit = yield* Effect.forkScoped(cmd.exit)
     yield* observe(
       "the shorter named timeout",
-      Effect.sync(() => exit.pollUnsafe() !== undefined)
+      Effect.sync(() => exit.pollUnsafe() !== undefined),
     )
     expect(exit.pollUnsafe(), cmd.err.join("\n")).toBeDefined()
     expect(yield* cmd.exit, cmd.err.join("\n")).toBe(0)
@@ -127,8 +127,8 @@ const raceRemoval = () =>
           yield* query(f.db, "UPDATE effects SET scheduled_at=0 WHERE id=?", [id])
           yield* touch(f.at("cancel-go"))
           yield* Effect.sleep("300 millis") // Leave a control tick ready in both processes.
-        })
-      )
+        }),
+      ),
     )
     const answer = yield* Fiber.join(request)
     expect(answer).toStrictEqual({ status: 200, body: expect.any(Boolean) })
@@ -142,19 +142,19 @@ describe("scheduled effect commands", () => {
   it.live(
     "the quiet check waits for an alarm that falls due during send and leaves future and unopened work pending",
     commandQuiet,
-    30_000
+    30_000,
   )
 
   it.live(
     "the qualified per-name tool timeout ends the packed effect and records its warning once",
     namedTimeout,
-    30_000
+    30_000,
   )
 
   it.live(
     "removal wins before claim and reads false while a claimed handler is still running",
     cancelAtBoundary,
-    30_000
+    30_000,
   )
 
   it.live("removal racing the worker has one winner and both outcomes agree with the durable row", raceRemoval, 30_000)

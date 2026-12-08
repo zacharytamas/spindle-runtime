@@ -47,7 +47,7 @@ export const Q17: Scenario = {
         expect(JSON.stringify(stored)).not.toContain(token)
         expect(JSON.stringify(provider.requests)).not.toContain(token)
         expect(
-          stored.map((m) => [m.role, m.tool_calls === null ? m.content : callsOf(m)[0]?.function.arguments])
+          stored.map((m) => [m.role, m.tool_calls === null ? m.content : callsOf(m)[0]?.function.arguments]),
         ).toEqual([
           ["user", "go"],
           ["assistant", "{}"],
@@ -59,7 +59,7 @@ export const Q17: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: token },
-      }
+      },
     )
   },
 }
@@ -91,7 +91,7 @@ export const Q41: Scenario = {
         expect((await session.inspect(thread)).queue).toEqual([])
         expect(await session.messages(thread)).toEqual([])
       },
-      { instanceEnv: { UNDECLARED: "example-instance-value" } }
+      { instanceEnv: { UNDECLARED: "example-instance-value" } },
     )
   },
 }
@@ -159,7 +159,7 @@ export const Q28: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: token },
-      }
+      },
     )
   },
 }
@@ -205,8 +205,8 @@ export const Q29: Scenario = {
         expect(
           holding(
             whileHeld.map((entry) => JSON.parse(entry.payload) as unknown),
-            token
-          )
+            token,
+          ),
         ).toEqual([])
         const stored = await session.messages(thread)
         expect(stored.find((message) => message.content === "see the file")?.attachments).toEqual([
@@ -218,7 +218,7 @@ export const Q29: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: token },
-      }
+      },
     )
   },
 }
@@ -275,7 +275,7 @@ export const Q30: Scenario = {
       },
       {
         instanceEnv: { ID_PREFIX: "queued-", TOOL_NAME: "worker", FIELD_NAME: "arguments" },
-      }
+      },
     )
   },
 }
@@ -326,7 +326,7 @@ export const Q31: Scenario = {
       },
       {
         instanceEnv: { LATE_TOKEN: token },
-      }
+      },
     )
   },
 }
@@ -368,7 +368,7 @@ export const Q32: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: "QUEUED-SECRET-32" },
-      }
+      },
     )
   },
 }

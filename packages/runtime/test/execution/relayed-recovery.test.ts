@@ -72,7 +72,7 @@ it.effect(
               const pending = writes(child, message.id)
               yield* recover(filename, id)
               return pending
-            })
+            }),
           )
           expect(yield* row(id)).toMatchObject({ run_reason: "execution_lost" })
           for (const [method, result] of Object.entries(pending)) {
@@ -89,12 +89,12 @@ it.effect(
         expect(yield* sql`SELECT name FROM thread_env WHERE thread_id=${ref}`).toStrictEqual([])
         expect(yield* Effect.promise(() => own.getMessage(message.id))).toMatchObject({ content: "original" })
         expect(
-          yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("after")])
+          yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("after")]),
         ).toStrictEqual([1, null])
         expect(yield* row(ref)).toMatchObject({ run_state: "idle" })
       }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { hold } }).setup, { filename })))
     }),
-  15_000
+  15_000,
 )
 
 // Fix round 1, S1: a return belongs to its producing flow. A producer that another process displaced publishes nothing,
@@ -131,10 +131,10 @@ for (const files of [false, true]) {
           expect(yield* Effect.promise(() => pending)).toStrictEqual(failed(CLOSING.lost))
           const sql = yield* SqlClient
           expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toStrictEqual(
-            []
+            [],
           )
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { filename })))
       }),
-    15_000
+    15_000,
   )
 }

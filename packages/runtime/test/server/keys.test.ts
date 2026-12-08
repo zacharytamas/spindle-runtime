@@ -18,7 +18,7 @@ describe("server keys", () => {
         keys.push(columns.map((c) => c.name))
       }
       expect(keys).toStrictEqual(expect.arrayContaining([["hash"], ["name"]]))
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.live(
@@ -40,7 +40,7 @@ describe("server keys", () => {
         const revoke = yield* keyCommand(files, "revoke", "two")
         expect(yield* revoke.exit, revoke.err.join("\n")).toBe(0)
         expect(
-          yield* query(files.db, "SELECT name, revoked_at IS NOT NULL AS revoked FROM api_keys ORDER BY name")
+          yield* query(files.db, "SELECT name, revoked_at IS NOT NULL AS revoked FROM api_keys ORDER BY name"),
         ).toEqual([
           { name: "one", revoked: 0 },
           { name: "two", revoked: 1 },
@@ -49,6 +49,6 @@ describe("server keys", () => {
           expect([...revoke.out, ...revoke.err].join("\n").includes(key)).toBe(false)
         }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20_000
+    20_000,
   )
 })

@@ -24,9 +24,9 @@ const VitestReport = Schema.Struct({
       name: Schema.String,
       status: Schema.String,
       assertionResults: Schema.Array(
-        Schema.Struct({ ancestorTitles: Schema.Array(Schema.String), title: Schema.String, status: Schema.String })
+        Schema.Struct({ ancestorTitles: Schema.Array(Schema.String), title: Schema.String, status: Schema.String }),
       ),
-    })
+    }),
   ),
 })
 
@@ -35,7 +35,7 @@ const decode =
   (input: unknown): Result.Result<S["Type"], string> =>
     Result.mapError(
       Schema.decodeUnknownResult(schema, options)(input),
-      (error) => `${file}: ${error.message.replaceAll(/\s*\n\s*/gu, " ")}`
+      (error) => `${file}: ${error.message.replaceAll(/\s*\n\s*/gu, " ")}`,
     )
 
 export const decodeLedger = decode(Ledger, "ledger.json", { onExcessProperty: "error" })
@@ -65,7 +65,7 @@ const slashes = (file: string) => file.replaceAll("\\", "/")
 
 export const testStatuses = (
   report: typeof VitestReport.Type,
-  root: string
+  root: string,
 ): ReadonlyMap<string, readonly string[]> => {
   const statuses = new Map<string, string[]>()
   const add = (name: string, status: string) => statuses.set(name, [...(statuses.get(name) ?? []), status])
@@ -84,7 +84,7 @@ export const testStatuses = (
 export const checkLedger = (
   requirementIds: readonly string[],
   ledger: Ledger,
-  tests: ReadonlyMap<string, readonly string[]>
+  tests: ReadonlyMap<string, readonly string[]>,
 ): string[] => {
   const problems: string[] = []
   for (const [test, statuses] of tests) {
@@ -151,12 +151,12 @@ if (import.meta.main) {
   }
   const ledgerText = read(path.join(conformance, "ledger.json"))
   const requirementIds = orExit(
-    decode(Requirements, "requirements.json")(JSON.parse(read(path.join(conformance, "requirements.json"))))
+    decode(Requirements, "requirements.json")(JSON.parse(read(path.join(conformance, "requirements.json")))),
   ).map((requirement) => requirement.id)
   const ledger = orExit(decodeLedger(JSON.parse(ledgerText)))
   const tests = testStatuses(
     orExit(decode(VitestReport, reportFile)(JSON.parse(read(reportFile)))),
-    path.join(conformance, "../..")
+    path.join(conformance, "../.."),
   )
   const problems = [
     ...duplicateKeys(ledgerText).map((key) => `${key} appears more than once in ledger.json`),
@@ -174,6 +174,6 @@ if (import.meta.main) {
   const m1 = Object.values(ledger).filter((entry) => entry.milestone === "M1" || entry.milestone === "M1c")
   const inM1 = (status: string) => m1.filter((entry) => entry.status === status).length
   console.log(
-    `ledger ok, ${requirementIds.length} requirements, ${count("covered")} covered${partial}, milestone 1 ${inM1("covered")} covered of ${m1.length}, ${inM1("planned")} planned`
+    `ledger ok, ${requirementIds.length} requirements, ${count("covered")} covered${partial}, milestone 1 ${inM1("covered")} covered of ${m1.length}, ${inM1("planned")} planned`,
   )
 }

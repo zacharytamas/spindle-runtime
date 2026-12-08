@@ -52,7 +52,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
           "target",
           {},
           { kind: "handle", flowId: claim.flowId, terminated: null, expired: () => false },
-          null
+          null,
         ),
         setEnv: threads.setEnv(id, "MODE", "testing", "text", external),
         getEnv: threads.getEnv(id, "MODE"),
@@ -114,7 +114,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
           fileThread.id,
           { name: "alarm", target: "alarm", args: {}, delay: 0 },
           external,
-          { values: new Set(), names: new Set() }
+          { values: new Set(), names: new Set() },
         ),
         scheduledEffects: runs.scheduledEffects(fileThread.id, undefined, external, {
           values: new Set(),
@@ -128,7 +128,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
           "missing",
           claim.flowId,
           { values: new Set(), names: new Set() },
-          "Effect alarm threw."
+          "Effect alarm threw.",
         ),
         markInitialized: runs.markInitialized(agentRun.id, { kind: "flow", flowId: claim.flowId }),
         notifyParent: runs.notifyParent(direct.id, "note", external, { values: new Set(), names: new Set() }),
@@ -140,7 +140,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
           sampleBytes,
           "text/plain",
           undefined,
-          external
+          external,
         ),
         mkdirFile: files.mkdirFile(fileThread.id, parseFilePath("/empty"), external),
         statFile: files.statFile(fileThread.id, parseFilePath("/note.txt"), external),
@@ -150,7 +150,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         imageBytes: files.imageBytes(
           fileThread.id,
           [{ path: parseFilePath("/seed.txt"), id: stream.contentId }],
-          external
+          external,
         ),
         openStream: files.openStream(fileThread.id, parseFilePath("/seed.txt"), external),
         readChunk: files.readChunk(fileThread.id, parseFilePath("/seed.txt"), stream.contentId, 0, external),
@@ -177,7 +177,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
             creationArguments: {},
             firstMessage: { role: "user", content: "{}" },
           },
-          external
+          external,
         ),
         list: subagents.list(id),
         get: subagents.get(id, "missing"),
@@ -203,11 +203,11 @@ it.effect("every store operation prevents scheduler yields while using the conne
         const call: Effect.Effect<unknown, unknown> = operation
         yield* call.pipe(
           Effect.provideService(Statement.CurrentTransformer, observe),
-          Effect.provideService(Scheduler.PreventSchedulerYield, false)
+          Effect.provideService(Scheduler.PreventSchedulerYield, false),
         )
         expect(guarded.length, `${service}.${name}`).toBeGreaterThan(0)
         expect(guarded, `${service}.${name}`).not.toContain(false)
       }
     }
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )

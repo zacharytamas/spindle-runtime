@@ -30,7 +30,7 @@ export interface Secrets {
   readonly transferred: Set<string>
   readonly threadEnv: (
     name: string,
-    origin?: WriteOrigin
+    origin?: WriteOrigin,
   ) => ReturnType<Context.Service.Shape<typeof ThreadStore>["getEnv"]>
   // Recheck 2 F6: one promoted (name, value) skipped during independent-secret learning on its transfer path.
   readonly exempt?: SecretExemption
@@ -292,7 +292,7 @@ export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value)
 export const loadThreadSecrets = Effect.fnUntraced(function* (
   threadId: string,
   secrets: Secrets,
-  origin?: WriteOrigin
+  origin?: WriteOrigin,
 ) {
   const store = yield* ThreadStore
   for (const row of yield* store.listEnv(threadId, origin)) {
@@ -336,7 +336,7 @@ export const lookupEnv = Effect.fnUntraced(function* (
   scope: EnvScope,
   name: string,
   secrets: Secrets,
-  origin?: WriteOrigin
+  origin?: WriteOrigin,
 ) {
   const row = yield* secrets.threadEnv(name, origin)
   if (row) {
@@ -378,7 +378,7 @@ export const lookupEnv = Effect.fnUntraced(function* (
 export const flagEnabled = (scope: EnvScope, name: string, secrets: Secrets) =>
   Effect.map(
     Effect.orElseSucceed(lookupEnv(scope, name, secrets), () => undefined),
-    (found) => found !== undefined && ["true", "1", "yes"].includes(found.value.toLowerCase())
+    (found) => found !== undefined && ["true", "1", "yes"].includes(found.value.toLowerCase()),
   )
 
 // A definition or a thread row can hide an instance credential. Keep each classified value.

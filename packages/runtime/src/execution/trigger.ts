@@ -27,7 +27,7 @@ export const stateAtRest = (threadId: string) =>
 export const createThread = (
   agentId: string,
   options?: Set<string> | { readonly secrets?: Set<string>; readonly arguments?: Readonly<Record<string, unknown>> },
-  reportCreated?: (id: string) => Effect.Effect<void>
+  reportCreated?: (id: string) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
@@ -73,7 +73,7 @@ export const createThread = (
             }),
             (tree) => {
               spawned.push(...tree)
-            }
+            },
           )
     return yield* Effect.acquireUseRelease(
       store.createThread({ agentId, arguments: args }, spawn),
@@ -85,7 +85,7 @@ export const createThread = (
           yield* startImmediate(hooks, control, thread.id, spawned)
           return thread
         }),
-      (thread) => reportCreated?.(thread.id) ?? Effect.void
+      (thread) => reportCreated?.(thread.id) ?? Effect.void,
     )
   })
 

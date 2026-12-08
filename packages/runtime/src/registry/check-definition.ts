@@ -99,7 +99,7 @@ export const site = (registry: Registry["Service"], issues: Issue[], definition:
         "definition_name_not_snake_case",
         "",
         `${definition.kind} name ${definition.name} should use snake_case`,
-        "warning"
+        "warning",
       )
     }
   }
@@ -119,7 +119,7 @@ export const site = (registry: Registry["Service"], issues: Issue[], definition:
         report(
           "hook_reference_is_handler",
           `${field}[${index}]`,
-          `${field} names handler ${id}. A handler backs an agent side and cannot be used as a hook.`
+          `${field} names handler ${id}. A handler backs an agent side and cannot be used as a hook.`,
         )
       } else {
         report("hook_undefined", `${field}[${index}]`, describe("hook", id, resolution))
@@ -277,7 +277,7 @@ const checkAgent = (at: Site, agent: unknown) => {
         at.report(
           "agent_stop_tool_missing",
           `${sideKey}.stopTool`,
-          `stopTool names a tool in missing package ${packageId}`
+          `stopTool names a tool in missing package ${packageId}`,
         )
       }
     }
@@ -299,7 +299,7 @@ const checkAgent = (at: Site, agent: unknown) => {
         at.report(
           "agent_side_option_invalid_for_backing",
           `${sideKey}.${key}`,
-          `'${key}' is not legal on a human-backed side. A human side takes only human and label.`
+          `'${key}' is not legal on a human-backed side. A human side takes only human and label.`,
         )
       }
     }
@@ -328,7 +328,7 @@ const checkAgent = (at: Site, agent: unknown) => {
         at.report(
           "subagent_relationship_invalid",
           `${path}.as`,
-          `Relationship name ${relationship.as} contains a slash. A relationship name is a tool name and cannot contain one.`
+          `Relationship name ${relationship.as} contains a slash. A relationship name is a tool name and cannot contain one.`,
         )
       }
       const name = isNonEmptyString(relationship.as) ? relationship.as : parseQualifiedName(relationship.agent)[1]
@@ -336,7 +336,7 @@ const checkAgent = (at: Site, agent: unknown) => {
         at.report(
           "subagent_relationship_tool_collision",
           `${path}.as`,
-          `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`
+          `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`,
         )
       }
     })
@@ -357,9 +357,9 @@ const immediateEdges = (at: Site, agent: Shape) =>
       return Array.from(side.subagents as unknown[]).flatMap((relationship, index) =>
         Predicate.isObject(relationship) && relationship.immediate !== undefined && relationship.immediate !== false
           ? [[relationship.agent, `${sideKey}.subagents[${index}].agent`] as const]
-          : []
+          : [],
       )
-    })
+    }),
   )
 
 const checkAgentHooks = (at: Site, agent: Shape) => {
@@ -382,7 +382,7 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
         () => requirement.hook,
         "hook_undefined",
         `parentHooks[${index}].hook`,
-        ". A required parent hook must be defined in the agent's own namespace."
+        ". A required parent hook must be defined in the agent's own namespace.",
       )
       if (!target) {
         continue
@@ -394,7 +394,7 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
         at.report(
           "agent_parent_hooks_invalid",
           `parentHooks[${index}].hook`,
-          `parentHooks names hook ${earlier} again as ${requirement.hook}`
+          `parentHooks names hook ${earlier} again as ${requirement.hook}`,
         )
       }
     }
@@ -414,7 +414,7 @@ const checkPromptContent = (at: Site, prompt: Shape) => {
         at.report(
           "prompt_content_invalid",
           path,
-          `${path} must be a text part with content, an include part with prompt, or an env part with property`
+          `${path} must be a text part with content, an include part with prompt, or an env part with property`,
         )
         continue
       }
@@ -452,7 +452,7 @@ const checkPromptOptions = (at: Site, prompt: Shape) => {
     at.report(
       "prompt_recent_image_threshold_invalid",
       "recentImageThreshold",
-      "recentImageThreshold must be a positive integer"
+      "recentImageThreshold must be a positive integer",
     )
   }
 }
@@ -471,7 +471,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
           at.report(
             "prompt_tool_subagent_relationship",
             path,
-            `${path} configures a subagent relationship (${keys.join(", ")}). Declare relationships in the subagents array of the agent side that owns them.`
+            `${path} configures a subagent relationship (${keys.join(", ")}). Declare relationships in the subagents array of the agent side that owns them.`,
           )
           continue
         }
@@ -485,7 +485,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
         at.report(
           "tool_name_reserved",
           path,
-          `${path} names ${name}, which is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`
+          `${path} names ${name}, which is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`,
         )
         continue
       }
@@ -496,7 +496,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
           at.report(
             "prompt_tool_agent_not_exposed",
             path,
-            `${path} names agent ${name}, which does not set exposeAsTool: true`
+            `${path} names agent ${name}, which does not set exposeAsTool: true`,
           )
         }
         continue
@@ -508,7 +508,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
         at.report(
           "prompt_tool_is_handler",
           path,
-          `${path} names handler ${name}. A handler backs an agent side and cannot be a prompt tool.`
+          `${path} names handler ${name}. A handler backs an agent side and cannot be a prompt tool.`,
         )
         continue
       }
@@ -548,9 +548,9 @@ const checkPrompt = (at: Site, prompt: unknown) => {
             [
               Predicate.isObject(part) && part.type === "include" ? part.prompt : undefined,
               `prompt[${i}].prompt`,
-            ] as const
+            ] as const,
         )
-      : []
+      : [],
   )
 }
 
@@ -621,7 +621,7 @@ const checkModel = (at: Site, model: unknown) => {
         at.report(
           "model_fallback_self",
           `fallbacks[${index}]`,
-          `fallbacks names model ${name} itself. A fallback must name another model.`
+          `fallbacks names model ${name} itself. A fallback must name another model.`,
         )
       }
     })
@@ -635,7 +635,7 @@ const checkModel = (at: Site, model: unknown) => {
       at.report(
         "model_provider_options_invalid",
         "providerOptions",
-        `providerOptions do not match the provider's schema: ${describeCause(parsed.error)}`
+        `providerOptions do not match the provider's schema: ${describeCause(parsed.error)}`,
       )
     }
   } else if (model.providerOptions !== undefined && !Predicate.isObject(model.providerOptions)) {
@@ -645,7 +645,7 @@ const checkModel = (at: Site, model: unknown) => {
     return
   }
   return at.edgesTo(
-    isStringArray(model.fallbacks) ? model.fallbacks.map((name, i) => [name, `fallbacks[${i}]`] as const) : []
+    isStringArray(model.fallbacks) ? model.fallbacks.map((name, i) => [name, `fallbacks[${i}]`] as const) : [],
   )
 }
 
@@ -655,7 +655,7 @@ const checkTool = (at: Site, tool: unknown) => {
     at.report(
       "tool_name_reserved",
       "",
-      `Tool name ${at.definition.name} is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`
+      `Tool name ${at.definition.name} is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`,
     )
   }
   if (!Predicate.isObject(tool)) {
@@ -721,7 +721,7 @@ const checkEffect = (at: Site, effect: unknown) => {
     at.report(
       "effect_invalid",
       "",
-      "An effect must be the [description, args, handler] tuple that defineEffect() returns"
+      "An effect must be the [description, args, handler] tuple that defineEffect() returns",
     )
   } else if (effect[1] !== null && !(effect[1] instanceof ZodObject)) {
     at.report("effect_invalid", "[1]", "Effect arguments must be a Zod object schema or null")

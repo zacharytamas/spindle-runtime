@@ -30,7 +30,7 @@ const parentOf = async (s: ThreadState) => {
   return p
 }
 const waits = SqlClient.use(
-  (sql) => sql<{ child: string; origin_flow: string }>`SELECT child,origin_flow FROM subagent_waits`
+  (sql) => sql<{ child: string; origin_flow: string }>`SELECT child,origin_flow FROM subagent_waits`,
 )
 const bindSingleton = (id: string) =>
   SqlClient.use((sql) => sql`UPDATE subagents SET blocking=1,parent_communication='explicit' WHERE reference=${id}`)
@@ -38,11 +38,11 @@ const bindSingleton = (id: string) =>
 function handlers(
   ask: ReturnType<typeof defineHandler<ThreadState>>,
   answer: ReturnType<typeof defineHandler<ThreadState>>,
-  extra: Partial<ExtendedSetup> = {}
+  extra: Partial<ExtendedSetup> = {},
 ) {
   const { setup } = treeSetup(
     {},
-    { handlers: { ask, answer }, side: { subagents: [blocking("asker"), blocking("notes")] }, ...extra }
+    { handlers: { ask, answer }, side: { subagents: [blocking("asker"), blocking("notes")] }, ...extra },
   )
   return {
     ...setup,
@@ -162,7 +162,7 @@ it.effect(
         const peerRun = yield* Effect.forkScoped(sendMessage(grandId, "peer").pipe(Effect.provideContext(peerServices)))
         yield* Effect.raceFirst(
           Effect.promise(() => grandEntered.opened),
-          Fiber.join(peerRun)
+          Fiber.join(peerRun),
         )
         const local = yield* Effect.forkScoped(sendMessage(ref, "delegate"))
         try {
@@ -197,7 +197,7 @@ it.effect(
         expect(yield* waits).toStrictEqual([])
       }).pipe(Effect.provide(primary))
     }),
-  15_000
+  15_000,
 )
 
 it.effect("C29: abort of a caller removes the blocking wait owned by the child's direct run", () => {
@@ -265,7 +265,7 @@ it.effect("C34: initialization cannot wait on the caller of its direct claim", (
     agents: (setup.agents ?? []).map((a) =>
       a.name === "asker"
         ? defineAgent({ ...a, hooks: ["birth"], sideA: { prompt: "asker", subagents: [blocking("asker")] } })
-        : a
+        : a,
     ),
   }
   return Effect.gen(function* () {
@@ -316,7 +316,7 @@ it.effect("C34: a direct call an initializer makes keeps the initialization's wa
   const answer = defineTool({ description: "Answer", execute: async () => ok("received") })
   const setup = withAgentHooks(
     treeSetup({}, { hooks: [birth], tools: { relay, answer }, side: { subagents: [blocking("asker")] } }).setup,
-    { asker: ["birth"] }
+    { asker: ["birth"] },
   )
   return Effect.gen(function* () {
     const { id, ref, own } = yield* family

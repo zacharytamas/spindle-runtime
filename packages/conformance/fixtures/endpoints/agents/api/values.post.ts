@@ -15,5 +15,5 @@ export default defineThreadEndpoint(
       after: await state.getValue("current"),
     })
   },
-  { access: "public" }
+  { access: "public" },
 )

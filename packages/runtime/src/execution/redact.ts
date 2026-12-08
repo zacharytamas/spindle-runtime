@@ -50,7 +50,7 @@ export const isPlain = (value: object) => {
 export const mapStrings = <A>(
   value: A,
   map: (text: string) => string,
-  mapKey: (key: string) => string = (key) => key
+  mapKey: (key: string) => string = (key) => key,
 ): A => {
   const walk = (item: unknown, ancestors: Set<object>): unknown => {
     if (typeof item === "string") {

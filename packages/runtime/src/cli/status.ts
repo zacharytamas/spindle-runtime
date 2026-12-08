@@ -41,7 +41,7 @@ export const statusCommand = Command.make(
           yield* Console.log(`terminated ${time(thread.terminated)}`)
         }
       }).pipe(Effect.provide(database))
-    }).pipe(commandErrors())
+    }).pipe(commandErrors()),
 ).pipe(Command.withDescription("Print a thread's run status: idle, running, or failed, with the reason and the time"))
 
 export const recoverCommand = Command.make(
@@ -51,11 +51,11 @@ export const recoverCommand = Command.make(
     db: Flag.String("db").pipe(Flag.withDescription("The SQLite database file that holds the thread")),
     discardFailed: Flag.String("discard-failed").pipe(
       Flag.withDescription("Remove only the failed queue entry with this sequence number, without settling the run"),
-      Flag.optional
+      Flag.optional,
     ),
     force: Flag.Boolean("force").pipe(
       Flag.withDefault(false),
-      Flag.withDescription("Recover even when the holder process appears alive")
+      Flag.withDescription("Recover even when the holder process appears alive"),
     ),
   },
   ({ thread, db, force, discardFailed }) =>
@@ -77,12 +77,12 @@ export const recoverCommand = Command.make(
       const result = yield* store.recoverThread(thread, force)
       if (result.kind === "atRest") {
         return yield* Console.log(
-          `thread ${thread} is not running (${result.thread.status.state} ${result.thread.status.reason ?? "none"}). Nothing changed.`
+          `thread ${thread} is not running (${result.thread.status.state} ${result.thread.status.reason ?? "none"}). Nothing changed.`,
         )
       }
       if (result.kind === "alive") {
         return yield* Console.log(
-          `thread ${thread} is running in process ${result.pid}, which is alive. Nothing changed. Run again with --force to settle the thread as failed (execution_lost).`
+          `thread ${thread} is running in process ${result.pid}, which is alive. Nothing changed. Run again with --force to settle the thread as failed (execution_lost).`,
         )
       }
       if (result.kind === "missingHolder") {
@@ -95,6 +95,6 @@ export const recoverCommand = Command.make(
     }).pipe(
       Effect.provide(openDatabase(db)),
       Effect.catchTag("ThreadNotFound", () => fail(`no thread ${thread} in ${db}`)),
-      commandErrors()
-    )
+      commandErrors(),
+    ),
 ).pipe(Command.withDescription("Settle a thread whose execution was lost"))

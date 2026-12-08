@@ -35,7 +35,7 @@ const projectDirectory = Effect.fnUntraced(function* (setup: ExtendedSetup) {
     for (const name of Object.keys(group)) {
       yield* fs.writeFileString(
         `${dir}/${name}.mjs`,
-        `export default globalThis[${JSON.stringify(key)}][${JSON.stringify(kind)}][${JSON.stringify(name)}]\n`
+        `export default globalThis[${JSON.stringify(key)}][${JSON.stringify(kind)}][${JSON.stringify(name)}]\n`,
       )
     }
   }
@@ -48,14 +48,14 @@ export const onDisk = <A, E, R, ROut, E2, R2>(
   setup: ExtendedSetup,
   config: ConfigProvider.ConfigProvider,
   body: Effect.Effect<A, E, R>,
-  stores: Layer.Layer<ROut, E2, R2>
+  stores: Layer.Layer<ROut, E2, R2>,
 ) =>
   Effect.gen(function* () {
     const root = yield* projectDirectory(setup)
     const layer = entry === "commandRegistry" ? commandRegistry(root, 30) : Registry.layer(root)
     const runtime = Layer.provideMerge(supervisorLayer(), stores).pipe(
       Layer.provideMerge(layer),
-      Layer.provideMerge(ConfigProvider.layer(config))
+      Layer.provideMerge(ConfigProvider.layer(config)),
     )
     return yield* Effect.gen(function* () {
       expect((yield* Registry).issues).toEqual([])
@@ -69,7 +69,7 @@ export const fromRegistry = <A, E, R>(
   setup: ExtendedSetup,
   config: ConfigProvider.ConfigProvider,
   body: Effect.Effect<A, E, R>,
-  stores = inMemory
+  stores = inMemory,
 ) =>
   Effect.gen(function* () {
     if (entry === "makeLayer") {

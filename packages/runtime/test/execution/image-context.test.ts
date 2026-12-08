@@ -193,11 +193,11 @@ describe("Images in requests", () => {
                 hooks: [attach, filter],
                 agent: { hooks: ["attach"] },
                 prompt: { hooks: ["filter"], ...(threshold !== undefined && { recentImageThreshold: threshold }) },
-              })
-            )
-          )
+              }),
+            ),
+          ),
         )
-      }
+      },
     )
   }
 
@@ -397,7 +397,7 @@ describe("Images in requests", () => {
           expect(part.data === Base64.encode(bytes), `bytes for image ${i}`).toBe(true)
         }
       }).pipe(Effect.provide(live(setup(provider))))
-    }
+    },
   )
 
   it.effect("rule 28: the same side A attachment is text to A and a user image to B", () => {
@@ -529,7 +529,7 @@ describe("Images in requests", () => {
       hook: "prefilter_llm_history",
       execute: async (_, messages) =>
         messages.map((m) =>
-          m.role === "tool" ? { ...m, tool_status: "error" as const, content: [text("failed"), file] } : m
+          m.role === "tool" ? { ...m, tool_status: "error" as const, content: [text("failed"), file] } : m,
         ),
     })
     const fixture = setup(provider, {
@@ -562,7 +562,7 @@ describe("Images in requests", () => {
                 ...m,
                 content: [text(String(m.content)), image(m.role === "user" ? "dXNlcg==" : "dG9vbA==", mediaType)],
               }
-            : m
+            : m,
         )
       },
     })
@@ -586,7 +586,7 @@ describe("Images in requests", () => {
         ])
         expect(provider.requests[0]?.messages.slice(1)).toStrictEqual([user])
       },
-      { instanceEnv: { MEDIA: secret } }
+      { instanceEnv: { MEDIA: secret } },
     )
   })
 
@@ -628,7 +628,7 @@ describe("Images in requests", () => {
             expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${target.id}`).toStrictEqual([])
           }
         }).pipe(Effect.provide(live(setup(provider))))
-      }
+      },
     )
   }
 

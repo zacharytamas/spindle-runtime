@@ -21,7 +21,7 @@ const peer = Effect.map(Layer.build(supervisorLayer()), (context) => Context.get
 const contents = (id: string) => Effect.map(storedMessages(id), (stored) => stored.messages.map((m) => m.content))
 const replies = (id: string) =>
   Effect.map(storedMessages(id), (stored) =>
-    stored.messages.filter((m) => m.role === "assistant" && m.tool_calls == null).map((m) => m.content)
+    stored.messages.filter((m) => m.role === "assistant" && m.tool_calls == null).map((m) => m.content),
   )
 const childOf = (root: string) =>
   Effect.gen(function* () {
@@ -54,7 +54,7 @@ describe("fix round 1, what a claim runs with", () => {
           yield* pendingWake(child, "go")
           yield* ThreadSupervisor.use((supervisor) => supervisor.control(child).wake)
           yield* settled(child)
-        })
+        }),
       )
       const stored = yield* contents(child)
       expect({
@@ -65,7 +65,9 @@ describe("fix round 1, what a claim runs with", () => {
         leaked: false,
       })
     }).pipe(
-      Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] }, asker } }, { tools: { echo } }).layer)
+      Effect.provide(
+        treeSetup({ byModel: { watcher: { responses: [held.reply] }, asker } }, { tools: { echo } }).layer,
+      ),
     )
   })
 

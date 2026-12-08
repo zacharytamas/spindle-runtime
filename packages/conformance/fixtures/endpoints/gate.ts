@@ -14,7 +14,7 @@ export const wait = async (name: string) => {
   while (
     !(await access(file(name)).then(
       () => true,
-      () => false
+      () => false,
     ))
   ) {
     if (Date.now() >= deadline) {

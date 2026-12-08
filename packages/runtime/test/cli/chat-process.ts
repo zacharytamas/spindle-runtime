@@ -36,12 +36,12 @@ const launch = (gate: string, words: readonly string[], env: Record<string, stri
         Stream.runForEach(text, (chunk) =>
           Effect.sync(() => {
             output[channel] += chunk
-          })
+          }),
         ),
       {
         env,
         stdin: { stream: Stream.fromQueue(keys), endOnDone: true },
-      }
+      },
     )
     return {
       ...child,
@@ -91,7 +91,7 @@ const promptsIn = (text: string) => segments(text).filter((line) => line.startsW
 export const prompt = (session: Session, n: number) =>
   until(
     `prompt ${n}`,
-    Effect.sync(() => promptsIn(session.out()) === n && segments(session.out()).at(-1) === "> ")
+    Effect.sync(() => promptsIn(session.out()) === n && segments(session.out()).at(-1) === "> "),
   )
 
 const THREAD = /^spindle: thread ([0-9a-f-]{36})$/mu
@@ -102,7 +102,7 @@ export const threadOf = (session: Session) =>
     const text = () => screen(`${session.err()}\n${session.out()}`)
     yield* until(
       "the thread line",
-      Effect.sync(() => THREAD.test(text()))
+      Effect.sync(() => THREAD.test(text())),
     )
     return text().match(THREAD)?.[1] ?? ""
   })
@@ -156,7 +156,7 @@ export const callLine = (name: string, args: Record<string, unknown>) => `[tool 
 export const messagesOf = (db: string, thread: string) =>
   Effect.map(
     query(db, "SELECT role, content, tool_status, name FROM messages WHERE thread_id = ? ORDER BY seq", [thread]),
-    (rows) => rows.map((row) => [row.role, row.role === "tool" ? row.tool_status : row.content])
+    (rows) => rows.map((row) => [row.role, row.role === "tool" ? row.tool_status : row.content]),
   )
 
 export const runStatusIn = (db: string, thread: string) =>
@@ -167,7 +167,7 @@ export const runStatusIn = (db: string, thread: string) =>
 
 export const queuedIn = (db: string, thread: string) =>
   Effect.map(query(db, "SELECT payload FROM queue WHERE thread_id = ? ORDER BY seq", [thread]), (rows) =>
-    rows.map((row) => String(row.payload))
+    rows.map((row) => String(row.payload)),
   )
 
 // The provider requests that the gated model recorded, as the process ids that made them.

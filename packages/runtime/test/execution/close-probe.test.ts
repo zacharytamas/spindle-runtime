@@ -21,7 +21,7 @@ it.live(
       expect(yield* fs.readFileString(at("tool-entered-lead"))).toBe("preexisting fixture data")
       expect(yield* fs.exists(at("tool-log"))).toBe(false)
     }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  65_000
+  65_000,
 )
 
 it.live(
@@ -35,13 +35,13 @@ it.live(
           WHEN json_extract(NEW.payload, '$.content') LIKE 'Subagent (reference:%'
           BEGIN UPDATE queue SET payload = json_set(payload, '$.content', 'UNRELATED RECORD' ||
             substr(json_extract(payload, '$.content'), instr(json_extract(payload, '$.content'), ')') + 1))
-            WHERE seq = NEW.seq; END`
+            WHERE seq = NEW.seq; END`,
       ).pipe(Effect.provide(storeAt(db)))
       const lane = yield* spawn(dir, storeProbe, ["subagent-kill-mid-close", "--rounds", "2", "--db", db])
       expect(yield* lane.exit, lane.err.join("\n")).toBe(1)
       expect(lane.out.at(-1)).toBe('{"rounds":2,"everyRoundPassed":false}')
     }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  65_000
+  65_000,
 )
 
 it.live(
@@ -55,7 +55,7 @@ it.live(
         expect(lane.err.join("\n")).toContain("--rounds takes a positive integer")
       }
     }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  65_000
+  65_000,
 )
 
 it.live(
@@ -72,7 +72,7 @@ it.live(
         expect(yield* fs.exists(db), "the lane opened no database").toBe(false)
       }
     }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  65_000
+  65_000,
 )
 
 it.live(
@@ -87,5 +87,5 @@ it.live(
       // The round's lead and finisher are in the caller's database, not in a copy under the round's directory.
       expect(yield* query(at("state.db"), "SELECT count(*) AS threads FROM threads")).toEqual([{ threads: 2 }])
     }).pipe(Effect.timeout("60 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  65_000
+  65_000,
 )

@@ -62,7 +62,7 @@ const taken = (
   registry: Registry["Service"],
   name: unknown,
   args: unknown,
-  delay: unknown
+  delay: unknown,
 ): Schedule | Error => {
   if (typeof name !== "string") {
     return new InvalidArguments({ message: "scheduleEffect takes a string name" })
@@ -109,7 +109,7 @@ interface Bridge {
 // Server rules 36 and 39 and defect 13: the members that schedule, inspect, and cancel the thread's effects.
 export const effectMethods = (
   state: StateContext,
-  bridge: Bridge
+  bridge: Bridge,
 ): Pick<ThreadState, "scheduleEffect" | "getScheduledEffects" | "removeScheduledEffect"> => {
   const runs = Context.get(state.services, RunStore)
   const registry = Context.get(state.services, Registry)
@@ -126,7 +126,7 @@ export const effectMethods = (
       // interruption reaches here untagged, so only then does the handle name what ended it.
       const validation = withinCall(
         state,
-        Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) })
+        Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) }),
       )
       await bridge.run(validation).catch((error: unknown) => {
         if (!Predicate.hasProperty(error, "_tag")) {

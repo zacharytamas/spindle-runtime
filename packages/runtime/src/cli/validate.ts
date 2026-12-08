@@ -28,13 +28,13 @@ const listRow = (definition: Definition) => [
 const table = (rows: readonly (readonly string[])[]) => {
   const widths = rows.reduce<number[]>(
     (max, row) => row.map((cell, index) => Math.max(max[index] ?? 0, cell.length)),
-    []
+    [],
   )
   return rows.map((row) =>
     row
       .map((cell, index) => (index === row.length - 1 ? cell : cell.padEnd(widths[index] ?? 0)))
       .join("  ")
-      .trimEnd()
+      .trimEnd(),
   )
 }
 
@@ -42,7 +42,7 @@ const formatText = ({ definitions, issues }: Validation, options: { readonly lis
   const lines: string[] = []
   if (options.list) {
     const sorted = [...definitions].sort(
-      (a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.qualifiedName.localeCompare(b.qualifiedName)
+      (a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.qualifiedName.localeCompare(b.qualifiedName),
     )
     lines.push(...table([["KIND", "QUALIFIED NAME", "PACKAGE", "NAME", "VISIBILITY"], ...sorted.map(listRow)]))
   }
@@ -74,12 +74,12 @@ export const validateCommand = Command.make(
     loadTimeout: loadTimeoutFlag,
     dir: Argument.String("dir").pipe(
       Argument.withDescription("The project directory that holds agents/"),
-      Argument.withDefault(".")
+      Argument.withDefault("."),
     ),
     json: Flag.Boolean("json").pipe(Flag.withDescription("Print the issues as JSON"), Flag.withDefault(false)),
     list: Flag.Boolean("list").pipe(
       Flag.withDescription("Print every definition by kind and qualified name"),
-      Flag.withDefault(false)
+      Flag.withDefault(false),
     ),
   },
   ({ dir, json, list, loadTimeout }) =>
@@ -97,7 +97,7 @@ export const validateCommand = Command.make(
             (saved) =>
               Effect.sync(() => {
                 Object.assign(console, saved)
-              })
+              }),
           )
         : load
       if (json) {
@@ -111,5 +111,5 @@ export const validateCommand = Command.make(
       if (errors > 0) {
         return yield* new CommandFailed()
       }
-    }).pipe(commandErrors())
+    }).pipe(commandErrors()),
 ).pipe(Command.withDescription("Load the definitions in a project and report every issue"))

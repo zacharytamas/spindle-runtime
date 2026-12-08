@@ -106,10 +106,10 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         ])
       }).pipe(
         Effect.provide(
-          Layer.merge(registryOf(project({ provider, tools })), Layer.provideMerge(supervisorLayer(), inMemory))
-        )
+          Layer.merge(registryOf(project({ provider, tools })), Layer.provideMerge(supervisorLayer(), inMemory)),
+        ),
       )
-    }
+    },
   )
 
   it.effect(
@@ -188,10 +188,10 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         Effect.provide(
           Layer.merge(
             registryOf(project({ provider: new ScriptedProvider([]) })),
-            Layer.provideMerge(supervisorLayer(), inMemory)
-          )
-        )
-      )
+            Layer.provideMerge(supervisorLayer(), inMemory),
+          ),
+        ),
+      ),
   )
 
   it("rule 7: setEnv checks WriteOrigin inside SQLite and rejects with ThreadTerminated, HandleExpired, or FlowEnded", async () => {
@@ -226,7 +226,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         await session.send(thread, "go")
         await expect(attempt(() => retained?.setEnv("LATE", "blocked"))).resolves.toBe("HandleExpired")
         await expect((await session.state(thread)).env("LATE")).rejects.toThrow("has no value")
-      }
+      },
     )
 
     // 3. FlowEnded inside SQLite when the running execution is force-recovered (superseded) while the tool is live.
@@ -256,7 +256,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         await running
         expect(displacedResult).toBe("FlowEnded")
         await expect((await peer.state(thread)).env("DISPLACED")).rejects.toThrow("has no value")
-      }
+      },
     )
   })
 
@@ -412,7 +412,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
           K4: "k4-instance",
           K5: "k5-instance",
         },
-      }
+      },
     )
     expect(toolAReport).toStrictEqual({
       env: {
@@ -502,7 +502,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
                 `pr=${providerSecVal}`,
                 `t=${plainTextVal}`,
                 `s=${storedSecVal}`,
-              ].join(" ")
+              ].join(" "),
             )
           },
         }),
@@ -557,7 +557,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         // Stored tool result redacts every secret-classified value and preserves the uncontested 'text' value.
         const stored = yield* Effect.promise(async () => (await rest.getMessages({ order: "asc" })).messages)
         expect(firstToolResult(stored)?.content).toBe(
-          `p=[redacted] e=[redacted] n=nested saw [redacted] pr=[redacted] t=${plainTextVal} s=[redacted]`
+          `p=[redacted] e=[redacted] n=nested saw [redacted] pr=[redacted] t=${plainTextVal} s=[redacted]`,
         )
 
         // SQLite preserves stored type: 'text' even when dynamically upgraded to 'secret' (secrets.md §6.6 rule 1).
@@ -571,12 +571,12 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         Effect.provide(
           Layer.mergeAll(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
             Layer.provideMerge(
-              ConfigProvider.layer(ConfigProvider.fromEnvRecord({ PROVIDER_SEC: "inst-provider-key-99" }))
-            )
-          )
-        )
+              ConfigProvider.layer(ConfigProvider.fromEnvRecord({ PROVIDER_SEC: "inst-provider-key-99" })),
+            ),
+          ),
+        ),
       )
-    }
+    },
   )
 
   it("learns undeclared definition defaults before a tool returns them and preserves declared text", async () => {
@@ -597,9 +597,9 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       async (session, thread) => {
         await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle" })
         expect(firstToolResult(await session.messages(thread))?.content).toBe(
-          "[redacted] [redacted] [redacted] visible-default"
+          "[redacted] [redacted] [redacted] visible-default",
         )
-      }
+      },
     )
   })
 
@@ -610,12 +610,12 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         sideB: { human: true },
         handlers: { quiet: handlerOf(async () => {}) },
         agent: { env: { TOKEN: "handler-credential" } },
-      })
+      }),
     )
     try {
       const state = await session.state(await session.createThread("relay"))
       expect((await state.injectMessage({ role: "user", content: "value=handler-credential" })).content).toBe(
-        "value=[redacted]"
+        "value=[redacted]",
       )
     } finally {
       await session.close()
@@ -662,7 +662,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         await expect(peer.send(thread, "go")).resolves.toMatchObject({ status: "idle", reason: "stop_on_response" })
         const result = firstToolResult(await peer.messages(thread))
         expect(result?.content).toBe(`u=[redacted] g=[redacted] p=${publicText}`)
-      }
+      },
     )
   })
 
@@ -691,7 +691,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
               queueErrors.push("accepted")
             } catch (error) {
               queueErrors.push(
-                typeof error === "object" && error !== null && "_tag" in error ? String(error._tag) : "other"
+                typeof error === "object" && error !== null && "_tag" in error ? String(error._tag) : "other",
               )
             }
           }
@@ -717,7 +717,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       const stored = await session.messages(thread)
       expect(stored.find((m) => m.content?.startsWith("both "))?.content).toBe("both old=[redacted] new=[redacted]")
       expect(firstToolResult(stored)?.content).toBe(
-        `ret old=[redacted] new=[redacted] down=${downgradedText} up=[redacted]`
+        `ret old=[redacted] new=[redacted] down=${downgradedText} up=[redacted]`,
       )
       expect(holding([stored, provider.requests], initialSecret)).toStrictEqual([])
       expect(holding([stored, provider.requests], rotatedSecret)).toStrictEqual([])
@@ -784,12 +784,12 @@ describe("Typed thread values, setEnv, and secret classification", () => {
 
         const stored = await session.messages(thread)
         expect(stored.find((m) => m.content?.startsWith("nested-inject "))?.content).toBe(
-          "nested-inject a=[redacted] t=[redacted]"
+          "nested-inject a=[redacted] t=[redacted]",
         )
         expect(firstToolResult(stored)?.content).toBe("nested-return a=[redacted] t=[redacted] p=[redacted]")
         expect(holding([stored, provider.requests], agentNestedSec)).toStrictEqual([])
         expect(holding([stored, provider.requests], threadNestedSec)).toStrictEqual([])
-      }
+      },
     )
 
     // Also verify direct at-rest invokeTool on a nested-only tool.
@@ -814,9 +814,9 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         expect(res).toMatchObject({ status: "success" })
         const stored = await session.messages(thread)
         expect(stored.find((m) => m.content?.startsWith("nested-inject "))?.content).toBe(
-          "nested-inject a=[redacted] t=[redacted]"
+          "nested-inject a=[redacted] t=[redacted]",
         )
-      }
+      },
     )
   })
 
@@ -847,7 +847,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
             slotText: await state.envType("SLOT_TEXT_VAR"),
           }
           return ok(
-            `top=${topUntypedVal} hdr=${nestedUntypedVal} def=${defaultUntypedVal} url=${typedUrlVal} slot=${slotTextVal}`
+            `top=${topUntypedVal} hdr=${nestedUntypedVal} def=${defaultUntypedVal} url=${typedUrlVal} slot=${slotTextVal}`,
           )
         },
       }),
@@ -894,7 +894,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         })
         const result = firstToolResult(await session.messages(thread))
         expect(result?.content).toBe(
-          `top=[redacted] hdr=[redacted] def=[redacted] url=${typedUrlVal} slot=${slotTextVal}`
+          `top=[redacted] hdr=[redacted] def=[redacted] url=${typedUrlVal} slot=${slotTextVal}`,
         )
       },
       {
@@ -902,7 +902,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
           UNTYPED_TOP: topUntypedVal,
           UNTYPED_HEADER: nestedUntypedVal,
         },
-      }
+      },
     )
 
     // Untyped provider env source also blocks { type: 'env' } interpolation in renderSystemPrompt.
@@ -929,7 +929,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(outcome.error?.message).toContain("UNTYPED_TOP")
       },
-      { instanceEnv: { UNTYPED_TOP: "short" } }
+      { instanceEnv: { UNTYPED_TOP: "short" } },
     )
     expect(blocked.requests).toHaveLength(0)
   })
@@ -977,7 +977,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(outcome.error?.message).toContain("GATE")
-      }
+      },
     )
     expect(defaultSecretProvider.requests).toHaveLength(0)
 
@@ -1008,7 +1008,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(outcome.error?.message).toContain("GATE")
-      }
+      },
     )
     expect(upgradedShortProvider.requests).toHaveLength(0)
 
@@ -1031,7 +1031,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(outcome.error?.message).toContain("CODE")
       },
-      { instanceEnv: { CODE: "Q7z" } }
+      { instanceEnv: { CODE: "Q7z" } },
     )
     expect(shortInstanceProvider.requests).toHaveLength(0)
 
@@ -1056,7 +1056,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         await rest.setEnv("GATE", "open", { type: "text" })
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
-      }
+      },
     )
     expect(allowedProvider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "Gate: open" })
 
@@ -1079,7 +1079,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(outcome.error?.message).toContain("UNDECLARED_GATE")
-      }
+      },
     )
     expect(undeclaredProvider.requests).toHaveLength(0)
   })
@@ -1124,7 +1124,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         await rest.setEnv("BIDI", bidiSecret) // default 'secret', >= 8 code points
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
-      }
+      },
     )
     expect(errors).toStrictEqual(["SecretInArguments"])
     expect(provider.requests[0]?.messages[0]).toStrictEqual({
@@ -1192,9 +1192,9 @@ describe("Typed thread values, setEnv, and secret classification", () => {
             expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
             const result = firstToolResult(await session2.messages(thread2))
             expect(result?.content).toBe("nested=[redacted];outer=[redacted]")
-          }
+          },
         )
-      }
+      },
     )
   })
 })

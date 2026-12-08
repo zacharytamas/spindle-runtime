@@ -32,7 +32,7 @@ export const spindle = Command.make("spindle").pipe(
     recoverCommand,
     keyCommand,
     serveCommand,
-  ])
+  ]),
 )
 
 if (isMain(import.meta)) {

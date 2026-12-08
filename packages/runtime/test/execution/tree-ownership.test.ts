@@ -43,8 +43,8 @@ it.effect("terminate commits a subtree at one timestamp, settles its runs and up
       ])
       expect((yield* stateAtRest(root)).children.map((c) => c.status)).toStrictEqual(["terminated", "running"])
       expect((yield* stateAtRest(branch)).children.map((c) => c.status)).toStrictEqual(["terminated"])
-    }).pipe(Effect.provide(upwardSetup([], { layer: { filename: file } }).layer))
-  )
+    }).pipe(Effect.provide(upwardSetup([], { layer: { filename: file } }).layer)),
+  ),
 )
 
 it.effect("a descendant write failure rolls back the entire terminate cascade", () =>
@@ -59,7 +59,7 @@ it.effect("a descendant write failure rolls back the entire terminate cascade", 
       WHEN NEW.id IN (SELECT id FROM prevent_terminate) BEGIN SELECT RAISE(ABORT,'injected leaf failure'); END`
     expect((yield* Effect.result(runs.terminate(branch, external)))._tag).toBe("Failure")
     expect(yield* sql`SELECT id FROM threads WHERE terminated_at IS NOT NULL`).toStrictEqual([])
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect(
@@ -72,7 +72,7 @@ it.effect(
       yield* sql`UPDATE threads SET terminated_at=7 WHERE id=${root}`
       yield* sql`UPDATE threads SET terminated_at=8 WHERE id=${branch}`
       const refused = yield* Effect.result(
-        runs.terminate(root, { kind: "handle", flowId: null, terminated: 7, expired: () => true })
+        runs.terminate(root, { kind: "handle", flowId: null, terminated: 7, expired: () => true }),
       )
       expect(refused._tag).toBe("Failure")
       expect((yield* row(grand))?.terminated_at).toBeNull()
@@ -81,7 +81,7 @@ it.effect(
       expect(times).toMatchObject([1, 2].map(() => ({ terminated_at: expect.any(Number) })))
       expect(times[0]?.terminated_at).toBe(times[1]?.terminated_at)
       expect((yield* row(branch))?.terminated_at).toBe(8)
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect("a repeat terminate from a retired flow refuses and changes no live descendant", () =>
@@ -99,7 +99,7 @@ it.effect("a repeat terminate from a retired flow refuses and changes no live de
     expect(refused._tag === "Failure" && refused.failure._tag).toBe("FlowEnded")
     expect((yield* row(branch))?.terminated_at).toBeNull()
     expect((yield* row(grand))?.terminated_at).toBeNull()
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 // The child tool keeps its run in user code until the test releases it or its own abort signal fires.
@@ -132,8 +132,8 @@ const waitingParent = (hold: ReturnType<typeof heldChild>, count = 1) => {
         execute: async (s) => {
           await Promise.all(
             Array.from({ length: count }, (_, i) =>
-              s.invokeTool("subagent_create", createCall("asker", String(i)).arguments)
-            )
+              s.invokeTool("subagent_create", createCall("asker", String(i)).arguments),
+            ),
           )
         },
       }),
@@ -161,7 +161,7 @@ const children = (id: string) =>
 const childWaits = (child: string) =>
   SqlClient.use(
     (sql) => sql<{ wait_id: string; session_id: string | null; outcome: string | null; result: string | null }>`
-  SELECT wait_id,session_id,outcome,result FROM subagent_waits WHERE child=${child} ORDER BY entry_seq`
+  SELECT wait_id,session_id,outcome,result FROM subagent_waits WHERE child=${child} ORDER BY entry_seq`,
   )
 const waitUntil = <E, R>(parent: Parent, check: Effect.Effect<boolean, E, R>) =>
   Effect.gen(function* () {
@@ -173,7 +173,7 @@ const enteredChild = (parent: Parent, hold: ReturnType<typeof heldChild>) =>
   Effect.gen(function* () {
     yield* Effect.raceFirst(
       Effect.promise(() => hold.entered.opened),
-      Fiber.join(parent.run)
+      Fiber.join(parent.run),
     )
     const [child] = yield* children(parent.id)
     expect.assert(child, "The handler returned before its child entered the held tool")
@@ -195,7 +195,7 @@ it.effect("parent abort unwinds two same-flow handler waits and cancels the excl
     const child = yield* enteredChild(parent, held)
     yield* waitUntil(
       parent,
-      Effect.map(childWaits(child), (w) => w.length === 2)
+      Effect.map(childWaits(child), (w) => w.length === 2),
     )
     const wait = yield* childWaits(child)
     expect(wait).toHaveLength(2)
@@ -216,7 +216,7 @@ it.effect("a parent abort whose settlement rolls back cancels no served child", 
     const child = yield* enteredChild(parent, held)
     yield* waitUntil(
       parent,
-      Effect.map(childWaits(child), (w) => w.length === 2)
+      Effect.map(childWaits(child), (w) => w.length === 2),
     )
     const sql = yield* SqlClient
     yield* sql`CREATE TEMP TABLE fail_parent(id TEXT)`
@@ -246,13 +246,13 @@ it.effect("seeded other owner bound to the same session survives parent abort an
     const other = yield* startParent
     yield* waitUntil(
       other,
-      Effect.map(children(other.id), (refs) => refs.length === 1)
+      Effect.map(children(other.id), (refs) => refs.length === 1),
     )
     const [otherChild] = yield* children(other.id)
     expect.assert(otherChild)
     yield* waitUntil(
       other,
-      Effect.map(childWaits(otherChild.id), (rows) => rows.some((w) => w.session_id !== null))
+      Effect.map(childWaits(otherChild.id), (rows) => rows.some((w) => w.session_id !== null)),
     )
     const [bound] = yield* childWaits(child)
     const [survivor] = yield* childWaits(otherChild.id)
@@ -278,12 +278,12 @@ it.effect("seeded other owner bound to the same session survives parent abort an
             continueIfQueued: false,
             closing: "",
             upward: { result: "still served", secrets: { values: new Set(), names: new Set() } },
-          }
+          },
         )
         expect(yield* childWaits(child)).toMatchObject([
           { wait_id: survivor.wait_id, outcome: "success", result: "still served" },
         ])
-      })
+      }),
     )
     held.release.release()
     yield* TestClock.adjust("250 millis")
@@ -303,7 +303,7 @@ it.effect("abort of a queued continuation leaves the child's unrelated earlier l
     const parent = { id, run: yield* Effect.forkScoped(sendMessage(id, "continue")) }
     yield* waitUntil(
       parent,
-      Effect.map(sql`SELECT seq FROM queue WHERE thread_id=${child} AND wake=1`, (q) => q.length > 0)
+      Effect.map(sql`SELECT seq FROM queue WHERE thread_id=${child} AND wake=1`, (q) => q.length > 0),
     )
     expect(parent.run.pollUnsafe(), "The handler must still be waiting for its queued continuation").toBeUndefined()
     expect(yield* childWaits(child)).toMatchObject([{ session_id: null }])
@@ -326,14 +326,14 @@ const crashTree = Effect.gen(function* () {
   yield* fs.writeFileString(
     `${project}/agents/agents/crash_parent.ts`,
     `export default {name:"crash_parent",sideA:{prompt:"lead",
-    subagents:[{agent:"approver",blocking:true}]},sideB:{human:true},hooks:["hold_result"]}`
+    subagents:[{agent:"approver",blocking:true}]},sideB:{human:true},hooks:["hold_result"]}`,
   )
   // A process-wide kill here lands after the close's commit and before the result insert. The second wire
   // call is already in the same caller message and has never been dispatched.
   yield* fs.writeFileString(
     `${project}/agents/hooks/hold_result.ts`,
     `export default {id:"hold_result",hook:"before_store_tool_result",
-    execute:async(s,call,result)=>{if(call.function.name==="subagent_create") await s.invokeTool("hold",{name:"result",watch:true});return result}}`
+    execute:async(s,call,result)=>{if(call.function.name==="subagent_create") await s.invokeTool("hold",{name:"result",watch:true});return result}}`,
   )
   const script = (name: string, byModel: Record<string, readonly unknown[]>) =>
     fs.writeFileString(
@@ -342,7 +342,7 @@ const crashTree = Effect.gen(function* () {
         responses: [{ text: "resumed" }],
         repeat: true,
         byModel: Object.fromEntries(Object.entries(byModel).map(([key, responses]) => [key, { responses }])),
-      })
+      }),
     )
   const flags = (name: string) => ["--db", s.db, "--dir", project, "--script", s.at(name)]
   const call = (id: string) => ({ ...createCall("approver", id), id })
@@ -365,7 +365,7 @@ const crashTree = Effect.gen(function* () {
             !answered &&
             (yield* query(s.db, "SELECT id FROM threads WHERE parent_id=? AND session_due='b'", [root])).length === 1
           )
-        })
+        }),
       )
       return { parent, root }
     })
@@ -376,7 +376,7 @@ const readBatch = (db: string, root: string) =>
     db,
     `SELECT tool_call_id,tool_status,content FROM messages
   WHERE thread_id=? AND role='tool' AND tool_call_id IN ('first','sibling') ORDER BY seq`,
-    [root]
+    [root],
   )
 
 // The recovery process uses its own connection. Deferred constraints make any partial commit fail, regardless of
@@ -398,8 +398,8 @@ const observeRepair = (db: string, root: string, child: unknown) =>
     BEGIN UPDATE repair_part SET n=1 WHERE part=NEW.tool_call_id; END`
         yield* sql`CREATE TRIGGER deleted_wait AFTER DELETE ON subagent_waits WHEN OLD.child IN (SELECT child FROM repair_target)
     BEGIN UPDATE repair_part SET n=1 WHERE part='wait'; END`
-      })
-    )
+      }),
+    ),
   ).pipe(Effect.provide(SqliteLive({ filename: db })))
 
 for (const cut of ["waiting", "answered"] as const) {
@@ -461,13 +461,13 @@ for (const cut of ["waiting", "answered"] as const) {
           yield* query(s.db, "SELECT content FROM messages WHERE thread_id=? AND subagent_id=?", [
             root,
             children[0]?.id,
-          ])
+          ]),
         ).toMatchObject([
           { content: expect.stringContaining(cut === "waiting" ? "later close" : "original child payload") },
         ])
         expect(yield* readBatch(s.db, root)).toEqual(expected)
       }).pipe(Effect.timeout("45 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-    50_000
+    50_000,
   )
 }
 
@@ -504,7 +504,7 @@ for (const answered of [true, false]) {
         }
         yield* parent.exit
       }).pipe(Effect.timeout("38 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-    45_000
+    45_000,
   )
 }
 
@@ -529,13 +529,16 @@ it.live(
         yield* parent.signal("SIGINT")
         yield* until(
           "graceful stop acknowledgement",
-          Effect.sync(() => parent.err.some((l) => l.includes("stopping thread")))
+          Effect.sync(() => parent.err.some((l) => l.includes("stopping thread"))),
         )
         yield* touch(s.at("release-result"))
         yield* parent.signal("SIGINT")
         yield* until(
           "parent abort to commit",
-          Effect.map(query(s.db, "SELECT run_state FROM threads WHERE id=?", [root]), (r) => r[0]?.run_state === "idle")
+          Effect.map(
+            query(s.db, "SELECT run_state FROM threads WHERE id=?", [root]),
+            (r) => r[0]?.run_state === "idle",
+          ),
         )
         expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toStrictEqual([])
         expect(yield* query(s.db, "SELECT run_state,flow_id FROM threads WHERE id=?", [child.id])).toEqual([
@@ -552,7 +555,7 @@ it.live(
         { run_reason: "session_stop" },
       ])
     }).pipe(Effect.timeout("45 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  50_000
+  50_000,
 )
 
 it.effect("abort preserves a local direct run whose flow differs from the bound session's participating flow", () => {
@@ -581,7 +584,7 @@ it.effect("abort preserves a local direct run whose flow differs from the bound 
     const sql = yield* SqlClient
     yield* waitUntil(
       parent,
-      Effect.map(sql`SELECT id FROM threads WHERE parent_id=${parent.id} AND session_due='b'`, (r) => r.length === 1)
+      Effect.map(sql`SELECT id FROM threads WHERE parent_id=${parent.id} AND session_due='b'`, (r) => r.length === 1),
     )
     const [child] = yield* children(parent.id)
     expect.assert(child, "The parent returned before the approval gate")
@@ -628,11 +631,11 @@ it.effect("local descendant cancellations observe the committed cascade before t
       const { branch, grand } = yield* tree
       const read = Effect.runSyncWith(yield* Layer.build(SqliteLive({ filename: file })))
       const snapshot = SqlClient.use(
-        (sql) => sql`SELECT terminated_at,run_state,run_reason FROM threads WHERE id IN (${branch},${grand})`
+        (sql) => sql`SELECT terminated_at,run_state,run_reason FROM threads WHERE id IN (${branch},${grand})`,
       )
       inspect = () => states.push(read(snapshot))
       const children = yield* Effect.forkScoped(
-        Effect.all([sendMessage(branch, "go"), sendMessage(grand, "go")], { concurrency: 2 })
+        Effect.all([sendMessage(branch, "go"), sendMessage(grand, "go")], { concurrency: 2 }),
       )
       yield* Effect.promise(() => reached.opened)
       const state = yield* stateAtRest(branch)
@@ -640,13 +643,13 @@ it.effect("local descendant cancellations observe the committed cascade before t
       const stamp = (yield* row(branch))?.terminated_at
       // TestClock has never advanced. Waiting for a later control poll to notice this local grandchild is too late.
       expect(states).toEqual(
-        [1, 2].map(() => [1, 2].map(() => ({ terminated_at: stamp, run_state: "idle", run_reason: "aborted" })))
+        [1, 2].map(() => [1, 2].map(() => ({ terminated_at: stamp, run_state: "idle", run_reason: "aborted" }))),
       )
       release.release()
       yield* Fiber.join(children)
     }).pipe(
       Effect.ensuring(Effect.sync(release.release)),
-      Effect.provide(upwardSetup([calls("held"), calls("held")], { tools: { held }, layer: { filename: file } }).layer)
-    )
+      Effect.provide(upwardSetup([calls("held"), calls("held")], { tools: { held }, layer: { filename: file } }).layer),
+    ),
   )
 })

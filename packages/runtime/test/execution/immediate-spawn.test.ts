@@ -63,7 +63,7 @@ const rowsOf = (db: string) =>
     db,
     `SELECT t.id,t.parent_id,s.relationship,s.side,s.thread_name,s.description,
   s.spawn_group_id,t.arguments,t.creation_arguments,t.initialized_at,t.session_turns
-  FROM subagents s JOIN threads t ON t.id=s.reference ORDER BY s.rowid`
+  FROM subagents s JOIN threads t ON t.id=s.reference ORDER BY s.rowid`,
   )
 type Tree = Effect.Success<ReturnType<typeof rowsOf>>
 interface Snapshot {
@@ -98,7 +98,7 @@ const hooksFor = (db: string) => {
         throw new Error("not a direct child")
       }
       const [parent] = await Effect.runPromise(
-        query(db, "SELECT parent_id,initialized_at FROM threads WHERE id=?", [s.threadId])
+        query(db, "SELECT parent_id,initialized_at FROM threads WHERE id=?", [s.threadId]),
       )
       if (parent?.parent_id !== null && parent?.initialized_at !== null) {
         throw new Error("parent start already acknowledged")
@@ -118,7 +118,7 @@ const hooksFor = (db: string) => {
       }
       const status = await previous.setValue("late", "bad").then(
         () => "allowed",
-        (error) => error._tag
+        (error) => error._tag,
       )
       await c.setValue("previous_handle", status)
     },
@@ -140,7 +140,7 @@ const auditBirths = SqlClient.use((sql) =>
     yield* sql`CREATE TRIGGER record_birth AFTER INSERT ON threads BEGIN INSERT INTO births VALUES(NEW.id,NEW.initialized_at); END`
     yield* sql`CREATE TABLE admissions(id TEXT)`
     yield* sql`CREATE TRIGGER record_admission AFTER INSERT ON queue BEGIN INSERT INTO admissions VALUES(NEW.thread_id); END`
-  })
+  }),
 )
 
 function assertShape(owner: string, tree: Tree) {
@@ -195,7 +195,7 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
       const values = yield* plainSelectAt(
         filename,
         ["name", "value", "type", "transfer"],
-        (r) => r.thread_id === thread?.id
+        (r) => r.thread_id === thread?.id,
       )
       expect(values).toStrictEqual(
         Object.entries(expected)
@@ -205,7 +205,7 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
             value,
             type: "secret",
             transfer: 1,
-          }))
+          })),
       )
     }
   })
@@ -229,7 +229,7 @@ function assertHooks(owner: string, tree: Tree, observed: ReturnType<typeof hook
 const normalStarts = (filename: string) =>
   Layer.effect(
     RunStore,
-    RunStore.use((runs) => Effect.succeed({ ...runs, treeObligations: () => Effect.succeed([]) }))
+    RunStore.use((runs) => Effect.succeed({ ...runs, treeObligations: () => Effect.succeed([]) })),
   ).pipe(Layer.provideMerge(storeAt(filename)))
 
 for (const entry of ["root", "manual"] as const) {
@@ -254,7 +254,7 @@ for (const entry of ["root", "manual"] as const) {
           ])
         }).pipe(Effect.provide(makeLayer(project(observed.hooks), { stores: normalStarts(filename) })))
       }).pipe(Effect.timeout("15 seconds")),
-    20_000
+    20_000,
   )
 }
 
@@ -292,7 +292,7 @@ for (const entry of ["root", "manual"] as const) {
           }
         }
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
-    })
+    }),
   )
 }
 
@@ -311,12 +311,12 @@ it.live(
       expect(errors.some((i) => i.message.includes("standardagent-cycles/solo"))).toBe(true)
       expect(
         errors.some(
-          (i) => i.message.includes("standardagent-cycles/first") && i.message.includes("standardagent-cycles/second")
-        )
+          (i) => i.message.includes("standardagent-cycles/first") && i.message.includes("standardagent-cycles/second"),
+        ),
       ).toBe(true)
       expect(code).not.toBe(0)
     }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  30_000
+  30_000,
 )
 
 for (const entry of ["root", "manual"] as const) {
@@ -342,9 +342,9 @@ for (const entry of ["root", "manual"] as const) {
         }
         expect(message).toMatch(/cycl/iu)
       }).pipe(
-        Effect.provide(makeLayer({ ...project(hooksFor(filename).hooks), agents: [hub, cyclic, leaf] }, { filename }))
+        Effect.provide(makeLayer({ ...project(hooksFor(filename).hooks), agents: [hub, cyclic, leaf] }, { filename })),
       )
-    })
+    }),
   )
 }
 
@@ -359,9 +359,9 @@ it.live(
         yield* quiet(id)
         const leaves = yield* query(filename, "SELECT reference FROM subagents WHERE agent='leaf'")
         expect(new Set(leaves.map((r) => r.reference)).size).toBe(3)
-      }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename })))
+      }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename }))),
     ).pipe(Effect.timeout("15 seconds")),
-  20_000
+  20_000,
 )
 
 // The real CLI runs in a separate process. Stop it while its transaction is open, or at its first
@@ -400,7 +400,7 @@ const crashProject = Effect.gen(function* () {
   yield* fs.symlink(fixture("queue"), s.at("queue"))
   yield* fs.writeFileString(
     s.at("defs/agents/agents/manual_owner.ts"),
-    'export default {name:"manual_owner",sideA:{prompt:"lead",stopOnResponse:true,subagents:[{agent:"hub"},{agent:"asker"}]},sideB:{human:true}}'
+    'export default {name:"manual_owner",sideA:{prompt:"lead",stopOnResponse:true,subagents:[{agent:"hub"},{agent:"asker"}]},sideB:{human:true}}',
   )
   const script = (name: string, responses: unknown[]) => fs.writeFileString(s.at(name), JSON.stringify({ responses }))
   yield* script("normal.json", [{ text: "quiet" }])
@@ -415,7 +415,7 @@ const killAt = (s: Effect.Success<typeof crashProject>, cut: "inside" | "start",
     const exit = yield* Effect.forkScoped(child.exit)
     yield* until(
       "SQL cut or CLI completion",
-      Effect.sync(() => child.out.includes(`holding ${cut}`) || !!exit.pollUnsafe())
+      Effect.sync(() => child.out.includes(`holding ${cut}`) || !!exit.pollUnsafe()),
     )
     expect(child.out, [...child.out, ...child.err].join("\n")).toContain(`holding ${cut}`)
     const atCut = yield* rowsOf(s.db)
@@ -450,7 +450,7 @@ for (const entry of ["root", "manual"] as const) {
         expect(yield* query(s.db, "SELECT * FROM thread_env")).toStrictEqual([])
         yield* integrity(s.db)
       }).pipe(Effect.timeout("38 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-    45_000
+    45_000,
   )
 }
 
@@ -460,7 +460,7 @@ const recoveryState = (db: string) =>
     `SELECT t.id,t.parent_id,t.agent_id,t.run_state,t.flow_id,t.initialized_at,t.session_turns,
   (SELECT value FROM kv WHERE thread_id=t.id AND key='starts') AS starts,
   (SELECT count(*) FROM queue WHERE thread_id=t.id) AS queued,
-  (SELECT count(*) FROM messages WHERE thread_id=t.id) AS messages FROM threads t WHERE t.parent_id IS NOT NULL ORDER BY t.id`
+  (SELECT count(*) FROM messages WHERE thread_id=t.id) AS messages FROM threads t WHERE t.parent_id IS NOT NULL ORDER BY t.id`,
   )
 
 it.live(
@@ -506,7 +506,7 @@ it.live(
       }
       yield* integrity(s.db)
     }).pipe(Effect.timeout("48 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  55_000
+  55_000,
 )
 
 it.live(
@@ -553,7 +553,7 @@ it.live(
           const response = yield* invoke(
             id,
             "subagent_create",
-            createCall("responder", "singleton", { topic: request }).arguments
+            createCall("responder", "singleton", { topic: request }).arguments,
           )
           expect(response, response.error).toMatchObject({ status: "success", result: request })
           yield* quiet(id)
@@ -568,11 +568,11 @@ it.live(
         expect(handoff, handoff.error).toMatchObject({ status: "success" })
         expect(yield* query(filename, "SELECT agent_id FROM threads WHERE id=?", [id])).toEqual([{ agent_id: "other" }])
         expect(
-          yield* query(filename, "SELECT reference,agent,spawn_group_id FROM subagents ORDER BY rowid")
+          yield* query(filename, "SELECT reference,agent,spawn_group_id FROM subagents ORDER BY rowid"),
         ).toStrictEqual(original)
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
     }).pipe(Effect.timeout("20 seconds")),
-  25_000
+  25_000,
 )
 
 it.live(
@@ -587,7 +587,7 @@ it.live(
       const fs = yield* FileSystem.FileSystem
       yield* fs.writeFileString(
         s.at("ordinary.json"),
-        JSON.stringify({ responses: [{ toolCalls: [createCall("asker", "one", {})] }, { text: "done" }] })
+        JSON.stringify({ responses: [{ toolCalls: [createCall("asker", "one", {})] }, { text: "done" }] }),
       )
       const args = ["send", String(parent.id), "-m", "create", ...s.flags("ordinary.json")]
       expect(yield* killAt(s, "inside", args, "asker")).toStrictEqual([])
@@ -596,7 +596,7 @@ it.live(
       expect(committed).toMatchObject([{ relationship: "asker", initialized_at: null }])
       expect(yield* rowsOf(s.db)).toStrictEqual(committed)
     }).pipe(Effect.timeout("45 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  50_000
+  50_000,
 )
 
 it.effect("a manual create fences the parent after inserting its immediate descendants", () =>
@@ -613,8 +613,8 @@ it.effect("a manual create fences the parent after inserting its immediate desce
       const problem = yield* Effect.promise(() =>
         caller.invokeTool("subagent_create", createCall("hub", "owner", {}).arguments).then(
           (r) => r.error ?? r.status,
-          (error) => String(error)
-        )
+          (error) => String(error),
+        ),
       )
       expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
       expect(yield* rowsOf(filename)).toStrictEqual([])
@@ -622,8 +622,8 @@ it.effect("a manual create fences the parent after inserting its immediate desce
         expect(yield* query(filename, `SELECT * FROM ${table}`)).toStrictEqual([])
       }
       expect(problem).toMatch(/flow|superseded|expired|authority|execution.*ended|lost the execution/iu)
-    }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename })))
-  )
+    }).pipe(Effect.provide(makeLayer(project(hooksFor(filename).hooks), { filename }))),
+  ),
 )
 
 it.live(
@@ -635,7 +635,7 @@ it.live(
         hook: "after_subagent_created",
         execute: async (s, c) => {
           const [own] = await Effect.runPromise(
-            query(filename, "SELECT initialized_at FROM threads WHERE id=?", [s.threadId])
+            query(filename, "SELECT initialized_at FROM threads WHERE id=?", [s.threadId]),
           )
           await s.setValue("announced", {
             leaf: c.threadId,
@@ -654,7 +654,7 @@ it.live(
             ],
             hooks: [track],
           },
-          { filename }
+          { filename },
         )
       return Effect.gen(function* () {
         const root = yield* Effect.gen(function* () {
@@ -662,7 +662,7 @@ it.live(
           return (yield* createThread("assistant")).id
         }).pipe(Effect.provide(layer(true)))
         expect(
-          yield* query(filename, "SELECT agent_id,initialized_at FROM threads WHERE parent_id IS NOT NULL")
+          yield* query(filename, "SELECT agent_id,initialized_at FROM threads WHERE parent_id IS NOT NULL"),
         ).toEqual([
           { agent_id: "branch", initialized_at: null },
           { agent_id: "leaf", initialized_at: null },
@@ -679,7 +679,7 @@ it.live(
         ])
       })
     }).pipe(Effect.timeout("15 seconds")),
-  20_000
+  20_000,
 )
 
 it.effect("immediate display fields redact the parent's other transfers and the caller's and registry's secrets", () =>
@@ -738,7 +738,7 @@ it.effect("immediate display fields redact the parent's other transfers and the 
         { title: "Member [redacted]", description: "Works on [redacted]", thread_name: "keeper_[redacted]" },
       ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 for (const source of ["only", "transfer", "caller", "registry", "row"] as const) {
@@ -795,7 +795,7 @@ for (const source of ["only", "transfer", "caller", "registry", "row"] as const)
               : { thread_name: "[redacted]", description: "[redacted]" },
           ])
         }).pipe(Effect.provide(makeLayer(setup, { filename })))
-      })
+      }),
   )
 }
 
@@ -840,7 +840,7 @@ for (const required of [false, true]) {
           })
         }
       }).pipe(Effect.provide(makeLayer(setup)))
-    }
+    },
   )
 }
 
@@ -859,7 +859,7 @@ for (const source of ["same-name equality", "same-name substring", "manual run o
         defineAgent({ name, sideA: { prompt, stopOnResponse: true, subagents }, sideB: { human: true } })
       const setup: ExtendedSetup = {
         provider: new ScriptedProvider(
-          manual ? [{ toolCalls: [createCall("holder", "holder", {})] }, { text: "done" }] : []
+          manual ? [{ toolCalls: [createCall("holder", "holder", {})] }, { text: "done" }] : [],
         ),
         side: { stopOnResponse: true, subagents: [{ agent: "holder" }] },
         agents: [
@@ -883,7 +883,7 @@ for (const source of ["same-name equality", "same-name substring", "manual run o
           { thread_name: `${prefix}[redacted]`, description: `${prefix}[redacted]` },
         ])
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
-    })
+    }),
   )
 }
 
@@ -943,7 +943,7 @@ it.effect("an immediate promotion redacts a secret that the parent rotated away 
       const rows = yield* query(filename, "SELECT thread_name,description FROM subagents WHERE relationship='member'")
       expect(rows).toEqual([{ thread_name: "[redacted]", description: "[redacted]" }])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )
 
 // Copilot Thread 3 on PR #70: undeclared instanceEnv() reads and env() reads of secret rows later rotated away must keep
@@ -1002,10 +1002,10 @@ it.effect("an immediate promotion redacts an undeclared instanceEnv credential r
         makeLayer(setup, {
           filename,
           instanceEnv: { UNDECLARED_LABEL: labelCred, UNDECLARED_ABOUT: aboutCred },
-        })
-      )
+        }),
+      ),
     )
-  })
+  }),
 )
 
 // Copilot Thread 4 on PR #70: in a root -> A -> B -> C immediate chain, a text-declared value transferred only into A
@@ -1045,12 +1045,12 @@ it.effect("a deeper immediate descendant redacts a text value transferred only t
       yield* createThread("assistant")
       const rows = yield* query(
         filename,
-        "SELECT relationship,title FROM subagents WHERE relationship IN ('node_b','node_c') ORDER BY rowid"
+        "SELECT relationship,title FROM subagents WHERE relationship IN ('node_b','node_c') ORDER BY rowid",
       )
       expect(rows).toEqual([
         { relationship: "node_b", title: "B [redacted]" },
         { relationship: "node_c", title: "C [redacted]" },
       ])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )

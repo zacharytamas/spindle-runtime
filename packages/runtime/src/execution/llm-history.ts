@@ -30,7 +30,7 @@ export const isDetail = Schema.is(
     text: optionalString,
     data: optionalString,
     format: optionalString,
-  })
+  }),
 )
 const unchanged = (text: string) => text
 
@@ -71,7 +71,7 @@ export function projectPart(part: ContentPart, redact = unchanged): ContentPart 
 
 export function projectDetail(
   { type, text, data, id, format }: ProviderReasoningDetail,
-  redact = unchanged
+  redact = unchanged,
 ): ProviderReasoningDetail {
   return {
     type,
@@ -104,7 +104,7 @@ export const errorContent = (content: string | readonly ErrorPart[]) =>
 const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
 const errorParts = Schema.mutable(Schema.Array(Schema.declare((u): u is ErrorPart => isPart(u) && u.type !== "file")))
 const jsonRecord = Schema.declare(
-  (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string"
+  (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
 )
 const objectText = Schema.declare((u): u is string => typeof u === "string" && Predicate.isObject(parseJson(u)))
 const call = Schema.Struct({
@@ -122,7 +122,7 @@ const message = Schema.Union([
     tool_calls: Schema.optional(Schema.Array(call)),
     reasoning_content: optionalString,
     reasoning_details: Schema.optional(
-      Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u))))
+      Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u)))),
     ),
   }),
   Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: Schema.Union([string, errorParts]) }),

@@ -10,14 +10,14 @@ const flags = ["--dir", dir]
 const setup = setupWithPrefix("spindle-m3b-tree-")
 const scenario = (
   name: string,
-  body: () => Effect.Effect<void, unknown, Layer.Success<typeof PlatformLive> | Scope.Scope>
+  body: () => Effect.Effect<void, unknown, Layer.Success<typeof PlatformLive> | Scope.Scope>,
 ) => it.live(name, () => body().pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)), 40_000)
 const writeScript = (path: string, byModel: Record<string, { responses: readonly unknown[]; repeat?: boolean }>) =>
   FileSystem.FileSystem.use((fs) =>
     fs.writeFileString(
       path,
-      JSON.stringify({ responses: byModel.lead?.responses ?? [{ text: "default reply" }], byModel })
-    )
+      JSON.stringify({ responses: byModel.lead?.responses ?? [{ text: "default reply" }], byModel }),
+    ),
   )
 const call = (name: string, args: Record<string, unknown>) => ({ name, arguments: args })
 const create = (agent: string, name: string) => call("subagent_create", { agent, name, arguments: { topic: name } })
@@ -46,7 +46,7 @@ for (const file of [false, true]) {
             { run_state: "idle" },
           ])
         }
-      })
+      }),
   )
 }
 scenario("decision 5 a lead with no child work returns as soon as its own run settles", () =>
@@ -63,7 +63,7 @@ scenario("decision 5 a lead with no child work returns as soon as its own run se
     ])
     expect(yield* alone.exit, alone.err.join("\n")).toBe(0)
     expect(alone.out.join("\n")).toContain("Lead settled.")
-  })
+  }),
 )
 const siblings = Effect.gen(function* () {
   const scope = yield* setup
@@ -102,10 +102,10 @@ scenario("decision 5 send to the lead waits for a child running in a second proc
           query(
             db,
             "SELECT run_state FROM threads WHERE id=? AND EXISTS (SELECT 1 FROM messages WHERE thread_id=? AND content='quick')",
-            [id, id]
+            [id, id],
           ),
-          (rows) => rows[0]?.run_state === "idle"
-        )
+          (rows) => rows[0]?.run_state === "idle",
+        ),
       )
       // Let several control polls observe the other holder while the addressed thread is idle.
       yield* Effect.sleep("750 millis")
@@ -116,7 +116,7 @@ scenario("decision 5 send to the lead waits for a child running in a second proc
     }
     expect(yield* lead.exit).toBe(0)
     expect(yield* remote.exit).toBe(0)
-  })
+  }),
 )
 scenario("decision 5 send to one child returns while its remotely held sibling still runs", () =>
   Effect.gen(function* () {
@@ -129,7 +129,7 @@ scenario("decision 5 send to one child returns while its remotely held sibling s
       yield* touch(at("release-remote"))
     }
     expect(yield* remote.exit).toBe(0)
-  })
+  }),
 )
 for (const interrupts of [1, 2, 3]) {
   scenario(
@@ -163,19 +163,19 @@ for (const interrupts of [1, 2, 3]) {
                 .split("\n")
                 .filter((l) => l.startsWith("> ")).length >= 2
             )
-          })
+          }),
         )
         expect(yield* entered).toStrictEqual([true, true])
         if (interrupts === 1) {
           yield* query(
             db,
-            `INSERT INTO queue(thread_id,kind,payload,queued_at,wake) SELECT id,'message','{"role":"user","content":"queued for next command"}',0,1 FROM threads WHERE agent_id='asker'`
+            `INSERT INTO queue(thread_id,kind,payload,queued_at,wake) SELECT id,'message','{"role":"user","content":"queued for next command"}',0,1 FROM threads WHERE agent_id='asker'`,
           )
         }
         yield* session.signal("SIGINT")
         yield* until(
           "stop acknowledgement",
-          Effect.sync(() => /stopping.*current operation/iu.test(session.out()))
+          Effect.sync(() => /stopping.*current operation/iu.test(session.out())),
         )
         if (interrupts >= 2) {
           yield* session.signal("SIGINT")
@@ -200,13 +200,13 @@ for (const interrupts of [1, 2, 3]) {
         expect(yield* session.exit).toBe(0)
         expect(yield* query(db, "SELECT id FROM threads WHERE run_state='running'")).toStrictEqual([])
         expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual(
-          Array.from({ length: 2 }, () => ({ run_reason: "aborted_by_user" }))
+          Array.from({ length: 2 }, () => ({ run_reason: "aborted_by_user" })),
         )
         if (interrupts === 1) {
           expect(session.out()).toMatch(/queued work remains on 1 thread/u)
           expect(yield* query(db, "SELECT wake FROM queue WHERE disposition='pending'")).toEqual([{ wake: 1 }])
         }
-      })
+      }),
   )
 }
 scenario("decision 5 chat prints the child's labeled reply before the next prompt", () =>
@@ -221,7 +221,7 @@ scenario("decision 5 chat prints the child's labeled reply before the next promp
     expect(session.out()).toMatch(/\[r1\].*Tidal reply\.[\s\S]*\n> $/u)
     yield* session.end
     expect(yield* session.exit).toBe(0)
-  })
+  }),
 )
 scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wait", () =>
   Effect.gen(function* () {
@@ -239,14 +239,14 @@ scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wa
       yield* run.signal("SIGINT")
       yield* until(
         "stop acknowledgement",
-        Effect.sync(() => /stopping thread/u.test(output()))
+        Effect.sync(() => /stopping thread/u.test(output())),
       )
       yield* touch(at("release-lead"))
       yield* until(
         "the lead to settle",
         Effect.map(query(db, "SELECT run_state FROM threads WHERE parent_id IS NULL"), (rows) =>
-          rows.every((row) => row.run_state !== "running")
-        )
+          rows.every((row) => row.run_state !== "running"),
+        ),
       )
       yield* run.signal("SIGINT")
       yield* until("the child to see the abort", exists(at("tool-aborted-one")))
@@ -259,7 +259,7 @@ scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wa
     expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual([
       { run_reason: "aborted_by_user" },
     ])
-  })
+  }),
 )
 scenario("decision 5 chat prints a child's handler reply that run prints", () =>
   Effect.gen(function* () {
@@ -286,7 +286,7 @@ scenario("decision 5 chat prints a child's handler reply that run prints", () =>
     expect(session.out()).toMatch(handlerReply)
     yield* session.end
     expect(yield* session.exit).toBe(0)
-  })
+  }),
 )
 
 scenario("decision 6 a delivery after the lead's last drain takes another model step in the addressed send flow", () =>
@@ -320,8 +320,8 @@ scenario("decision 6 a delivery after the lead's last drain takes another model 
       yield* until(
         "child to settle",
         Effect.map(query(db, "SELECT run_reason FROM threads WHERE parent_id=?", [id]), (r) =>
-          r.some((c) => c.run_reason === "state_stop_session")
-        )
+          r.some((c) => c.run_reason === "state_stop_session"),
+        ),
       )
       expect(yield* query(db, "SELECT wake FROM queue WHERE thread_id=?", [id])).toEqual([{ wake: 1 }])
     } finally {
@@ -334,10 +334,10 @@ scenario("decision 6 a delivery after the lead's last drain takes another model 
     const replies = yield* query(
       db,
       "SELECT content FROM messages WHERE thread_id=? AND flow_id=? AND role='assistant' AND content IS NOT NULL ORDER BY seq",
-      [id, addressed?.flow_id]
+      [id, addressed?.flow_id],
     )
     expect(replies.map((r) => r.content)).toStrictEqual(["Lead settled.", "Lead settled."])
-  })
+  }),
 )
 scenario(
   "decision 6 sending finish to an idle child in a new process prints and settles its parent's turn before exit",
@@ -379,7 +379,7 @@ scenario(
       expect(yield* query(db, "SELECT run_state FROM threads WHERE id=?", [parent])).toEqual([{ run_state: "idle" }])
       expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [parent])).toStrictEqual([])
       expect(
-        yield* query(db, "SELECT subagent_id FROM messages WHERE thread_id=? AND subagent_id=?", [parent, child?.id])
+        yield* query(db, "SELECT subagent_id FROM messages WHERE thread_id=? AND subagent_id=?", [parent, child?.id]),
       ).toEqual([{ subagent_id: child?.id }])
-    })
+    }),
 )

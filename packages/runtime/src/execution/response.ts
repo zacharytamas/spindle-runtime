@@ -58,12 +58,12 @@ export const reasoningSource = (turn: PromptSideValue) => ({
 export const responseMessage = (
   turn: PromptSideValue,
   response: ModelResponse,
-  calls: readonly ToolCall[]
+  calls: readonly ToolCall[],
 ): NewMessage => {
   const extra = Object.fromEntries(
     [...response.calls.values()].flatMap((call) =>
-      call.extraContent === undefined ? [] : [[call.id, call.extraContent] as const]
-    )
+      call.extraContent === undefined ? [] : [[call.id, call.extraContent] as const],
+    ),
   )
   return {
     role: roleOf(turn.side),
@@ -76,7 +76,7 @@ export const responseMessage = (
               id: call.id,
               type: "function",
               function: { name: call.name, arguments: argumentsOf(call) },
-            }))
+            })),
           ),
     reasoning_content: response.reasoning,
     reasoning_details: response.reasoningDetails === undefined ? null : JSON.stringify(response.reasoningDetails),
@@ -109,8 +109,8 @@ export function observedMessage(message: Message, redact: (text: string) => stri
     copy.reasoning_details = Array.isArray(details)
       ? JSON.stringify(
           details.map((detail) =>
-            isDetail(detail) ? projectDetail(detail, redact) : mapStrings(detail, redact, redact)
-          )
+            isDetail(detail) ? projectDetail(detail, redact) : mapStrings(detail, redact, redact),
+          ),
         )
       : redactJson(message.reasoning_details)
   }
@@ -119,14 +119,14 @@ export function observedMessage(message: Message, redact: (text: string) => stri
     copy.metadata = redactMetadata(metadata, redact, message.tool_status != null)
     if (tool_call_extra !== undefined) {
       const ids = new Set(
-        Array.isArray(calls) ? calls.map((call) => (Predicate.isObject(call) ? call.id : undefined)) : []
+        Array.isArray(calls) ? calls.map((call) => (Predicate.isObject(call) ? call.id : undefined)) : [],
       )
       copy.metadata.tool_call_extra = Predicate.isObject(tool_call_extra)
         ? Object.fromEntries(
             Object.entries(tool_call_extra).map(([id, extra]) => [
               ids.has(id) ? id : redact(id),
               mapStrings(extra, redact, redact),
-            ])
+            ]),
           )
         : mapStrings(tool_call_extra, redact, redact)
     }
@@ -159,8 +159,8 @@ export function observedMessage(message: Message, redact: (text: string) => stri
                   type: call.type,
                   function: { name: call.function.name, arguments: redactJson(call.function.arguments) },
                 }
-              : mapStrings(call, redact, redact)
-          )
+              : mapStrings(call, redact, redact),
+          ),
         )
       : redact(message.tool_calls)
   }
@@ -189,7 +189,7 @@ export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
 export const sessionResult = (
   turn: PromptSideValue,
   calls: readonly ToolCall[],
-  reason: "session_stop" | "session_fail"
+  reason: "session_stop" | "session_fail",
 ) => {
   const binding = turn.config[reason === "session_stop" ? "sessionStop" : "sessionFail"]
   const call = calls.find((call) => call.problem === undefined && call.name === binding?.name)
@@ -207,7 +207,7 @@ export const stopToolOutcome = (
   turn: PromptSideValue,
   calls: readonly ToolCall[],
   results: readonly ToolResult[],
-  redact: (text: string) => string
+  redact: (text: string) => string,
 ) => {
   const index = calls.findIndex((call) => call.name === turn.config.stopTool)
   const call = calls[index]

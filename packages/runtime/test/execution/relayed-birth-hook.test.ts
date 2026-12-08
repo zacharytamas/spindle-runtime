@@ -60,7 +60,7 @@ it.effect("C33: after_subagent_created tracks the child and initializes state it
         },
       },
     },
-    { hooks: [hook], agent: { hooks: ["track"] }, tools: { hold, inspect } }
+    { hooks: [hook], agent: { hooks: ["track"] }, tools: { hold, inspect } },
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")

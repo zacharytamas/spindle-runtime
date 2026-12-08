@@ -50,7 +50,7 @@ for (const boundary of ["message hook", "argument schema"] as const) {
             : child.invokeTool("validate", { note: "late" })
         receipt = call.then(
           (v) => ("id" in v ? "inserted" : (v.error ?? v.status)),
-          (error) => String(error?.message ?? error)
+          (error) => String(error?.message ?? error),
         )
         return ok(await receipt)
       },
@@ -81,8 +81,8 @@ for (const boundary of ["message hook", "argument schema"] as const) {
       Effect.provide(
         makeLayer(withAgentHooks(setup, { asker: ["hold"] }), {
           toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : Duration.seconds(30)),
-        })
-      )
+        }),
+      ),
     )
   })
 }
@@ -109,7 +109,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
       // The caller's own limit ends its link at the same deadline, so the call may reject with HandleExpired (rule C37).
       const outcome = await (await firstChild(s)).invokeTool("reader", {}).then(
         (result) => result.error ?? result.status,
-        (error) => String(error?._tag ?? error)
+        (error) => String(error?._tag ?? error),
       )
       receipt = outcome
       return ok(outcome)
@@ -130,10 +130,10 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
                   entered.release()
                   await finish.opened
                 }),
-                store.getEnv(...args)
+                store.getEnv(...args),
               ),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   const { setup } = treeSetup({}, { tools: { relay, reader } })
   const project = { ...setup, prompts: (setup.prompts ?? []).map((p) => definePrompt({ ...p, tools: [] })) }
@@ -159,8 +159,8 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
     expect(executions).toBe(0)
   }).pipe(
     Effect.provide(
-      makeLayer(project, { stores, toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined) })
-    )
+      makeLayer(project, { stores, toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined) }),
+    ),
   )
 })
 
@@ -197,10 +197,10 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
                   entered.release()
                   await finish.opened
                 }),
-                store.listEnv(...args)
+                store.listEnv(...args),
               ),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { ref, root, own } = yield* family
@@ -224,7 +224,7 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
       makeLayer(treeSetup({}, { tools: { work, relay } }).setup, {
         stores,
         toolTimeout: (name) => (name === "relay" ? Duration.millis(100) : undefined),
-      })
-    )
+      }),
+    ),
   )
 })

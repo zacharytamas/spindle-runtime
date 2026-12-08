@@ -42,11 +42,11 @@ describe("shared storeAt and inMemory layers", () => {
   it("detects a local storeAt or inMemory layer helper", () => {
     expect(
       localSites(
-        "const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename }))))"
-      )
+        "const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename }))))",
+      ),
     ).toStrictEqual(["1:storeAt"])
     expect(
-      localSites('const inMemory = () => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))')
+      localSites('const inMemory = () => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))'),
     ).toStrictEqual(["1:inMemory"])
     expect(localSites('import { inMemory, storeAt } from "#runtime/test/store/contract-fixtures.ts"')).toStrictEqual([])
   })
@@ -67,9 +67,9 @@ describe("shared storeAt and inMemory layers", () => {
             }
             return localSites(source).map((site) => `${relative}:${site}`)
           }),
-        { concurrency: "unbounded" }
+        { concurrency: "unbounded" },
       )
       expect(findings.flat()).toStrictEqual([])
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 })

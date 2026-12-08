@@ -247,7 +247,7 @@ const startCalls = (
   chunk: ProviderStreamChunk,
   hooks: StreamedCalls,
   started: StreamedCall[],
-  watchers: Map<string, (delta: string) => { readonly value: unknown } | undefined>
+  watchers: Map<string, (delta: string) => { readonly value: unknown } | undefined>,
 ) =>
   Effect.gen(function* () {
     const start = (call: StreamedCall, progress: unknown) => {
@@ -294,16 +294,16 @@ const streamResponse = (
   provider: LLMProviderInterface,
   request: ProviderRequest,
   hooks: StreamedCalls | undefined,
-  started: StreamedCall[]
+  started: StreamedCall[],
 ) =>
   Effect.gen(function* () {
     // Start closing the iterator first, but let the failed attempt abort even if return() is still pending.
     const attempt = yield* Effect.acquireRelease(
       Effect.sync(() => new AbortController()),
-      (controller, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.sync(() => controller.abort()))
+      (controller, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.sync(() => controller.abort())),
     )
     const cleanup = yield* Effect.acquireRelease(Scope.make(), (scope, exit) =>
-      Effect.forkDetach(Scope.close(scope, exit), { startImmediately: true })
+      Effect.forkDetach(Scope.close(scope, exit), { startImmediately: true }),
     )
     const scoped = attempt.signal
     const signal = request.signal === undefined ? scoped : AbortSignal.any([request.signal, scoped])
@@ -412,7 +412,7 @@ const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary,
           log.metadataError = "getResponseMetadata did not settle within 30 seconds"
         }
       },
-    })
+    }),
   )
 }
 
@@ -445,8 +445,8 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
             ...(origin === undefined ? {} : { origin }),
             ...(upstream === undefined ? {} : { upstream }),
           }
-        })
-      )
+        }),
+      ),
     )
     const { finish } = response
     log.finishReason = finish.finishReason
@@ -481,7 +481,7 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
     Schedule.while(
       ({ input }) =>
         !context.stopped() &&
-        (input instanceof ResponseRejected || (input instanceof ProviderFailure && input.retryable))
+        (input instanceof ResponseRejected || (input instanceof ProviderFailure && input.retryable)),
     ),
     Schedule.modifyDelay(({ input, duration }) => {
       if (!(input instanceof ProviderFailure)) {
@@ -490,13 +490,13 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
       const delay = input.retryAfter === undefined ? duration : Math.min(input.retryAfter, 60) * 1000
       // A graceful stop wakes the backoff, but lets a request already streaming reach its boundary.
       return Effect.as(Effect.timeoutOption(context.waitForStop, delay), 0)
-    })
+    }),
   )
   return yield* requestOnce.pipe(
     Effect.retry(policy),
     Effect.catchIf(
       (error) => error._tag !== "SetupError" && context.stopped(),
-      () => Effect.undefined
-    )
+      () => Effect.undefined,
+    ),
   )
 })

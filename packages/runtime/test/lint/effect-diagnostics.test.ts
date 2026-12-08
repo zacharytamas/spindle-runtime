@@ -55,11 +55,11 @@ describe("Effect diagnostic suppression ban", () => {
         files,
         (file) =>
           Effect.map(fs.readFileString(file), (source) =>
-            suppressionLines(source).map((line) => `${path.relative(root, file)}:${line}`)
+            suppressionLines(source).map((line) => `${path.relative(root, file)}:${line}`),
           ),
-        { concurrency: "unbounded" }
+        { concurrency: "unbounded" },
       )
       expect(findings.flat()).toStrictEqual([])
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 })

@@ -32,9 +32,9 @@ export const asOpened = <E, R>(stores: Layer.Layer<Stores | SqlClient, E, R>) =>
         MessageStore,
         RunStore,
         FileStore,
-        SubagentStore
+        SubagentStore,
       )(context).pipe(Context.add(SqlClient, blind))
-    })
+    }),
   )
 
 export const claim = { holder: "fixture", flowId: "fixture-flow" }

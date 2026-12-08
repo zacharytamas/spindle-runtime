@@ -36,7 +36,7 @@ it.effect("C44: a message query spanning two snapshots never supplies the expire
               return yield* messages.getMessages(...args)
             }),
         }
-      })
+      }),
     ).pipe(Layer.provideMerge(storeAt(filename)))
     return Effect.gen(function* () {
       const target = yield* ThreadStore.use((s) => s.createThread({ agentId: "asker" }))
@@ -72,7 +72,7 @@ it.effect("C44: a message query spanning two snapshots never supplies the expire
             if (Result.isFailure(change)) {
               expect(change.failure.reason._tag).toBe("LockTimeoutError")
             }
-          })
+          }),
         ).pipe(Effect.provide(SqliteLive({ filename })))
       } finally {
         proceed.release()
@@ -81,7 +81,7 @@ it.effect("C44: a message query spanning two snapshots never supplies the expire
       expect(["done", "HandleExpired"]).toContain(outcome)
       expect(ids).toStrictEqual([])
     }).pipe(Effect.provide(makeLayer(treeSetup().setup, { stores })))
-  })
+  }),
 )
 
 for (const peer of ["second store", "second process"] as const) {
@@ -118,8 +118,8 @@ for (const peer of ["second store", "second process"] as const) {
         const verdict = yield* Effect.result(runs.readGate(guard.id, origin))
         expect(verdict).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
         expect(yield* Effect.promise(() => attempt(() => state.getValue("empty fixture")))).toBe("HandleExpired")
-      }).pipe(Effect.provide(makeLayer(treeSetup().setup, { filename })))
-    )
+      }).pipe(Effect.provide(makeLayer(treeSetup().setup, { filename }))),
+    ),
   )
 }
 
@@ -187,13 +187,13 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
         const sql = yield* SqlClient
         if (member === "next file chunk") {
           yield* Effect.promise(() =>
-            own.writeFile("/fixture", new ArrayBuffer(1024 * 1024 + 1), "application/octet-stream")
+            own.writeFile("/fixture", new ArrayBuffer(1024 * 1024 + 1), "application/octet-stream"),
           )
         }
         const operation = attempt(() =>
           member === "direct getValue"
             ? root.invokeTool("relay", {})
-            : live.injectMessage({ role: "user", content: "public" })
+            : live.injectMessage({ role: "user", content: "public" }),
         )
         try {
           yield* Effect.promise(() => reached(ready, operation, "first successful read"))
@@ -232,6 +232,6 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
         yield* Effect.promise(() => operation)
         expect({ outcome, sawFixture }).toStrictEqual({ outcome: "HandleExpired", sawFixture: false })
       }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }))))
-    }
+    },
   )
 }

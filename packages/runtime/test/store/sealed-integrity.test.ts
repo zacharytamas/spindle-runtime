@@ -72,7 +72,7 @@ describe("authenticated thread_env reads", () => {
           yield* rejectsRow(store.getEnv(id, "TOKEN"), forbidden)
           yield* rejectsRow(store.listEnv(id), forbidden)
         }).pipe(Effect.provide(opened(db, key)))
-      })
+      }),
     )
   }
 
@@ -90,12 +90,12 @@ describe("authenticated thread_env reads", () => {
             db,
             (sql) => sql`UPDATE thread_env
               SET sealed=(SELECT sealed FROM thread_env WHERE thread_id=${id} AND name='TOKEN')
-              WHERE thread_id=${target} AND name=${name}`
+              WHERE thread_id=${target} AND name=${name}`,
           )
           expect((yield* store.getEnv(id, "TOKEN"))?.value).toBe(token)
           yield* rejectsRow(store.getEnv(target, name), [token, key])
         }).pipe(Effect.provide(opened(db, key)))
-      })
+      }),
     )
   }
 })

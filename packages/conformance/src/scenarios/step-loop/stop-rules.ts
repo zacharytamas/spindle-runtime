@@ -37,7 +37,7 @@ export const S17: Scenario = {
     expect(text.requests).toHaveLength(1)
     const chatty = new ScriptedProvider([{ text: "one" }, { text: "two" }, { text: "three" }])
     expect(
-      await runTurn(driver, { provider: chatty, tools, side: { stopOnResponse: false, maxSteps: 2 } }, "hi")
+      await runTurn(driver, { provider: chatty, tools, side: { stopOnResponse: false, maxSteps: 2 } }, "hi"),
     ).toMatchObject({ reason: "max_side_steps", steps: 2 })
     expect(chatty.requests).toHaveLength(2)
   },
@@ -79,7 +79,7 @@ export const S18: Scenario = {
           ["tool", "c_finish"],
           ["tool", "c_note"],
         ])
-      }
+      },
     )
     expect(first.requests).toHaveLength(1)
     const later = new ScriptedProvider([
@@ -116,7 +116,7 @@ export const S18b: Scenario = {
           outcome = await session.send(thread, "go")
           stored = firstToolResult(await session.messages(thread))
         },
-        { instanceEnv: { MARK: "final_su" } }
+        { instanceEnv: { MARK: "final_su" } },
       )
       return { value: outcome?.stopTool?.value, content: stored?.content }
     }
@@ -147,7 +147,7 @@ export const S18c: Scenario = {
         const stored = firstToolResult(await session.messages(thread))
         expect(stored?.tool_status).toBe("error")
         expect(outcome.stopTool).toMatchObject({ status: stored?.tool_status, value: "done" })
-      }
+      },
     )
   },
 }
@@ -205,7 +205,7 @@ export const S19: Scenario = {
       async (session, thread) => {
         expect(await session.send(thread, "first")).toMatchObject({ reason: "max_side_steps", steps: 1 })
         expect(await session.send(thread, "second")).toMatchObject({ reason: "max_side_steps", steps: 1 })
-      }
+      },
     )
     expect(reversed.requests).toHaveLength(2)
     expect(probes).toEqual([

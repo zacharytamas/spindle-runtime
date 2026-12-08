@@ -46,11 +46,11 @@ const receiptSet = (thread: Thread) =>
     const caller = yield* store.createThread({ agentId: "assistant" })
     const authority = yield* cross(
       { threadId: caller.id, origin: external, secrets: new Set(), names: new Set(), chain: [] },
-      yield* store.getThread(thread.id)
+      yield* store.getThread(thread.id),
     )
     const full = yield* synchronously(
       authority,
-      RunStore.use((runs) => runs.fullSet(originOf(authority)))
+      RunStore.use((runs) => runs.fullSet(originOf(authority))),
     )
     return [...full].sort()
   })
@@ -82,7 +82,7 @@ describe("stored alias identities", () => {
           const aliased = yield* receiptSet(yield* handedOff("/recipient", "/assistant"))
           expect(aliased).toContain(entryOnly)
           expect(aliased).toStrictEqual(handoff)
-        })
-      )
+        }),
+      ),
   )
 })

@@ -32,7 +32,7 @@ it.effect(
         const before = [...s.children]
         const created = await s.invokeTool(
           "subagent_create",
-          createCall("work_notes", "journal", { purpose: "experiment" }).arguments
+          createCall("work_notes", "journal", { purpose: "experiment" }).arguments,
         )
         return ok(JSON.stringify({ before, after: s.children, created }))
       },
@@ -63,7 +63,7 @@ it.effect(
       })
       expect(child?.spawnGroupId).toBeUndefined()
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("rule 26 handles navigate direct parent and child edges only and have no execution", () => {
@@ -73,7 +73,7 @@ it.effect("rule 26 handles navigate direct parent and child edges only and have 
     agents: (base.agents ?? []).map((agent) =>
       agent.name === "asker"
         ? defineAgent({ ...agent, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } })
-        : agent
+        : agent,
     ),
   })
   return Effect.gen(function* () {
@@ -128,13 +128,13 @@ it.effect(
             role: "user",
             content: "attachment",
             attachments: [{ name: "inline.txt", mimeType: "text/plain", data: "YQ==" }],
-          })
+          }),
         ).rejects.toThrow()
       })
       yield* settled(ref)
       yield* settled(id)
       const down = (yield* storedMessages(ref)).messages.filter((m) =>
-        ["down", "queued", "attachment"].includes(m.content ?? "")
+        ["down", "queued", "attachment"].includes(m.content ?? ""),
       )
       expect(down).toMatchObject([
         { role: "user", content: "down", metadata: { forwarded_from: id } },
@@ -147,9 +147,9 @@ it.effect(
       })
       yield* RunStore.use((s) => s.terminate(ref, external))
       yield* Effect.promise(() =>
-        expect(child.setValue("relayed", "too late")).rejects.toMatchObject({ _tag: "ThreadTerminated" })
+        expect(child.setValue("relayed", "too late")).rejects.toMatchObject({ _tag: "ThreadTerminated" }),
       )
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect(
@@ -171,7 +171,7 @@ it.effect(
     })
     const { layer } = treeSetup(
       { byModel: { asker: { responses: [{ text: "ready" }, { text: "taken" }] } } },
-      { hooks: [hook], agent: { hooks: ["relay"] } }
+      { hooks: [hook], agent: { hooks: ["relay"] } },
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -186,10 +186,10 @@ it.effect(
       const target = yield* stateAtRest(ref)
       expect(yield* Effect.promise(() => target.getValue("too_late"))).toBeNull()
       expect((yield* storedMessages(ref)).messages.filter((m) => m.content === "admitted before expiry")).toMatchObject(
-        [{ role: "user", metadata: { forwarded_from: id } }]
+        [{ role: "user", metadata: { forwarded_from: id } }],
       )
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("rule 27 a parent flow lost during a relayed write refuses the write with HandleExpired", () => {
@@ -215,7 +215,7 @@ it.effect("rule 27 a parent flow lost during a relayed write refuses the write w
   })
   const { layer } = treeSetup(
     { byModel: { lead: { responses: [{ toolCalls: [call("writer")] }] } } },
-    { tools: { writer } }
+    { tools: { writer } },
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -244,7 +244,7 @@ it.effect("C24: subagent_create through a child handle registers and starts a gr
     agents: (base.setup.agents ?? []).map((agent) =>
       agent.name === "asker"
         ? defineAgent({ ...agent, sideA: { prompt: "asker", subagents: [{ agent: "researcher" }] } })
-        : agent
+        : agent,
     ),
   })
   return Effect.gen(function* () {
@@ -257,7 +257,7 @@ it.effect("C24: subagent_create through a child handle registers and starts a gr
         agent: "researcher",
         name: "g",
         arguments: { topic: "hold" },
-      })
+      }),
     )
     expect(result, result.error).toMatchObject({ status: "success" })
     const grand = JSON.parse(result.result ?? "{}").reference
@@ -334,7 +334,7 @@ it.effect(
           r.messages
             .filter((m) => m.role === "system")
             .map((m) => m.content)
-            .join(" ")
+            .join(" "),
         )
       expect(system("researcher")).toStrictEqual([
         expect.stringContaining("A=tides included=tides"),
@@ -348,7 +348,7 @@ it.effect(
       const root = yield* stateAtRest(id)
       expect((yield* Effect.promise(() => childHandle(root, child))).arguments).toStrictEqual(args)
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("rule 30 projects creation arguments into side B and included prompts without a side B schema", () => {
@@ -398,7 +398,7 @@ it.effect("rule 30 projects creation arguments into side B and included prompts 
       requests[1]?.messages
         .filter((m) => m.role === "system")
         .map((m) => m.content)
-        .join(" ")
+        .join(" "),
     ).toContain("B=tides included=tides")
   }).pipe(Effect.provide(layer))
 })
@@ -414,7 +414,7 @@ it.effect("rules 29 and 30 a nested prompt tool inside a child renders only its 
     ...base.setup,
     prompts: [
       ...(base.setup.prompts ?? []).map((prompt) =>
-        prompt.name === "researcher" ? definePrompt({ ...prompt, tools: ["nested"] }) : prompt
+        prompt.name === "researcher" ? definePrompt({ ...prompt, tools: ["nested"] }) : prompt,
       ),
       definePrompt({
         name: "nested",
@@ -468,7 +468,7 @@ it.effect("rule 23 an upward queueMessage stores the runtime's child reference a
       metadata: { subagent_id: ref },
     })
     expect(messages.find((m) => m.content === "own queued")).toMatchObject({ subagent_id: null })
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("rule 24 every message a caller or a hook receives carries the projection as of that read", () => {
@@ -515,7 +515,7 @@ it.effect("rule 24 every message a caller or a hook receives carries the project
         },
       },
     },
-    { tools: { observe }, hooks: [tag, record], agent: { hooks: ["tag", "record"] } }
+    { tools: { observe }, hooks: [tag, record], agent: { hooks: ["tag", "record"] } },
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -558,7 +558,7 @@ it.effect("C24: invoking a handoff through a child handle changes the stored age
     ],
     prompts: [
       ...(base.setup.prompts ?? []).map((prompt) =>
-        prompt.name === "asker" ? definePrompt({ ...prompt, tools: ["phase_worker"] }) : prompt
+        prompt.name === "asker" ? definePrompt({ ...prompt, tools: ["phase_worker"] }) : prompt,
       ),
       definePrompt({
         name: "phase",
@@ -575,7 +575,7 @@ it.effect("C24: invoking a handoff through a child handle changes the stored age
     yield* settled(ref)
     const root = yield* stateAtRest(id)
     const result = yield* Effect.promise(async () =>
-      (await childHandle(root, ref)).invokeTool("phase_worker", { phase: "next" })
+      (await childHandle(root, ref)).invokeTool("phase_worker", { phase: "next" }),
     )
     expect(result, result.error).toMatchObject({ status: "success" })
     expect(yield* row(ref)).toMatchObject({ agent_id: "phase_worker", arguments: JSON.stringify({ phase: "next" }) })
@@ -596,11 +596,11 @@ it.effect(
               Effect.tap(() =>
                 Effect.sync(() => {
                   completed++
-                })
-              )
+                }),
+              ),
             ),
-        })
-      )
+        }),
+      ),
     )
     const stores = Layer.provideMerge(observed, inMemory)
     return Effect.gen(function* () {
@@ -621,15 +621,15 @@ it.effect(
           Effect.promise(async () => {
             entered.release()
             await leave.opened
-          })
-        )
+          }),
+        ),
       )
       yield* Effect.promise(() => entered.opened)
       try {
         expect(cached.children).toBe(snapshot)
         for (const state of [local, remote]) {
           expect(() => state.children).toThrow(
-            expect.objectContaining({ _tag: "StoreBusy", code: "store_busy", member: "children" })
+            expect.objectContaining({ _tag: "StoreBusy", code: "store_busy", member: "children" }),
           )
         }
       } finally {
@@ -643,5 +643,5 @@ it.effect(
       }
       expect(completed).toBe(initial + 2)
     }).pipe(Effect.provide(makeLayer(treeSetup().setup, { stores })))
-  }
+  },
 )

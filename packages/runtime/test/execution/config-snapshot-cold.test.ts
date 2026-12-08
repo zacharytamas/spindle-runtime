@@ -92,7 +92,7 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
         names: new Set(),
         chain: others.map((t) => ({ threadId: t.id, origin: external })),
       },
-      removed
+      removed,
     )
     const store = yield* ThreadStore
     const origin = originOf(authority)
@@ -109,9 +109,9 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
             Effect.tap(fullSet(sql), (values) =>
               Effect.sync(() => {
                 classified = [...values].sort()
-              })
+              }),
             ),
-        })
+        }),
       )
       expect(resolve.mock.calls.filter(([kind]) => kind === "prompt" || kind === "model")).toStrictEqual([])
     } finally {
@@ -128,7 +128,7 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
         "row-recipient-alone",
         "row-recipient-assistant",
         "row-recipient-other",
-      ].sort()
+      ].sort(),
     )
   })
 
@@ -140,7 +140,7 @@ for (const entry of entries) {
         const prior = yield* Effect.provide(persisted, database)
         const births: string[] = []
         const config = ConfigProvider.make((path) =>
-          path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined
+          path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
         )
         yield* fromRegistry(
           entry,
@@ -152,9 +152,9 @@ for (const entry of entries) {
             const root = yield* createThread("assistant")
             expect(births).toStrictEqual([root.id])
           }),
-          Layer.succeedContext(database)
+          Layer.succeedContext(database),
         )
-      })
+      }),
     )
   })
 }

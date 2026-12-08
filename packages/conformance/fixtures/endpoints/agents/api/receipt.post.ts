@@ -6,5 +6,5 @@ export default defineThreadEndpoint(
       status: 422,
       headers: { "content-type": "application/x-fixture", "x-package": "receipt" },
     }),
-  { access: "public" }
+  { access: "public" },
 )

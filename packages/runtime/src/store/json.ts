@@ -78,8 +78,8 @@ export const toJson = (value: unknown): string | NotJson => {
             items.push(
               write(
                 read(path, () => value[index]),
-                `${path}[${index}]`
-              )
+                `${path}[${index}]`,
+              ),
             )
           }
           text = `[${items.join(",")}]`

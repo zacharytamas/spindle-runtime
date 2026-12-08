@@ -82,7 +82,7 @@ export const H22: Scenario = {
         expect(stored[1]?.metadata).toEqual({ m: "[redacted]" })
         expect(stored[2]?.metadata).toEqual({ by: "[redacted]" })
       },
-      { instanceEnv: { MARK: marker } }
+      { instanceEnv: { MARK: marker } },
     )
     const leak = defineHook({
       hook: "after_system_message",
@@ -98,7 +98,7 @@ export const H22: Scenario = {
         expect(outcome.reason).toBe("stop_on_response")
         expect(JSON.stringify(outcome)).not.toContain(marker)
       },
-      { instanceEnv: { MARK: marker } }
+      { instanceEnv: { MARK: marker } },
     )
     expect(masked.requests).toHaveLength(1)
     expect(masked.requests[0]?.messages[0]).toEqual({ role: "system", content: "You are a test assistant. [redacted]" })
@@ -164,7 +164,7 @@ export const H22b: Scenario = {
           "done",
         ])
       },
-      { instanceEnv: instance }
+      { instanceEnv: instance },
     )
     for (const secret of Object.values(instance)) {
       expect(holding(provider.requests, secret)).toEqual([])
@@ -235,7 +235,7 @@ export const H22c: Scenario = {
           expect([refusal, ...session.logs()].join("\n")).not.toContain(value)
         }
       },
-      { instanceEnv: instance }
+      { instanceEnv: instance },
     )
   },
 }
@@ -262,7 +262,7 @@ export const H22d: Scenario = {
         expect(outcome.reason).toBe("stop_on_response")
         expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "[redacted]" })
       },
-      { instanceEnv: { LATE: marker } }
+      { instanceEnv: { LATE: marker } },
     )
   },
 }

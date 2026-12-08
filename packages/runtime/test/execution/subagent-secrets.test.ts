@@ -40,8 +40,8 @@ const tokenOf = (ref: string) =>
         const [row] = rows
         expect.assert(row)
         return row.value
-      }
-    )
+      },
+    ),
   )
 const clean = (parent: string, ref: string, token: string) =>
   Effect.gen(function* () {
@@ -67,7 +67,7 @@ it.effect(
         () => calls("signal", { notify: token, status: token }),
         () => calls("signal", { stop: { notifyParent: token, result: token, status: `label ${token}` } }),
       ],
-      { hooks: [keeper], child: { hooks: ["learn"], maxSessionTurns: 1 } }
+      { hooks: [keeper], child: { hooks: ["learn"], maxSessionTurns: 1 } },
     )
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -87,8 +87,8 @@ it.effect(
             delivery(
               ref,
               resultText(ref, "[redacted]") +
-                "\n\nSpindle did not copy /[redacted], because /[redacted] does not exist."
-            )
+                "\n\nSpindle did not copy /[redacted], because /[redacted] does not exist.",
+            ),
           )
         }
         if (kind === "error") {
@@ -97,9 +97,9 @@ it.effect(
             delivery(
               ref,
               expect.stringMatching(
-                new RegExp(`^Subagent \\(reference: ${ref}\\) failed:[\\s\\S]*provider \\[redacted\\]$`, "u")
-              )
-            )
+                new RegExp(`^Subagent \\(reference: ${ref}\\) failed:[\\s\\S]*provider \\[redacted\\]$`, "u"),
+              ),
+            ),
           )
         }
         if (kind === "limit") {
@@ -116,7 +116,7 @@ it.effect(
           expected.push(
             delivery(ref, "[redacted]"),
             delivery(ref, "[redacted]"),
-            delivery(ref, resultText(ref, "[redacted]"))
+            delivery(ref, resultText(ref, "[redacted]")),
           )
         }
         yield* clean(parent.id, ref, token)
@@ -126,7 +126,7 @@ it.effect(
         yield* clean(parent.id, ref, token)
       }
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("rule 43 and decision 7 a failed start redacts a hook id known as a secret only to its child", () => {
@@ -151,7 +151,7 @@ it.effect("rule 43 and decision 7 a failed start redacts a hook id known as a se
     yield* verifyDelivery(parent, [
       delivery(
         ref,
-        `Subagent (reference: ${ref}) failed to start:\n\nHook [redacted] (after_thread_created) threw an error, so Spindle did not make the change`
+        `Subagent (reference: ${ref}) failed to start:\n\nHook [redacted] (after_thread_created) threw an error, so Spindle did not make the change`,
       ),
     ])
     yield* clean(parent.id, ref, name)
@@ -204,7 +204,7 @@ it.live(
         yield* Effect.promise(() => entered.opened)
         try {
           expect(
-            (yield* storedMessages(child)).messages.some((m) => m.role === "assistant" && m.content === token)
+            (yield* storedMessages(child)).messages.some((m) => m.role === "assistant" && m.content === token),
           ).toBe(true)
           const peer = yield* spindle(dir, ["recover", child, "--force", "--db", db])
           expect(yield* peer.exit, peer.err.join("\n")).toBe(0)
@@ -218,7 +218,7 @@ it.live(
         yield* clean(parent.id, child, token)
       }).pipe(Effect.provide(env.layer))
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  35_000
+  35_000,
 )
 
 it.live(
@@ -244,7 +244,7 @@ it.live(
               responses: [{ text: "parent read the result" }],
               repeat: true,
               byModel: { drafter: { responses: [response] } },
-            })
+            }),
           )
           const proc = yield* spindle(dir, [
             "send",
@@ -262,7 +262,7 @@ it.live(
           if (stage === "draft") {
             expect(yield* tokenOf(child)).toBe(token)
             expect(
-              (yield* storedMessages(child)).messages.some((m) => m.role === "assistant" && m.content === token)
+              (yield* storedMessages(child)).messages.some((m) => m.role === "assistant" && m.content === token),
             ).toBe(true)
             expect(yield* row(child)).toMatchObject({ run_state: "idle", session_turns: 1 })
             const rotated = yield* sealedFor(sql, child, "TOKEN", crypto.randomUUID())
@@ -276,7 +276,7 @@ it.live(
         yield* clean(id, child, token)
       }).pipe(Effect.provide(storeAt(db)))
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  35_000
+  35_000,
 )
 
 it.effect("rule 44 notifications and closes retain the originating reference for every child", () => {
@@ -308,7 +308,7 @@ it.effect(
     })
     const env = upwardSetup(
       [calls("hold"), calls("update_status", { status: sample }), calls("finish", { result: sample })],
-      { tools: { hold } }
+      { tools: { hold } },
     )
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -342,7 +342,7 @@ it.effect(
         yield* clean(parent.id, ref, sample)
       }
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("fix round 2 item 1 a direct close redacts a value whose name the child's own tool declares secret", () => {

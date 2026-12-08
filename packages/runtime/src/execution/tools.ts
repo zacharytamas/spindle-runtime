@@ -79,7 +79,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     entry: ToolEntry | undefined,
     args: Record<string, unknown>,
     caller: Message,
-    deadline?: bigint
+    deadline?: bigint,
   ) => Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>
   readonly secrets: Secrets
   readonly deadlineNanos?: bigint | undefined
@@ -99,7 +99,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     callback: Callback,
     writeCall: WriteContext["call"],
     secrets?: Secrets,
-    callerMessage?: Message
+    callerMessage?: Message,
   ) => ThreadState
 }
 
@@ -176,7 +176,7 @@ const toolSecrets = (tool: Loaded<FunctionTool> | Loaded<PromptDefinition>, secr
 export const learnToolVariables = Effect.fnUntraced(function* (
   scope: EnvScope,
   tool: Loaded<FunctionTool> | Loaded<PromptDefinition>,
-  secrets: Secrets
+  secrets: Secrets,
 ) {
   const local = toolSecrets(tool, secrets)
   for (const variable of tool.value.variables ?? []) {
@@ -221,14 +221,14 @@ class PreparationTimedOut extends Data.TaggedError("PreparationTimedOut")<{ read
 const preparing = <A, E, R>(
   context: Pick<ToolContext, "deadlineNanos">,
   name: string,
-  effect: Effect.Effect<A, E, R>
+  effect: Effect.Effect<A, E, R>,
 ) =>
   context.deadlineNanos === undefined
     ? effect
     : new Callback(context.deadlineNanos).within(
         effect,
         Duration.infinity,
-        () => new PreparationTimedOut({ tool: name })
+        () => new PreparationTimedOut({ tool: name }),
       )
 
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
@@ -239,7 +239,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
   entry: ToolEntry | undefined,
   input: unknown,
   onExecute?: () => void,
-  writeCall?: WriteContext["call"]
+  writeCall?: WriteContext["call"],
 ) {
   if (context.generation !== context.execution.turns.generation) {
     return undefined
@@ -282,8 +282,8 @@ export const executeTool = Effect.fn("executeTool")(function* (
         const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
         const missing = yield* missingVariable(tool, scope, localSecrets)
         return { localSecrets, missing }
-      })
-    )
+      }),
+    ),
   )
   if (Result.isFailure(setup)) {
     if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") {
@@ -318,7 +318,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     const parsed = yield* Effect.result(
       timeout === undefined && context.deadlineNanos === undefined
         ? parsing
-        : validator.within(parsing, timeout ?? Duration.infinity, timeoutMessage, context.scope)
+        : validator.within(parsing, timeout ?? Duration.infinity, timeoutMessage, context.scope),
     )
     active = new Callback(validator.deadlineNanos)
     if (Result.isFailure(parsed)) {
@@ -363,7 +363,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
         return result && { originalStatus: result.status, result: materializeResult(result) }
       },
       catch: describe,
-    })
+    }),
   )
   if (callback.pastDeadline) {
     return toolFailure(timeoutMessage())
@@ -374,7 +374,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
   const result = read.success
   if (result === undefined) {
     return toolFailure(
-      `Tool ${name} returned a value that is not a ToolResult. A tool returns an object with status "success" or "error".`
+      `Tool ${name} returned a value that is not a ToolResult. A tool returns an object with status "success" or "error".`,
     )
   }
   return result
@@ -407,7 +407,7 @@ const lifecycle = (name: string, caller: LifecycleTool["caller"]): LifecycleTool
 const modelLifecycle = (context: ToolContext<PromptSideValue>, name: string) =>
   isLifecycleName(name)
     ? Effect.map(context.subagents.modelView(context.turn, context.execution, context.secrets), (view) =>
-        view.length > 0 ? lifecycle(name, "model") : undefined
+        view.length > 0 ? lifecycle(name, "model") : undefined,
       )
     : Effect.undefined
 
@@ -423,7 +423,7 @@ export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolCont
   if (exposed === undefined) {
     const offered = [...context.turn.tools.keys()]
     return toolFailure(
-      `The model called ${call.name}, which prompt ${context.turn.prompt.qualifiedName} does not offer.${offered.length === 0 ? "" : ` It offers ${offered.join(", ")}.`}`
+      `The model called ${call.name}, which prompt ${context.turn.prompt.qualifiedName} does not offer.${offered.length === 0 ? "" : ` It offers ${offered.join(", ")}.`}`,
     )
   }
   return yield* executeTool(context, exposed.tool, exposed.entry, call.arguments)
@@ -437,7 +437,7 @@ export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolCont
 const outsideUses = Effect.fnUntraced(function* (
   caller: Loaded<FunctionTool>,
   name: string,
-  target: Loaded<unknown> | LifecycleTool | undefined
+  target: Loaded<unknown> | LifecycleTool | undefined,
 ) {
   const { uses } = caller.value
   if (uses === undefined || uses === null) {
@@ -464,7 +464,7 @@ export const queueTarget = Effect.fn("queueTarget")(function* (
   name: string,
   threadId: string,
   source?: ToolEnvironment["agent"],
-  declares = false
+  declares = false,
 ) {
   const runtimeTool = declares ? lifecycle(name, "code") : undefined
   const target = runtimeTool ?? (yield* lookupCallable(name, from))
@@ -494,7 +494,7 @@ export const callTarget = Effect.fnUntraced(function* (
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
   name: string,
-  declares: boolean
+  declares: boolean,
 ) {
   const target = (declares ? lifecycle(name, "code") : undefined) ?? (yield* lookupCallable(name, from))
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
@@ -515,11 +515,11 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
   name: string,
   input: unknown,
   onExecute: () => void,
-  writeCall?: WriteContext["call"]
+  writeCall?: WriteContext["call"],
 ) {
   const declares = context.subagents.declares(context.turn, context.execution)
   const resolved = yield* preparing(context, name, callTarget(caller, from, name, declares)).pipe(
-    Effect.catchTag("PreparationTimedOut", (late) => Effect.succeed(Result.fail(late.message)))
+    Effect.catchTag("PreparationTimedOut", (late) => Effect.succeed(Result.fail(late.message))),
   )
   if (Result.isFailure(resolved)) {
     return failed(resolved.failure)
@@ -646,7 +646,7 @@ const withoutFiles = <M extends NewMessage>(
   { message, pending }: { readonly message: M; readonly pending: readonly PendingFile[] },
   reason: string,
   names: readonly string[] = pending.map((file) => file.name),
-  noun: "new file" | "attachment" = "new file"
+  noun: "new file" | "attachment" = "new file",
 ): { readonly message: M; readonly pending: readonly PendingFile[] } => {
   const paths = new Set<string>(pending.map((file) => file.path))
   const refs = (message.attachments ?? []).filter((ref) => !paths.has(ref.path))
@@ -670,7 +670,7 @@ export const refusedResult = <M extends NewMessage>(
   message: M,
   pending: readonly PendingFile[],
   error: FileRefused,
-  redact: (text: string) => string
+  redact: (text: string) => string,
 ): M | undefined => {
   const paths = new Set<string>(pending.map((file) => file.path))
   const dropped = new Map<string, string>()

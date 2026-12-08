@@ -9,12 +9,12 @@ import { appLayer, body, failed, json, open } from "#runtime/test/server/app.ts"
 const invoked = (id: string) => ThreadStore.use((s) => s.getValue(id, "invoked"))
 const runState = (id: string) =>
   SqlClient.use((sql) =>
-    Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state)
+    Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state),
   )
 const streamRequest = (
   url: string,
   pull: (c: ReadableStreamDefaultController<Uint8Array>) => void,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
 ) => {
   const init = {
     method: "POST",
@@ -45,7 +45,7 @@ describe("request intake", () => {
                 c.close()
               }
             },
-            declared ? { "content-length": "5" } : {}
+            declared ? { "content-length": "5" } : {},
           )
           const r = yield* Effect.promise(() => app.handle(req))
           expect([r.status, yield* json(r), yield* invoked(app.id), pulls]).toStrictEqual([
@@ -54,7 +54,7 @@ describe("request intake", () => {
             null,
             declared ? 0 : 2,
           ])
-        }).pipe(Effect.provide(appLayer()))
+        }).pipe(Effect.provide(appLayer())),
     )
   }
 
@@ -69,15 +69,15 @@ describe("request intake", () => {
               c.enqueue(new Uint8Array([1]))
             }
             sent = true
-          })
-        )
+          }),
+        ),
       )
       expect([r.status, yield* json(r), yield* invoked(app.id)]).toStrictEqual([
         408,
         body("body_timeout", "Request body timed out."),
         null,
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -95,7 +95,7 @@ describe("accepted request bodies", () => {
         { bytes: [0, 255, 128, 1], method: "POST", header: "opaque" },
         true,
       ])
-    }).pipe(Effect.provide(appLayer()))
+    }).pipe(Effect.provide(appLayer())),
   )
 })
 
@@ -121,9 +121,9 @@ describe("request ownership", () => {
             "fixed late rejection log",
             Effect.sync(() =>
               logs.some((line) =>
-                ["GET /fault/[]", app.id, "status 504", "late_endpoint_rejection"].every((s) => line.includes(s))
-              )
-            )
+                ["GET /fault/[]", app.id, "status 504", "late_endpoint_rejection"].every((s) => line.includes(s)),
+              ),
+            ),
           )
         }
         const next = yield* app.call("public")
@@ -150,7 +150,7 @@ describe("request ownership", () => {
       yield* touch(at("release"))
       yield* until(
         "the late line",
-        Effect.sync(() => logs.some((line) => line.includes("late_endpoint_rejection")))
+        Effect.sync(() => logs.some((line) => line.includes("late_endpoint_rejection"))),
       )
       const line = logs.find((line) => line.includes("late_endpoint_rejection")) ?? ""
       expect([line.includes(`GET /fault/[] thread ${app.id} disconnected`), line.includes("status")]).toStrictEqual([
@@ -188,7 +188,7 @@ describe("request ownership", () => {
           cancelled = yield* exists(at("cancelled"))
         }
         expect(cancelled).toBe(true)
-      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer())),
     )
   }
 
@@ -202,7 +202,7 @@ describe("request ownership", () => {
         expect([r.status, yield* json(r)]).toStrictEqual([500, failed])
       }
       const line = logs.find((line) =>
-        ["GET /fault/[]", app.id, "500", "endpoint_failed"].every((s) => line.includes(s))
+        ["GET /fault/[]", app.id, "500", "endpoint_failed"].every((s) => line.includes(s)),
       )
       expect(line).toBeDefined()
       expect(logs.join("\n")).not.toContain(marker)
@@ -238,7 +238,7 @@ describe("request ownership", () => {
         expect({ state, released: yield* exists(at("tool-release")) }).toStrictEqual({ state: "idle", released: false })
         yield* touch(at("tool-release"))
         yield* until("the tool to finish", exists(at("tool-done")))
-      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer())),
     )
   }
 })

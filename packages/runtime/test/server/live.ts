@@ -24,7 +24,7 @@ export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] 
     cli.err.map((line) => /^spindle: listening (http:\/\/127\.0\.0\.1:\d+)$/u.exec(line)?.[1]).find(Boolean)
   yield* until(
     "the ephemeral listening address or process exit",
-    Effect.sync(() => address() !== undefined || exited.pollUnsafe() !== undefined)
+    Effect.sync(() => address() !== undefined || exited.pollUnsafe() !== undefined),
   )
   const url = address()
   expect.assert(url, cli.err.join("\n"))

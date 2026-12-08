@@ -90,7 +90,7 @@ export const S29: Scenario = {
           const rejected = (load: Promise<unknown>) =>
             load.then(
               () => "resolved",
-              (error: Error) => error.message
+              (error: Error) => error.message,
             )
           report = {
             model: model.model,
@@ -297,7 +297,7 @@ export const S32: Scenario = {
             type: await state.envType("REGION"),
             missing: await state.env("NOPE").then(
               () => "resolved",
-              () => "rejected"
+              () => "rejected",
             ),
             invoked: await state.invokeTool("helper", { n: 21 }),
             invalid: await state.invokeTool("helper", { n: "x" }),
@@ -336,7 +336,7 @@ export const S32: Scenario = {
         await session.send(thread, "go")
         otherLevel = (await session.messages(thread)).find((m) => m.tool_call_id === "c_other")?.content
       },
-      { instanceEnv: { REGION: "instance-region", SOURCE: "instance" } }
+      { instanceEnv: { REGION: "instance-region", SOURCE: "instance" } },
     )
     expect(report).toMatchObject({
       region: "agent-region",
@@ -389,7 +389,7 @@ export const S32b: Scenario = {
           PROMPT_AND_INSTANCE: "from instance",
           ONLY_INSTANCE: "from instance",
         },
-      }
+      },
     )
     expect(resolved).toEqual(["from agent", "from prompt", "from instance"])
   },

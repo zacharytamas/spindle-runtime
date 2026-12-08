@@ -157,7 +157,7 @@ export const H21: Scenario = {
       ["tool_call_done", undefined],
     ]
     const hooks = positions.map(([name, give]) =>
-      defineHook({ hook: name as "tool_call_done", id: `every_${name}`, execute: record(name, give) as never })
+      defineHook({ hook: name as "tool_call_done", id: `every_${name}`, execute: record(name, give) as never }),
     )
     const tools = {
       edit: defineTool({

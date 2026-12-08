@@ -51,7 +51,7 @@ it.effect("C23: create and update hooks see redacted snapshots and the insert ke
         const pending = live.injectMessage(draft)
         draft.content = draft.metadata.note = "reused"
         return { pending }
-      })
+      }),
     )
     const message = yield* Effect.promise(() => created.pending)
     expect(message).toMatchObject({
@@ -65,7 +65,7 @@ it.effect("C23: create and update hooks see redacted snapshots and the insert ke
         const pending = live.updateMessage(message.id, patch)
         patch.content = patch.metadata.edit = "reused"
         return { pending }
-      })
+      }),
     )
     yield* Effect.promise(() => patched.pending)
     expect(seen).toMatchObject([
@@ -145,7 +145,7 @@ it.effect("C19: only a post-termination handle can inject and refused writes run
       for (const h of [live, fresh]) {
         others.push(
           await attempt(() => h.updateMessage(msg.id, { content: "changed" })),
-          await attempt(() => h.deleteMessage(msg.id))
+          await attempt(() => h.deleteMessage(msg.id)),
         )
       }
       expect({ old, others, seen }).toStrictEqual({
@@ -185,7 +185,7 @@ it.effect("C32: an active runAgent leaves external writes on the stored agent wi
         },
       },
     },
-    { hooks: [tag("original"), tag("active")] }
+    { hooks: [tag("original"), tag("active")] },
   )
   return Effect.gen(function* () {
     const { ref, live } = yield* family
@@ -222,13 +222,13 @@ it.effect("C32: a retained handle runs the new agent's hooks after durable hando
           {
             ...setup,
             agents: (setup.agents ?? []).map((a) =>
-              a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
+              a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
             ),
           },
-          { asker: ["first"], successor: ["second"] }
-        )
-      )
-    )
+          { asker: ["first"], successor: ["second"] },
+        ),
+      ),
+    ),
   )
 })
 
@@ -269,7 +269,7 @@ it.effect("C27: alternating hooks stop at NestedWriteTooDeep across threads", ()
     expect(errors).toContain("NestedWriteTooDeep")
   }).pipe(
     Effect.provideService(NestedWriteLimit, 2),
-    Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["ping"] })))
+    Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["ping"] }))),
   )
 })
 
@@ -326,7 +326,7 @@ for (const phase of ["before", "after"] as const) {
         expect.assert(receipt)
         const delivered = receipt
         expect(yield* Effect.promise(() => Promise.race([delivered, Promise.resolve("still in hook")]))).not.toBe(
-          "still in hook"
+          "still in hook",
         )
       } finally {
         release.release()
@@ -493,10 +493,10 @@ for (const member of ["injectMessage", "updateMessage"] as const) {
                     read.release()
                     await resume.opened
                   })
-                : Effect.void
+                : Effect.void,
             ),
         }
-      })
+      }),
     ).pipe(Layer.provideMerge(inMemory))
     const setup = withAgentHooks(treeSetup({}, { hooks: [observe] }).setup, { asker: ["observe"] })
     return Effect.gen(function* () {
@@ -507,7 +507,7 @@ for (const member of ["injectMessage", "updateMessage"] as const) {
       const receipt = attempt(() =>
         member === "injectMessage"
           ? live.injectMessage({ role: "user", content: "message" })
-          : live.updateMessage(id, { content: "changed" })
+          : live.updateMessage(id, { content: "changed" }),
       )
       try {
         yield* Effect.promise(() => reached(read, receipt, "precheck completed"))

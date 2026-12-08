@@ -75,19 +75,19 @@ const loaded = (endpoint: DiscoveredEndpoint) =>
               "definition_load_failed",
               endpoint.file,
               endpoint.path,
-              `The endpoint threw while Spindle loaded it. ${describeCause(cause)}`
+              `The endpoint threw while Spindle loaded it. ${describeCause(cause)}`,
             ),
           ],
-        })
-      )
+        }),
+      ),
     ),
-    Effect.result
+    Effect.result,
   )
 
 // Rule 4: a route key belongs to one endpoint, local or packed, and a runtime route's key to the runtime.
 export const endpointTable = Effect.fn("endpointTable")(function* (
   discovered: readonly DiscoveredEndpoint[],
-  issues: Issue[]
+  issues: Issue[],
 ) {
   const results = yield* Effect.forEach(discovered, loaded, { concurrency: 16 })
   const owners = new Map<string, string | undefined>(RESERVED.map((route) => [route.key, undefined]))
@@ -115,7 +115,7 @@ export const endpointTable = Effect.fn("endpointTable")(function* (
         "endpoint_route_conflict",
         owner === undefined
           ? `${route.key} is a route the runtime reserves`
-          : `${route.key} is also the route of ${owner}`
+          : `${route.key} is also the route of ${owner}`,
       )
       continue
     }

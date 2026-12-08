@@ -88,23 +88,23 @@ for (const entry of entries) {
               yield* settled(child.reference)
               const user = yield* stateAtRest(root.id)
               expect(yield* Effect.promise(() => user.invokeTool("work", { label: "label" }))).toStrictEqual(
-                ok("LABEL")
+                ok("LABEL"),
               )
               yield* sendMessage(child.reference, "handle this")
               yield* sendMessage(root.id, "answer this")
               const kinds = observations.map((observation) => observation.kind)
               expect(new Set(kinds)).toStrictEqual(
-                new Set(["default", "refinement", "transform", "factory", "hook", "tool", "handler"])
+                new Set(["default", "refinement", "transform", "factory", "hook", "tool", "handler"]),
               )
               for (const kind of ["hook", "tool", "handler"]) {
                 expect(kinds.filter((seen) => seen === kind)).toStrictEqual([kind])
               }
               expect(observations.filter((observation) => observation.held)).toStrictEqual([])
             }),
-            storeAt(filename)
+            storeAt(filename),
           )
-        })
-      )
+        }),
+      ),
     )
   })
 }

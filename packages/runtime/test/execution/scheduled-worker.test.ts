@@ -19,7 +19,7 @@ const migration = () =>
     expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=22`).toEqual([{ name: "effects" }])
     const cols = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('effects')`
     expect(cols.map((c) => c.name)).toStrictEqual(
-      expect.arrayContaining(["id", "thread_id", "name", "target", "args", "scheduled_at", "created_at", "flow_id"])
+      expect.arrayContaining(["id", "thread_id", "name", "target", "args", "scheduled_at", "created_at", "flow_id"]),
     )
     const indexes = yield* sql<{ name: string; partial: number; ddl: string }>`SELECT l.name,l.partial,s.sql AS ddl
         FROM pragma_index_list('effects') l JOIN sqlite_schema s ON l.name=s.name WHERE s.sql IS NOT NULL`
@@ -36,7 +36,7 @@ const migration = () =>
           ddl: expect.stringMatching(/where\s+["`[]?flow_id["`\]]?\s+is\s+null/iu),
         }),
         expect.objectContaining({ column: "thread_id", partial: 0 }),
-      ])
+      ]),
     )
   }).pipe(Effect.provide(inMemory))
 
@@ -118,9 +118,9 @@ const modelStep = () => {
             order.push("alarm")
           }),
         },
-        { provider, tools: { hold } }
-      )
-    )
+        { provider, tools: { hold } },
+      ),
+    ),
   )
 }
 
@@ -166,9 +166,9 @@ const busyAlarm = () => {
             seen.push([label, s.execution?.flowId])
           }),
         },
-        { provider }
-      )
-    )
+        { provider },
+      ),
+    ),
   )
 }
 
@@ -190,7 +190,7 @@ const queuedMessage = () => {
     yield* polls
     yield* settled(state.threadId)
     const messages = yield* SqlClient.use(
-      (sql) => sql`SELECT role,content,flow_id FROM messages WHERE thread_id=${state.threadId} ORDER BY seq`
+      (sql) => sql`SELECT role,content,flow_id FROM messages WHERE thread_id=${state.threadId} ORDER BY seq`,
     )
     expect({ before, after: provider.requests.length, messages }).toMatchObject({
       before: 0,
@@ -230,9 +230,9 @@ const heldTree = () => {
             seen.push(s.threadId)
           }),
         },
-        { provider: new ScriptedProvider([{ text: "resumed" }]) }
-      )
-    )
+        { provider: new ScriptedProvider([{ text: "resumed" }]) },
+      ),
+    ),
   )
 }
 
@@ -256,8 +256,8 @@ const terminatedTree = () => {
         alarm: alarm((s) => {
           seen.push(s.threadId)
         }),
-      })
-    )
+      }),
+    ),
   )
 }
 
@@ -309,7 +309,7 @@ const durableAdmission = () => {
     })
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
-    Effect.provide(worker({ alarm: effect }, { provider, tools: { hold } }))
+    Effect.provide(worker({ alarm: effect }, { provider, tools: { hold } })),
   )
 }
 
@@ -340,7 +340,7 @@ const treeScanPlan = () =>
     const text = String(statements[0])
     const plan = yield* sql.unsafe<{ detail: string }>(
       `EXPLAIN QUERY PLAN ${text}`,
-      Array.from(text.matchAll(/\?/gu), () => null)
+      Array.from(text.matchAll(/\?/gu), () => null),
     )
     const details = plan.map((step) => step.detail)
     expect(details).toStrictEqual(expect.arrayContaining([expect.stringContaining("effects_due")]))
@@ -364,7 +364,7 @@ describe("scheduled effect worker", () => {
 
   it.effect(
     "the quiet snapshot counts the alarm at its deadline and excludes it one microsecond earlier",
-    quietDeadline
+    quietDeadline,
   )
 
   it.effect("the effect's queued message starts the thread after an exit that follows the receipt", durableAdmission)

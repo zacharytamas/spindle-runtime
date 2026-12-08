@@ -24,7 +24,7 @@ function refusal(error: unknown, value: string) {
   const visible = JSON.stringify(error, (_, item) =>
     item instanceof Error
       ? { ...item, name: item.name, message: item.message, stack: item.stack, cause: item.cause }
-      : item
+      : item,
   )
   return {
     tag: typeof error === "object" && error !== null && "_tag" in error ? error._tag : String(error),
@@ -36,7 +36,7 @@ const refused = { tag: "SecretInValue", disclosesSecret: false }
 const observed = (call: Promise<unknown>, value: string) =>
   call.then(
     () => "returned",
-    (error: unknown) => refusal(error, value)
+    (error: unknown) => refusal(error, value),
   )
 
 function unsafeRequests(): Record<string, DecisionRequest> {
@@ -61,11 +61,11 @@ describe("decision request", () => {
       const provider = new ScriptedDecisionProvider([answer()])
       yield* Effect.promise(() => classify(state, marker))
       const outcome = yield* Effect.promise(() =>
-        observed(state.decide({ ...requestFor(`seen ${marker}`), provider: provider.factory }), marker)
+        observed(state.decide({ ...requestFor(`seen ${marker}`), provider: provider.factory }), marker),
       )
       const requests = provider.requests.map(({ request: { signal: _, ...request } }) => request)
       expect({ outcome, requests }).toStrictEqual({ outcome: "returned", requests: [requestFor("seen [redacted]")] })
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 
   it.effect("refuses secret identifiers and nested JSON keys including collisions before dispatch", () =>
@@ -75,11 +75,11 @@ describe("decision request", () => {
       for (const [name, request] of Object.entries(unsafeRequests())) {
         const provider = new ScriptedDecisionProvider([answer()])
         const result = yield* Effect.promise(() =>
-          observed(state.decide({ ...request, provider: provider.factory }), marker)
+          observed(state.decide({ ...request, provider: provider.factory }), marker),
         )
         expect.soft({ result, requests: provider.requests.length }, name).toEqual({ result: refused, requests: 0 })
       }
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 })
 
@@ -230,7 +230,7 @@ function notJsonRefusals() {
         const step: DecisionStep = () => result as DecisionResult
         outcomes[name] = await state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)).then(
           () => "returned",
-          (error: unknown) => ({ ...refusal(error, marker), message: error instanceof Error ? error.message : error })
+          (error: unknown) => ({ ...refusal(error, marker), message: error instanceof Error ? error.message : error }),
         )
       }
       return outcomes
@@ -387,12 +387,12 @@ describe("decision receipt", () => {
           expect.soft({ result, requests: provider.requests.length }, name).toEqual({ result: refused, requests: 1 })
         }
       })
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 
   it.effect(
     "returns clean data, short text inside longer text and a short option key only as the caller supplied it",
-    suppliedEcho
+    suppliedEcho,
   )
 
   it.effect("refuses classified result fields and provider errors on a local handle", () =>
@@ -400,7 +400,7 @@ describe("decision receipt", () => {
       const state = yield* resting
       yield* Effect.promise(() => classify(state, marker))
       yield* Effect.promise(() => checkReceipts(state, marker))
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 
   it.effect("screens results and errors against both sides of a relayed handle", bothSides)

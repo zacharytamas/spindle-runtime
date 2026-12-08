@@ -81,9 +81,9 @@ const earlyEnd = (ending: "orderly exit" | "initialization failure") => {
             attempts.push(s.execution?.flowId)
           }),
         },
-        { hooks: [init], agent: { hooks: ["alarm_init"] } }
-      )
-    )
+        { hooks: [init], agent: { hooks: ["alarm_init"] } },
+      ),
+    ),
   )
 }
 
@@ -115,8 +115,8 @@ const orphanClaim = () => {
         alarm: alarm((s) => {
           attempts.push(s.execution?.flowId)
         }),
-      })
-    )
+      }),
+    ),
   )
 }
 
@@ -154,11 +154,11 @@ const changedDefinition = (change: "target removed" | "schema changed") => {
       }).pipe(
         Effect.provide(
           worker(change === "target removed" ? {} : { alarm: different }, {}, { filename }).pipe(
-            Layer.provideMerge(warnings(logs))
-          )
-        )
+            Layer.provideMerge(warnings(logs)),
+          ),
+        ),
       )
-    })
+    }),
   )
 }
 
@@ -211,7 +211,7 @@ const failingInitializer = () => {
     const { messages } = yield* storedMessages(root.threadId)
     const queued = yield* pending(root.threadId)
     const notices = [...messages.map((m) => m.content), ...queued.map((q) => q.content)].filter((text) =>
-      String(text).includes("failed to start")
+      String(text).includes("failed to start"),
     )
     expect({
       starts,
@@ -238,9 +238,9 @@ const failingInitializer = () => {
             calls++
           }),
         },
-        { agent: { hooks: ["broken"] }, hooks: [broken] }
-      ).pipe(Layer.provideMerge(warnings(logs)))
-    )
+        { agent: { hooks: ["broken"] }, hooks: [broken] },
+      ).pipe(Layer.provideMerge(warnings(logs))),
+    ),
   )
 }
 
@@ -277,8 +277,8 @@ const validationDeadline = () => {
   }).pipe(
     Effect.ensuring(Effect.sync(held.release)),
     Effect.provide(
-      worker({ slow }, {}, { toolTimeout: () => Duration.millis(20) }).pipe(Layer.provideMerge(warnings(logs)))
-    )
+      worker({ slow }, {}, { toolTimeout: () => Duration.millis(20) }).pipe(Layer.provideMerge(warnings(logs))),
+    ),
   )
 }
 
@@ -344,15 +344,15 @@ const indexedByFlow = () =>
       (text) =>
         sql.unsafe<{ detail: string }>(
           `EXPLAIN QUERY PLAN ${text}`,
-          Array.from(text.matchAll(/\?/gu), () => null)
+          Array.from(text.matchAll(/\?/gu), () => null),
         ),
-      { concurrency: 1 }
+      { concurrency: 1 },
     )
     expect(plans.map((plan) => plan.map((step) => step.detail).join(" | "))).toStrictEqual([
       expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/u),
       expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/u),
       expect.stringMatching(
-        /^SEARCH effects USING INDEX effects_thread \(thread_id=\? AND flow_id=\? AND scheduled_at<\?\)$/u
+        /^SEARCH effects USING INDEX effects_thread \(thread_id=\? AND flow_id=\? AND scheduled_at<\?\)$/u,
       ),
     ])
   }).pipe(Effect.provide(worker()))
@@ -428,7 +428,7 @@ describe("scheduled effect settlement", () => {
   for (const change of ["target removed", "schema changed"] as const) {
     it.effect(
       `discards a persisted effect once with a fixed warning after its ${change === "target removed" ? "target disappears" : "schema changes"}`,
-      () => changedDefinition(change)
+      () => changedDefinition(change),
     )
   }
 
@@ -436,7 +436,7 @@ describe("scheduled effect settlement", () => {
 
   it.effect(
     "an initializer that always fails gives the effect up at its bound and notifies the parent once",
-    failingInitializer
+    failingInitializer,
   )
 
   it.effect("the effect's timeout covers validating its stored arguments", validationDeadline)

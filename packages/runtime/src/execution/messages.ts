@@ -100,15 +100,15 @@ export const redactMetadata = (metadata: Record<string, unknown>, redact: (text:
     Object.entries(metadata).map(([key, value]) =>
       result && key === "error_code" && typeof value === "string"
         ? [key, value]
-        : [key === "error_code" || key === "error_data" ? key : redact(key), mapStrings(value, redact, redact)]
-    )
+        : [key === "error_code" || key === "error_data" ? key : redact(key), mapStrings(value, redact, redact)],
+    ),
   )
 
 const redactField = (
   field: (typeof FIELDS)[number],
   value: unknown,
   redact: (text: string) => string,
-  result: boolean
+  result: boolean,
 ) => {
   if (field === "metadata") {
     return Predicate.isObject(value) ? redactMetadata(value, redact, result) : value
@@ -123,14 +123,14 @@ const redactField = (
 // redacted with one set. Identity fields, the id, the parent and the subagent, keep their own policy.
 export const redactFields = <M extends Partial<Record<(typeof FIELDS)[number], unknown>>>(
   message: M,
-  redact: (text: string) => string
+  redact: (text: string) => string,
 ): M => ({
   ...message,
   ...Object.fromEntries(
     FIELDS.filter((field) => message[field] != null).map((field) => [
       field,
       redactField(field, message[field], redact, false),
-    ])
+    ]),
   ),
 })
 
@@ -163,7 +163,7 @@ const subagentProblem = (threadId: string, next: Message, current: Message) =>
     ? Effect.undefined
     : SubagentStore.use((store) => store.isChild(threadId, next.subagent_id ?? "")).pipe(
         Effect.map((child) => (child ? undefined : "returned a subagent_id that names no child of this thread")),
-        Effect.orElseSucceed(() => "returned a subagent_id that Spindle could not check")
+        Effect.orElseSucceed(() => "returned a subagent_id that Spindle could not check"),
       )
 
 const prepareWrite = Effect.fnUntraced(function* <E>(
@@ -171,7 +171,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   draft: NewMessage,
   policy: WritePolicy,
   before: (...args: Parameters<typeof transformHooks<"before_create_message">>) => Effect.Effect<Message, E>,
-  taken?: (id: string) => Effect.Effect<boolean>
+  taken?: (id: string) => Effect.Effect<boolean>,
 ) {
   const store = yield* MessageStore
   const depth = yield* depthOf(write)
@@ -183,7 +183,7 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const registry = yield* SubagentStore
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
     const problem = yield* subagentProblem(write.threadId, next, current).pipe(
-      Effect.provideService(SubagentStore, registry)
+      Effect.provideService(SubagentStore, registry),
     )
     if (problem !== undefined) {
       return problem
@@ -250,13 +250,13 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
 export const injectMessage = Effect.fn("injectMessage")(function* (
   write: WriteContext,
   draft: NewMessage,
-  crossed: CrossedWrite<IdentifiedMessage> = {}
+  crossed: CrossedWrite<IdentifiedMessage> = {},
 ) {
   const { message, unsafeId, chooser, insert, after } = yield* prepareWrite(
     write,
     draft,
     { fields: ["content", "metadata"], atCommit: crossed.atCommit },
-    vetoHooks<"before_create_message">
+    vetoHooks<"before_create_message">,
   )
   if (unsafeId !== undefined) {
     return yield* new HookFailed({ hook: unsafeId, position: "before_create_message", problem: secretId })
@@ -267,9 +267,9 @@ export const injectMessage = Effect.fn("injectMessage")(function* (
       Effect.fail(
         chooser === undefined
           ? error
-          : new HookFailed({ hook: chooser, position: "before_create_message", problem: secretId })
-      )
-    )
+          : new HookFailed({ hook: chooser, position: "before_create_message", problem: secretId }),
+      ),
+    ),
   )
   return yield* after(yield* committed(insertion, crossed, (row) => row.message))
 })
@@ -278,7 +278,7 @@ export const injectMessage = Effect.fn("injectMessage")(function* (
 const committed = <A, E, R>(
   write: Effect.Effect<A, E, R>,
   { onCommitted }: Pick<CrossedWrite<unknown>, "onCommitted">,
-  message: (row: A) => Message
+  message: (row: A) => Message,
 ) => {
   if (onCommitted === undefined) {
     return write
@@ -289,7 +289,7 @@ const committed = <A, E, R>(
 export const commitMessage = Effect.fn("commitMessage")(function* (
   write: WriteContext,
   draft: NewMessage,
-  policy: WritePolicy = {}
+  policy: WritePolicy = {},
 ) {
   const store = yield* MessageStore
   const { original, message, unsafeId, insert, after, redact, files } = yield* prepareWrite(
@@ -297,7 +297,7 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     draft,
     policy,
     transformHooks<"before_create_message">,
-    (id) => store.messageIdTaken(id).pipe(Effect.orDie)
+    (id) => store.messageIdTaken(id).pipe(Effect.orDie),
   )
   let { id } = message
   if (unsafeId !== undefined) {
@@ -311,7 +311,7 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
       Effect.catchTag("FileRefused", (error) => {
         const retry = refusedResult(stored, pending, error, redact)
         return retry === undefined ? Effect.fail(error) : attempt(id, retry, [])
-      })
+      }),
     )
   const insertOnce = (id: string) => attempt(id, message, files)
   // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects.
@@ -319,16 +319,16 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     Effect.catchTag("MessageIdTaken", (error) => {
       const fresh = crypto.randomUUID()
       return Effect.logWarning(
-        `Message id ${JSON.stringify(redact(error.messageId))} was taken when Spindle stored the message, so Spindle stored it once under the id ${fresh}.`
+        `Message id ${JSON.stringify(redact(error.messageId))} was taken when Spindle stored the message, so Spindle stored it once under the id ${fresh}.`,
       ).pipe(Effect.andThen(insertOnce(fresh)))
-    })
+    }),
   )
   const seq = policy.dequeue
   const onStored = seq === undefined ? policy.onStored : () => write.hooks.execution?.recordTaken(seq)
   const inserted = yield* onStored
     ? storeMessage.pipe(
         Effect.tap((row) => Effect.sync(() => onStored(row.seq))),
-        Effect.uninterruptible
+        Effect.uninterruptible,
       )
     : storeMessage
   return yield* after(inserted)
@@ -347,7 +347,7 @@ export const updateMessage = Effect.fn("updateMessage")(function* (
   write: WriteContext,
   messageId: string,
   updates: MessageUpdates,
-  crossed: CrossedWrite<MessageUpdates> = {}
+  crossed: CrossedWrite<MessageUpdates> = {},
 ) {
   const store = yield* MessageStore
   const depth = yield* depthOf(write)
@@ -358,7 +358,7 @@ export const updateMessage = Effect.fn("updateMessage")(function* (
     messageId,
     redacted as MessageUpdates,
     write.origin,
-    crossed.atCommit
+    crossed.atCommit,
   )
   const message = yield* committed(update, crossed, (row) => row)
   write.history?.updated(message)

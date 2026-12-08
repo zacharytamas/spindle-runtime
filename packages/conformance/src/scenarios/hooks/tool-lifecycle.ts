@@ -189,7 +189,7 @@ export const H12e: Scenario = {
         expect(result?.content).toContain("original")
         expect(result?.attachments?.map((ref) => ref.path)).toEqual(["/a.txt"])
         expect(called).toBe(false)
-      }
+      },
     )
   },
 }
@@ -321,7 +321,7 @@ export const H12c: Scenario = {
       async (session, thread) => {
         await session.send(thread, "go")
       },
-      { instanceEnv: { MARK: "hidden-value-58" } }
+      { instanceEnv: { MARK: "hidden-value-58" } },
     )
     expect(done).toEqual([
       ["c1", "success", "value [redacted] [store] [create]", "value [redacted] [store] [create]"],
@@ -374,7 +374,7 @@ export const H12d: Scenario = {
       async (session, thread) => {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", steps: 1 })
         expect(toolRows(await session.messages(thread))).toEqual([])
-      }
+      },
     )
     expect(events).toEqual([
       ["started", "c_lost"],

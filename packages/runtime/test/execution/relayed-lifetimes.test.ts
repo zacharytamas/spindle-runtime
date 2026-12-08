@@ -26,7 +26,7 @@ it.effect("rule 43 a relayed write to the parent redacts a secret only the child
     const contents = (yield* storedMessages(id)).messages.map((m) => m.content ?? "")
     expect(contents.filter((c) => c.includes(secret))).toStrictEqual([])
     expect(contents).toStrictEqual(expect.arrayContaining(["queued [redacted]"]))
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("rule 19 each after_subagent_created hook's child handle expires when that hook returns", () => {
@@ -78,7 +78,7 @@ it.effect("rule 27 a lifecycle call an at-rest hook starts commits only while th
           .invokeTool("subagent_create", { agent: "researcher", name: "late", arguments: { topic: "hold" } })
           .then(
             (result) => result.status,
-            (error) => error?._tag ?? String(error)
+            (error) => error?._tag ?? String(error),
           )
         await entered.opened
       }
@@ -96,7 +96,7 @@ it.effect("rule 27 a lifecycle call an at-rest hook starts commits only while th
   const layer = makeLayer({
     ...base.setup,
     prompts: (base.setup.prompts ?? []).map((prompt) =>
-      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt
+      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt,
     ),
   })
   return Effect.gen(function* () {
@@ -131,7 +131,7 @@ it.effect("rule 43 a retained parent handle redacts a secret the child learns af
     const contents = (yield* storedMessages(id)).messages.map((m) => m.content ?? "")
     expect(contents.filter((c) => c.includes(secret))).toStrictEqual([])
     expect(contents).toStrictEqual(expect.arrayContaining(["queued [redacted]"]))
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("sides-and-turns rule 6 a child's initialization shares state.context with the run that started it", () => {
@@ -159,7 +159,7 @@ it.effect("sides-and-turns rule 6 a child's initialization shares state.context 
   const layer = makeLayer({
     ...base.setup,
     agents: (base.setup.agents ?? []).map((agent) =>
-      agent.name === "asker" ? defineAgent({ ...agent, hooks: ["seed_context"] }) : agent
+      agent.name === "asker" ? defineAgent({ ...agent, hooks: ["seed_context"] }) : agent,
     ),
   })
   return Effect.gen(function* () {
@@ -179,16 +179,18 @@ it.live("rule 13 validating a child's arguments is user code that the tool time 
     {
       ...base.setup,
       prompts: (base.setup.prompts ?? []).map((prompt) =>
-        prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic: stalls }) }) : prompt
+        prompt.name === "researcher"
+          ? definePrompt({ ...prompt, requiredSchema: z.object({ topic: stalls }) })
+          : prompt,
       ),
     },
-    { toolTimeout: () => Duration.millis(100) }
+    { toolTimeout: () => Duration.millis(100) },
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const root = yield* stateAtRest(id)
     const result = yield* Effect.promise(() =>
-      root.invokeTool("subagent_create", { agent: "researcher", name: "slow", arguments: { topic: "x" } })
+      root.invokeTool("subagent_create", { agent: "researcher", name: "slow", arguments: { topic: "x" } }),
     ).pipe(Effect.timeout("3 seconds"))
     expect(result.status).toBe("error")
     expect(result.error).toContain("timed out")

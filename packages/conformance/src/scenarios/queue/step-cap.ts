@@ -60,7 +60,7 @@ export const Q23: Scenario = {
         ])
         expect((await session.inspect(thread)).queue).toHaveLength(1)
       },
-      {}
+      {},
     )
   },
 }
@@ -94,7 +94,7 @@ export const Q24: Scenario = {
         expect((await session.messages(thread)).at(-1)?.content).toBe("ack: queued by the hook")
         expect((await session.inspect(thread)).queue).toEqual([])
       },
-      {}
+      {},
     )
   },
 }
@@ -158,7 +158,7 @@ export const Q25: Scenario = {
           await peer.close()
         }
       },
-      {}
+      {},
     )
   },
 }

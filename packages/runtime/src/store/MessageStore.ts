@@ -73,7 +73,7 @@ export const makeMessageStore = (db: Database) => {
           | undefined
         // Fix round 2, T4: the id is a hook's choice, which that full set refuses and never redacts.
         readonly chosenId?: boolean | undefined
-      } = {}
+      } = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
       return yield* sql.withTransaction(
@@ -110,7 +110,7 @@ export const makeMessageStore = (db: Database) => {
                   threadId,
                   { content: message.content ?? null, attachments: message.attachments },
                   link.files ?? [],
-                  writer
+                  writer,
                 )),
               }
             : message
@@ -147,7 +147,7 @@ export const makeMessageStore = (db: Database) => {
             callerSeq: facts.caller_seq,
             revision: nested ? null : thread.revision + 1,
           }
-        })
+        }),
       )
     }, unyielding),
 
@@ -166,19 +166,19 @@ export const makeMessageStore = (db: Database) => {
           }
         }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), (read) =>
           Effect.zipWith(Effect.serviceOption(sql.transactionService), read, (outer, history): ThreadHistory =>
-            Option.isSome(outer) ? { ...history, revision: null } : history
-          )
+            Option.isSome(outer) ? { ...history, revision: null } : history,
+          ),
         ),
-      unyielding
+      unyielding,
     ),
 
     latestMessageSeq: Effect.fn("MessageStore.latestMessageSeq")(
       (threadId: string) =>
         Effect.map(
           sql<{ latest: number }>`SELECT coalesce(max(seq), 0) AS latest FROM messages WHERE thread_id = ${threadId}`,
-          (rows) => rows[0]?.latest ?? 0
+          (rows) => rows[0]?.latest ?? 0,
         ),
-      unyielding
+      unyielding,
     ),
 
     messagesAfter: Effect.fn("MessageStore.messagesAfter")(function* (threadId: string, seq: number) {
@@ -219,21 +219,21 @@ export const makeMessageStore = (db: Database) => {
         }).pipe(
           sql.withTransaction,
           // The client's BEGIN IMMEDIATE would block writers. A deferred BEGIN gives both reads one snapshot without it.
-          Effect.provideService(BeginTransaction, "BEGIN")
+          Effect.provideService(BeginTransaction, "BEGIN"),
         ),
-      unyielding
+      unyielding,
     ),
 
     getMessage: Effect.fn("MessageStore.getMessage")(
       (threadId: string, messageId: string) =>
         Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])), one),
-      unyielding
+      unyielding,
     ),
 
     messageAt: Effect.fn("MessageStore.messageAt")(
       (threadId: string, seq: number) =>
         Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`seq = ${seq}`])), one),
-      unyielding
+      unyielding,
     ),
 
     updateMessage: Effect.fn("MessageStore.updateMessage")(
@@ -243,7 +243,7 @@ export const makeMessageStore = (db: Database) => {
         given: MessageUpdates,
         origin: WriteOrigin,
         // Design note rule C36: a crossing's patch, redacted with the full set its transaction reads.
-        atCommit?: (full: ReadonlySet<string>) => (updates: MessageUpdates) => MessageUpdates
+        atCommit?: (full: ReadonlySet<string>) => (updates: MessageUpdates) => MessageUpdates,
       ) {
         yield* guardWrite(threadId, origin)
         // Design note rule C36: a crossing's message id is an identifier.
@@ -274,7 +274,7 @@ export const makeMessageStore = (db: Database) => {
         return yield* projectOne(row)
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     deleteMessage: Effect.fn("MessageStore.deleteMessage")(
@@ -317,7 +317,7 @@ export const makeMessageStore = (db: Database) => {
         return true
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     revision: Effect.fn("MessageStore.revision")(revision, unyielding),
@@ -329,5 +329,5 @@ export const makeMessageStore = (db: Database) => {
 }
 
 export class MessageStore extends Context.Service<MessageStore, ReturnType<typeof makeMessageStore>>()(
-  "spindle/MessageStore"
+  "spindle/MessageStore",
 ) {}

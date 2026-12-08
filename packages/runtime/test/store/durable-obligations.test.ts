@@ -23,7 +23,7 @@ const seedIdle = SqlClient.use((sql) =>
     yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake,disposition)
       SELECT id,'message','null',0,1,'failed_delivery' FROM threads`
     expect(yield* sql`SELECT count(*) AS idle FROM threads WHERE run_state='idle'`).toEqual([{ idle: 10_000 }])
-  })
+  }),
 )
 
 // Count the fixture rows selected by each partial index's actual predicate. An index
@@ -45,7 +45,7 @@ const sparseIndexes = (table: "threads" | "queue", members: number) =>
         }
       }
       return names
-    })
+    }),
   )
 
 // SQLite can print "SCAN c" for either a base table or a bounded materialized CTE aliased c.
@@ -65,7 +65,7 @@ const plansFor = (statements: readonly ReturnType<Statement.Statement<unknown>["
         details.push(...plan.map((row) => row.detail))
         const code = yield* sql.unsafe<{ opcode: string; p1: number; p2: number; p3: number }>(
           `EXPLAIN ${query}`,
-          params
+          params,
         )
         const cursors = new Map<number, string>()
         for (const { opcode, p1, p2, p3 } of code) {
@@ -85,7 +85,7 @@ const plansFor = (statements: readonly ReturnType<Statement.Statement<unknown>["
         }
       }
       return { details, walks }
-    })
+    }),
   )
 
 describe("database obligations", () => {
@@ -107,8 +107,8 @@ describe("database obligations", () => {
           Effect.sync(() => {
             statements.push(statement.compile())
             return statement
-          })
-        )
+          }),
+        ),
       )
       const { details, walks } = yield* plansFor(statements)
       const queueIndexes = yield* sparseIndexes("queue", 2)
@@ -124,14 +124,14 @@ describe("database obligations", () => {
           children: childIndexes.some(used),
           fullScans,
         },
-        details.join("\n")
+        details.join("\n"),
       ).toStrictEqual({
         ids: [root.id, child.id].sort(),
         queue: true,
         children: true,
         fullScans: [],
       })
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 })
 
@@ -160,10 +160,10 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
           counts[index.name] = row?.n ?? -1
         }
         return counts
-      })
+      }),
     )
     expect({ ids, members }).toStrictEqual({ ids: [], members: { threads_unstarted: 0, queue_woken: 0 } })
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 // Quality review, finding 5: the store refuses an ordinary start on a held tree under the write lock, so a caller that
@@ -183,5 +183,5 @@ it.effect("finding 5 a bare claimStart on a held root with a pending wake refuse
       claimed: yield* runs.claimStart(root.id, { holder: "holder-1", flowId: "flow-1" }),
       state: yield* state,
     }).toStrictEqual({ scan: [], claimed: "held", state: before })
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )

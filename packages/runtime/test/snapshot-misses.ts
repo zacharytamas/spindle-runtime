@@ -9,5 +9,5 @@ export const checkSnapshotMisses = Effect.map(
   (before) => () =>
     Effect.map(count, (after) => {
       expect(after - before, "Snapshot misses inside a transaction").toBe(0)
-    })
+    }),
 )

@@ -21,7 +21,7 @@ it.effect("a prompt that fails the required-tools setup check still teaches reda
             env: { FIXTURE_KEY: marker },
             variables: [{ name: "FIXTURE_KEY", type: "secret", description: "Test fixture", required: false }],
           })
-        : prompt
+        : prompt,
     ),
   })
   return Effect.gen(function* () {

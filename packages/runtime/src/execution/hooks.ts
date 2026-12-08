@@ -197,7 +197,7 @@ const isNewFile = Schema.is(
     data: Schema.String,
     width: Schema.optional(Schema.Natural),
     height: Schema.optional(Schema.Natural),
-  })
+  }),
 )
 
 const acceptResult = (returned: unknown) => {
@@ -335,7 +335,7 @@ export const isThreadHook = (name: string) => Object.hasOwn(observers, name) || 
 const selectHooks = Effect.fn("selectHooks")(function* (
   ids: readonly string[],
   from: Definition,
-  source: HookExecutionSource
+  source: HookExecutionSource,
 ) {
   const byPosition = new Map<string, SelectedHook[]>()
   const seen = new Set<Definition>()
@@ -413,7 +413,7 @@ const invoke = Effect.fnUntraced(function* (
   call: HookCall,
   args: (state: ThreadState) => readonly unknown[],
   timeout: Duration.Duration,
-  progress: Progress | undefined
+  progress: Progress | undefined,
 ) {
   if (scope.enter) {
     yield* scope.enter
@@ -434,12 +434,12 @@ const invoke = Effect.fnUntraced(function* (
   const bounded = call.cleanup
     ? Effect.raceFirst(
         work,
-        Effect.andThen(Effect.yieldNow, Effect.fail("did not settle during timeout cleanup"))
+        Effect.andThen(Effect.yieldNow, Effect.fail("did not settle during timeout cleanup")),
       ).pipe(Effect.ensuring(Effect.sync(() => call.expire())))
     : call.within(work, timeout, () => timeoutProblem(call, scope, timeout))
   const { onInterrupt } = scope
   const result = yield* Effect.result(
-    onInterrupt && !call.cleanup ? Effect.onInterrupt(bounded, () => onInterrupt(call)) : bounded
+    onInterrupt && !call.cleanup ? Effect.onInterrupt(bounded, () => onInterrupt(call)) : bounded,
   )
   return result._tag === "Failure" ? { problem: result.failure } : { value: result.success }
 })
@@ -489,7 +489,7 @@ export const selectPosition = (scope: HookScope, position: Position, progress?: 
   return Effect.tap(selected, (hooks) =>
     Effect.sync(() => {
       progress.selected = hooks
-    })
+    }),
   )
 }
 
@@ -504,7 +504,7 @@ const pipeline = <V, E = never>(
   prefix: readonly unknown[],
   initial: V,
   options: HookOptions<V>,
-  refuse?: (error: HookFailed) => Effect.Effect<never, E>
+  refuse?: (error: HookFailed) => Effect.Effect<never, E>,
 ) =>
   Effect.gen(function* () {
     const hooks = yield* selectPosition(scope, position, options.progress)
@@ -534,13 +534,13 @@ const pipeline = <V, E = never>(
               : prefix.map((arg) => structuredClone(arg))
           if (transform) {
             args.push(
-              current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current)
+              current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current),
             )
           }
           return args
         },
         timeout,
-        options.progress
+        options.progress,
       )
       let { problem } = returned
       if (problem === undefined) {
@@ -577,7 +577,7 @@ export const observeHooks = <K extends keyof ObserverArgs>(
   scope: HookScope,
   position: K,
   args: ObserverArgs[K],
-  options: Pick<HookOptions<void>, "depth" | "cleanup" | "progress" | "shared" | "argsFor"> = {}
+  options: Pick<HookOptions<void>, "depth" | "cleanup" | "progress" | "shared" | "argsFor"> = {},
 ) => pipeline(scope, position, observers[position], args, undefined, options)
 
 // Ownership decision 7: a child's after_thread_created fails its start at the first hook that throws or times out.
@@ -589,7 +589,7 @@ export const transformHooks = <K extends Exclude<keyof Values, "before_update_me
   position: K,
   prefix: Prefix<K>,
   value: Values[K],
-  options: HookOptions<Values[K]> = {}
+  options: HookOptions<Values[K]> = {},
 ) => pipeline(scope, position, transforms[position], prefix, value, options)
 
 export const vetoHooks = <K extends Veto>(
@@ -597,5 +597,5 @@ export const vetoHooks = <K extends Veto>(
   position: K,
   prefix: Prefix<K>,
   value: Values[K],
-  options: HookOptions<Values[K]> = {}
+  options: HookOptions<Values[K]> = {},
 ) => pipeline(scope, position, transforms[position], prefix, value, options, Effect.fail)

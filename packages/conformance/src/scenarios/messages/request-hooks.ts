@@ -64,7 +64,7 @@ export const M4: Scenario = {
           execute: async (state: ThreadState) => {
             checks.push(
               state.execution?.messageHistory ?? [],
-              (await state.getMessages({ order: "asc", includeSilent: true })).messages
+              (await state.getMessages({ order: "asc", includeSilent: true })).messages,
             )
             return ok("checked")
           },
@@ -104,7 +104,7 @@ export const M4: Scenario = {
           expect(stored.map((message) => message.id)).not.toContain("synthetic_tail")
           expect(stored.map((message) => message.content)).not.toContain("tail")
           expect(stored.map((message) => message.content)).not.toContain("added by prefilter")
-        }
+        },
       )
     }
   },
@@ -193,7 +193,7 @@ export const M5: Scenario = {
           expect(provider.requests[1]?.messages.filter((m) => m.role === "system")).toEqual([system])
           expect(contents(history(provider.requests[1]))).toContain("from filter")
           expect((await session.messages(thread)).filter((m) => m.content === "from filter")).toHaveLength(1)
-        }
+        },
       )
     }
   },
@@ -302,7 +302,7 @@ export const M6: Scenario = {
           humanOn,
           prompt: { hooks: ["count_filter", "inject_late", "creating", "created"] },
         },
-        "go"
+        "go",
       )
       expect(events).toEqual([
         ["filter", ["go"]],
@@ -426,7 +426,7 @@ export const M7b: Scenario = {
             hook: "after_system_message",
             id: `system_${index}`,
             execute: ((_state: ThreadState, system: string) => give(system)) as () => string,
-          })
+          }),
         ),
         defineHook({
           hook: "filter_messages",
@@ -458,7 +458,7 @@ export const M7b: Scenario = {
           hooks,
           prompt: { hooks: [...returns.map((_, index) => `system_${index}`), "count", "mark"] },
         },
-        "go"
+        "go",
       )
       systems = provider.requests.map((request) => request.messages[0])
       expect(filters).toEqual([1, 3])

@@ -24,7 +24,7 @@ const fullPath = `/${Array(15).fill("x".repeat(255)).join("/")}/${"x".repeat(252
 async function withHandle(context: "tool" | "at rest", check: (state: ThreadState) => Promise<void>) {
   if (context === "at rest") {
     return using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, id) =>
-      check(await session.state(id))
+      check(await session.state(id)),
     )
   }
   let finished = false
@@ -206,7 +206,7 @@ for (const context of ["at rest", "tool"] as const) {
           expect(refusal).toMatch(/256\s*MiB|268435456/iu)
           expect(file).toBeNull()
           expect(growthKiB, "peak RSS growth in KiB during the refused write").toBeLessThan(128 * 1024)
-        }).pipe(Effect.provide(PlatformLive))
+        }).pipe(Effect.provide(PlatformLive)),
       )
     }
 
@@ -240,7 +240,7 @@ for (const context of ["at rest", "tool"] as const) {
           chunks.push(chunk)
         }
         expect(
-          chunks.map(({ data, index, totalChunks, isLast }) => ({ size: data.byteLength, index, totalChunks, isLast }))
+          chunks.map(({ data, index, totalChunks, isLast }) => ({ size: data.byteLength, index, totalChunks, isLast })),
         ).toStrictEqual([{ size: 0, index: 0, totalChunks: 1, isLast: true }])
       }))
 
@@ -251,10 +251,10 @@ for (const context of ["at rest", "tool"] as const) {
           await expect(state.writeFile("kept", "no", text, options)).rejects.toThrow(/width|height|dimension/iu)
         }
         await expect(state.writeFile("kept", "no", text, { metadata: { inner: [1n] } })).rejects.toThrow(
-          /JSON|BigInt/iu
+          /JSON|BigInt/iu,
         )
         await expect(
-          Reflect.apply(state.writeFile, state, ["kept", "no", text, { metadata: ["label"] }])
+          Reflect.apply(state.writeFile, state, ["kept", "no", text, { metadata: ["label"] }]),
         ).rejects.toThrow(/metadata/iu)
         await expect(state.writeFile("kept", "no", "")).rejects.toThrow(/mime/iu)
         await expect(state.statFile("kept")).resolves.toStrictEqual(original)
@@ -678,7 +678,7 @@ describe("Thread file ownership", () => {
           const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
           return Layer.merge(
             registryOf(project({ provider, tools: { probe } })),
-            Layer.provideMerge(supervisorLayer(), storeAt(filename))
+            Layer.provideMerge(supervisorLayer(), storeAt(filename)),
           )
         }
         const writer = defineTool({
@@ -713,7 +713,7 @@ describe("Thread file ownership", () => {
             expect(seen).toStrictEqual(bytes.buffer)
           }).pipe(Effect.provide(runtime(reader)))
         })
-      })
+      }),
   )
 
   it("path rule 2; failure 10: a path supplied by the model cannot escape through a tool call", async () => {

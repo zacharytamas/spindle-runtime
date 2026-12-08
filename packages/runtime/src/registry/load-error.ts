@@ -6,7 +6,7 @@ import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 
 export type ImportFile = (
   file: string,
-  url: ReturnType<Path.Path["toFileUrl"]>
+  url: ReturnType<Path.Path["toFileUrl"]>,
 ) => Effect.Effect<Record<string, unknown>, LoadError>
 
 export interface Discovered extends Omit<Definition, "value"> {
@@ -26,11 +26,11 @@ export const loadValue = ({ load, ...source }: Discovered) =>
     Effect.catchDefect((cause) => {
       const message = `The ${source.kind} threw while Spindle loaded it. ${describeCause(cause)}`
       return Effect.fail(
-        new LoadError({ issues: [issue("definition_load_failed", source.file, source.path, message)] })
+        new LoadError({ issues: [issue("definition_load_failed", source.file, source.path, message)] }),
       )
     }),
     Effect.result,
-    Effect.map((result) => ({ source, result }))
+    Effect.map((result) => ({ source, result })),
   )
 
 export const describeImportFailure = (cause: unknown): string => {
@@ -69,7 +69,7 @@ export const loadFailure = (cause: unknown, file: string, path: string, prefix: 
     .map((line) => FIELD_LINE.exec(line))
   const issues = everyIndex(lines, (match) => match !== null)
     ? lines.map(([, field, message]) =>
-        issue("definition_load_failed", file, [path, field].filter(Boolean).join("."), prefix + message)
+        issue("definition_load_failed", file, [path, field].filter(Boolean).join("."), prefix + message),
       )
     : [issue("definition_load_failed", file, path, whole)]
   return new LoadError({ issues })

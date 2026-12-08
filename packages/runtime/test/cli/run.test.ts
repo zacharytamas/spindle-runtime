@@ -27,7 +27,7 @@ const invoke = (
   env: Record<string, string> = {},
   fixture = "step-loop",
   interrupts?: Parameters<typeof Interrupts.of>[0],
-  onStderr?: (line: string) => void
+  onStderr?: (line: string) => void,
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
@@ -47,10 +47,10 @@ const invoke = (
     const argv = args.map((arg) => (arg.startsWith("@") ? path.join(project, "scripts", arg.slice(1)) : arg))
     const command = Command.runWith(spindle, { version: "test" })([subcommand, "--dir", project, ...argv]).pipe(
       Effect.provideService(Console.Console, capture),
-      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...suiteEnv, ...env })))
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...suiteEnv, ...env }))),
     )
     const exit = yield* (interrupts ? command.pipe(Effect.provideService(Interrupts, interrupts)) : command).pipe(
-      Effect.exit
+      Effect.exit,
     )
     return { exit, out, err }
   }).pipe(Effect.provide(PlatformLive))
@@ -105,7 +105,7 @@ const editBillingEntry = (root: string, tools: readonly string[]) =>
     yield* fs.remove(path.join(root, "agents/prompts/router.ts"))
     yield* fs.writeFileString(
       path.join(root, "agents/prompts/router-edited.ts"),
-      `export default { name: "router", model: "plain", toolDescription: "Route", prompt: "Route requests.", tools: ${JSON.stringify(tools)} }`
+      `export default { name: "router", model: "plain", toolDescription: "Route", prompt: "Route requests.", tools: ${JSON.stringify(tools)} }`,
     )
     return root
   })
@@ -117,7 +117,7 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(out).toStrictEqual(["Hello! How can I help?"])
       expect(err[0]).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)
-    })
+    }),
   )
 
   it.effect("prints the seven phases of a step in order with --trace", () =>
@@ -143,7 +143,7 @@ describe("spindle run", () => {
         "prefilter_llm_history",
         "dispatch",
       ])
-    })
+    }),
   )
 
   it.effect("runs a hook from an installed package only for the agent whose list names it", () =>
@@ -165,7 +165,7 @@ describe("spindle run", () => {
         ["user", true],
         ["assistant", true],
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.live("goes on after --hook-timeout and prints the hook's id on standard error without the message", () =>
@@ -174,22 +174,22 @@ describe("spindle run", () => {
       const { exit, out, err } = yield* run(
         ["stuck", "-m", "private words", "--script", "@text-reply.json", "--hook-timeout", "0.2"],
         {},
-        "hooks"
+        "hooks",
       )
       expect(Exit.isSuccess(exit)).toBe(true)
       expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(5000)
       expect(out).toStrictEqual(["Hello! How can I help?"])
       expect(err[0]).toBe(
-        "spindle: Hook never_settles (filter_messages, once per context assembly, on the history snapshot) did not settle within 200ms. Spindle kept the history the hook was given. Its ThreadState refuses every later call, and Spindle cannot undo what it does after this point by other means."
+        "spindle: Hook never_settles (filter_messages, once per context assembly, on the history snapshot) did not settle within 200ms. Spindle kept the history the hook was given. Its ThreadState refuses every later call, and Spindle cannot undo what it does after this point by other means.",
       )
       expect(err.join("\n")).not.toContain("private words")
       const zero = yield* run(["stuck", "-m", "hi", "--script", "@text-reply.json", "--hook-timeout", "0"], {}, "hooks")
       expect(Exit.isFailure(zero.exit)).toBe(true)
       // M4-3b fix round 3: every duration flag refuses through the same flag check, which prints its own error block.
       expect(zero.err.join("\n")).toContain(
-        'Invalid value for flag --hook-timeout: "0". Expected: --hook-timeout takes a number of seconds from 0.001 to 9007199254740'
+        'Invalid value for flag --hook-timeout: "0". Expected: --hook-timeout takes a number of seconds from 0.001 to 9007199254740',
       )
-    })
+    }),
   )
 
   it.effect("stores the user message and the reply in the database that --db names", () =>
@@ -207,7 +207,7 @@ describe("spindle run", () => {
         ["tool", "call_2"],
         ["assistant", "The note says the color is blue."],
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("names the path and the cause when the --db file cannot be opened", () =>
@@ -229,7 +229,7 @@ describe("spindle run", () => {
         `spindle: cannot open the database ${dir}: it is a directory`,
         `spindle: cannot open the database ${notDb}: file is not a database`,
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("redacts another agent's instance credential before printing a setup error", () =>
@@ -238,7 +238,7 @@ describe("spindle run", () => {
       const { err } = yield* run(["assistant", "-m", "hi", "--script", `@${token}.json`], { REGION_HINT: token })
       expect(err.join("\n")).toContain("[redacted].json")
       expect(err.join("\n")).not.toContain(token)
-    })
+    }),
   )
 
   it.effect("learns the secret set before it prints a setup error about the database or the script", () =>
@@ -262,7 +262,7 @@ describe("spindle run", () => {
       for (const result of [missingDb, missingScript]) {
         expect([...result.out, ...result.err].join("\n")).not.toContain(token)
       }
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("stops on a stop tool that the agent names with its package prefix", () =>
@@ -270,14 +270,14 @@ describe("spindle run", () => {
       const { exit, out, err } = yield* run(
         ["standardagent-closer/closer", "-m", "go", "--script", "@stop.json", "--trace"],
         {},
-        "packed-stop-tool"
+        "packed-stop-tool",
       )
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(out.filter((line) => line.startsWith("step 1 stop") || line.startsWith("step 2"))).toStrictEqual([
         "step 1 stop             stop_tool",
       ])
       expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_tool\) after 1 step, thread /u)])
-    })
+    }),
   )
 
   it.effect("redacts a secret that a model uses as an unknown tool name in the call and result labels", () =>
@@ -289,7 +289,7 @@ describe("spindle run", () => {
       const script = path.join(dir, "secret-name.json")
       yield* fs.writeFileString(
         script,
-        JSON.stringify({ responses: [{ toolCalls: [{ name: token, arguments: {} }] }, { text: "done" }] })
+        JSON.stringify({ responses: [{ toolCalls: [{ name: token, arguments: {} }] }, { text: "done" }] }),
       )
       const db = path.join(dir, "run.db")
       const { exit, out, err } = yield* run(["leaky", "-m", "hi", "--script", script, "--db", db], {
@@ -311,7 +311,7 @@ describe("spindle run", () => {
         tool_call_id: call.id,
         content: "The model called [redacted], which prompt leaky does not offer. It offers reveal.",
       })
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("prints the validator's diagnostic for an unused prompt whose tools are not an array", () =>
@@ -339,7 +339,7 @@ describe("spindle run", () => {
         "prompt_tool_undefined agents/prompts/broken.ts:tools tools must be an array",
         `spindle: ${root} has 1 definition error`,
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("prints the validator's diagnostic for a throwing tool getter", () =>
@@ -347,9 +347,9 @@ describe("spindle run", () => {
       const { exit, err } = yield* run(["main", "-m", "hi"], {}, "invalid/throwing-getter")
       expect(Exit.isFailure(exit)).toBe(true)
       expect(err).toContain(
-        "definition_load_failed agents/tools/trap.ts The tool threw while Spindle checked it. The execute getter of trap throws"
+        "definition_load_failed agents/tools/trap.ts The tool threw while Spindle checked it. The execute getter of trap throws",
       )
-    })
+    }),
   )
 
   for (const [agent, tool] of [
@@ -361,7 +361,7 @@ describe("spindle run", () => {
         const { exit, out, err } = yield* run(
           [agent, "-m", "go", "--script", `@${tool}.json`, "--dump-requests"],
           {},
-          "files"
+          "files",
         )
         expect(Exit.isSuccess(exit), err.join("\n")).toBe(true)
         const dumps = out.filter((line) => line.startsWith("{"))
@@ -372,7 +372,7 @@ describe("spindle run", () => {
         const byteCount = atob(png.data).length
         expect(dumps[1]).toContain(`"data": "<${byteCount} bytes>"`)
         expect([...out, ...err].join("\n")).not.toMatch(/[A-Za-z0-9+/]{65}/u)
-      })
+      }),
     )
   }
 
@@ -443,7 +443,7 @@ describe("spindle run", () => {
         "read_note",
       ])
       expect(request).not.toHaveProperty("signal")
-    })
+    }),
   )
 
   it.effect("reports a missing provider variable, an unknown agent, and a bad script as one plain line each", () =>
@@ -451,7 +451,7 @@ describe("spindle run", () => {
       const missing = yield* run(["assistant", "-m", "hi"])
       expect(Exit.isFailure(missing.exit)).toBe(true)
       expect(missing.err.at(-1)).toBe(
-        "spindle: The provider of model lane needs SPINDLE_TEST_BASE_URL, which has no value"
+        "spindle: The provider of model lane needs SPINDLE_TEST_BASE_URL, which has no value",
       )
       const unknown = yield* run(["nobody", "-m", "hi", "--script", "@text-reply.json"])
       expect(unknown.err).toStrictEqual(["spindle: No agent named nobody is defined"])
@@ -461,7 +461,7 @@ describe("spindle run", () => {
       for (const result of [missing, unknown, script]) {
         expect(result.err.join("\n")).not.toMatch(/\n\s+at /u)
       }
-    })
+    }),
   )
 
   it.effect("sends the API key slot to the endpoint and prints no line that holds it", () =>
@@ -496,7 +496,7 @@ describe("spindle run", () => {
       expect(dumps).toHaveLength(2)
       expect(JSON.parse(dumps[1] ?? "{}").messages[2]).toMatchObject({ role: "assistant", content: "echo [redacted]" })
       expect([...out, ...err].join("\n")).not.toContain(key)
-    })
+    }),
   )
 
   it.effect("redacts a secret learned only by a thread creation hook", () =>
@@ -504,12 +504,12 @@ describe("spindle run", () => {
       const { exit, out, err } = yield* run(
         ["creation_secret", "-m", "hi", "--script", "@text-reply.json"],
         { SPINDLE_CREATION_SECRET: "How can I help?" },
-        "hooks"
+        "hooks",
       )
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(out).toStrictEqual(["Hello! [redacted]"])
       expect(err.join("\n")).not.toContain("How can I help?")
-    })
+    }),
   )
 
   it.effect("redacts the endpoint key and an eight-code-point token from every printed line and the database", () =>
@@ -520,7 +520,7 @@ describe("spindle run", () => {
       const secrets = { SPINDLE_TEST_API_KEY: "sk-test-9876543210", SHORT_TOKEN: "Q7z9K2mP" }
       const { exit, out, err } = yield* run(
         ["leaky", "-m", "hi", "--script", "@reveal.json", "--trace", "--dump-requests", "--db", db],
-        secrets
+        secrets,
       )
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(out).toContain("[tool result] reveal success: key [redacted] token [redacted]")
@@ -533,14 +533,14 @@ describe("spindle run", () => {
       ])
       const files = (yield* fs.readDirectory(path.dirname(db))).map((name) => path.join(path.dirname(db), name))
       const stored = (yield* Effect.forEach(files, (file) => fs.readFile(file), { concurrency: 1 })).map((bytes) =>
-        new TextDecoder().decode(bytes)
+        new TextDecoder().decode(bytes),
       )
       for (const secret of Object.values(secrets)) {
         for (const text of [...out, ...err, ...stored, JSON.stringify(rows)]) {
           expect(text).not.toContain(secret)
         }
       }
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("redacts the instance value of a declared variable whose definition gives it a public default", () =>
@@ -551,7 +551,7 @@ describe("spindle run", () => {
       const hint = "inst-hint-4821"
       const { exit, out, err } = yield* run(
         ["shaded", "-m", "hi", "--script", "@recite.json", "--trace", "--dump-requests", "--db", db],
-        { REGION_HINT: hint }
+        { REGION_HINT: hint },
       )
       expect(Exit.isSuccess(exit)).toBe(true)
       const dumps = out.join("\n").match(/^\{$[\s\S]*?^\}$/gmu) ?? []
@@ -565,7 +565,7 @@ describe("spindle run", () => {
         ["success", "hint [redacted]"],
       ])
       expect([...out, ...err, JSON.stringify(rows)].join("\n")).not.toContain(hint)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("redacts an eight-code-point secret from every line it prints, the summary line included", () =>
@@ -573,7 +573,7 @@ describe("spindle run", () => {
       const secrets = { SPINDLE_TEST_API_KEY: "sk-test-1357913579", SHORT_TOKEN: "response" }
       const { exit, out, err } = yield* run(
         ["leaky", "-m", "hi", "--script", "@reveal.json", "--trace", "--dump-requests"],
-        secrets
+        secrets,
       )
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(err).toStrictEqual([
@@ -585,7 +585,7 @@ describe("spindle run", () => {
           expect(line).not.toContain(secret)
         }
       }
-    })
+    }),
   )
 
   it.effect("rule 21: does not substring-redact a secret shorter than 8 code points from printed output", () =>
@@ -598,7 +598,7 @@ describe("spindle run", () => {
       expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /u)])
       expect(out).toContain("[tool result] reveal success: key [redacted] token top")
       expect([...out, ...err].join("\n")).not.toContain("sk-test-1357913579")
-    })
+    }),
   )
 
   it.effect("uses the handoff entry queue during spindle send", () =>
@@ -608,7 +608,7 @@ describe("spindle run", () => {
         "send",
         [id, "-m", "Again", "--script", "@reply.json", "--db", db, "--dump-requests"],
         {},
-        root
+        root,
       )
       expect(Exit.isSuccess(sent.exit), sent.err.join("\n")).toBe(true)
       expect(sent.out.at(-1)).toBe("Still here.")
@@ -616,7 +616,7 @@ describe("spindle run", () => {
         role: "system",
         content: "billing-public",
       })
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("rule 17: loads thread_env secrets from SQLite before printing during spindle send", () =>
@@ -640,9 +640,9 @@ describe("spindle run", () => {
         Effect.provide(
           Layer.merge(
             registryOf(project({ provider: new ScriptedProvider([]) })),
-            Layer.provideMerge(supervisorLayer(), storeAt(db))
-          )
-        )
+            Layer.provideMerge(supervisorLayer(), storeAt(db)),
+          ),
+        ),
       )
 
       // 1. A setup error before step 1 (missing script path containing the secret) must already redact it.
@@ -660,7 +660,7 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(sent.exit)).toBe(true)
       expect(sent.out).toStrictEqual(["reply [redacted]"])
       expect([...sent.out, ...sent.err].join("\n")).not.toContain(token)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("redacts a thread_env text row during spindle send when the thread owner's prompt declares it secret", () =>
@@ -702,7 +702,7 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(sent.exit)).toBe(true)
       expect(sent.out).toStrictEqual(["reply [redacted]"])
       expect([...sent.out, ...sent.err].join("\n")).not.toContain(value)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("uses the owner's queue when the handoff entry changes to a plain tool name", () =>
@@ -714,14 +714,14 @@ describe("spindle run", () => {
         "send",
         [id, "-m", "Again", "--script", path.join(root, "scripts/reply.json"), "--db", db, "--dump-requests"],
         {},
-        edited
+        edited,
       )
       expect(Exit.isSuccess(sent.exit), sent.err.join("\n")).toBe(true)
       expect(JSON.parse(sent.out.slice(0, -1).join("\n")).messages[0]).toStrictEqual({
         role: "system",
         content: "owner-default",
       })
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("applies the owner's secret declarations after the handoff entry is removed", () =>
@@ -734,10 +734,10 @@ describe("spindle run", () => {
       ])
       const edited = yield* editBillingEntry(root, [])
       const masked = yield* withProject(edited, db, { thread: id }, Option.none(), [], 30, new Set(), (_, __, known) =>
-        Effect.succeed(redactor(known.values)(sample) === "[redacted]")
+        Effect.succeed(redactor(known.values)(sample) === "[redacted]"),
       )
       expect(masked, "expected the prepared redactor to return [redacted]").toBe(true)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("fails before any request when a prompt declares the endpoint key as a text variable", () =>
@@ -749,10 +749,10 @@ describe("spindle run", () => {
       expect(Exit.isFailure(exit)).toBe(true)
       expect(out).toStrictEqual([])
       expect(err.at(-1)).toBe(
-        "spindle: Prompt keyed interpolates variable SPINDLE_TEST_API_KEY, which a declaration or the provider config marks secret. A system prompt never holds a secret."
+        "spindle: Prompt keyed interpolates variable SPINDLE_TEST_API_KEY, which a declaration or the provider config marks secret. A system prompt never holds a secret.",
       )
       expect(err.join("\n")).not.toContain(key)
-    })
+    }),
   )
 
   it.live("stores nothing from a stream cut off before its finish and runs none of its tool calls", () =>
@@ -774,7 +774,7 @@ describe("spindle run", () => {
         ["user", "save", null],
         ["assistant", "Done.", null],
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.live("retries a response whose body the transport times out after the headers arrived", () =>
@@ -786,7 +786,7 @@ describe("spindle run", () => {
           return new Response(
             new ReadableStream({
               start: (controller) => controller.error(new DOMException("transport deadline", "TimeoutError")),
-            })
+            }),
           )
         }
         const done = { choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] }
@@ -802,7 +802,7 @@ describe("spindle run", () => {
         "step 1 call             spindle_test claude-haiku-5-5 attempt 2",
       ])
       expect(err).toStrictEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)])
-    })
+    }),
   )
 
   it.effect("sends the reasoning text and details of an earlier response back through openaiCompatible", () =>
@@ -840,7 +840,7 @@ describe("spindle run", () => {
         reasoning_content: "I should save.",
         reasoning_details: details,
       })
-    })
+    }),
   )
 
   it.effect("prints an HTTP 401 diagnostic without the key that the endpoint echoed", () =>
@@ -857,7 +857,7 @@ describe("spindle run", () => {
       expect(Exit.isFailure(exit)).toBe(true)
       expect(err.at(-1)).toBe("spindle: The endpoint answered 401: Rejected Bearer [redacted] and [redacted]")
       expect([...out, ...err].join("\n")).not.toContain(key)
-    })
+    }),
   )
 
   it.effect(
@@ -877,7 +877,7 @@ describe("spindle run", () => {
         const third = yield* invoke("send", [threadId, "-m", "m3", "--script", "@reply.json", "--db", db], {}, "sides")
         expect(Exit.isSuccess(third.exit)).toBe(true)
         expect(third.err.at(-1)).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("rules 1, 10, 32: runs a prompt x prompt agent through spindle run until max_session_turns", () =>
@@ -894,7 +894,7 @@ describe("spindle run", () => {
         ["assistant", "from A", "worker"],
         ["user", "from B", "reviewer"],
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.live("prints the still-queued notice when spindle send exits 0 after the active run stops without draining", () =>
@@ -930,21 +930,21 @@ describe("spindle run", () => {
             if (line.startsWith(`spindle: stopping thread ${threadId} after its current operation.`)) {
               stopping.release()
             }
-          }
-        ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch))
+          },
+        ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch)),
       )
       yield* Effect.promise(() => entered.opened)
 
       const third = yield* Effect.forkChild(
-        invoke("send", [threadId, "-m", "m3", "--script", "@reply.json", "--db", db], {}, "sides")
+        invoke("send", [threadId, "-m", "m3", "--script", "@reply.json", "--db", db], {}, "sides"),
       )
 
       const checkQueue = RunStore.use((store) => store.queueLength(threadId)).pipe(
-        Effect.provide(Layer.provide(settingsStores(db), SqliteLive({ filename: db })))
+        Effect.provide(Layer.provide(settingsStores(db), SqliteLive({ filename: db }))),
       )
       yield* until(
         "the third send to queue its message",
-        Effect.map(checkQueue, (length) => length > 0)
+        Effect.map(checkQueue, (length) => length > 0),
       )
 
       yield* Queue.offer(signals, undefined)
@@ -952,7 +952,7 @@ describe("spindle run", () => {
         Effect.timeoutOrElse({
           duration: "3 seconds",
           orElse: () => Effect.die(new Error("spindle send did not acknowledge the stop request")),
-        })
+        }),
       )
       release.release()
       const secondResult = yield* Fiber.join(second)
@@ -967,10 +967,10 @@ describe("spindle run", () => {
       expect(Exit.isSuccess(thirdResult.exit)).toBe(true)
       expect(thirdResult.err).toContain(`spindle: idle (aborted_by_user), thread ${threadId}`)
       expect(thirdResult.err).toContain(
-        "spindle: Your message is still queued and the next run of this thread will deliver it."
+        "spindle: Your message is still queued and the next run of this thread will deliver it.",
       )
       expect(yield* checkQueue).toBe(1)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("rules 19, 22, 26, decision 5: runs handler x human and handler x handler agents through spindle run", () =>
@@ -987,7 +987,7 @@ describe("spindle run", () => {
       const failRun = yield* run(["relay", "-m", "throw", "--db", path.join(dir, "fail.db")], {}, "handlers-crash")
       expect(Exit.isFailure(failRun.exit)).toBe(true)
       expect(
-        failRun.err.some((line) => line.startsWith("spindle: failed (handler_error) after 0 steps, thread "))
+        failRun.err.some((line) => line.startsWith("spindle: failed (handler_error) after 0 steps, thread ")),
       ).toBe(true)
 
       const pairDb = path.join(dir, "pair.db")
@@ -1001,7 +1001,7 @@ describe("spindle run", () => {
         ["user", "b:a:go"],
         ["assistant", "a:b:a:go"],
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })
 
@@ -1024,9 +1024,9 @@ describe("quality review, one open per command", () => {
           return statement
         })
       const sent = yield* invoke("send", [threadId, "-m", "again", "--script", "@text-reply.json", "--db", db]).pipe(
-        Effect.provideService(Statement.CurrentTransformer, counting)
+        Effect.provideService(Statement.CurrentTransformer, counting),
       )
       expect({ sent: Exit.isSuccess(sent.exit), opens }).toStrictEqual({ sent: true, opens: 1 })
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })

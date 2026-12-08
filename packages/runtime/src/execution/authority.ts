@@ -77,7 +77,7 @@ export class Authority {
     chain: Chain,
     secrets: Set<string>,
     writer: HandleWriter,
-    facts: { readonly deadline: bigint | undefined; readonly writeCall: WriteCall | undefined }
+    facts: { readonly deadline: bigint | undefined; readonly writeCall: WriteCall | undefined },
   ) {
     this.#target = target
     this.#chain = chain

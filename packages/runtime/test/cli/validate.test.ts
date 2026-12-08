@@ -16,7 +16,7 @@ const run = (...args: readonly string[]) =>
     const argv = args.map((arg) => (arg.startsWith("@") ? path.join(fixtures, arg.slice(1)) : arg))
     const exit = yield* Command.runWith(spindle, { version: "test" })(["validate", ...argv]).pipe(
       Effect.provideService(Console.Console, capture),
-      Effect.exit
+      Effect.exit,
     )
     return { exit, lines }
   }).pipe(Effect.provide(PlatformLive))
@@ -35,7 +35,7 @@ const brokenManifest = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const fixture = yield* path.fromFileUrl(
-    new URL("../../../conformance/fixtures/invalid/broken-manifest", import.meta.url)
+    new URL("../../../conformance/fixtures/invalid/broken-manifest", import.meta.url),
   )
   const root = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-cli-" }), "project")
   yield* fs.copy(fixture, root)
@@ -52,7 +52,7 @@ const multilineLoader = Effect.gen(function* () {
   yield* fs.makeDirectory(dir, { recursive: true })
   yield* fs.writeFileString(
     path.join(dir, "package.json"),
-    JSON.stringify({ name: "standardagent-multiline", type: "module", keywords: ["standardagent"], standardagent: {} })
+    JSON.stringify({ name: "standardagent-multiline", type: "module", keywords: ["standardagent"], standardagent: {} }),
   )
   yield* fs.writeFileString(
     path.join(dir, "index.js"),
@@ -64,7 +64,7 @@ const multilineLoader = Effect.gen(function* () {
       "export const hooks = {}",
       'export const tools = { multiline: async () => { throw new Error("first line\\nsecond line") } }',
       'export const __meta = { packageId: "standardagent-multiline", version: "1.0.0", entryAgents: [], packedAt: 0 }',
-    ].join("\n")
+    ].join("\n"),
   )
   return root
 })
@@ -78,7 +78,7 @@ describe("spindle validate", () => {
         "agents 3, prompts 3, tools 1, models 1, hooks 2, handlers 1, effects 1",
         "0 errors, 0 warnings",
       ])
-    })
+    }),
   )
 
   it.effect("prints one line per issue as code, severity, path, and message, and exits 1", () =>
@@ -86,10 +86,10 @@ describe("spindle validate", () => {
       const { exit, lines } = yield* run("@invalid/both-sides-human")
       expect(Exit.isFailure(exit)).toBe(true)
       expect(lines[0]).toBe(
-        "agent_both_sides_human error agents/agents/both_human.ts:sideB Both sides human is reserved in this version — runtimes reject it. Back at least one side with a prompt or handler."
+        "agent_both_sides_human error agents/agents/both_human.ts:sideB Both sides human is reserved in this version — runtimes reject it. Back at least one side with a prompt or handler.",
       )
       expect(lines.at(-1)).toBe("1 error, 0 warnings")
-    })
+    }),
   )
 
   it.effect("exits 0 when every issue is a warning", () =>
@@ -97,7 +97,7 @@ describe("spindle validate", () => {
       const { exit, lines } = yield* run("@invalid/naming-warnings")
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(lines.at(-1)).toBe("0 errors, 4 warnings")
-    })
+    }),
   )
 
   it.live("keeps definition console output on stderr during JSON validation", () =>
@@ -112,13 +112,13 @@ describe("spindle validate", () => {
           'console.info("loading info")',
           'console.debug("loading debug")',
           'export default { description: "Noisy tool", execute: async () => ({ status: "success" }) }',
-        ].join("\n")
+        ].join("\n"),
       )
       const child = yield* startSpindle(root, ["validate", "--json", root])
       expect(yield* child.exit).toBe(0)
       expect(JSON.parse(child.out.join("\n"))).toStrictEqual([])
       expect(child.err).toStrictEqual(["loading log", "loading info", "loading debug"])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("prints the issues as a JSON list of code, severity, message, and path with --json", () =>
@@ -134,7 +134,7 @@ describe("spindle validate", () => {
       for (const issue of issues as Record<string, unknown>[]) {
         expect(Object.keys(issue).sort()).toStrictEqual(["code", "file", "message", "path", "severity"])
       }
-    })
+    }),
   )
 
   it.effect("prints JSON for every issue when a package manifest is not JSON", () =>
@@ -145,7 +145,7 @@ describe("spindle validate", () => {
         expect.objectContaining({ code: "agent_both_sides_human", file: "agents/agents/both_human.ts" }),
         expect.objectContaining({ code: "package_invalid", file: "agents/packed/sample/package.json" }),
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("prints a multi-line issue message on one line and keeps its line break with --json", () =>
@@ -157,14 +157,14 @@ describe("spindle validate", () => {
       const physical = text.lines.join("\n").split("\n")
       expect(physical).toHaveLength(3)
       expect(physical[0]).toBe(
-        "definition_load_failed error agents/packed/standardagent-multiline/index.js:tools.multiline standardagent-multiline tools.multiline failed to load: first line\\nsecond line"
+        "definition_load_failed error agents/packed/standardagent-multiline/index.js:tools.multiline standardagent-multiline tools.multiline failed to load: first line\\nsecond line",
       )
       expect(physical.at(-1)).toBe("1 error, 0 warnings")
       const json = yield* run("--json", root)
       expect(JSON.parse(json.lines.join("\n"))).toStrictEqual([
         expect.objectContaining({ code: "definition_load_failed", message }),
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("reports an empty or export-free file as missing its export when the runtime itself imports it", () =>
@@ -174,14 +174,14 @@ describe("spindle validate", () => {
       const main = yield* path.fromFileUrl(new URL("../../src/cli/main.ts", import.meta.url))
       const root = yield* copyFixture("invalid/empty-files")
       const output = yield* spawner.string(
-        ChildProcess.make(platformName, ["--conditions=spindle-source", main, "validate", "--json", root])
+        ChildProcess.make(platformName, ["--conditions=spindle-source", main, "validate", "--json", root]),
       )
       expect(JSON.parse(output)).toStrictEqual(
         ["comment_only", "emptyfile", "unexported"].map((name) =>
-          expect.objectContaining({ code: "definition_export_missing", file: `agents/tools/${name}.ts` })
-        )
+          expect.objectContaining({ code: "definition_export_missing", file: `agents/tools/${name}.ts` }),
+        ),
       )
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("loads each package entry shape when the runtime itself imports it", () =>
@@ -191,12 +191,12 @@ describe("spindle validate", () => {
       const main = yield* path.fromFileUrl(new URL("../../src/cli/main.ts", import.meta.url))
       const root = yield* copyFixture("package-entries")
       const output = yield* spawner.string(
-        ChildProcess.make(platformName, ["--conditions=spindle-source", main, "validate", "--json", "--list", root])
+        ChildProcess.make(platformName, ["--conditions=spindle-source", main, "validate", "--json", "--list", root]),
       )
       const { definitions, issues } = JSON.parse(output)
       expect(issues).toStrictEqual([])
       expect(definitions.map((d: { qualifiedName: string }) => d.qualifiedName)).toStrictEqual(packageEntryNames)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.effect("lists every definition by kind, qualified name, package, and name with --list", () =>
@@ -214,6 +214,6 @@ describe("spindle validate", () => {
         "model   packed-a/fast        packed-a  fast        internal",
         "model   packed-b/fast        packed-b  fast        internal",
       ])
-    })
+    }),
   )
 })

@@ -38,7 +38,7 @@ const valueWrite =
           if (origin.kind === "handle" && origin.expired()) {
             return yield* new HandleExpired()
           }
-        })
+        }),
       )
     }).pipe(unyielding, Effect.withSpan("ThreadStore.setValue"))
 
@@ -83,7 +83,7 @@ const threadInsert = ({ sql, selectRun }: Database) =>
   Effect.fn("ThreadStore.createThread")(
     function* <E = never, R = never>(
       thread: NewThread,
-      within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>
+      within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
     ) {
       if (thread.parentId != null) {
         yield* selectRun(thread.parentId)
@@ -104,7 +104,7 @@ const threadInsert = ({ sql, selectRun }: Database) =>
       return created
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // Rule 48: a write of the thread's own row, then of every live descendant the walk reaches, in one transaction.
@@ -116,7 +116,7 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       input: string,
       type: ThreadEnv["type"] | undefined,
       origin: WriteOrigin,
-      walk?: Inheritance
+      walk?: Inheritance,
     ) {
       if (loneSurrogate.test(name)) {
         return yield* new KeyNotWellFormed({ key: name })
@@ -131,12 +131,12 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       const value = stored(input)
       const storedType = Effect.map(
         sql<Pick<Written, "type">>`SELECT type FROM thread_env WHERE thread_id = ${threadId} AND name = ${name}`,
-        ([existing]) => type ?? existing?.type ?? "secret"
+        ([existing]) => type ?? existing?.type ?? "secret",
       )
       yield* refuseHeld(
         sql,
         origin,
-        Effect.map(storedType, (stores) => (stores === "text" ? [name, value] : [name]))
+        Effect.map(storedType, (stores) => (stores === "text" ? [name, value] : [name])),
       )
       const rows = yield* sql<Pick<Written, "type" | "transfer">>`
         INSERT INTO thread_env (thread_id, name, sealed, type, origin)
@@ -159,7 +159,7 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       return { ...row, transfer: row.transfer === 1, origin: threadId, ...(classified && { classified }) }
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 export const makeThreadStore = (db: Database) => {
@@ -175,7 +175,7 @@ export const makeThreadStore = (db: Database) => {
               return yield* refusal
             }
             return yield* read
-          })
+          }),
         )
 
   return {
@@ -189,7 +189,7 @@ export const makeThreadStore = (db: Database) => {
         agentId: string,
         args: Record<string, unknown>,
         origin: WriteOrigin,
-        handoffEntry: Thread["handoffEntry"]
+        handoffEntry: Thread["handoffEntry"],
       ) {
         const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
         if (refusal) {
@@ -208,7 +208,7 @@ export const makeThreadStore = (db: Database) => {
         }
       },
       sql.withTransaction,
-      unyielding
+      unyielding,
     ),
 
     getThread: Effect.fn("ThreadStore.getThread")(function* (threadId: string) {
@@ -247,5 +247,5 @@ export const makeThreadStore = (db: Database) => {
 }
 
 export class ThreadStore extends Context.Service<ThreadStore, ReturnType<typeof makeThreadStore>>()(
-  "spindle/ThreadStore"
+  "spindle/ThreadStore",
 ) {}

@@ -45,7 +45,7 @@ export const openChatTerminal = Effect.gen(function* () {
       input.off("data", receive).off("end", finish).off("close", finish)
       // Node can emit the error on its next tick, after display has reported it and the scope has closed.
       setImmediate(() => output.off("error", outputClosed))
-    })
+    }),
   )
   return {
     isTerminal: input.isTTY === true,
@@ -62,7 +62,7 @@ export const openChatTerminal = Effect.gen(function* () {
       Effect.suspend(() =>
         Deferred.isDoneUnsafe(closed)
           ? Effect.void
-          : terminal.display(text).pipe(Effect.catch(() => Effect.asVoid(Deferred.succeed(closed, undefined))))
+          : terminal.display(text).pipe(Effect.catch(() => Effect.asVoid(Deferred.succeed(closed, undefined)))),
       ),
   }
 })

@@ -176,7 +176,7 @@ const registryRows = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
   Effect.map(
     sql<RawRow>`SELECT ${sql.literal(registryColumns)} FROM subagents s JOIN threads t ON t.id = s.reference
       WHERE ${where} ORDER BY s.rowid`,
-    (rows) => rows.map(toRow)
+    (rows) => rows.map(toRow),
   )
 
 // Design note rule 24: a message stores only subagent_id, and every read fills the other eight fields from the
@@ -215,7 +215,7 @@ export const insertChild = <E = never>(
   parentId: string,
   child: ChildRows,
   now: number,
-  first?: (reference: string) => Effect.Effect<QueueMessageInput, E>
+  first?: (reference: string) => Effect.Effect<QueueMessageInput, E>,
 ) =>
   Effect.gen(function* () {
     // Audit fix round 1, finding 4: a transferred name keys a row as a setEnv name does, so it is checked before any row.
@@ -286,7 +286,7 @@ export interface NewWait {
 const freshChild = (sql: SqlClient, parentId: string, child: NewChild, now: number) => {
   const rows = Effect.gen(function* () {
     const { reference, seq } = yield* insertChild(sql, parentId, child, now, (target) =>
-      firstMessage(sql, child, target)
+      firstMessage(sql, child, target),
     )
     return { reference, seq, spawned: child.immediate ? yield* child.immediate(sql, reference) : [] }
   })
@@ -298,8 +298,8 @@ const freshChild = (sql: SqlClient, parentId: string, child: NewChild, now: numb
     .withTransaction(rows)
     .pipe(
       Effect.catchTag("SubagentEnvRequired", (refused) =>
-        Effect.map(request(sql, refused), (requested) => ({ requested }))
-      )
+        Effect.map(request(sql, refused), (requested) => ({ requested })),
+      ),
     )
 }
 
@@ -318,7 +318,7 @@ const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
       given: Given<E, R>,
       origin: WriteOrigin,
       wait?: NewWait,
-      continues?: string
+      continues?: string,
     ) {
       const refusal = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (refusal) {
@@ -373,7 +373,7 @@ const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
       return spawned.length > 0 ? { reference, spawned } : { reference }
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // Server rule 44: a refusal that recorded its request commits it, and only then fails the create with the request's id.
@@ -384,7 +384,7 @@ const createChild = (db: Database) => {
     given: Given<E, R>,
     origin: WriteOrigin,
     wait?: NewWait,
-    continues?: string
+    continues?: string,
   ) =>
     Effect.gen(function* () {
       const placed = yield* place(parentId, given, origin, wait, continues)
@@ -440,7 +440,7 @@ const setStatusText = ({ sql, selectRun, fence }: Database) =>
       }
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // Rule 34 and review R6: an observer's one snapshot of its wait, read without the write lock.
@@ -449,7 +449,7 @@ const waitSnapshot = ({ sql }: Database) =>
     (waitId: string, child: string) => waits(sql).snapshot(waitId, child),
     sql.withTransaction,
     Effect.provideService(BeginTransaction, "BEGIN"),
-    unyielding
+    unyielding,
   )
 
 // Review R3: a call with no stored result deletes its own wait before user code sees the answer, fenced on its flow.
@@ -459,7 +459,7 @@ const acknowledgeWait = ({ sql }: Database) =>
     (waitId: string, parentId: string, flowId: string) =>
       Effect.map(waits(sql).acknowledge(waitId, flowId, parentId), (deleted) => deleted.length > 0),
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // Ownership decision 5 and review R1: the threads awaiting a human in the subtrees of roots, roots included, with the
@@ -481,9 +481,9 @@ const parkedHumans = ({ sql }: Database) =>
               AND (b.run_state = 'running' OR ${sql.literal(startObligation("b"))})))
           ORDER BY t.rowid`,
         // A thread under two roots is one ask.
-        (rows) => [...new Map(rows.map((row) => [row.id, { ...row, relationship: text(row.relationship) }])).values()]
+        (rows) => [...new Map(rows.map((row) => [row.id, { ...row, relationship: text(row.relationship) }])).values()],
       ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
-    unyielding
+    unyielding,
   )
 
 export type CreateChild = ReturnType<typeof createChild>
@@ -495,7 +495,7 @@ export const makeSubagentStore = (db: Database) => {
   const get = (parentId: string, reference: string) =>
     Effect.map(
       registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`, sql`s.reference = ${reference}`])),
-      (rows) => rows[0]
+      (rows) => rows[0],
     )
   return {
     create,
@@ -508,11 +508,11 @@ export const makeSubagentStore = (db: Database) => {
     get: Effect.fn("SubagentStore.get")(get, unyielding),
     isChild: Effect.fn("SubagentStore.isChild")(
       (parentId: string, reference: string) => Effect.map(get(parentId, reference), (row) => row !== undefined),
-      unyielding
+      unyielding,
     ),
   }
 }
 
 export class SubagentStore extends Context.Service<SubagentStore, ReturnType<typeof makeSubagentStore>>()(
-  "spindle/SubagentStore"
+  "spindle/SubagentStore",
 ) {}

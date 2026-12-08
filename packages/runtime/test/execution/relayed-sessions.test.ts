@@ -68,7 +68,7 @@ for (const end of ["return", "abort", "terminate", "recover"] as const) {
           }
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { close } }).setup, { filename })))
       }),
-    15_000
+    15_000,
   )
 }
 
@@ -121,7 +121,7 @@ for (const action of ["setValue", "stopSession"] as const) {
             session_id: session,
           })
           expect(
-            yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("late")])
+            yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("late")]),
           ).toStrictEqual([true, null])
           // The same operation under a new caller flow succeeds.
           yield* Effect.promise(() => root.invokeTool("relay", {}))
@@ -133,6 +133,6 @@ for (const action of ["setValue", "stopSession"] as const) {
           }
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { relay, write } }).setup, { filename })))
       }),
-    15_000
+    15_000,
   )
 }

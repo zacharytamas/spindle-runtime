@@ -45,11 +45,11 @@ function waitingTool() {
 
 function fixture(
   tools: Setup["tools"],
-  options: { steps?: ScriptStep[]; hooks?: Setup["hooks"]; limited?: boolean } = {}
+  options: { steps?: ScriptStep[]; hooks?: Setup["hooks"]; limited?: boolean } = {},
 ) {
   const provider = new ScriptedProvider(options.steps ?? [{ toolCalls: [call] }, { text: "done" }])
   const registry = registryOf(
-    project({ provider, tools, hooks: options.hooks, prompt: { hooks: options.hooks?.map((hook) => hook.id) ?? [] } })
+    project({ provider, tools, hooks: options.hooks, prompt: { hooks: options.hooks?.map((hook) => hook.id) ?? [] } }),
   )
   const settings = options.limited === false ? {} : { toolTimeout: () => limit }
   const stores = layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))
@@ -162,7 +162,7 @@ it.effect("starts each sibling deadline at execute after hooks and continues the
     {
       hooks,
       steps: [{ toolCalls: [call, { ...call, id: "second", name: "sibling" }] }, { text: "done" }],
-    }
+    },
   )
   return Effect.gen(function* () {
     const { id, sent } = yield* start
@@ -224,7 +224,7 @@ for (const late of ["return", "reject"] as const) {
             queue: RunStore.use((s) => s.queueLength(id)),
             value: ThreadStore.use((s) => s.getValue(id, "late")),
           },
-          { concurrency: 1 }
+          { concurrency: 1 },
         )
         const before = yield* snapshot
         expect(before.thread.status.state).toBe("idle")
@@ -246,7 +246,7 @@ for (const late of ["return", "reject"] as const) {
         expect(outcome?.trace).toStrictEqual(trace)
         expect(hooksSeen).toStrictEqual([call.id])
       }).pipe(Effect.ensuring(Effect.sync(wait.leave.release)), Effect.provide(live))
-    }
+    },
   )
 }
 
@@ -266,7 +266,7 @@ for (const mode of ["stop", "abort", "terminate", "exit"] as const) {
             return { text: "done" }
           },
         ],
-      }
+      },
     )
     return Effect.gen(function* () {
       const { id, sent } = yield* start
@@ -291,9 +291,9 @@ for (const mode of ["stop", "abort", "terminate", "exit"] as const) {
         Effect.sync(() => {
           wait.leave.release()
           resume.release()
-        })
+        }),
       ),
-      Effect.provide(live)
+      Effect.provide(live),
     )
   })
 }
@@ -308,7 +308,7 @@ it.effect("keeps the deadline during an abort and delivers the waiting line only
     const settlement = yield* supervisor.abort(id)
     const queued = gate()
     const waiting = yield* Effect.forkChild(
-      supervisor.send(id, "queued", { onWaiting: () => Effect.sync(queued.release) })
+      supervisor.send(id, "queued", { onWaiting: () => Effect.sync(queued.release) }),
     )
     yield* waitFor(queued)
     yield* TestClock.adjust("9 millis")
@@ -355,7 +355,7 @@ it.effect("creates no tool timer without a limit and schedules one when a limit 
         wait.leave.release()
         yield* Fiber.join(sent)
         expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(
-          limited ? timeout : "returned"
+          limited ? timeout : "returned",
         )
         expect(sleeps.filter((ms) => ms !== 250)).toStrictEqual(limited ? [10] : [])
       }).pipe(
@@ -366,10 +366,10 @@ it.effect("creates no tool timer without a limit and schedules one when a limit 
             sleeps.push(Duration.toMillis(duration))
             return clock.sleep(duration)
           },
-        })
+        }),
       )
     }
-  })
+  }),
 )
 
 it.effect("leaves the execution abort signal live for a sibling after a tool times out", () => {
@@ -379,13 +379,13 @@ it.effect("leaves the execution abort signal live for a sibling after a tool tim
     execute: async (state: ThreadState) =>
       ok(
         String(
-          state.execution?.abortSignal === wait.state().execution?.abortSignal && !state.execution?.abortSignal.aborted
-        )
+          state.execution?.abortSignal === wait.state().execution?.abortSignal && !state.execution?.abortSignal.aborted,
+        ),
       ),
   })
   const { live } = fixture(
     { wait: wait.tool, sibling },
-    { steps: [{ toolCalls: [call, { ...call, id: "second", name: "sibling" }] }, { text: "done" }] }
+    { steps: [{ toolCalls: [call, { ...call, id: "second", name: "sibling" }] }, { text: "done" }] },
   )
   return Effect.gen(function* () {
     const { id, sent } = yield* start
@@ -435,7 +435,7 @@ it.effect("refuses a write at commit when its tool times out inside the message 
           return { text: "done" }
         },
       ],
-    }
+    },
   )
   return Effect.gen(function* () {
     const { id, sent } = yield* start
@@ -481,9 +481,9 @@ it.effect("refuses a tool write past its deadline even before the event loop can
         currentTimeMillis: Effect.sync(() => millis),
         monotonicTimeNanosUnsafe: () => BigInt(millis) * 1_000_000n,
         monotonicTimeNanos: Effect.sync(() => BigInt(millis) * 1_000_000n),
-      })
+      }),
     )
-  })
+  }),
 )
 
 function nestedFixture(options: { awaitInner?: boolean; fail?: boolean } = {}) {
@@ -527,7 +527,7 @@ it.effect("holds the running thread for an unawaited nested tool and continues q
             expect(holder).toMatchObject({ kind: "local", operation: "tool inner" })
             waiting.release()
           }),
-      })
+      }),
     )
     yield* waitFor(waiting)
     expect(yield* RunStore.use((s) => s.queueLength(id))).toBe(1)
@@ -549,7 +549,7 @@ it.effect("a stop taken during the wait keeps the run's outcome and leaves queue
     yield* TestClock.adjust(0)
     const waiting = gate()
     const second = yield* Effect.forkChild(
-      supervisor.send(id, "next", { onWaiting: () => Effect.sync(() => waiting.release()) })
+      supervisor.send(id, "next", { onWaiting: () => Effect.sync(() => waiting.release()) }),
     )
     yield* waitFor(waiting)
     expect(yield* supervisor.stop(id)).toBe(true)
@@ -604,7 +604,7 @@ for (const fail of [false, true]) {
         const control = yield* snapshot(false)
         expect(yield* snapshot(true)).toStrictEqual(control)
       })
-    }
+    },
   )
 }
 
@@ -640,17 +640,17 @@ it.effect("concurrent nested tools expire at their own or their parent deadline"
       error: "Tool short timed out after 5ms",
     })
     yield* Effect.promise(() =>
-      expect(short.state().setValue("short", "late")).rejects.toMatchObject({ _tag: "HandleExpired" })
+      expect(short.state().setValue("short", "late")).rejects.toMatchObject({ _tag: "HandleExpired" }),
     )
     yield* Effect.promise(() => long.state().setValue("long", "sibling timed out"))
     yield* TestClock.adjust("5 millis")
     expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(timeout)
     yield* Effect.promise(() =>
-      expect(long.state().setValue("long", "parent timed out")).rejects.toMatchObject({ _tag: "HandleExpired" })
+      expect(long.state().setValue("long", "parent timed out")).rejects.toMatchObject({ _tag: "HandleExpired" }),
     )
     yield* TestClock.adjust("10 millis")
     yield* Effect.promise(() =>
-      expect(long.state().setValue("long", "late")).rejects.toMatchObject({ _tag: "HandleExpired" })
+      expect(long.state().setValue("long", "late")).rejects.toMatchObject({ _tag: "HandleExpired" }),
     )
     expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
     expect(yield* ThreadStore.use((store) => store.getValue(id, "long"))).toBe("sibling timed out")
@@ -659,9 +659,9 @@ it.effect("concurrent nested tools expire at their own or their parent deadline"
       Effect.sync(() => {
         short.leave.release()
         long.leave.release()
-      })
+      }),
     ),
-    Effect.provide(live)
+    Effect.provide(live),
   )
 })
 
@@ -680,7 +680,7 @@ for (const deadline of ["general", "inner", "outer"] as const) {
             Effect.sync(() => {
               held.push(operation)
             }),
-        })
+        }),
       )
       yield* waitFor(inner.entered)
       yield* TestClock.adjust("9 millis")
@@ -730,7 +730,7 @@ for (const abort of [false, true]) {
         const sent = yield* Effect.forkChild(
           supervisor.send(id, "go", {
             onHold: (operation) => Effect.sync(() => held.resolve(operation)),
-          })
+          }),
         )
         expect(yield* Effect.promise(() => held.promise)).toBe("hook paused")
         if (abort) {
@@ -746,7 +746,7 @@ for (const abort of [false, true]) {
         // The run had ended with its response before the hold, so an abort in the wait keeps that end (M1c-4 rule 4).
         expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
       }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(live))
-    }
+    },
   )
 }
 
@@ -777,13 +777,13 @@ for (const exiting of [false, true]) {
         })
         expect(yield* supervisor.status(id)).toMatchObject({ state: "failed", reason: "step_error" })
       }).pipe(Effect.ensuring(Effect.sync(inner.leave.release)), Effect.provide(live))
-    }
+    },
   )
 }
 
 const queueBehind = (id: string) =>
   Effect.flatMap(ThreadSupervisor, (supervisor) =>
-    supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), external)
+    supervisor.control(id).queueMessage({ role: "user", content: "queued" }, newSecrets(), external),
   )
 
 // Server rule 22: work the run's own flow queued waits for the next trigger. Another origin's would wake the thread.
@@ -859,7 +859,7 @@ function validatingTool() {
       entered.release()
       wrote = await state.setValue("inner-ran", true).then(
         () => "stored",
-        (error: { _tag?: string }) => error?._tag ?? String(error)
+        (error: { _tag?: string }) => error?._tag ?? String(error),
       )
       return ok("inner returned")
     },
@@ -898,7 +898,7 @@ it.effect("holds the run for a nested tool that is still validating its argument
             held.push(operation)
             holding.release()
           }),
-      })
+      }),
     )
     yield* waitFor(inner.validating)
     // A run that counts the call waits and reports its hold. A run that does not settles. Either ends the race.
@@ -920,7 +920,7 @@ it.effect("a nested call that an abort reaches during validation resolves as not
     execute: async (state: ThreadState) => {
       seen = await state.invokeTool("inner", {}).then(
         (result) => ({ resolved: result }),
-        (error: { _tag?: string }) => ({ rejected: error?._tag ?? String(error) })
+        (error: { _tag?: string }) => ({ rejected: error?._tag ?? String(error) }),
       )
       return ok("outer returned")
     },
@@ -957,8 +957,8 @@ it.effect("a call to invokeTool from a handle that has expired rejects and start
     const late = yield* Effect.promise(() =>
       (saved as ThreadState).invokeTool("inner", {}).then(
         () => "resolved",
-        (error: { _tag?: string }) => error?._tag ?? String(error)
-      )
+        (error: { _tag?: string }) => error?._tag ?? String(error),
+      ),
     )
     expect(late).toBe("HandleExpired")
     expect(inner.wrote()).toBeUndefined()

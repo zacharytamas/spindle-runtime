@@ -5,5 +5,5 @@ export default defineThreadEndpoint(
     await state.queueMessage({ role: "user", content: await req.text() })
     return new Response(null, { status: 202 })
   },
-  { access: "public" }
+  { access: "public" },
 )

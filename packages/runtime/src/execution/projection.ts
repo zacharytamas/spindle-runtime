@@ -45,7 +45,7 @@ const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message
     throw new Error("publicMessages cannot publish a message id that holds a classified value")
   }
   const text = Object.entries(message).flatMap(([field, value]) =>
-    typeof value === "string" && !KEPT.has(field) ? [[field, redact(value)] as const] : []
+    typeof value === "string" && !KEPT.has(field) ? [[field, redact(value)] as const] : [],
   )
   return {
     ...message,

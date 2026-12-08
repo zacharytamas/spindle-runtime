@@ -66,7 +66,7 @@ it.effect(
           })
         }
         expect(JSON.stringify(request.messages.filter((m) => m.role === "system"))).not.toMatch(
-          /watcher|researcher|work_notes/u
+          /watcher|researcher|work_notes/u,
         )
       }
       expect(yield* empty).toStrictEqual([])
@@ -75,7 +75,7 @@ it.effect(
         content: expect.stringContaining("relationship"),
       })
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("rules 8 and 11 a hidden-only side offers no lifecycle tools but code can create its hidden child", () => {
@@ -115,7 +115,7 @@ it.effect("rules 10 and 11 refuse undeclared, disabled and hidden model creates 
       names.map((n) => ({
         tool_status: "error",
         content: expect.stringContaining(`${n} is not a relationship this side can use`),
-      }))
+      })),
     )
     expect(yield* empty).toStrictEqual([])
     yield* createChild(id, "watcher")
@@ -160,7 +160,7 @@ it.effect(
       const list = (yield* results(id)).find((m) => m.name === "subagents")
       expect(JSON.parse(list?.content ?? "null")).toStrictEqual([children[0], children[2]])
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("rule 13 missing or empty names and missing or invalid child arguments create nothing", () => {
@@ -217,7 +217,7 @@ it.effect(
       yield* RunStore.use((s) => s.terminate(ref, external))
       expect(yield* createChild(id, "work_notes", "three")).not.toBe(ref)
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect(
@@ -237,7 +237,7 @@ it.effect(
           { role: "assistant", content: expect.stringContaining("reply") },
         ])
       }
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("rule 14 messages only a live child of the specified relationship, using user role and forwarded_from", () =>
@@ -260,7 +260,7 @@ it.effect("rule 14 messages only a live child of the specified relationship, usi
         role: "user",
         content: "continue",
         metadata: expect.objectContaining({ forwarded_from: id }),
-      })
+      }),
     )
     const before = (yield* storedMessages(ref)).messages
     for (const name of ["undeclared", "home_notes"]) {
@@ -272,8 +272,8 @@ it.effect("rule 14 messages only a live child of the specified relationship, usi
     const sql = yield* SqlClient
     expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${ref}`).toStrictEqual([])
   }).pipe(
-    Effect.provide(treeSetup({ byModel: { notes: { responses: [{ text: "first" }, { text: "second" }] } } }).layer)
-  )
+    Effect.provide(treeSetup({ byModel: { notes: { responses: [{ text: "first" }, { text: "second" }] } } }).layer),
+  ),
 )
 
 test("rule 19 a throwing after_subagent_created sees the committed child with an at-rest handle and leaves the creation intact", async () => {
@@ -356,7 +356,7 @@ it.effect(
         subagent_status: "terminated",
       })
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect(
@@ -368,7 +368,7 @@ it.effect(
       execute: async (s: ThreadState) => {
         await s.setEnv("PRIVATE", "fixture-private-string", { type: "secret" })
         secretRefusal = await attempt(() =>
-          s.queueTool("subagent_create", { agent: "watcher", name: "fixture-private-string" })
+          s.queueTool("subagent_create", { agent: "watcher", name: "fixture-private-string" }),
         )
         const created = await s.invokeTool("subagent_create", createCall("watcher").arguments)
         await s.queueTool("subagents", {})
@@ -377,7 +377,7 @@ it.effect(
     })
     const setup = treeSetup(
       { byModel: { lead: { responses: [{ toolCalls: [call("nest")] }, { text: "done" }] } } },
-      { tools: { nest } }
+      { tools: { nest } },
     )
     return Effect.gen(function* () {
       const { id } = yield* parent()
@@ -392,10 +392,12 @@ it.effect(
       expect.assert(listed?.content)
       expect(JSON.parse(listed.content)).toMatchObject([{ relationship: "watcher", reference: ref }])
       expect(
-        messages.some((m) => JSON.parse(m.tool_calls ?? "[]").some((c: { id: string }) => c.id === listed.tool_call_id))
+        messages.some((m) =>
+          JSON.parse(m.tool_calls ?? "[]").some((c: { id: string }) => c.id === listed.tool_call_id),
+        ),
       ).toBe(true)
     }).pipe(Effect.provide(setup.layer))
-  }
+  },
 )
 
 it.effect("rule 11 a handler on relay side B creates a child through invokeTool", () => {
@@ -471,7 +473,7 @@ it.effect(
       expect(JSON.stringify(request)).not.toContain(secret)
       expect(request?.messages.find((m) => m.role === "system")?.content).toContain("A=about [redacted]")
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect(
@@ -495,13 +497,13 @@ it.effect(
         required: ["topic"],
       })
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("rule 9 a required tool choice counts the lifecycle tools its request offers", () => {
   const { layer, providers } = treeSetup(
     { byModel: { lead: { responses: [{ toolCalls: [call("subagents")] }] } } },
-    { prompt: { toolChoice: "required" }, side: { subagents: relationships, maxSteps: 1 } }
+    { prompt: { toolChoice: "required" }, side: { subagents: relationships, maxSteps: 1 } },
   )
   return Effect.gen(function* () {
     const { id } = yield* parent()
@@ -516,7 +518,7 @@ it.effect("rule 9 a required tool choice counts the lifecycle tools its request 
 it.effect("rule 9 a required tool choice whose request offers no tool fails the run", () => {
   const { layer, providers } = treeSetup(
     {},
-    { prompt: { toolChoice: "required" }, side: { subagents: [{ agent: "watcher", hidden: true }] } }
+    { prompt: { toolChoice: "required" }, side: { subagents: [{ agent: "watcher", hidden: true }] } },
   )
   return Effect.gen(function* () {
     const { id } = yield* parent()
@@ -546,7 +548,7 @@ const helperOnly = (prompt: { toolChoice?: "required" } = {}) =>
       side: { subagents: [{ agent: "helper", optional: "HELPER_ON" }] },
       hooks: [disableHelper],
       agent: { hooks: ["disable_helper"] },
-    }
+    },
   )
 const helperOn = (id: string) =>
   Effect.flatMap(stateAtRest(id), (s) => Effect.promise(() => s.setEnv("HELPER_ON", "yes", { type: "text" })))
@@ -584,7 +586,7 @@ it.effect(
     const layer = makeLayer({
       ...base.setup,
       prompts: (base.setup.prompts ?? []).map((p) =>
-        p.name === "asker" ? definePrompt({ ...p, toolChoice: "required" }) : p
+        p.name === "asker" ? definePrompt({ ...p, toolChoice: "required" }) : p,
       ),
     })
     return Effect.gen(function* () {
@@ -598,7 +600,7 @@ it.effect(
       expect(yield* sql`SELECT disposition FROM queue WHERE thread_id=${ref}`).toEqual([{ disposition: "pending" }])
       expect(yield* sql`SELECT content FROM messages WHERE thread_id=${ref} AND role='user'`).toStrictEqual([])
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 test("rule 19 a create whose after_subagent_created stops the parent's session still returns the committed child", async () => {

@@ -15,7 +15,7 @@ import { opened, randomKey } from "#runtime/test/store/sealed-fixtures.ts"
 
 const origins = (threadId: string) =>
   ThreadStore.use((store) =>
-    Effect.map(store.listEnv(threadId), (rows) => rows.map((row) => [row.name, row.origin] as const))
+    Effect.map(store.listEnv(threadId), (rows) => rows.map((row) => [row.name, row.origin] as const)),
   )
 
 const childOf = (parentId: string, transfers: readonly Omit<ThreadEnv, "transfer">[]) =>
@@ -36,8 +36,8 @@ const childOf = (parentId: string, transfers: readonly Omit<ThreadEnv, "transfer
         firstMessage: { role: "user", content: "start" },
         transfers,
       },
-      external
-    )
+      external,
+    ),
   )
 
 // A tree written by a pre-M4 process, whose rows carry no record of where their values came from.
@@ -111,7 +111,7 @@ function keptOrigins() {
 describe("environment row origins", () => {
   it.effect(
     "a value keeps the origin of the thread or instance that chose it through propagation and transfer",
-    keptOrigins
+    keptOrigins,
   )
 
   it.effect("a write by a process older than the origin column leaves the row's origin unknown", () =>
@@ -125,7 +125,7 @@ describe("environment row origins", () => {
         { name: "OWN", origin: null },
         { name: "PROPAGATED", origin: null },
       ])
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("0019 gives a legacy row its thread's origin only when no ancestor could have supplied it", () =>
@@ -133,7 +133,7 @@ describe("environment row origins", () => {
       Effect.gen(function* () {
         yield* legacyTree.pipe(Effect.provide(SqliteLive({ filename: db })))
         const rows = yield* Effect.forEach(["root", "child", "grandchild"], origins, { concurrency: 1 }).pipe(
-          Effect.provide(opened(db, randomKey()))
+          Effect.provide(opened(db, randomKey())),
         )
         expect(rows).toStrictEqual([
           [["KEY", "root"]],
@@ -146,7 +146,7 @@ describe("environment row origins", () => {
             ["TOKEN", null],
           ],
         ])
-      })
-    )
+      }),
+    ),
   )
 })

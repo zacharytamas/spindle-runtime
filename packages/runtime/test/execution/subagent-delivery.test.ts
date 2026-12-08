@@ -95,7 +95,7 @@ it.effect("rules 5 and 38 a bound failure, a provider error and invalid stored h
         expect(res.outcome?.error?.message).toBe(body)
       }
       expected.push(
-        delivery(child, failedText(child, reason === "step_error" ? (res.outcome?.error?.message ?? body) : body))
+        delivery(child, failedText(child, reason === "step_error" ? (res.outcome?.error?.message ?? body) : body)),
       )
     }
     yield* verifyDelivery(parent, expected)
@@ -115,7 +115,7 @@ it.effect(
         calls("pass"),
         calls("pass"),
       ],
-      { child: { maxSessionTurns: 1, sideA: { prompt: "worker", stopTool: "pass", stopOnResponse: true } } }
+      { child: { maxSessionTurns: 1, sideA: { prompt: "worker", stopTool: "pass", stopOnResponse: true } } },
     )
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -160,10 +160,10 @@ it.effect(
               sideB: { prompt: "worker", stopTool: "pass" },
             }),
           ],
-        })
-      )
+        }),
+      ),
     )
-  }
+  },
 )
 
 const orphan = (child: string, holder: string, flowId: string) =>
@@ -196,7 +196,7 @@ it.effect(
         },
         calls("signal", { stop: { notifyParent: "n" } }),
       ],
-      { hooks: [hook] }
+      { hooks: [hook] },
     )
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -233,10 +233,10 @@ it.effect(
             ...(env.setup.agents ?? []),
             defineAgent({ name: "broken", hooks: ["broken"], sideA: { prompt: "worker" }, sideB: { human: true } }),
           ],
-        })
-      )
+        }),
+      ),
     )
-  }
+  },
 )
 
 it.effect("rule 1 each pause keeps its session open and only the later close delivers", () => {
@@ -257,7 +257,7 @@ it.effect("rule 1 each pause keeps its session open and only the later close del
     }
     yield* verifyDelivery(
       parent,
-      paused.map((c) => delivery(c, resultText(c)))
+      paused.map((c) => delivery(c, resultText(c))),
     )
   }).pipe(Effect.provide(env.layer))
 })
@@ -276,8 +276,8 @@ const holdClose = (child: () => string, arrived: ReturnType<typeof gate>, releas
             }
             return yield* store.settle(...args)
           }),
-      })
-    )
+      }),
+    ),
   )
 for (const order of [
   [0, 1],
@@ -299,7 +299,7 @@ for (const order of [
               layer: {
                 stores: Layer.provideMerge(
                   holdClose(() => ref, arrived, gates[i]),
-                  storeAt(file)
+                  storeAt(file),
                 ),
               },
             })
@@ -319,13 +319,13 @@ for (const order of [
         }
         yield* verifyDelivery(
           parent,
-          order.map((i) => delivery(children[i], resultText(children[i], children[i])))
+          order.map((i) => delivery(children[i], resultText(children[i], children[i]))),
         )
         expect(
-          (yield* storedMessages(parent.id)).messages.filter((m) => m.subagent_id).map((m) => m.subagent_id)
+          (yield* storedMessages(parent.id)).messages.filter((m) => m.subagent_id).map((m) => m.subagent_id),
         ).toStrictEqual(order.map((i) => children[i]))
       }).pipe(Effect.provide(trial.layer))
-    })
+    }),
   )
 }
 
@@ -379,7 +379,7 @@ it.effect(
       }
       yield* verifyDelivery(parent, expected)
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect(
@@ -406,11 +406,11 @@ it.effect(
       expect((yield* row(parent.id))?.start_failed_at).toBeNull()
       const failure = delivery(
         child,
-        `Subagent (reference: ${child}) failed to start:\n\nHook broken_start (after_thread_created) threw an error, so Spindle did not make the change`
+        `Subagent (reference: ${child}) failed to start:\n\nHook broken_start (after_thread_created) threw an error, so Spindle did not make the change`,
       )
       yield* verifyDelivery(parent, [failure, failure])
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("rule 38 a nonblocking handler child delivers the result of stopSession", () => {
@@ -514,11 +514,11 @@ it.effect(
           expect(env.takenBy, `side that took the ${rewrite} entry`).toStrictEqual(["b"])
           expect(env.received.filter((c) => c === resultText(child, "side B"))).toHaveLength(1)
           expect(
-            yield* sql`SELECT role FROM messages WHERE thread_id=${parent.id} AND admission_seq=${entry.seq}`
+            yield* sql`SELECT role FROM messages WHERE thread_id=${parent.id} AND admission_seq=${entry.seq}`,
           ).toEqual([{ role: "assistant" }])
         }).pipe(Effect.provide(env.layer))
       }
-    })
+    }),
 )
 
 it.effect("rule 23 the originating reference survives redaction of its key and its value", () => {
@@ -551,7 +551,7 @@ it.effect("rule 23 relayed provenance replaces a conflicting forwarded_from befo
     const handle = yield* Effect.promise(() => fresh.getChildThread(child))
     expect.assert(handle)
     yield* Effect.promise(() =>
-      handle.queueMessage({ role: "user", content: "conflict", metadata: { forwarded_from: "x" } })
+      handle.queueMessage({ role: "user", content: "conflict", metadata: { forwarded_from: "x" } }),
     )
     yield* settled(child)
     const message = (yield* storedMessages(child)).messages.find((m) => m.content === "conflict")
@@ -585,7 +585,7 @@ it.effect(
         c.response,
         { text: "again" },
       ]),
-      { child: { maxSessionTurns: 2 } }
+      { child: { maxSessionTurns: 2 } },
     )
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -601,15 +601,15 @@ it.effect(
         yield* sendMessage(child, "first")
         expect(yield* row(child)).toMatchObject({ terminated_at: null, session_id: null, run_reason: reason })
         expect((yield* stateAtRest(parent.id)).children.find((c) => c.reference === child)?.status).toBe(
-          failed ? "failed" : "idle"
+          failed ? "failed" : "idle",
         )
         expected.push(delivery(child, expect.stringContaining(`Subagent (reference: ${child})`)))
         // Retain the exact message ids when this closed child opens its next session.
         const history = (yield* storedMessages(child)).messages.map((m) => m.id)
         expect(
           yield* Effect.promise(() =>
-            parent.state.invokeTool("subagent_message", { agent: "asker", reference: child, content: "again" })
-          )
+            parent.state.invokeTool("subagent_message", { agent: "asker", reference: child, content: "again" }),
+          ),
         ).toMatchObject({ status: "success" })
         yield* settled(child)
         const sessions = yield* sql<{
@@ -622,7 +622,7 @@ it.effect(
       }
       yield* verifyDelivery(parent, expected)
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("decision 6 only a close which enqueues a delivery wakes a parent with pre-existing work", () =>
@@ -643,7 +643,7 @@ it.effect("decision 6 only a close which enqueues a delivery wakes a parent with
         expect(lead.requests).toHaveLength(mode === "implicit" ? 1 : 0)
       }).pipe(Effect.provide(env.layer))
     }
-  })
+  }),
 )
 
 for (const direct of [false, true]) {
@@ -677,7 +677,7 @@ for (const direct of [false, true]) {
         yield* sql`UPDATE threads SET agent_id='bad_peer' WHERE id=${child}`
         try {
           expect(
-            (yield* invoke(id, "subagent_message", { agent: "asker", reference: child, content: "try" })).status
+            (yield* invoke(id, "subagent_message", { agent: "asker", reference: child, content: "try" })).status,
           ).toBe("success")
         } finally {
           release.release()
@@ -696,7 +696,7 @@ for (const direct of [false, true]) {
           { content: expect.stringContaining("failed to start:") },
         ])
       }).pipe(Effect.provide(makeLayer({ ...env.setup, agents: [...(env.setup.agents ?? []), broken] })))
-    }
+    },
   )
 }
 
@@ -720,11 +720,11 @@ it.effect(
                 Effect.tap(() =>
                   Effect.sync(() => {
                     initialized = args[0]
-                  })
-                )
+                  }),
+                ),
               ),
-          })
-        )
+          }),
+        ),
       ),
       Layer.effect(
         ThreadStore,
@@ -738,8 +738,8 @@ it.effect(
               initialized = ""
               return Effect.fail(failure)
             },
-          })
-        )
+          }),
+        ),
       ),
       Layer.effect(
         SubagentStore,
@@ -747,9 +747,9 @@ it.effect(
           Effect.succeed({
             ...store,
             list: (id: string) => (id === dispatchChild ? Effect.fail(failure) : store.list(id)),
-          })
-        )
-      )
+          }),
+        ),
+      ),
     )
     const env = upwardSetup([], {
       child: { sideA: { prompt: "worker", subagents: [{ agent: "asker" }] }, sideB: { prompt: "removed" } },
@@ -769,13 +769,13 @@ it.effect(
         const outcome = yield* Effect.promise(() =>
           state.invokeTool(name, {}).then(
             () => null,
-            (error: unknown) => error
-          )
+            (error: unknown) => error,
+          ),
         )
         expect(outcome).toMatchObject({ _tag: "SetupError" })
         expect(
           yield* row(child),
-          child === setupChild ? "direct setup failed" : "dispatched subagents failed"
+          child === setupChild ? "direct setup failed" : "dispatched subagents failed",
         ).toMatchObject({
           run_state: "failed",
           run_reason: "fatal_error",
@@ -784,7 +784,7 @@ it.effect(
       }
       yield* verifyDelivery(parent, [delivery(setupChild, expect.stringContaining("failed to start:"))])
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("decision 5 awaitQuiet stays behind orphan settlement and takeover and status alone starts no parent", () => {
@@ -813,8 +813,8 @@ it.effect("decision 5 awaitQuiet stays behind orphan settlement and takeover and
             }
             return yield* store.claimStart(...args)
           }),
-      })
-    )
+      }),
+    ),
   )
   const env = upwardSetup([], { setup: { provider: lead }, layer: { stores: Layer.provideMerge(wrapper, inMemory) } })
   return Effect.gen(function* () {
@@ -873,7 +873,7 @@ it.effect(
           await leave.opened
           return {}
         },
-      }
+      },
     )
     const env = upwardSetup([], {
       childProvider: worker,
@@ -907,7 +907,7 @@ it.effect(
       }
       yield* Fiber.join(send)
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 for (const winner of ["live", "recovery"]) {
@@ -921,7 +921,7 @@ for (const winner of ["live", "recovery"]) {
         layer: {
           stores: Layer.provideMerge(
             holdClose(() => child, arrived, gateLive),
-            storeAt(file)
+            storeAt(file),
           ),
         },
       })
@@ -933,8 +933,8 @@ for (const winner of ["live", "recovery"]) {
         const peer = yield* Effect.forkScoped(
           Effect.andThen(
             Effect.promise(() => gateRecovery.opened),
-            RunStore.use((s) => s.recoverThread(child, true))
-          ).pipe(Effect.provide(storeAt(file)))
+            RunStore.use((s) => s.recoverThread(child, true)),
+          ).pipe(Effect.provide(storeAt(file))),
         )
         try {
           if (winner === "live") {
@@ -954,7 +954,7 @@ for (const winner of ["live", "recovery"]) {
         expect((yield* row(child))?.run_reason).toBe(isLive ? "session_stop" : "execution_lost")
         yield* verifyDelivery(parent, [delivery(child, isLive ? resultText(child, "won") : lostText(child))])
       }).pipe(Effect.provide(env.layer))
-    })
+    }),
   )
 }
 
@@ -972,7 +972,7 @@ it.live(
       const exit = yield* Effect.forkScoped(holder.exit)
       yield* until(
         "probe to reach its cut or exit",
-        Effect.sync(() => holder.out.includes("held in-settlement") || !!exit.pollUnsafe())
+        Effect.sync(() => holder.out.includes("held in-settlement") || !!exit.pollUnsafe()),
       )
       expect(holder.out, holder.err.join("\n")).toContain("held in-settlement")
       const [child] = yield* query(db, "SELECT id FROM threads WHERE parent_id=? AND run_state='running'", [id])
@@ -985,17 +985,17 @@ it.live(
       const entries = yield* query(
         db,
         "SELECT seq,wake,json_extract(payload,'$.content') AS content FROM queue WHERE thread_id=? AND json_extract(payload,'$.subagent_id')=?",
-        [id, child.id]
+        [id, child.id],
       )
       expect(entries).toMatchObject([{ wake: 1, content: lostText(String(child.id)) }])
       expect(yield* query(db, "PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }])
       const drain = yield* spindle(dir, ["send", id, "-m", "tick", ...flags])
       expect(yield* drain.exit, drain.err.join("\n")).toBe(0)
       expect(
-        yield* query(db, "SELECT admission_seq FROM messages WHERE thread_id=? AND subagent_id=?", [id, child.id])
+        yield* query(db, "SELECT admission_seq FROM messages WHERE thread_id=? AND subagent_id=?", [id, child.id]),
       ).toEqual([{ admission_seq: entries[0]?.seq }])
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  35_000
+  35_000,
 )
 
 it.live(
@@ -1024,7 +1024,7 @@ it.live(
               (yield* query(db, "SELECT run_reason FROM threads WHERE id=?", [child]))[0]?.run_reason ===
               "max_session_turns"
             )
-          })
+          }),
         )
         expect(exit.pollUnsafe()).toBeUndefined()
       } finally {
@@ -1035,10 +1035,10 @@ it.live(
       expect(send.out.join("\n")).toContain(reply)
       expect(yield* query(db, "SELECT run_state FROM threads WHERE id=?", [parent])).toEqual([{ run_state: "idle" }])
       expect(yield* query(db, "SELECT content FROM messages WHERE thread_id=? AND role='assistant'", [parent])).toEqual(
-        [{ content: reply }]
+        [{ content: reply }],
       )
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  35_000
+  35_000,
 )
 
 it.effect("review finding 6 a turn limit never quotes text that side B injected as side A's reply", () => {
@@ -1166,7 +1166,7 @@ it.effect(
         { subagent_id: loud, content: resultText(loud, "loud") },
       ])
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 it.effect("fix round 2 item 2 a send after an earlier stopAll still wakes the parent its recovery delivered to", () => {
@@ -1224,7 +1224,7 @@ it.effect("fix round 2 item 4 a turn limit omits side A's reply once side B edit
     const child = yield* childOf(parent.id)
     expect((yield* sendMessage(child, "start")).outcome?.reason).toBe("max_session_turns")
     expect((yield* storedMessages(child)).messages.find((m) => m.role === "assistant")?.content).toBe(
-      "Revision written by B"
+      "Revision written by B",
     )
     yield* verifyDelivery(parent, [delivery(child, limitText(child))])
   }).pipe(Effect.provide(env.layer))

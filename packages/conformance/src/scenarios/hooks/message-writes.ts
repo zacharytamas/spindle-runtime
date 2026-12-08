@@ -124,7 +124,7 @@ export const H9: Scenario = {
             [model, "done"],
           ])
           expect(before.map((m) => [m.id, m.created_at, m.content])).toEqual(
-            created.map((m) => [m.id, m.created_at, m.content])
+            created.map((m) => [m.id, m.created_at, m.content]),
           )
           for (const message of created) {
             expect(message.metadata?.stamp).toBe(`s-${message.content}`)
@@ -159,7 +159,7 @@ export const H9: Scenario = {
             { ...stored[0], content: "edited by a tool", metadata: { orig: "x", by: "tool", reviewed: true } },
             { ...stored[0], content: "edited by a tool", metadata: { orig: "x", by: "tool", reviewed: true } },
           ])
-        }
+        },
       )
     }
   },
@@ -200,7 +200,7 @@ export const H9b: Scenario = {
     const settle = <A>(promise: Promise<A>) =>
       promise.then(
         (value) => ["resolved", value],
-        (error: unknown) => ["rejected", error instanceof Error ? error.message : String(error)]
+        (error: unknown) => ["rejected", error instanceof Error ? error.message : String(error)],
       )
     const tools = {
       probe: defineTool({
@@ -209,11 +209,11 @@ export const H9b: Scenario = {
           const own = await state.injectMessage({ role: "user", content: "own id" })
           outcomes.push(
             [own.id, own.created_at, (await state.getMessage("chosen_id"))?.content],
-            (await state.injectMessage({ role: "user", content: "json metadata" })).metadata
+            (await state.injectMessage({ role: "user", content: "json metadata" })).metadata,
           )
           outcomes.push(
             await settle(state.injectMessage({ role: "user", content: "taken id" })),
-            await settle(state.injectMessage({ role: "user", content: "bad shape" }))
+            await settle(state.injectMessage({ role: "user", content: "bad shape" })),
           )
           outcomes.push(await settle(state.updateMessage(own.id, { content: "stamped" })))
           const passed = { content: "kept key", silent: true } as { content: string }
@@ -235,7 +235,7 @@ export const H9b: Scenario = {
         expect(stored.map((m) => m.content)).toEqual(["go", null, "kept key", "json metadata", "probed", "reply"])
         expect(stored.filter((m) => m.id === "chosen_id").map((m) => m.content)).toEqual(["kept key"])
         expect(stored.at(-1)?.id).not.toBe("chosen_id")
-      }
+      },
     )
     expect(outcomes).toEqual([
       ["chosen_id", 12_345, "own id"],
@@ -299,7 +299,7 @@ export const H9c: Scenario = {
         expect(given).toEqual(written.map((m) => m.id))
         expect(new Set(stored.map((m) => m.id)).size).toBe(stored.length)
         expect(session.logs().join("\n")).toContain("Hook take_id (before_create_message")
-      }
+      },
     )
   },
 }
@@ -354,7 +354,7 @@ export const H10: Scenario = {
     const settle = <A>(promise: Promise<A>) =>
       promise.then(
         (value) => ["resolved", value],
-        (error: unknown) => ["rejected", error instanceof Error ? error.message : String(error)]
+        (error: unknown) => ["rejected", error instanceof Error ? error.message : String(error)],
       )
     const tools = {
       writer: defineTool({
@@ -364,11 +364,11 @@ export const H10: Scenario = {
           const kept = await state.injectMessage({ role: "user", content: "after boom" })
           outcomes.push(
             (await state.getMessage(kept.id))?.content,
-            await settle(state.updateMessage(kept.id, { content: "veto update" }))
+            await settle(state.updateMessage(kept.id, { content: "veto update" })),
           )
           outcomes.push(
             (await state.getMessage(kept.id))?.content,
-            await settle(state.updateMessage(kept.id, { content: "after update" }))
+            await settle(state.updateMessage(kept.id, { content: "after update" })),
           )
           outcomes.push((await state.getMessage(kept.id))?.content)
           return ok("wrote")
@@ -424,7 +424,7 @@ export const H18: Scenario = {
           execute: async (state: ThreadState) => {
             returned.push(
               await state.injectMessage({ role: "user", content: "from B", metadata: { n: 1 } }),
-              await state.injectMessage({ role: "assistant", content: "from A", silent: true })
+              await state.injectMessage({ role: "assistant", content: "from A", silent: true }),
             )
             returned.push(await state.injectMessage({ role: "system", content: "", silent: false }))
             return ok("injected")
@@ -460,7 +460,7 @@ export const H18: Scenario = {
                 ["user", "go"],
                 ["assistant", "from B"],
                 ["user", "from A"],
-              ]
+              ],
         )
       })
     }

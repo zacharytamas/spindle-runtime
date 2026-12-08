@@ -132,7 +132,7 @@ const humanPeer = (thread: ThreadScope, turn: HandlerSideValue) => {
 const executeHandler = Effect.fnUntraced(function* (
   scope: ToolScope<HandlerSideValue>,
   thread: ThreadScope,
-  message: Message
+  message: Message,
 ) {
   const { turn, toolContext } = scope
   const { handler } = turn
@@ -151,10 +151,10 @@ const executeHandler = Effect.fnUntraced(function* (
     Effect.tryPromise({
       try: () =>
         run.call(callback, `handler ${handler.qualifiedName}`, () =>
-          handler.value.execute(state, copyMessage(message))
+          handler.value.execute(state, copyMessage(message)),
         ),
       catch: (cause) => ({ origin: "runtime" as const, message: thread.redact(describeCause(cause)) }),
-    })
+    }),
   )
   const error = Result.isFailure(result) ? result.failure : undefined
   thread.handlerCalls.push({
@@ -182,7 +182,7 @@ function handlerHandoff(
   turn: HandlerSideValue,
   peer: SideValue,
   success: boolean,
-  wrote: boolean
+  wrote: boolean,
 ) {
   const { run, sides, deliveries } = thread
   const target = run.turns.takeTarget()
@@ -203,7 +203,7 @@ export const handlerTurn = Effect.fnUntraced(function* (
   scope: ToolScope<HandlerSideValue>,
   thread: ThreadScope,
   forced: boolean,
-  turnCap: number
+  turnCap: number,
 ) {
   const { run, sides, deliveries } = thread
   const { turn } = scope

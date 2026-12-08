@@ -76,7 +76,7 @@ test("gives the next create hook the last good id when the proposed id already h
       await session.send(thread, "go")
       expect((await session.messages(thread)).at(-1)?.id).toBe("safe-id")
     },
-    { instanceEnv: { TOKEN: token } }
+    { instanceEnv: { TOKEN: token } },
   )
   expect(generated).toHaveLength(1)
   expect(seen).toStrictEqual(generated)
@@ -105,7 +105,7 @@ test("preserves the result's error code when the same literal is redacted from i
         metadata: { error_code: code },
       })
     },
-    { instanceEnv: { TOKEN: code } }
+    { instanceEnv: { TOKEN: code } },
   )
 })
 
@@ -129,7 +129,7 @@ test("isolates an after-create observer's edits from the next observer", async (
   await runTurn(
     spindleDriver,
     { provider: new ScriptedProvider([{ text: "reply" }]), hooks: [edit, read], prompt: { hooks: ["edit", "read"] } },
-    "go"
+    "go",
   )
   expect(seen).toStrictEqual(["reply"])
 })
@@ -143,12 +143,12 @@ test("runs a repeated hook definition once at its first position in the list", a
       execute: async () => {
         seen.push(id)
       },
-    })
+    }),
   )
   await runTurn(
     spindleDriver,
     { provider: new ScriptedProvider([{ text: "reply" }]), hooks, prompt: { hooks: ["first", "second", "first"] } },
-    "go"
+    "go",
   )
   expect(seen).toStrictEqual(["first", "second"])
 })
@@ -187,7 +187,7 @@ test("redacts queued arguments again when the create hook learns their value", a
       const queued = (await session.messages(thread)).find((message) => message.metadata?.queued)
       expect(JSON.parse(queued?.tool_calls ?? "[]")[0].function.arguments).toBe(JSON.stringify({ text: "[redacted]" }))
     },
-    { instanceEnv: { TOKEN: token } }
+    { instanceEnv: { TOKEN: token } },
   )
   expect(before).toStrictEqual([JSON.stringify({ text: token })])
 })

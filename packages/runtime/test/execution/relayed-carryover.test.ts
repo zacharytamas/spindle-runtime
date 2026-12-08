@@ -20,7 +20,7 @@ it.effect("C32: a retained file writer uses the new agent's declared secret name
   const layer = makeLayer({
     ...setup,
     agents: (setup.agents ?? []).map((a) =>
-      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
+      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
     ),
     prompts: (setup.prompts ?? []).map((p) =>
       p.name === "notes"
@@ -28,7 +28,7 @@ it.effect("C32: a retained file writer uses the new agent's declared secret name
             ...p,
             variables: [{ name: "NEW_LABEL", type: "secret", required: false, description: "Private in notes" }],
           })
-        : p
+        : p,
     ),
   })
   return Effect.gen(function* () {
@@ -54,12 +54,12 @@ it.effect("C32: a retained file writer uses the new agent's declared secret name
 it.effect("C32: a retained handle's synchronous queueTool uses the new agent's declared secret names", () => {
   const { setup } = treeSetup(
     {},
-    { tools: { noop: defineTool({ description: "No operation", execute: async () => ok("done") }) } }
+    { tools: { noop: defineTool({ description: "No operation", execute: async () => ok("done") }) } },
   )
   const layer = makeLayer({
     ...setup,
     agents: (setup.agents ?? []).map((a) =>
-      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
+      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
     ),
     prompts: (setup.prompts ?? []).map((p) =>
       p.name === "notes"
@@ -67,7 +67,7 @@ it.effect("C32: a retained handle's synchronous queueTool uses the new agent's d
             ...p,
             variables: [{ name: "NEW_LABEL", type: "secret", required: false, description: "classified fixture" }],
           })
-        : p
+        : p,
     ),
   })
   return Effect.gen(function* () {
@@ -78,7 +78,7 @@ it.effect("C32: a retained handle's synchronous queueTool uses the new agent's d
     const admissions = yield* recordAdmissions
     // The fixture names no tool, so a QueueRefused diagnostic would print it.
     expect(() => live.queueTool("audit-fixture-label", {})).toThrow(
-      expect.objectContaining({ _tag: "SecretInValue", message: expect.not.stringContaining("audit-fixture-label") })
+      expect.objectContaining({ _tag: "SecretInValue", message: expect.not.stringContaining("audit-fixture-label") }),
     )
     expect(yield* admissions(ref)).toStrictEqual([])
   }).pipe(Effect.provide(layer))
@@ -124,7 +124,7 @@ for (const operation of ["insertMessage", "updateMessage", "setAgent"] as const)
         setAgent: "UPDATE OF agent_id ON threads",
       }[operation]
       yield* sql.unsafe(
-        `CREATE TEMP TRIGGER lose_link AFTER ${event} BEGIN UPDATE threads SET flow_id='replacement' WHERE id='${id}'; END`
+        `CREATE TEMP TRIGGER lose_link AFTER ${event} BEGIN UPDATE threads SET flow_id='replacement' WHERE id='${id}'; END`,
       )
       const changed = yield* Effect.result(change("late"))
       expect({
@@ -132,7 +132,7 @@ for (const operation of ["insertMessage", "updateMessage", "setAgent"] as const)
         stored: yield* snapshot(),
         sourceFlow: (yield* row(id))?.flow_id,
       }).toStrictEqual({ outcome: "HandleExpired", stored: before, sourceFlow: flowId })
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
   )
 }
 
@@ -148,10 +148,10 @@ it.effect("C36: queueTool refuses a classified name before formatting an invalid
     yield* Effect.promise(() => classify(separate, "subagents"))
     // A JavaScript caller can supply a primitive as the argument record.
     expect(() => Reflect.apply(parent.queueTool, parent, ["subagents", 42])).toThrow(
-      expect.objectContaining({ _tag: "SecretInValue", message: expect.not.stringContaining("subagents") })
+      expect.objectContaining({ _tag: "SecretInValue", message: expect.not.stringContaining("subagents") }),
     )
     expect((yield* admissions(id)).filter((r) => r.kind === "tool")).toHaveLength(1)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("C32: the first synchronous queueTool after handoff admits under the new policy", () => {
@@ -160,7 +160,7 @@ it.effect("C32: the first synchronous queueTool after handoff admits under the n
   const project = {
     ...setup,
     agents: (setup.agents ?? []).map((agent) =>
-      agent.name === "notes" ? defineAgent({ ...agent, name: "successor", exposeAsTool: true }) : agent
+      agent.name === "notes" ? defineAgent({ ...agent, name: "successor", exposeAsTool: true }) : agent,
     ),
     prompts: (setup.prompts ?? []).map((p) =>
       p.name === "notes"
@@ -171,7 +171,7 @@ it.effect("C32: the first synchronous queueTool after handoff admits under the n
               { name: "POLICY_SAMPLE", type: "secret", required: false, description: "Review fixture" },
             ],
           })
-        : p
+        : p,
     ),
   }
   let asynchronous = false
@@ -199,7 +199,7 @@ it.effect("C32: the first synchronous queueTool after handoff admits under the n
             yield* store.refuseHeld(origin, ...data)
           }),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { ref, live, own } = yield* family

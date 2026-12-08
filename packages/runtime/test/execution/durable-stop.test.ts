@@ -61,8 +61,8 @@ const replies = (id: string) =>
   SqlClient.use((sql) =>
     Effect.map(
       sql<{ content: string }>`SELECT content FROM messages WHERE thread_id=${id} AND role='assistant' ORDER BY seq`,
-      (rows) => rows.map((message) => message.content)
-    )
+      (rows) => rows.map((message) => message.content),
+    ),
   )
 const entered = (named: ReturnType<typeof gates>, ...names: string[]) =>
   Effect.promise(() => Promise.all(names.map((name) => named(name).entered.opened)))
@@ -132,8 +132,8 @@ describe("fix round 1, the durable stop", () => {
             }
             return store.claim(...args)
           },
-        })
-      )
+        }),
+      ),
     ).pipe(Layer.provideMerge(inMemory))
     const installed = { text: "from the installed script" }
     return Effect.gen(function* () {
@@ -243,7 +243,7 @@ describe("fix round 1, the durable stop", () => {
           yield* polls
           yield* settled(child)
           return { held: yield* held(root), pending: yield* pending(child), replies: yield* replies(child) }
-        })
+        }),
       )
       named("parent").leave.release()
       yield* Fiber.join(running)
@@ -267,8 +267,8 @@ describe("fix round 1, the durable stop", () => {
               ...store,
               holdTrees: (threadIds: readonly string[]) =>
                 Effect.suspend(() => (busy-- > 0 ? Effect.fail(lockTimeout) : store.holdTrees(threadIds))),
-            })
-          )
+            }),
+          ),
         ).pipe(Layer.provideMerge(inMemory))
         return Effect.gen(function* () {
           const local = yield* ThreadSupervisor
@@ -291,10 +291,10 @@ describe("fix round 1, the durable stop", () => {
           }).toEqual(
             failures === 1
               ? { result: true, held: 1, left: [{ content: "after the stop", wake: 1 }] }
-              : { result: "HoldFailed", held: 0, left: [] }
+              : { result: "HoldFailed", held: 0, left: [] },
           )
         }).pipe(Effect.provide(makeLayer(gatedTree(named).setup, { stores: flaky })))
-      }
+      },
     )
   }
 })

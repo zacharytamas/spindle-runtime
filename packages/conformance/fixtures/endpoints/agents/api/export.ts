@@ -9,5 +9,5 @@ export default defineThreadEndpoint(
       messages,
     })
   },
-  { access: "public" }
+  { access: "public" },
 )

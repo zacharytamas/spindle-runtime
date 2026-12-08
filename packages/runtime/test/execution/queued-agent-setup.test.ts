@@ -62,7 +62,7 @@ describe("Queued agent setup", () => {
       expect(target.requests).toHaveLength(0)
       expect(
         yield* sql`SELECT kind, json_extract(payload, '$.agentName') AS agent, disposition
-        FROM queue WHERE thread_id = ${id}`
+        FROM queue WHERE thread_id = ${id}`,
       ).toEqual([{ kind: "agent", agent: "helper", disposition: "pending" }])
     }).pipe(Effect.provide(makeLayer(broken)))
   })
@@ -86,7 +86,7 @@ describe("Queued agent setup", () => {
           expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer(repaired, { filename })))
       })
-    })
+    }),
   )
 
   it.effect("F1: a provider setup failure leaves the agent queued for the next admission", () => {

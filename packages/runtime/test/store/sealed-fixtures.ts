@@ -27,7 +27,7 @@ export const seed = (value: string, name = "TOKEN") =>
       const { id } = yield* store.createThread({ agentId: "assistant" })
       yield* store.setEnv(id, name, value, "secret", external)
       return id
-    })
+    }),
   )
 
 export const rawRows = (sql: SqlClient) =>
@@ -46,7 +46,7 @@ export async function referenceSeal(key: string, id: string, name: string, value
   const body = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: aad(id, name), tagLength: 128 },
     await aesKey(key),
-    utf8.encode(value)
+    utf8.encode(value),
   )
   return `v1.${base64(new Uint8Array([...iv, ...new Uint8Array(body)]))}`
 }
@@ -63,7 +63,7 @@ async function openWith(key: string, additionalData: Uint8Array<ArrayBuffer>, pa
   const plaintext = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: body.slice(0, 12), additionalData, tagLength: 128 },
     await aesKey(key),
-    body.slice(12)
+    body.slice(12),
   )
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(plaintext)
 }

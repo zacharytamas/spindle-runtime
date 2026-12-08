@@ -40,7 +40,7 @@ const dataUrl = (text: string): { readonly header: string; readonly payload?: st
 // A URL parser drops leading and trailing C0 controls and spaces and every tab, CR, and LF. A data URL's fragment
 // follows the first "#" and carries no data, so a comma inside it starts no payload.
 export const parsedDataUrl = (
-  text: string
+  text: string,
 ): { readonly header: string; readonly payload?: string; readonly fragment?: string } | undefined => {
   let start = 0
   let end = text.length
@@ -288,7 +288,7 @@ const httpError = async (response: Response): Promise<ProviderError> => {
     codeForStatus(response.status),
     response.status,
     retryAfterSeconds(response),
-    { origin: ORIGIN }
+    { origin: ORIGIN },
   )
 }
 
@@ -305,7 +305,7 @@ const transportError = (cause: unknown, timedOut: boolean): ProviderError =>
           "unknown",
           undefined,
           undefined,
-          { cause, origin: ORIGIN }
+          { cause, origin: ORIGIN },
         )
 
 const finishReason = (value: unknown): ProviderFinishReason => {
@@ -365,7 +365,7 @@ const parseArguments = (text: string): Json | undefined => {
 const addDetails = (
   details: ProviderReasoningDetail[],
   indexed: Map<number, ProviderReasoningDetail>,
-  value: unknown
+  value: unknown,
 ) => {
   for (const part of Array.isArray(value) ? value : []) {
     const detail = detailOf(part)
@@ -564,7 +564,7 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
       undefined,
       {
         origin: ORIGIN,
-      }
+      },
     )
   }
   if (sawReasoning) {
@@ -594,7 +594,7 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
 
 async function* guarded(
   chunks: AsyncIterable<ProviderStreamChunk>,
-  fail: (cause: unknown) => ProviderError
+  fail: (cause: unknown) => ProviderError,
 ): AsyncGenerator<ProviderStreamChunk> {
   try {
     yield* chunks
@@ -624,7 +624,7 @@ const responseOf = (body: unknown, exclude: boolean): ProviderResponse => {
         "unknown",
         undefined,
         undefined,
-        { origin: ORIGIN }
+        { origin: ORIGIN },
       )
     }
     toolCalls.push({
@@ -655,7 +655,7 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
     const send: FetchLike = config.fetch ?? ((input, init) => fetch(input, init))
     const baseUrl = (typeof config.baseUrl === "string" ? config.baseUrl : "https://api.openai.com/v1").replace(
       /\/+$/u,
-      ""
+      "",
     )
     // The timeout covers the body too, so a failure while reading it is classified like a failed send. A timeout
     // that the transport raises counts too, and a cancelled request never does.
@@ -721,5 +721,5 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
       },
       timeout: { type: "number", required: false, description: "Request timeout in milliseconds." },
     } satisfies ProviderConfigSlots,
-  }
+  },
 )

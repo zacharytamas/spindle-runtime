@@ -12,7 +12,7 @@ export const sleepUntil = (deadline: bigint): Effect.Effect<void> =>
   Effect.flatMap(Clock.monotonicTimeNanos, (now) =>
     now >= deadline
       ? Effect.void
-      : Effect.andThen(Effect.sleep(Duration.nanos(deadline - now)), () => sleepUntil(deadline))
+      : Effect.andThen(Effect.sleep(Duration.nanos(deadline - now)), () => sleepUntil(deadline)),
   )
 
 // The effect's value, when it finished while the clock was before the deadline. A value that arrived at or after the
@@ -20,7 +20,7 @@ export const sleepUntil = (deadline: bigint): Effect.Effect<void> =>
 export const beforeDeadline = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   deadline: bigint,
-  late: (value: A) => Effect.Effect<void> = () => Effect.void
+  late: (value: A) => Effect.Effect<void> = () => Effect.void,
 ): Effect.Effect<Option.Option<A>, E, R> =>
   Effect.gen(function* () {
     const result = yield* Effect.raceFirst(Effect.asSome(effect), Effect.as(sleepUntil(deadline), Option.none<A>()))

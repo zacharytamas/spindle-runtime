@@ -42,7 +42,7 @@ type ClaimRun = (
   row: RunRow,
   claim: Claim,
   now: number,
-  start: "effect"
+  start: "effect",
 ) => Effect.Effect<Claimed, SqlError>
 
 // M4-4 fix round 1, F9: the claims a row may have before a run gives it a receipt. Each claim counts, whatever ended its
@@ -123,7 +123,7 @@ const admission = ({ sql, selectRun, fence }: Database) =>
       return id
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // Rule 39: inspection and cancellation of a thread's unclaimed rows.
@@ -146,7 +146,7 @@ const inspection = ({ sql, selectRun, fence }: Database) => ({
     },
     sql.withTransaction,
     Effect.provideService(BeginTransaction, "BEGIN"),
-    unyielding
+    unyielding,
   ),
 
   // A claimed row is no longer the caller's to remove, so the answer is false once its run has started.
@@ -161,7 +161,7 @@ const inspection = ({ sql, selectRun, fence }: Database) => ({
       return removed.length > 0
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   ),
 })
 
@@ -201,7 +201,7 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
       return { effect, watermark: last?.watermark ?? 0 }
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   ),
 
   // Rule 38 and defect 14: the receipt carries the effect and its flow, so a stale flow never consumes a replacement's row.
@@ -219,7 +219,7 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
       return { text: redactor(yield* knownAt(sql, threadId, secrets))(text), stale }
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   ),
 })
 

@@ -39,7 +39,7 @@ const Report = Schema.Struct({
     Schema.Struct({
       code: Schema.optionalKey(Schema.String),
       filename: Schema.String,
-    })
+    }),
   ),
 })
 
@@ -60,21 +60,21 @@ const lint = (sources: readonly string[], folder: string) =>
     yield* Effect.forEach(
       sources,
       (source, index) => fs.writeFileString(path.join(scratch, files[index] ?? ""), `${source}\n`),
-      { concurrency: "unbounded", discard: true }
+      { concurrency: "unbounded", discard: true },
     )
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const output = yield* spawner.string(
       ChildProcess.make(path.join(root, "node_modules", ".bin", "oxlint"), ["--format=json", ...files], {
         cwd: scratch,
-      })
+      }),
     )
     const report = yield* Schema.decodeEffect(Schema.fromJsonString(Report))(output)
     const importFindings = report.diagnostics.filter(
       (diagnostic) =>
-        diagnostic.code === "spindle(no-relative-import)" || diagnostic.code === "eslint(no-restricted-imports)"
+        diagnostic.code === "spindle(no-relative-import)" || diagnostic.code === "eslint(no-restricted-imports)",
     )
     return sources.filter((_, index) =>
-      importFindings.some((diagnostic) => diagnostic.filename.endsWith(`probe-${index}.ts`))
+      importFindings.some((diagnostic) => diagnostic.filename.endsWith(`probe-${index}.ts`)),
     )
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
@@ -83,18 +83,18 @@ describe("relative import ban", () => {
     Effect.gen(function* () {
       expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
       expect(yield* lint(rejected, "packages/conformance/src/probe")).toStrictEqual(rejected)
-    })
+    }),
   )
 
   it.effect("accepts package paths, bare packages, and a computed path held in a variable", () =>
     Effect.gen(function* () {
       expect(yield* lint(allowed, "packages/runtime/src/probe")).toStrictEqual([])
-    })
+    }),
   )
 
   it.effect("leaves the conformance fixtures alone, because Spindle loads them as user code", () =>
     Effect.gen(function* () {
       expect(yield* lint(rejected, "packages/conformance/fixtures/probe")).toStrictEqual([])
-    })
+    }),
   )
 })

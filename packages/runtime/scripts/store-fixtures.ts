@@ -23,7 +23,7 @@ export const settingsStores = (filename: string) =>
     Effect.gen(function* () {
       const { settings } = yield* takeSnapshot([]).pipe(Effect.provide(ConfigProvider.layer(commandEnvironment)))
       return sealedLayer(yield* databaseKey(filename, settings))
-    })
+    }),
   ).pipe(Layer.provide(PlatformLive))
 
 export const admitEntry = (threadId: string, entry: QueueEntry, claim: Claim) =>
@@ -47,7 +47,7 @@ export const drainEntries = (threadId: string, flowId: string) =>
         threadId,
         { role: message.role, content: message.content, id: crypto.randomUUID(), created_at: entry.queuedAt },
         { kind: "flow", flowId },
-        { dequeue: entry.seq }
+        { dequeue: entry.seq },
       )
       delivered.push(entry)
     }
@@ -70,13 +70,13 @@ export const appendMessages = (threadId: string, drafts: readonly NewMessage[], 
             threadId,
             { ...draft, id: crypto.randomUUID(), created_at },
             external,
-            legacy ? { stored: draft.attachments ?? [] } : {}
+            legacy ? { stored: draft.attachments ?? [] } : {},
           )
           rows.push(inserted.message)
         }
         return rows
-      })
-    )
+      }),
+    ),
   )
 export const startRun = (threadId: string, claim: Claim) =>
   Effect.gen(function* () {

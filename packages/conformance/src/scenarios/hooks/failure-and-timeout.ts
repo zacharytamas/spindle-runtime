@@ -64,7 +64,7 @@ export const H15: Scenario = {
       },
       {
         hookTimeoutMs: 150,
-      }
+      },
     )
   },
 }
@@ -105,8 +105,8 @@ export const H15b: Scenario = {
           late(
             await state.injectMessage({ role: "user", content: "too late" }).then(
               () => "stored",
-              (error: Error) => `${error.name}: ${error.message}`
-            )
+              (error: Error) => `${error.name}: ${error.message}`,
+            ),
           )
           return [...messages, { id: "late", role: "user", content: "late filter", created_at: 0 } as Message]
         },
@@ -140,7 +140,7 @@ export const H15b: Scenario = {
       },
       {
         hookTimeoutMs: 150,
-      }
+      },
     )
   },
 }
@@ -181,7 +181,7 @@ export const H15c: Scenario = {
     await using(driver, { provider, tools, hooks, prompt: { hooks: ["recurse"] } }, async (session, thread) => {
       expect(await session.send(thread, "go")).toMatchObject({ status: "idle", steps: 2 })
       const nested = (await session.messages(thread)).flatMap((m) =>
-        m.content?.startsWith("nested") ? [m.content] : []
+        m.content?.startsWith("nested") ? [m.content] : [],
       )
       expect(nested.sort()).toEqual([
         "nested 1",
@@ -265,7 +265,7 @@ export const H23: Scenario = {
           outcome = await session.send(thread, "go")
           stored = await session.messages(thread)
           logs = session.logs().join("\n")
-        }
+        },
       )
       return { outcome, stored, logs, requests: provider.requests.map((request) => history(request).map(sideOf)) }
     }
@@ -307,7 +307,7 @@ export const H23: Scenario = {
             },
           }) as Message,
         ],
-      })
+      }),
     )
     expect(guarded.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
     expect(guarded.requests).toEqual(kept)
@@ -370,8 +370,8 @@ export const H23b: Scenario = {
           outcomes.push(
             await state.injectMessage({ role: "user", content: "to system" }).then(
               (message) => message.role,
-              (error: Error) => error.message
-            )
+              (error: Error) => error.message,
+            ),
           )
           return ok("injected")
         },
@@ -405,7 +405,7 @@ export const H23b: Scenario = {
           ["tool", "c1"],
           ["tool", "c2"],
         ])
-      }
+      },
     )
     expect(outcomes).toEqual([
       "Hook reidentify (before_create_message) returned a value that is not a message the store can hold, with the role, the tool calls, and the call id it was given, so Spindle did not make the change",

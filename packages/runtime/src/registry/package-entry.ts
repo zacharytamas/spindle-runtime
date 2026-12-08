@@ -80,7 +80,7 @@ export const packageEntry = Effect.fn(function* (dir: string, manifest: Record<s
   const typeOf = (file: string) =>
     fs.stat(file).pipe(
       Effect.map((info) => info.type),
-      Effect.orElseSucceed(() => "Missing" as const)
+      Effect.orElseSucceed(() => "Missing" as const),
     )
   let named = path.resolve(dir, target.target)
   let kind = yield* typeOf(named)
@@ -96,23 +96,23 @@ export const packageEntry = Effect.fn(function* (dir: string, manifest: Record<s
   }
   if (kind === "Directory" && target._tag === "Export") {
     return yield* Effect.fail(
-      `names the entry ${target.target}, which is a directory. An export target must name a file.`
+      `names the entry ${target.target}, which is a directory. An export target must name a file.`,
     )
   }
   const located = yield* Effect.all([fs.realPath(dir), fs.realPath(entry), fs.stat(entry)], { concurrency: 3 }).pipe(
-    Effect.result
+    Effect.result,
   )
   if (Result.isFailure(located) || located.success[2].type !== "File") {
     return yield* Effect.fail(
       kind === "Directory"
         ? `names the main directory ${target.target}, which holds no index.js file`
-        : `names the entry ${target.target}, which is not a file`
+        : `names the entry ${target.target}, which is not a file`,
     )
   }
   const [home, resolved] = located.success
   if (!resolved.startsWith(home + path.sep)) {
     return yield* Effect.fail(
-      `names the entry ${target.target}, which resolves to ${resolved}, outside the package directory ${home}. Spindle imports only files inside a package.`
+      `names the entry ${target.target}, which resolves to ${resolved}, outside the package directory ${home}. Spindle imports only files inside a package.`,
     )
   }
   return entry

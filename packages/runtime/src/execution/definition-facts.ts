@@ -57,7 +57,7 @@ const declare = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "agent
   yield* Effect.ignoreCause(learnSideSecrets(sides, secrets, agent, entryEnv))
   const env = yield* Effect.catchCause(
     Effect.sync(() => agent.value.env),
-    () => Effect.undefined
+    () => Effect.undefined,
   )
   return { secrets, learned, sides, env } satisfies Declarations
 })
@@ -65,7 +65,7 @@ const declare = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "agent
 // Rule 28: an agent with each handoff entry of a prompt that targets it, under the identity a handoff through it stores.
 const entryFacts = Effect.fnUntraced(function* (
   prompt: Loaded<DeclaredPrompt, "prompt">,
-  facts: Map<string, Declarations>
+  facts: Map<string, Declarations>,
 ) {
   for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
     if (!Predicate.isObject(entry) || typeof entry.name !== "string") {
@@ -105,7 +105,7 @@ const identityFacts = Effect.fnUntraced(function* () {
 // read through the snapshot, so a name read only while they are computed joins it. Their span reports how long startup
 // spent running definition code, which nothing limits.
 export const configured = Effect.fn("configured")(function* (
-  base: Omit<Registry["Service"], "configuration" | "facts">
+  base: Omit<Registry["Service"], "configuration" | "facts">,
 ) {
   const configuration = yield* takeSnapshot(base.definitions)
   const assigned = (kind: "agent" | "prompt", name: string) =>
@@ -114,7 +114,7 @@ export const configured = Effect.fn("configured")(function* (
   const facts = yield* Effect.provideService(
     Effect.all({ identities: identityFacts(), learning: registryContributions() }, { concurrency: 1 }),
     Registry,
-    startup
+    startup,
   )
   return {
     ...base,

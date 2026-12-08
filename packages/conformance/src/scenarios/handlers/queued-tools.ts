@@ -142,7 +142,7 @@ export const HD13: Scenario = {
             inspected.messages[0]?.seq,
             inspected.messages[2]?.seq,
           ])
-        }
+        },
       )
     }
 
@@ -212,7 +212,7 @@ export const HD13: Scenario = {
         ])
         // Rule 21 includes the synthetic caller and the model reply from B.
         expect(deliveredIds).toEqual([all[0]?.id, all[3]?.id, all[5]?.id])
-      }
+      },
     )
   },
 }
@@ -275,7 +275,7 @@ export const HD14: Scenario = {
           ["user", null, null],
           ["tool", "from-b:side=b", null],
         ])
-      }
+      },
     )
 
     // Part 2: prompt x prompt — queued tool from side B records side: "b" and runs on side B (role: "user", prompt: "reviewer").
@@ -299,7 +299,7 @@ export const HD14: Scenario = {
         promptA: { includeChat: true, tools: [] },
         promptB: { includeChat: true, includePastTools: true, tools: ["queue_b_tool", "tag_tool"] },
         agent: { maxSessionTurns: 2 },
-      })
+      }),
     )
     try {
       const thread = await dualSession.createThread("pair")
@@ -381,10 +381,10 @@ export const HD14: Scenario = {
         // and handed off to A), then A's "A-turn-2", and then B drained its queued tool "owned-by-b" with prompt: null.
         expect(seenB).toEqual([null, "A-turn-1", "for-B-handler", "A-turn-2"])
         const bToolResult = (await session.messages(thread)).find(
-          (m) => m.role === "tool" && m.content === "owned-by-b:side=b"
+          (m) => m.role === "tool" && m.content === "owned-by-b:side=b",
         )
         expect(bToolResult).toMatchObject({ role: "tool", prompt: null, tool_status: "success" })
-      }
+      },
     )
   },
 }

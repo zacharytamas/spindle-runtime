@@ -71,7 +71,7 @@ export const M8: Scenario = {
           ])
           expect(contents(history(provider.requests[0]))).toEqual(["go", "before the snapshot"])
           expect(contents(history(provider.requests[1]))).toContain("during the tool")
-        }
+        },
       )
     }
   },
@@ -132,7 +132,7 @@ export const M8b: Scenario = {
           ])
           expect(contents(history(provider.requests[0]))).toEqual(["go", "before the snapshot"])
           expect(contents(history(provider.requests[1]))).toContain("during the tool")
-        }
+        },
       )
     }
   },
@@ -203,7 +203,7 @@ export const M8c: Scenario = {
             ["filter", ["go, edited before the snapshot", null, "observed"]],
           ])
           expect(contents(history(provider.requests[1]))).toContain("go, edited before the snapshot")
-        }
+        },
       )
     }
   },
@@ -278,7 +278,7 @@ export const M8d: Scenario = {
           ])
           expect(contents(history(provider.requests[0]))).toContain("deleted before the snapshot")
           expect(contents(history(provider.requests[1]))).toEqual(["go", null, "observed"])
-        }
+        },
       )
     }
   },

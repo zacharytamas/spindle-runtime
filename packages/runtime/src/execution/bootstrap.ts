@@ -94,7 +94,7 @@ const policyOf =
         request.validated,
         files,
         secrets,
-        transfers
+        transfers,
       )
     })
 
@@ -114,7 +114,7 @@ const enabledAt = (sql: SqlClient, prepared: Prepared, frame: CreateFrame) => {
 // Fix round 1, F1: a graph is the recorded one when it has the same edges, each with its path, side, target and names.
 const graphKey = (edges: readonly RequestEdge[]) =>
   JSON.stringify(
-    edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].sort()])).sort()
+    edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].sort()])).sort(),
   )
 
 // Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint
@@ -125,7 +125,7 @@ const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<st
     const child = yield* policyOf(prepared, frame, request, [])(undefined, sql)
     const { reference } = yield* insertChild(sql, request.parentId, child, yield* nowMicros)
     yield* (child.immediate?.(sql, reference) ?? Effect.void).pipe(
-      Effect.catchTag("SubagentEnvRequired", () => Effect.void)
+      Effect.catchTag("SubagentEnvRequired", () => Effect.void),
     )
     return frame.gaps
   })
@@ -150,7 +150,7 @@ const walk = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<strin
 const dryRun = (prepared: Prepared) => (request: EnvRequest, sql: SqlClient) =>
   Effect.map(
     walk(prepared, request, request.staged ?? new Map())(sql),
-    (gaps) => gaps && { required: requiredOf(gaps), missing: [...gaps.missing] }
+    (gaps) => gaps && { required: requiredOf(gaps), missing: [...gaps.missing] },
   )
 
 export const describeRequest = Effect.fnUntraced(function* (parentId: string, id: string) {
@@ -188,7 +188,7 @@ const planOf =
 export const bootRequest = Effect.fnUntraced(function* (
   parentId: string,
   id: string,
-  values: Readonly<Record<string, string>> | undefined
+  values: Readonly<Record<string, string>> | undefined,
 ) {
   const store = yield* SubagentStore
   const request = yield* store.readRequest(parentId, id)
@@ -209,8 +209,8 @@ export const bootRequest = Effect.fnUntraced(function* (
   })
   const announced = announceChildren(hooks, [reference]).pipe(
     Effect.catchTag("SetupError", () =>
-      Effect.logWarning(`bootstrap thread ${parentId} after_subagent_created refused`)
-    )
+      Effect.logWarning(`bootstrap thread ${parentId} after_subagent_created refused`),
+    ),
   )
   yield* (yield* ThreadSupervisor).background(parentId, Effect.andThen(wakes, announced))
   return { reference }

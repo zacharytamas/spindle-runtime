@@ -170,7 +170,7 @@ export const Q05: Scenario = {
             human,
             model,
           ])
-        }
+        },
       )
     }
   },
@@ -401,7 +401,7 @@ export const Q40: Scenario = {
           .map((row) =>
             queuedCall !== undefined && (row[1] === queuedCall || row[2]?.[0] === queuedCall)
               ? [row[0], "the queued call"]
-              : row.slice(0, 2)
+              : row.slice(0, 2),
           )
       })
     }
@@ -460,7 +460,7 @@ export const Q44: Scenario = {
             ["relayed", "helper"],
             ["saw it", "helper"],
           ])
-        }
+        },
       )
     }
   },

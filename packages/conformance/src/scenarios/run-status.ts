@@ -65,7 +65,7 @@ export const runStatusScenarios: readonly Scenario[] = [
           expect(await session.send(thread, "recover")).toMatchObject({ status: "idle", reason: "stop_on_response" })
           expect(inside[1]?.tool).toMatchObject({ state: "running", reason: null })
           expect(inside[1]?.tool.since).toBeGreaterThan(failed.since)
-        }
+        },
       )
     },
   },
@@ -99,9 +99,9 @@ export const runStatusScenarios: readonly Scenario[] = [
               ["idle", "stop_tool"],
               ["idle", "max_side_steps"],
               ["failed", "step_error"],
-            ].map(([state, reason]) => [state, reason, { state, since: expect.any(Number), reason }])
+            ].map(([state, reason]) => [state, reason, { state, since: expect.any(Number), reason }]),
           )
-        }
+        },
       )
       const missing = new ScriptedProvider([])
       await using(
@@ -114,7 +114,7 @@ export const runStatusScenarios: readonly Scenario[] = [
           expect(await session.send(thread, "go")).toMatchObject({ status: "failed", reason: "fatal_error" })
           expect(await statusOf(session, thread)).toMatchObject({ state: "failed", reason: "fatal_error" })
           expect(missing.requests).toHaveLength(0)
-        }
+        },
       )
     },
   },

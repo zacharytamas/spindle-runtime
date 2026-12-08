@@ -58,7 +58,7 @@ export const T09: Scenario = {
         })
         expect(events).toEqual(["kick_b", "sibling"])
         expect(toolResults(await session.messages(thread)).map((m) => m.content)).toEqual(["forced b", "sibling ran"])
-      }
+      },
     )
     expect([providerA.requests.length, providerB.requests.length]).toEqual([1, 1])
     // Forcing the same side starts a fresh turn with sideSteps reset to 0 and runs without a new message.
@@ -78,7 +78,7 @@ export const T09: Scenario = {
       { provider: sameProvider, tools: sameTools, side: { stopOnResponse: false, maxSteps: 2 } },
       async (session, thread) => {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "max_side_steps", steps: 4 })
-      }
+      },
     )
     expect(probes.map((p) => (p as unknown[]).slice(1))).toEqual([
       ["a", ["assistant"], 1, 1, 0],
@@ -119,7 +119,7 @@ export const T10: Scenario = {
             `forced ${humanOn}`,
             "finished",
           ])
-        }
+        },
       )
     }
     // Rule 14.3 + Rule 10: maxSessionTurns is checked after forceTurn increments session_turns.
@@ -133,7 +133,7 @@ export const T10: Scenario = {
           reason: "max_session_turns",
           steps: 1,
         })
-      }
+      },
     )
     // Rule 14.1: cooperative stop() wins over forceTurn and never switches sides.
     const stopAndForce = defineTool({
@@ -151,7 +151,7 @@ export const T10: Scenario = {
       { providerA: dualA, providerB: dualB, tools: { stop_and_force: stopAndForce } },
       async (session, thread) => {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "aborted", steps: 1 })
-      }
+      },
     )
     expect(dualB.requests).toHaveLength(0)
   },
@@ -200,8 +200,8 @@ export const T11: Scenario = {
           for (const bad of ["c", "", null, 1]) {
             caught.push(
               syncTag(() =>
-                Reflect.apply(state.execution?.forceTurn as (...a: unknown[]) => void, state.execution, [bad])
-              )
+                Reflect.apply(state.execution?.forceTurn as (...a: unknown[]) => void, state.execution, [bad]),
+              ),
             )
           }
           return ok("checked")
@@ -240,11 +240,11 @@ export const T11: Scenario = {
           Reflect.apply(
             (savedExecution as ExecutionState | null)?.forceTurn as (...a: unknown[]) => void,
             savedExecution,
-            ["c"]
-          )
+            ["c"],
+          ),
         )
         expect(expired).toMatch(/^(HandleExpired|ExecutionEnded)$/u)
-      }
+      },
     )
   },
 }

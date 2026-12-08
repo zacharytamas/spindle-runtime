@@ -46,7 +46,7 @@ export const agentDeclares = (agentId: string) =>
   Effect.map(
     assignedAgent(agentId),
     (agent) =>
-      agent !== undefined && relationshipsOf(agent.value.sideA).length + relationshipsOf(agent.value.sideB).length > 0
+      agent !== undefined && relationshipsOf(agent.value.sideA).length + relationshipsOf(agent.value.sideB).length > 0,
   )
 
 // Rules 7, 8, and 9: the relationships a caller may see, read from the flags at the moment of use.
@@ -71,7 +71,7 @@ export const callerView = Effect.fnUntraced(function* (
   turn: ToolEnvironment,
   run: Execution | undefined,
   secrets: Secrets,
-  model: boolean
+  model: boolean,
 ) {
   const caller = callerOf(model ? turn : sideOf(turn), run)
   return { side: caller.side, view: yield* viewOf(caller, secrets, model) }
@@ -137,7 +137,7 @@ export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSid
     providerTool(
       "subagents",
       "List this thread's child agents with their references and status. Call it before subagent_create, so an existing child is reused rather than duplicated.",
-      { type: "object", properties: {}, additionalProperties: false }
+      { type: "object", properties: {}, additionalProperties: false },
     ),
     providerTool(
       "subagent_create",
@@ -150,7 +150,7 @@ export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSid
         properties: { agent, name: { type: "string", minLength: 1 }, arguments: { type: "object" } },
         required: ["agent", "name"],
         additionalProperties: false,
-      }
+      },
     ),
     providerTool("subagent_message", "Send a message to an existing child agent by its reference.", {
       type: "object",

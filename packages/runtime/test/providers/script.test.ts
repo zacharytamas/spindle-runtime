@@ -60,8 +60,8 @@ test("section 13 routes stream and generate by model with independent repeat, sh
           lead: { responses: [call("parent")] },
           researcher: { responses: [call("child")], repeat: true },
         },
-      })
-    )
+      }),
+    ),
   )
   const provider = scriptedProvider(script)
   const first = await provider.generate({ ...request, model: "lead" })
@@ -77,9 +77,9 @@ test("section 13 routes stream and generate by model with independent repeat, sh
   const fallback = await provider.generate({ ...request, model: "other" })
   expect(fallback.toolCalls?.[0]?.name).toBe("fallback")
   expect(
-    new Set([first.toolCalls?.[0]?.id, start?.id, again.toolCalls?.[0]?.id, fallback.toolCalls?.[0]?.id]).size
+    new Set([first.toolCalls?.[0]?.id, start?.id, again.toolCalls?.[0]?.id, fallback.toolCalls?.[0]?.id]).size,
   ).toBe(4)
   await expect(provider.generate({ ...request, model: "lead" })).rejects.toThrow(
-    "The script has no response left for request 2 of model lead"
+    "The script has no response left for request 2 of model lead",
   )
 })

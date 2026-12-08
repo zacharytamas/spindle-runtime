@@ -65,7 +65,7 @@ export const HD10: Scenario = {
         expect(second).toMatchObject({ status: "idle", reason: "handler_idle", steps: 1 })
         expect(seenB).toEqual(["A1", "A2", "A-session-2"])
         expect((await session.inspect(thread)).queue).toEqual([])
-      }
+      },
     )
 
     // Part 2: durable maxSessionTurns on handler x human across sends and peers.
@@ -105,7 +105,7 @@ export const HD10: Scenario = {
           steps: 0,
         })
         expect(seenHuman).toEqual(["m1", "m2", "m3", "m4"])
-      }
+      },
     )
   },
 }
@@ -160,7 +160,7 @@ export const HD11: Scenario = {
         const messages = await session.messages(thread)
         expect(resumed.handlerCalls?.[0]?.messageId).toBe(messages.find((m) => m.content === "again")?.id)
         expect((await session.inspect(thread)).queue).toEqual([])
-      }
+      },
     )
   },
 }
@@ -207,7 +207,7 @@ export const HD12: Scenario = {
         const rest = await session.state(thread)
         const atRestOutcome = await rest.stopSession().then(
           () => "resolved",
-          (error: unknown) => (error instanceof Error ? error.message : String(error))
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
         )
         expect(atRestOutcome).not.toBe("resolved")
         expect(atRestOutcome).not.toMatch(/not available in this version/iu)
@@ -235,7 +235,7 @@ export const HD12: Scenario = {
         expect(await sendWith(session, thread, "n2")).toMatchObject({ status: "idle", reason: "handler_idle" })
         expect(await sendWith(session, thread, "n3")).toMatchObject({ status: "idle", reason: "max_session_turns" })
         expect(handlerCount).toBe(6)
-      }
+      },
     )
 
     // Part 2: prompt tool calls state.stopSession() -> remaining sibling tool gets notRun, forceTurn ignored,
@@ -277,7 +277,7 @@ export const HD12: Scenario = {
       expect(siblingRan).toBe(false)
       expect((await session.inspect(thread)).terminated).toBeNull()
       expect(
-        toolResults(await session.messages(thread)).map((m) => [m.tool_call_id, m.tool_status, m.content])
+        toolResults(await session.messages(thread)).map((m) => [m.tool_call_id, m.tool_status, m.content]),
       ).toEqual([
         ["c_stop", "success", "session ended"],
         ["c_sib", "error", NOT_RUN],

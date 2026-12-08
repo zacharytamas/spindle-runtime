@@ -15,7 +15,7 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 const pendingWake = (threadId: string) =>
   SqlClient.use(
     (sql) =>
-      sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${threadId},'message','{"role":"user","content":"pending"}',0,1)`
+      sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${threadId},'message','{"role":"user","content":"pending"}',0,1)`,
   )
 
 it.effect("rules C2 and C3 a send to one child sets the settings its sibling's takeover reports with", () => {

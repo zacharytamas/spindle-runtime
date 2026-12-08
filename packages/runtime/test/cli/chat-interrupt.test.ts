@@ -30,7 +30,7 @@ const queue = fixture("queue")
 const toolRows = (db: string, thread: string) =>
   Effect.map(
     query(db, "SELECT tool_status, content FROM messages WHERE thread_id = ? AND role = 'tool' ORDER BY seq", [thread]),
-    (rows) => rows.map((row) => [row.tool_status, row.content])
+    (rows) => rows.map((row) => [row.tool_status, row.content]),
   )
 
 // Starts a chat, asks for one call of the hold tool, and waits until the tool runs.
@@ -92,7 +92,7 @@ describe("spindle chat and Ctrl-C", () => {
         expect(yield* runStatusIn(db, id)).toStrictEqual(["idle", "stop_on_response"])
         expect(linesOf(session.err()).filter((line) => line.includes("--tool-timeout"))).toStrictEqual([held])
         expect(session.out()).not.toContain("--tool-timeout")
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     )
   }
 
@@ -124,7 +124,7 @@ describe("spindle chat and Ctrl-C", () => {
           note.thread(id),
           ...(command === "chat" ? [note.resume("creating", id, db, queue)] : []),
         ])
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     )
   }
 
@@ -139,7 +139,7 @@ describe("spindle chat and Ctrl-C", () => {
         expect.stringMatching(/^spindle: thread \S+$/u),
         note.memory,
       ])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
   it.live(
@@ -156,14 +156,14 @@ describe("spindle chat and Ctrl-C", () => {
         yield* session.signal("SIGINT")
         yield* until(
           "the second stop",
-          Effect.sync(() => linesOf(session.err()).filter((line) => line === note.stopping).length === 2)
+          Effect.sync(() => linesOf(session.err()).filter((line) => line === note.stopping).length === 2),
         )
         yield* session.signal("SIGINT")
         yield* prompt(session, 3)
         yield* session.type("third\n")
         yield* until(
           "the second wait",
-          Effect.sync(() => linesOf(session.err()).filter((line) => line === note.behindTool("hold")).length === 2)
+          Effect.sync(() => linesOf(session.err()).filter((line) => line === note.behindTool("hold")).length === 2),
         )
         yield* touch(at("release-second"))
         yield* prompt(session, 4)
@@ -178,7 +178,7 @@ describe("spindle chat and Ctrl-C", () => {
         expect(yield* lines(at("tool-log"))).toStrictEqual(["first", "second"])
         expect(yield* queuedIn(db, thread)).toStrictEqual([])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -194,17 +194,17 @@ describe("spindle chat and Ctrl-C", () => {
         yield* session.type("next\n")
         yield* until(
           "the wait note",
-          Effect.sync(() => session.err().includes("so the line waits"))
+          Effect.sync(() => session.err().includes("so the line waits")),
         )
         expect(linesOf(session.err()).at(-1)).toBe(
-          "spindle: hook gate_store has not returned, so the line waits in the queue until it does"
+          "spindle: hook gate_store has not returned, so the line waits in the queue until it does",
         )
         yield* touch(at("release-hook"))
         yield* prompt(session, 3)
         yield* session.end
         expect(yield* session.exit).toBe(0)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -239,7 +239,7 @@ describe("spindle chat and Ctrl-C", () => {
         yield* touch(at("release-busy"))
         expect(yield* holder.exit).toBe(0)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -257,7 +257,7 @@ describe("spindle chat and Ctrl-C", () => {
           expect(linesOf(session.err()).at(-1)).toBe(note.resume("assistant", thread, db, queue))
         }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -280,7 +280,7 @@ describe("spindle chat and Ctrl-C", () => {
         ])
         expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -294,7 +294,7 @@ describe("spindle chat and Ctrl-C", () => {
         yield* session.end
         yield* until(
           "the model call to start",
-          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
+          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
         )
         yield* touch(at("release-model"))
         expect(yield* session.exit).toBe(0)
@@ -309,7 +309,7 @@ describe("spindle chat and Ctrl-C", () => {
         ])
         expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -350,7 +350,7 @@ describe("spindle chat and Ctrl-C", () => {
         ])
         expect(yield* lines(at("tool-log"))).toStrictEqual(["a"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -364,7 +364,7 @@ describe("spindle chat and Ctrl-C", () => {
         // The line below is typed only once the aborted run has settled, so it waits behind nothing.
         yield* until(
           "the aborted run to settle",
-          Effect.map(runStatusIn(db, thread), ([state]) => state === "idle")
+          Effect.map(runStatusIn(db, thread), ([state]) => state === "idle"),
         )
         expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "aborted_by_user"])
         yield* session.type("next\n")
@@ -389,7 +389,7 @@ describe("spindle chat and Ctrl-C", () => {
         expect((yield* toolRows(db, thread)).map(([status]) => status)).toStrictEqual(["error"])
         expect(yield* lines(at("tool-log"))).toStrictEqual(["b"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -437,7 +437,7 @@ describe("spindle chat and Ctrl-C", () => {
         ])
         expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -469,7 +469,7 @@ describe("spindle chat and Ctrl-C", () => {
         expect(linesOf(resumed.out())).toStrictEqual(["> after", "ack: after", "> "])
         expect(yield* lines(at("tool-log"))).toStrictEqual(["b"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -503,7 +503,7 @@ describe("spindle chat and Ctrl-C", () => {
         ])
         expect(yield* queuedIn(db, thread)).toStrictEqual([])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   // The two tests below need a pseudo-terminal. A key typed at a terminal reaches the command as a signal or as a
@@ -523,12 +523,12 @@ describe("spindle chat and Ctrl-C", () => {
         const thread = yield* threadOf(session)
         yield* until(
           "the first prompt",
-          Effect.sync(() => visible(session).endsWith("> "))
+          Effect.sync(() => visible(session).endsWith("> ")),
         )
         yield* session.type("one\n")
         yield* until(
           "the reply and the next prompt",
-          Effect.sync(() => visible(session).includes("ack: one") && visible(session).endsWith("> "))
+          Effect.sync(() => visible(session).includes("ack: one") && visible(session).endsWith("> ")),
         )
         // The terminal echoes the keys. A second copy would be the command's own echo, which is for a pipe only.
         expect(visible(session).split("one").length - 1).toBe(2)
@@ -536,7 +536,7 @@ describe("spindle chat and Ctrl-C", () => {
         expect(yield* session.exit).toBe(0)
         expect(lastLine(visible(session))).toBe(note.resume("assistant", thread, db, queue))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 
   it.live(
@@ -548,21 +548,21 @@ describe("spindle chat and Ctrl-C", () => {
         const thread = yield* threadOf(session)
         yield* until(
           "the first prompt",
-          Effect.sync(() => visible(session).endsWith("> "))
+          Effect.sync(() => visible(session).endsWith("> ")),
         )
         yield* session.type(`${call("hold", { name: "a", watch: true })}\n`)
         yield* until("the tool to start", exists(at("tool-entered-a")))
         yield* session.type("\u0003")
         yield* until(
           "the line that answers Ctrl-C",
-          Effect.sync(() => visible(session).includes(note.stopping))
+          Effect.sync(() => visible(session).includes(note.stopping)),
         )
         yield* touch(at("release-a"))
         yield* until(
           "the stopped run and the next prompt",
           Effect.sync(
-            () => visible(session).includes(note.status("idle", "aborted_by_user")) && visible(session).endsWith("> ")
-          )
+            () => visible(session).includes(note.status("idle", "aborted_by_user")) && visible(session).endsWith("> "),
+          ),
         )
         expect(visible(session)).toContain("[tool result] hold ok: released a, aborted false")
         expect(yield* exists(at("tool-aborted-a"))).toBe(false)
@@ -572,6 +572,6 @@ describe("spindle chat and Ctrl-C", () => {
         expect(lastLine(visible(session))).toBe(note.resume("assistant", thread, db, queue))
         expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "aborted_by_user"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000
+    60_000,
   )
 })

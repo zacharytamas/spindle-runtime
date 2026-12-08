@@ -56,7 +56,7 @@ export const validatedArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
   args: Readonly<Record<string, unknown>>,
   // Design note rule C42: how a caller registers the schema's promise as a callback of its execution.
-  call: <A>(parse: () => Promise<A>) => Promise<A> = (parse) => parse()
+  call: <A>(parse: () => Promise<A>) => Promise<A> = (parse) => parse(),
 ) {
   const schema = prompt.value.requiredSchema
   if (!schema) {
@@ -88,7 +88,7 @@ const creationSchema = (agentId: string) =>
 // over the stored ones where the prompt declares no schema. A root renders as it always has.
 const renderArguments = Effect.fnUntraced(function* (
   prompt: Loaded<PromptDefinition>,
-  thread: Pick<Thread, "id" | "parentId" | "agentId" | "arguments" | "creationArguments">
+  thread: Pick<Thread, "id" | "parentId" | "agentId" | "arguments" | "creationArguments">,
 ) {
   if (thread.creationArguments === null) {
     return yield* validatedArguments(prompt, thread.arguments)
@@ -123,7 +123,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   turn: PromptSideValue,
   secrets: Secrets,
   validated: Readonly<Record<string, unknown>> | undefined,
-  used?: Set<string>
+  used?: Set<string>,
 ) {
   const root = turn.prompt
   const variables = root.value.variables ?? []
@@ -137,7 +137,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   }
   const render = (
     prompt: Loaded<PromptDefinition>,
-    trail: readonly Definition[]
+    trail: readonly Definition[],
   ): Effect.Effect<
     string,
     SetupError | Effect.Error<ReturnType<typeof lookupEnv>>,
@@ -326,7 +326,7 @@ function callEntries(message: Message) {
   return Array.isArray(parsed)
     ? parsed.filter(
         (entry: unknown): entry is { id: string; function: Record<string, unknown> } =>
-          Predicate.isObject(entry) && typeof entry.id === "string" && Predicate.isObject(entry.function)
+          Predicate.isObject(entry) && typeof entry.id === "string" && Predicate.isObject(entry.function),
       )
     : []
 }
@@ -510,7 +510,7 @@ const imageSlot = (ref: unknown): ImageSlot | undefined => {
 export const selectImages = (
   rows: readonly RequestRow[],
   emitted: Pick<ReadonlySet<number>, "has">,
-  options: { readonly supportsImages: boolean; readonly recentImageThreshold: number }
+  options: { readonly supportsImages: boolean; readonly recentImageThreshold: number },
 ): ReadonlyMap<number, readonly ImageSlot[]> => {
   const selected = new Map<number, readonly ImageSlot[]>()
   if (!options.supportsImages) {
@@ -539,7 +539,7 @@ export const selectImages = (
 // test keeps its description without ending the walk.
 const sentImages = (
   selected: ReadonlyMap<number, readonly ImageSlot[]>,
-  stored: ReadonlyMap<string, StoredImage>
+  stored: ReadonlyMap<string, StoredImage>,
 ): RowImages => {
   const parts = new Map<number, ImagePart[]>()
   const encoded = new Map<string, string>()
@@ -570,7 +570,7 @@ const requestImages = Effect.fnUntraced(function* (
   rows: readonly RequestRow[],
   emitted: Pick<ReadonlySet<number>, "has">,
   { turn, write }: SideScope,
-  { services, thread }: ThreadScope
+  { services, thread }: ThreadScope,
 ) {
   const selected = selectImages(rows, emitted, {
     supportsImages: turn.model.value.capabilities?.supportsImages === true,
@@ -595,7 +595,7 @@ const renderRows = (
   history: readonly RequestRow[],
   order: readonly number[] | undefined,
   visit: (row: RequestRow, index: number) => void,
-  messages: readonly ProviderMessage[]
+  messages: readonly ProviderMessage[],
 ): Rendered => {
   const emitted = new Map<number, number>()
   const step = (row: RequestRow, index: number) => {
@@ -670,7 +670,7 @@ const callsOfRows = (history: readonly RequestRow[], view: HistoryView, own: str
 const resultShown = (
   { message, seq, callerSeq, filtered }: RequestRow,
   shownCalls: ReadonlyMap<string, boolean>,
-  shownBySeq: ReadonlyMap<number, readonly ProviderToolCallPart[]>
+  shownBySeq: ReadonlyMap<number, readonly ProviderToolCallPart[]>,
 ) => {
   if (seq === undefined) {
     return true
@@ -845,7 +845,7 @@ const buildRequest = (
   system: string,
   messages: readonly ProviderMessage[],
   signal: AbortSignal,
-  lifecycle: readonly ProviderTool[]
+  lifecycle: readonly ProviderTool[],
 ): ProviderRequest => {
   const prompt = turn.prompt.value
   const model = turn.model.value
@@ -941,7 +941,7 @@ const requestHistory = Effect.fnUntraced(
     })
     return { rows: mapped, total }
   },
-  Effect.provideService(Scheduler.PreventSchedulerYield, true)
+  Effect.provideService(Scheduler.PreventSchedulerYield, true),
 )
 
 export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, scope: ThreadScope) {

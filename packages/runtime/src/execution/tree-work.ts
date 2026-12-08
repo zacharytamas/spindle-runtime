@@ -40,7 +40,7 @@ export const settleOrphan = (runStore: RunStore["Service"], threadId: string, fl
     threadId,
     { flowId },
     { state: "failed", reason: "execution_lost" },
-    { continueIfQueued: false, closing: CLOSING.lost }
+    { continueIfQueued: false, closing: CLOSING.lost },
   )
 
 // M4-3b fix round 1, F9: what a claim's tree classified, read once the claim committed. A read that fails ends the
@@ -51,9 +51,9 @@ export const claimedClassifications =
       Effect.onError(() =>
         Effect.andThen(
           Effect.sync(() => dropFlow(flows, flow.id)),
-          Effect.ignore(settleOrphan(runStore, flow.threadId, flow.id))
-        )
-      )
+          Effect.ignore(settleOrphan(runStore, flow.threadId, flow.id)),
+        ),
+      ),
     )
 
 export interface TreeDeps {
@@ -86,8 +86,8 @@ const quietWait =
     Effect.gen(function* () {
       const quiet = poll.withPermits(1)(
         Effect.map(runStore.subtreeBusy(threadId), (busy) =>
-          busy.running === 0 && (busy.held || busy.waiting === 0) && running() === undefined ? busy.waiting : undefined
-        )
+          busy.running === 0 && (busy.held || busy.waiting === 0) && running() === undefined ? busy.waiting : undefined,
+        ),
       )
       while (true) {
         const local = running()
@@ -118,7 +118,7 @@ const holdStopped = (runStore: RunStore["Service"], threads: readonly string[]) 
       while: (error) => error.reason._tag === "LockTimeoutError",
       schedule: Schedule.spaced("100 millis"),
       times: 2,
-    })
+    }),
   )
 
 // The stop of this process: whether a stop's hold is being written, the count of second Ctrl-Cs, and the live permits.
@@ -159,7 +159,7 @@ const stopping = (deps: TreeDeps, stop: StopState) =>
       return false
     }
     const held = yield* holdStopped(deps.runStore, targets).pipe(
-      Effect.mapError((error) => new HoldFailed({ stopped: accepted.length > 0, reason: error.message }))
+      Effect.mapError((error) => new HoldFailed({ stopped: accepted.length > 0, reason: error.message })),
     )
     const permit = (threadId: string) => {
       const row = held.find((thread) => thread.id === threadId)
@@ -180,8 +180,8 @@ const stopping = (deps: TreeDeps, stop: StopState) =>
     Effect.ensuring(
       Effect.sync(() => {
         stop.writing = false
-      })
-    )
+      }),
+    ),
   )
 
 // Ownership decisions 5 to 7 and server rules 22 and 23 for the trees this process works on: the durable wake, the

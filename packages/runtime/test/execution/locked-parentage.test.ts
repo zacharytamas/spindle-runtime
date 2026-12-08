@@ -61,7 +61,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           hooks,
           agent: { hooks: ["forge_parent", "omit_parent_depth"] },
         },
-        { logs }
+        { logs },
       )
 
       return Effect.gen(function* () {
@@ -77,10 +77,10 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           ["assistant", "final-original", null, 0, true],
         ])
         expect(
-          logs.filter((line) => line.includes("Hook forge_parent (before_create_message")).length
+          logs.filter((line) => line.includes("Hook forge_parent (before_create_message")).length,
         ).toBeGreaterThanOrEqual(4)
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -123,7 +123,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
               hookInjected = true
               results.push(
                 ["hook:parent", await attempt(() => state.injectMessage({ role: "user", content: "bad-parent" }))],
-                ["hook:depth", await attempt(() => state.injectMessage({ role: "user", content: "bad-depth" }))]
+                ["hook:depth", await attempt(() => state.injectMessage({ role: "user", content: "bad-depth" }))],
               )
             }
             return messages
@@ -136,7 +136,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           execute: async (state: ThreadState) => {
             results.push(
               ["tool:parent", await attempt(() => state.injectMessage({ role: "user", content: "bad-parent" }))],
-              ["tool:depth", await attempt(() => state.injectMessage({ role: "user", content: "bad-depth" }))]
+              ["tool:depth", await attempt(() => state.injectMessage({ role: "user", content: "bad-depth" }))],
             )
             results.push([
               "tool:omit-ok",
@@ -150,7 +150,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
         execute: async (state) => {
           results.push(
             ["handler:parent", await attempt(() => state.injectMessage({ role: "assistant", content: "bad-parent" }))],
-            ["handler:depth", await attempt(() => state.injectMessage({ role: "assistant", content: "bad-depth" }))]
+            ["handler:depth", await attempt(() => state.injectMessage({ role: "assistant", content: "bad-depth" }))],
           )
           await state.injectMessage({ role: "assistant", content: "omit-ok" })
         },
@@ -186,7 +186,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           [
             "rest:depth",
             yield* Effect.promise(() => attempt(() => rest.injectMessage({ role: "user", content: "bad-depth" }))),
-          ]
+          ],
         )
         results.push([
           "rest:omit-ok",
@@ -221,7 +221,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           [null, 0],
         ])
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -259,7 +259,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
             parent_id: callerId,
             depth: 1,
           },
-          external
+          external,
         )
         const grandchild = yield* messageStore.insertMessage(
           thread.id,
@@ -272,7 +272,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
             parent_id: nested.message.id,
             depth: 2,
           },
-          external
+          external,
         )
 
         const rest = yield* stateAtRest(thread.id)
@@ -287,7 +287,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           [grandchild.message.id, nested.message.id, 2],
         ])
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -381,7 +381,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           hooks,
           agent: { hooks: ["add_extra_attachment_prop", "capture_after", "capture_done"] },
         },
-        { instanceEnv: { ATTACH_SEC: secret } }
+        { instanceEnv: { ATTACH_SEC: secret } },
       )
 
       const allowedKeys = new Set(["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"])
@@ -393,7 +393,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           yield* Effect.promise(() => rest.writeFile(`/files/${id}.png`, "png", "image/png"))
         }
         const restInjected = yield* Effect.promise(() =>
-          rest.injectMessage({ role: "user", content: "injected-at-rest" })
+          rest.injectMessage({ role: "user", content: "injected-at-rest" }),
         )
         expect(restInjected.attachments).toHaveLength(1)
         expect(Object.keys(restInjected.attachments?.[0] ?? {}).every((key) => allowedKeys.has(key))).toBe(true)
@@ -407,7 +407,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
             role: "user",
             content: "queued-with-attachment",
             attachments: [makeRef("queued-ref", "queuedExtra")],
-          })
+          }),
         )
         yield* (yield* ThreadSupervisor).settled(thread.id)
 
@@ -421,14 +421,14 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
         for (const att of allAttachments) {
           expect(
             Object.keys(att).every((key) => allowedKeys.has(key)),
-            JSON.stringify(att)
+            JSON.stringify(att),
           ).toBe(true)
           expect(att.name).toBe("doc-[redacted].png")
           expect(att.description).toBe("desc [redacted]")
         }
         expect(holding([stored, afterMessages, doneResults, provider.requests], secret)).toStrictEqual([])
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -457,7 +457,7 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
           hooks,
           agent: { hooks: ["pick_secret_id", "learn_late_secret"] },
         },
-        { instanceEnv: { REST_ID_SEC: secret }, logs }
+        { instanceEnv: { REST_ID_SEC: secret }, logs },
       )
       return Effect.gen(function* () {
         const thread = yield* createThread("assistant")
@@ -465,14 +465,14 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
         const rejection = yield* Effect.promise(() =>
           rest.injectMessage({ role: "user", content: "note" }).then(
             () => "resolved",
-            (error: Error & { _tag?: string }) => `${error._tag ?? error.name}: ${error.message}`
-          )
+            (error: Error & { _tag?: string }) => `${error._tag ?? error.name}: ${error.message}`,
+          ),
         )
         expect(rejection).toContain("HookFailed")
         expect(rejection).not.toContain(secret)
         expect(logs.join("\n")).not.toContain(secret)
         expect((yield* storedMessages(thread.id)).messages).toHaveLength(0)
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 })

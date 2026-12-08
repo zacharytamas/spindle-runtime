@@ -8,7 +8,7 @@ export default defineThreadEndpoint(
       () => {
         void mark("aborted")
       },
-      { once: true }
+      { once: true },
     )
     if (params.mode === "stream") {
       return new Response(
@@ -19,13 +19,13 @@ export default defineThreadEndpoint(
               .then(() => state.setValue("after-return", true))
               .then(
                 () => mark("settled-token", "committed"),
-                () => mark("settled-token", "refused")
+                () => mark("settled-token", "refused"),
               )
           },
           cancel() {
             return mark("cancelled")
           },
-        })
+        }),
       )
     }
     const write = async () => {
@@ -38,9 +38,9 @@ export default defineThreadEndpoint(
     }
     await write().then(
       () => mark("write-finished", "committed"),
-      () => mark("write-finished", "refused")
+      () => mark("write-finished", "refused"),
     )
     return new Response("late response")
   },
-  { access: "public" }
+  { access: "public" },
 )

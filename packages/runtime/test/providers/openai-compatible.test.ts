@@ -114,7 +114,7 @@ const collect = async (chunks: AsyncIterable<ProviderStreamChunk>) => {
 describe("openaiCompatible", () => {
   it("routes generate and stream through the injected fetch with the base URL and default headers", async () => {
     const { sent, fetch } = transport((entry) =>
-      entry.body.stream === true ? sse(streamed) : Response.json(generated)
+      entry.body.stream === true ? sse(streamed) : Response.json(generated),
     )
     const provider = openaiCompatible({
       apiKey: "key-1",
@@ -157,7 +157,7 @@ describe("openaiCompatible", () => {
       new Response(
         new ReadableStream({
           start: (controller) => init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason)),
-        })
+        }),
       )
     const provider = openaiCompatible({ apiKey: "", timeout: 20, fetch })
     const failures = [
@@ -197,7 +197,7 @@ describe("openaiCompatible", () => {
               }
             },
           }),
-          { status: 401 }
+          { status: 401 },
         ),
     })
     await expect(provider.generate(request)).rejects.toMatchObject({ code: "timeout", isRetryable: true })
@@ -281,18 +281,18 @@ describe("openaiCompatible", () => {
       { role: "tool", tool_call_id: "call_0", content: "no data" },
     ])
     expect(
-      requestBody({ ...request, reasoning: { level: 0, levels: { 0: "none", 100: "high" } } }, false)
+      requestBody({ ...request, reasoning: { level: 0, levels: { 0: "none", 100: "high" } } }, false),
     ).toMatchObject({
       reasoning_effort: "none",
     })
     expect(
-      requestBody({ ...request, reasoning: { level: 0, levels: { 0: null, 100: "high" } } }, false)
+      requestBody({ ...request, reasoning: { level: 0, levels: { 0: null, 100: "high" } } }, false),
     ).not.toHaveProperty("reasoning_effort")
     expect(
-      requestBody({ ...request, reasoning: { level: 0, levels: { 33: "low", 100: "high" } } }, false)
+      requestBody({ ...request, reasoning: { level: 0, levels: { 33: "low", 100: "high" } } }, false),
     ).toMatchObject({ reasoning_effort: "low" })
     expect(requestBody({ ...request, reasoning: { level: 0, levels: { 0: null } } }, false)).not.toHaveProperty(
-      "reasoning_effort"
+      "reasoning_effort",
     )
     expect(requestBody({ ...request, reasoning: { maxTokens: 64 } }, false)).toMatchObject({ reasoning_effort: "low" })
     expect(requestBody({ ...request, reasoning: { level: 57 } }, false)).toMatchObject({ reasoning_effort: "low" })
@@ -326,7 +326,7 @@ describe("openaiCompatible", () => {
 
   it("delivers a final event that the endpoint did not end with a blank line", async () => {
     const whole = await collect(
-      await openaiCompatible({ apiKey: "", fetch: transport(() => sse(streamed)).fetch }).stream(request)
+      await openaiCompatible({ apiKey: "", fetch: transport(() => sse(streamed)).fetch }).stream(request),
     )
     for (const ending of ["", "\n", "\r\n", "\r"]) {
       const body = streamed.map((event) => `data: ${JSON.stringify(event)}`).join("\n\n") + ending
@@ -337,7 +337,7 @@ describe("openaiCompatible", () => {
 
   it("reads each data line as one event, with or without a blank line after it", async () => {
     const whole = await collect(
-      await openaiCompatible({ apiKey: "", fetch: transport(() => sse(streamed)).fetch }).stream(request)
+      await openaiCompatible({ apiKey: "", fetch: transport(() => sse(streamed)).fetch }).stream(request),
     )
     const body = `${streamed.map((event) => `data: ${JSON.stringify(event)}\n`).join("")}data: [DONE]\n`
     const { fetch } = transport(() => new Response(body))
@@ -348,7 +348,7 @@ describe("openaiCompatible", () => {
     })
     const held = transport(() => new Response(open))
     await expect(
-      collect(await openaiCompatible({ apiKey: "", fetch: held.fetch }).stream(request))
+      collect(await openaiCompatible({ apiKey: "", fetch: held.fetch }).stream(request)),
     ).resolves.toStrictEqual(whole)
   })
 
@@ -412,7 +412,7 @@ describe("openaiCompatible", () => {
     ]
     const message = { content: "Done.", reasoning_content: "Think. ", reasoning_details: wire }
     const { fetch } = transport((entry) =>
-      entry.body.stream === true ? sse(fragments) : Response.json({ choices: [{ message, finish_reason: "stop" }] })
+      entry.body.stream === true ? sse(fragments) : Response.json({ choices: [{ message, finish_reason: "stop" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
     const standard: ProviderReasoningDetail[] = [
@@ -431,7 +431,7 @@ describe("openaiCompatible", () => {
         model: "m",
         messages: [{ role: "assistant", content: "Done.", reasoning: "Think. ", reasoningDetails: standard }],
       },
-      false
+      false,
     )
     expect(replayed.messages).toStrictEqual([
       { role: "assistant", content: "Done.", reasoning_content: "Think. ", reasoning_details: wire },
@@ -447,7 +447,7 @@ describe("openaiCompatible", () => {
     const { fetch } = transport((entry) =>
       entry.body.stream === true
         ? sse([{ choices: [{ delta: message, finish_reason: "stop" }] }])
-        : Response.json({ choices: [{ message, finish_reason: "stop" }] })
+        : Response.json({ choices: [{ message, finish_reason: "stop" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
     const excluding = { ...request, reasoning: { exclude: true } }
@@ -500,7 +500,7 @@ describe("openaiCompatible", () => {
     ])
     expect(failures[0]?.message).toContain("slow down")
     expect(failures.every((error) => error.isRetryable === ["rate_limit", "server_error"].includes(error.code))).toBe(
-      true
+      true,
     )
   })
 })
@@ -540,8 +540,8 @@ describe("provider config slots", () => {
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
       Effect.provide(
-        registryLayer([loaded(provider)]).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))))
-      )
+        registryLayer([loaded(provider)]).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))),
+      ),
     )
   }
 
@@ -561,7 +561,7 @@ describe("provider config slots", () => {
         ["LANE_API_KEY", "LANE_ACCOUNT", "LANE_UNSET"],
         ["lane-key", "acct-9"],
       ])
-    })
+    }),
   )
 
   it.effect("records a secret slot's value when an extension sets it as a constant or a literal", () =>
@@ -575,7 +575,7 @@ describe("provider config slots", () => {
         expect(sent[0]?.headers.get("authorization")).toBe(`Bearer ${value}`)
         expect([[...secrets.names], [...secrets.values]]).toStrictEqual([[], [value]])
       }
-    })
+    }),
   )
 
   it.effect("uses the base slot's defaultEnv and then its default when no extension overrides the slot", () =>
@@ -591,7 +591,7 @@ describe("provider config slots", () => {
       expect(bare.sent[0]?.headers.has("authorization")).toBe(false)
       expect(openaiCompatible.configSlots?.apiKey).toMatchObject({ type: "secret", defaultEnv: "OPENAI_API_KEY" })
       expect([[...withEnv.secrets.names], [...withEnv.secrets.values]]).toStrictEqual([["OPENAI_API_KEY"], ["env-key"]])
-    })
+    }),
   )
 
   it.effect("reports a missing required variable before any request reaches the backend", () =>
@@ -601,10 +601,10 @@ describe("provider config slots", () => {
       if (Exit.isFailure(exit)) {
         const error = exit.cause.reasons.find((reason) => reason._tag === "Fail")
         expect(error?._tag === "Fail" ? error.error : undefined).toStrictEqual(
-          new SetupError({ message: "The provider of model lane needs LANE_BASE_URL, which has no value" })
+          new SetupError({ message: "The provider of model lane needs LANE_BASE_URL, which has no value" }),
         )
       }
-    })
+    }),
   )
 
   it.effect("builds an extension with createFetch again for each request, with the thread state", () =>
@@ -633,7 +633,7 @@ describe("provider config slots", () => {
         "http://tunnel.test/v1/chat/completions",
         "http://tunnel.test/v1/chat/completions",
       ])
-    })
+    }),
   )
 
   it.effect("hands the executing thread's state to a request-scoped override", () =>
@@ -658,7 +658,7 @@ describe("provider config slots", () => {
       const model = loaded(overridden)
       const configured = yield* providerFor(model, state as never, newSecrets()).pipe(
         Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
-        Effect.provide(registryLayer([model]))
+        Effect.provide(registryLayer([model])),
       )
       assert(configured.lifetime === "shared")
       const instance = configured.provider
@@ -668,7 +668,7 @@ describe("provider config slots", () => {
         ["generate", state],
         ["stream", state],
       ])
-    })
+    }),
   )
 
   it.effect("fails setup when the model's provider factory throws or returns something that is not a provider", () =>
@@ -682,7 +682,7 @@ describe("provider config slots", () => {
       ]) {
         const model = loaded(factory as never)
         const exit = yield* Effect.exit(
-          providerFor(model, {} as never, newSecrets()).pipe(Effect.provide(registryLayer([model])))
+          providerFor(model, {} as never, newSecrets()).pipe(Effect.provide(registryLayer([model]))),
         )
         const reason = Exit.isFailure(exit) ? exit.cause.reasons.find((r) => r._tag === "Fail") : undefined
         failures.push(reason?._tag === "Fail" ? (reason.error as SetupError).message : "succeeded")
@@ -691,7 +691,7 @@ describe("provider config slots", () => {
         "The provider factory of model lane failed: it did not return an object with generate and stream methods",
         "The provider factory of model lane failed: no credentials",
       ])
-    })
+    }),
   )
 })
 
@@ -709,7 +709,7 @@ describe("openaiCompatible event stream", () => {
           controller.close()
         },
       }),
-      { headers: { "content-type": "text/event-stream" } }
+      { headers: { "content-type": "text/event-stream" } },
     )
   const streamOf = async (response: () => Response) =>
     collect(await openaiCompatible({ apiKey: "", fetch: transport(response).fetch }).stream(request))
@@ -805,7 +805,7 @@ describe("openaiCompatible HTTP failures", () => {
         (response): ProviderError => {
           throw new Error(`generate resolved with ${JSON.stringify(response)}`)
         },
-        (error: ProviderError) => error
+        (error: ProviderError) => error,
       )
 
   // RFC 9110 section 10.2.3: Retry-After = HTTP-date / delay-seconds, and HTTP-date is normally the IMF-fixdate that
@@ -866,7 +866,7 @@ describe("openaiCompatible responses", () => {
     const { fetch } = transport((entry) =>
       entry.body.stream === true
         ? sse([{ choices: [{ delta: message, finish_reason: "stop" }] }, { choices: [], usage: null }])
-        : Response.json({ choices: [{ message, finish_reason: "stop" }] })
+        : Response.json({ choices: [{ message, finish_reason: "stop" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
     expect((await provider.generate(request)).usage).toStrictEqual(zero)
@@ -893,7 +893,7 @@ describe("openaiCompatible responses", () => {
         .generate(request)
         .then(
           (response) => `resolved with ${JSON.stringify(response)}`,
-          (error: ProviderError) => [error.constructor.name, error.origin]
+          (error: ProviderError) => [error.constructor.name, error.origin],
         )
       expect([JSON.stringify(body), outcome]).toStrictEqual([
         JSON.stringify(body),
@@ -944,7 +944,7 @@ describe("openaiCompatible extra_content", () => {
             { choices: [{ delta: { tool_calls: [{ index: 0, ...wireCall({ extra_content: extra }) }] } }] },
             { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
           ])
-        : Response.json({ choices: [{ message, finish_reason: "tool_calls" }] })
+        : Response.json({ choices: [{ message, finish_reason: "tool_calls" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
     expect((await provider.generate(request)).toolCalls).toStrictEqual([
@@ -954,7 +954,7 @@ describe("openaiCompatible extra_content", () => {
     const carried = (await collect(await provider.stream(request))).flatMap((chunk) =>
       (chunk.type === "tool-call-start" || chunk.type === "tool-call-done") && chunk.id === "call_g"
         ? [chunk.extraContent]
-        : []
+        : [],
     )
     expect(carried).toContainEqual(extra)
   })
@@ -974,7 +974,7 @@ describe("openaiCompatible extra_content", () => {
           },
         ],
       },
-      false
+      false,
     )
     expect(body.messages).toStrictEqual([
       {
@@ -997,7 +997,7 @@ describe("openaiCompatible extra_content", () => {
             { choices: [{ delta: { tool_calls: message.tool_calls.map((call, index) => ({ index, ...call })) } }] },
             { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
           ])
-        : Response.json({ choices: [{ message, finish_reason: "tool_calls" }] })
+        : Response.json({ choices: [{ message, finish_reason: "tool_calls" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
     for (const call of (await provider.generate(request)).toolCalls ?? []) {
@@ -1017,7 +1017,7 @@ describe("openaiCompatible extra_content", () => {
             { choices: [{ delta: { tool_calls: [{ index: 0, ...wireCall({ extra_content: extra }) }] } }] },
             { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
           ])
-        : sse([{ choices: [{ delta: { content: "done" }, finish_reason: "stop" }] }])
+        : sse([{ choices: [{ delta: { content: "done" }, finish_reason: "stop" }] }]),
     )
     const tools = { noop: defineTool({ description: "Does nothing", execute: async () => ok("noop") }) }
     const model = { provider: (config: { apiKey: string }) => openaiCompatible({ ...config, apiKey: "", fetch }) }
@@ -1028,7 +1028,7 @@ describe("openaiCompatible extra_content", () => {
     })
     expect(sent).toHaveLength(2)
     const replayed = ((sent[1]?.body.messages ?? []) as Record<string, unknown>[]).find(
-      (message) => message.role === "assistant"
+      (message) => message.role === "assistant",
     )
     expect(replayed?.tool_calls).toStrictEqual([
       { id: "call_g", type: "function", function: { name: "noop", arguments: "{}" }, extra_content: extra },
@@ -1061,7 +1061,7 @@ describe("openaiCompatible request fields", () => {
   it("keeps a providerOptions stream_options sibling beside include_usage", () => {
     const body = requestBody(
       { model: "m", messages: [], providerOptions: { stream_options: { include_obfuscation: false } } },
-      true
+      true,
     )
     expect(body.stream_options).toStrictEqual({ include_obfuscation: false, include_usage: true })
   })
@@ -1121,7 +1121,7 @@ describe("Images on the chat completions wire", () => {
       execute: async (state, rows) => {
         await state.env("PAYLOAD_FRAGMENT")
         return rows.map((row) =>
-          row.role === "user" ? { ...row, content: [text(String(row.content)), viaUrl, viaData] } : row
+          row.role === "user" ? { ...row, content: [text(String(row.content)), viaUrl, viaData] } : row,
         )
       },
     })
@@ -1142,7 +1142,7 @@ describe("Images on the chat completions wire", () => {
       async (session, id) => {
         await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
       },
-      { instanceEnv: { PAYLOAD_FRAGMENT: secret } }
+      { instanceEnv: { PAYLOAD_FRAGMENT: secret } },
     )
     const bodies: unknown[] = []
     for (const req of provider.requests) {
@@ -1155,7 +1155,7 @@ describe("Images on the chat completions wire", () => {
       type: "image_url",
       image_url: {
         url: expect.stringMatching(
-          new RegExp(`^[dD][aA][tT][aA]:image/png;base64,${png.data.replaceAll("+", "\\+")}$`, "u")
+          new RegExp(`^[dD][aA][tT][aA]:image/png;base64,${png.data.replaceAll("+", "\\+")}$`, "u"),
         ),
       },
     }
@@ -1239,7 +1239,7 @@ describe("Images on the chat completions wire", () => {
           text("[Images from tool call shared (draw)]"),
           wireImage,
         ]),
-      ]
+      ],
     )
   })
 
@@ -1271,7 +1271,7 @@ describe("Images on the chat completions wire", () => {
       },
       async (session, id) => {
         await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
-      }
+      },
     )
     expect(provider.requests).toHaveLength(2)
     const messages = await wire(provider.requests[1] as ProviderRequest)
@@ -1286,7 +1286,7 @@ describe("Images on the chat completions wire", () => {
       execute: async (state, rows) => {
         await state.env("TWO_LINES")
         return rows.map((row) =>
-          row.role === "tool" ? { ...row, content: [text(lines[0]), image, text(lines[1])] } : row
+          row.role === "tool" ? { ...row, content: [text(lines[0]), image, text(lines[1])] } : row,
         )
       },
     })
@@ -1303,7 +1303,7 @@ describe("Images on the chat completions wire", () => {
       async (session, id) => {
         await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
       },
-      { instanceEnv: { TWO_LINES: lines.join("\n") } }
+      { instanceEnv: { TWO_LINES: lines.join("\n") } },
     )
     expect(provider.requests).toHaveLength(2)
     for (const [step, req] of provider.requests.entries()) {

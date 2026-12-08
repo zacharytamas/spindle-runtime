@@ -20,7 +20,7 @@ export const chainExpired = (chain: Chain) =>
 export const callerEnded = (chain: Chain) =>
   someIndex(
     chain,
-    (link) => link.origin.kind === "handle" && link.origin.expired() && link.run?.signal.aborted !== true
+    (link) => link.origin.kind === "handle" && link.origin.expired() && link.run?.signal.aborted !== true,
   )
 
 // Rule C42: the deadline of the span the current fiber's work runs in. Synchronous user code, such as a Zod default
@@ -101,9 +101,9 @@ export const joinedSignal = (caller: AbortSignal | undefined) =>
           if (Exit.hasInterrupts(exit)) {
             controller.abort()
           }
-        })
+        }),
     ),
-    ({ controller }) => controller.signal
+    ({ controller }) => controller.signal,
   )
 
 // Fix round 1, S2: the terminations this process commits, by thread, which end the target hooks that they govern. Fix
@@ -146,7 +146,7 @@ export const targetGuard = (
   threadId: string,
   terminated: number | null,
   operation: "insert" | "write",
-  precheck: Effect.Effect<unknown, Ended>
+  precheck: Effect.Effect<unknown, Ended>,
 ) => {
   let ended: Ended | undefined
   let stop: (() => void) | undefined
@@ -162,11 +162,11 @@ export const targetGuard = (
   const enter = Effect.catch(precheck, (cause) =>
     Effect.andThen(
       Effect.sync(() => end(cause)),
-      Effect.interrupt
-    )
+      Effect.interrupt,
+    ),
   )
   const check = Effect.catch(precheck, (cause) =>
-    cause._tag === "SqlError" ? Effect.void : Effect.sync(() => end(cause))
+    cause._tag === "SqlError" ? Effect.void : Effect.sync(() => end(cause)),
   )
   const poll = Effect.forever(Effect.andThen(Effect.sleep(CONTROL_POLL), check))
   const watch = (interrupt: () => void) => {
@@ -196,7 +196,7 @@ export const untilChainAbort = <A, E, R>(
   committed: () => A | undefined,
   guard?: TargetGuard,
   // Rule C42: the work also ends at its call's deadline, as at an abort. An atomic step already entered finishes.
-  deadline?: bigint
+  deadline?: bigint,
 ) => {
   if (runsOf(chain).length === 0 && guard === undefined && deadline === undefined) {
     return work
@@ -222,7 +222,7 @@ export const untilChainAbort = <A, E, R>(
         unwatch?.()
         polling?.interruptUnsafe()
         timer?.interruptUnsafe()
-      })
+      }),
     )
     if (guard !== undefined && !aborted && Exit.isFailure(exit) && guard.ended() === undefined) {
       yield* guard.check

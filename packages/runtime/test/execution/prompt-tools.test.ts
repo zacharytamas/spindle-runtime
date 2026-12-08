@@ -133,7 +133,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(dupDelivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(dupDelivery.outcome?.error?.message).toContain("plain_sub")
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -214,7 +214,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         const queuedResult = stored.find((m) => m.role === "tool" && m.tool_call_id?.startsWith("queued-"))
         expect(queuedResult).toMatchObject({ name: "strict_sub", tool_status: "error", depth: 0 })
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -393,7 +393,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(stored.find((m) => m.tool_call_id === "c_no_schema")?.tool_status).toBe("error")
         expect(stored.find((m) => m.tool_call_id === "c_secret_key")?.tool_status).toBe("error")
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect("direct invokeTool and chained function-tool invokeTool reach prompt tools and enforce uses", () => {
@@ -625,7 +625,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             }),
           ],
         },
-        { instanceEnv: { Q_SECRET: queuedSecret } }
+        { instanceEnv: { Q_SECRET: queuedSecret } },
       )
 
       return Effect.gen(function* () {
@@ -644,7 +644,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           expect(row.parent_id).toBe(restSyntheticCaller?.id)
         }
         const restToolResult = storedAfterRest.find(
-          (m) => m.role === "tool" && m.tool_call_id?.startsWith("queued-") && m.depth === 0
+          (m) => m.role === "tool" && m.tool_call_id?.startsWith("queued-") && m.depth === 0,
         )
         expect(restToolResult).toMatchObject({
           tool_status: "success",
@@ -666,7 +666,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           expect(children.length).toBeGreaterThanOrEqual(2)
         }
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -728,7 +728,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             promptPaths.push(["tool_l1", [...(state.execution?.promptPath ?? [])]])
             deleteWhileOpen.push(await attempt(() => state.deleteMessage("custom-outer-caller-id")))
             tamperInjectOutcomes.push(
-              await attempt(() => state.injectMessage({ role: "user", content: "tamper-nested-inject" }))
+              await attempt(() => state.injectMessage({ role: "user", content: "tamper-nested-inject" })),
             )
             await state.injectMessage({ role: "user", content: "valid-nested-inject" })
             return ok("l1-probed")
@@ -776,7 +776,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             }),
           ],
         },
-        { logs }
+        { logs },
       )
 
       return Effect.gen(function* () {
@@ -843,7 +843,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(remaining.filter((m) => m.depth === 1)).toHaveLength(depth1.length)
         expect(remaining.filter((m) => m.depth === 2)).toHaveLength(depth2.length)
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect("nested isolation, includeChat scoping, prompt-local hooks, and shared execution context", () => {
@@ -1051,7 +1051,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       const live = makeLayer({
         provider: outerProvider,
         models: configs.map(({ name }) =>
-          defineModel({ name: `${name}_model`, provider: makeSubProvider().factory, model: `${name}-v1` })
+          defineModel({ name: `${name}_model`, provider: makeSubProvider().factory, model: `${name}-v1` }),
         ),
         tools,
         prompt: {
@@ -1072,7 +1072,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             model: `${name}_model`,
             prompt: "Run tools and reply.",
             tools: ["good_tool", "bad_tool"],
-          })
+          }),
         ),
       })
 
@@ -1117,7 +1117,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
 
         expect(contentOf("call_plain_fn")).toBe("PLAIN-FN-OUTPUT")
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -1150,7 +1150,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
                 ? {
                     ...message,
                     attachments: message.attachments.map((ref) =>
-                      ref.path === note ? { ...ref, description: "sibling only" } : ref
+                      ref.path === note ? { ...ref, description: "sibling only" } : ref,
                     ),
                   }
                 : message,
@@ -1171,7 +1171,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             toolDescription: "Inspect files",
             hooks: name === "annotate" ? ["label"] : [],
             requiredSchema: z.object({ instruction: z.string(), files: z.union([z.string(), z.array(z.string())]) }),
-          })
+          }),
         ),
       })
       return Effect.gen(function* () {
@@ -1225,12 +1225,12 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           ["Inspect note", [txt]],
         ])
         expect(history(inner.requests[0]).find((m) => m.role === "user")?.content).toContain(
-          "[Attachment photo.jpg (image/jpeg, 640x480) at /attachments/photo.jpg]"
+          "[Attachment photo.jpg (image/jpeg, 640x480) at /attachments/photo.jpg]",
         )
         expect(history(inner.requests[1]).find((m) => m.role === "user")?.content).toContain(report)
         expect(history(inner.requests[2]).find((m) => m.role === "user")?.content).toContain(note)
       }).pipe(Effect.provide(live))
-    }
+    },
   )
 
   it.effect(
@@ -1279,9 +1279,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
                 requiredSchema: z.object({ files: z.union([z.string(), z.array(z.string())]) }),
               }),
             ],
-          })
-        )
+          }),
+        ),
       )
-    }
+    },
   )
 })

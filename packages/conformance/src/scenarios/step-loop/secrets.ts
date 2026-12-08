@@ -44,7 +44,7 @@ export const S26: Scenario = {
           expect(outcome.error?.message).toContain("Prompt assistant ")
           expect(outcome.error?.message).not.toContain(marker)
         },
-        { instanceEnv: instance }
+        { instanceEnv: instance },
       )
       expect(provider.requests).toHaveLength(0)
     }
@@ -93,7 +93,7 @@ export const S26: Scenario = {
         ])
         expect(holding(stored, marker)).toEqual([])
       },
-      { instanceEnv: instance }
+      { instanceEnv: instance },
     )
     expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "Label: shown" })
     expect(holding(provider.requests, marker)).toEqual([])
@@ -164,7 +164,7 @@ export const S26d: Scenario = {
           ])
           expect(outcome.error?.message).not.toContain(marker)
         },
-        { instanceEnv: { API_TOKEN: marker, SERVICE_KEY: marker } }
+        { instanceEnv: { API_TOKEN: marker, SERVICE_KEY: marker } },
       )
       expect([label, setup.provider.requests.length]).toEqual([label, 0])
     }
@@ -188,7 +188,7 @@ export const S26d: Scenario = {
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
       },
-      { instanceEnv: { API_TOKEN: marker, SERVICE_KEY: marker } }
+      { instanceEnv: { API_TOKEN: marker, SERVICE_KEY: marker } },
     )
     expect(included.requests).toHaveLength(1)
     expect(included.requests[0]?.messages[0]).toEqual({ role: "system", content: "Use [redacted]." })
@@ -218,11 +218,11 @@ export const S26e: Scenario = {
         const outcome = await session.send(thread, "go")
         expect([outcome.status, outcome.reason]).toEqual(["failed", "fatal_error"])
         expect(outcome.error?.message).toMatch(
-          /^Prompt assistant interpolates variable DISPLAY, whose value comes from/u
+          /^Prompt assistant interpolates variable DISPLAY, whose value comes from/u,
         )
         expect(holding(outcome, instance.DISPLAY)).toEqual([])
       },
-      { instanceEnv: instance }
+      { instanceEnv: instance },
     )
     expect(display.requests).toHaveLength(0)
     const region = new ScriptedProvider([{ text: "done" }])
@@ -243,7 +243,7 @@ export const S26e: Scenario = {
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
       },
-      { instanceEnv: instance }
+      { instanceEnv: instance },
     )
     expect(region.requests).toHaveLength(1)
     expect(region.requests[0]?.messages[0]).toEqual({ role: "system", content: "Serve [redacted] only." })
@@ -265,7 +265,7 @@ export const S26e: Scenario = {
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
       },
-      { instanceEnv: instance }
+      { instanceEnv: instance },
     )
     expect(zone.requests).toHaveLength(2)
     expect(zone.requests[1]?.messages[0]).toEqual({ role: "system", content: "Serve [redacted] only." })
@@ -286,7 +286,7 @@ export const S26f: Scenario = {
         execute: async (state: ThreadState) => {
           const mark = await state.env("MARK")
           written.push(
-            await state.injectMessage({ role: "user", content: `injected ${mark}`, metadata: { note: mark } })
+            await state.injectMessage({ role: "user", content: `injected ${mark}`, metadata: { note: mark } }),
           )
           const blank = await state.injectMessage({ role: "user", content: "blank" })
           written.push(await state.updateMessage(blank.id, { content: `edited ${mark}`, metadata: { by: mark } }))
@@ -318,7 +318,7 @@ export const S26f: Scenario = {
           { by: "[redacted]" },
         ])
       },
-      { instanceEnv: { MARK: marker } }
+      { instanceEnv: { MARK: marker } },
     )
     expect(written.map((m) => m.content)).toEqual(["injected [redacted]", "edited [redacted]"])
     expect(history(provider.requests[1]).map((m) => m.content)).toEqual([
@@ -389,7 +389,7 @@ export const S26g: Scenario = {
         ])
         expect(holding(await session.messages(thread), marker)).toEqual([])
       },
-      { instanceEnv: { MARK: marker } }
+      { instanceEnv: { MARK: marker } },
     )
     expect(holding(provider.requests, marker)).toEqual([])
   },
@@ -422,7 +422,7 @@ export const S26h: Scenario = {
           "ok\n\n[redacted] the new file a.txt, because the data of the new file a.txt is not valid base64 (Length must be a multiple of 4, but is 7)",
         ])
       },
-      { instanceEnv: { MARK: "Spindle did not store" } }
+      { instanceEnv: { MARK: "Spindle did not store" } },
     )
     expect(holding(provider.requests, "Spindle did not store")).toEqual([])
   },
@@ -490,7 +490,7 @@ export const S26i: Scenario = {
         ])
         expect(holding(stored, mark)).toEqual([])
       },
-      { instanceEnv: { MARK: mark } }
+      { instanceEnv: { MARK: mark } },
     )
     expect(holding(provider.requests, mark)).toEqual([])
   },
@@ -560,7 +560,7 @@ export const S26b: Scenario = {
           expect(holding([stored, provider.requests, outcome], secret)).toEqual([])
         }
       },
-      { instanceEnv: instance }
+      { instanceEnv: instance },
     )
     const tiny = {
       status: defineTool({
@@ -589,7 +589,7 @@ export const S26b: Scenario = {
           { error_data: { "key e": "kept" } },
         ])
       },
-      { instanceEnv: { ONE_CHAR: "e", SEVEN_CHAR: "1234567" } }
+      { instanceEnv: { ONE_CHAR: "e", SEVEN_CHAR: "1234567" } },
     )
   },
 }
@@ -631,7 +631,7 @@ export const S26c: Scenario = {
           [{ id: "e1", type: "function", function: { name: "check", arguments: `{"label":"${marker} of parts"}` } }],
         ])
       },
-      { instanceEnv: { SECRET_TOKEN: marker } }
+      { instanceEnv: { SECRET_TOKEN: marker } },
     )
     expect(received).toEqual({ label: `${marker} of parts` })
     expect(history(echoing.requests[1]).find((m) => m.role === "assistant")).toEqual({

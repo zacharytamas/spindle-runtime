@@ -108,7 +108,7 @@ export interface ThreadControl {
   readonly runAgent: (
     agentName: string,
     origin: WriteOrigin,
-    secrets: ReadonlySet<string>
+    secrets: ReadonlySet<string>,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // The provenance is the runtime's, written after redaction (rules 23 and 44). It never comes from input.
   readonly queueMessage: (
@@ -116,7 +116,7 @@ export interface ThreadControl {
     secrets: Secrets,
     origin: WriteOrigin,
     wake?: boolean,
-    provenance?: Provenance
+    provenance?: Provenance,
   ) => Effect.Effect<void, AdmissionError | QueueRefused, Registry | Stores>
   // The arguments are user data. The admission encodes them once and refuses a value of the live set (rule C9).
   readonly queueTool: (
@@ -125,7 +125,7 @@ export interface ThreadControl {
     origin: WriteOrigin,
     side?: "a" | "b" | null,
     wake?: boolean,
-    secrets?: ReadonlySet<string>
+    secrets?: ReadonlySet<string>,
   ) => Effect.Effect<void, AdmissionError | QueueRefused | SecretInArguments, Registry | Stores>
   readonly status: Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
   readonly terminate: (origin: WriteOrigin) => Effect.Effect<number, WriteError>
@@ -144,13 +144,13 @@ export interface RelayedControl {
     input: unknown,
     provenance?: Provenance,
     // Set by a relayed member, whose attachment selectors are identifiers (rule C36).
-    identifiers?: boolean
+    identifiers?: boolean,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   readonly queueTool: (
     target: { readonly qualifiedName: string; readonly kind: "tool" | "prompt" | "agent" | "lifecycle" },
     args: unknown,
     // The name as the caller gave it. Without one, the resolved name is the only identifier (rule C36).
-    toolName?: string
+    toolName?: string,
   ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // Rule C21: an agent entry with the qualified name the writer's namespace resolved.
   readonly runAgent: (agentName: string) => Effect.Effect<void, AdmissionError, Registry | Stores>
@@ -183,7 +183,7 @@ class StoreBusy extends Data.TaggedError("StoreBusy")<{ readonly member: string 
 const readNow = <A, E>(
   services: Context.Context<Registry | Stores>,
   effect: Effect.Effect<A, E, Registry | Stores>,
-  member: string
+  member: string,
 ) => {
   const exit = Effect.runSyncExitWith(services)(effect)
   if (Exit.isSuccess(exit)) {
@@ -237,7 +237,7 @@ const notYetAsync =
   (member: string, arrival: string) =>
   (..._args: readonly unknown[]): Promise<never> =>
     Promise.reject(
-      new Error(`ThreadState.${member} is not available in this version of Spindle. It arrives with ${arrival}.`)
+      new Error(`ThreadState.${member} is not available in this version of Spindle. It arrives with ${arrival}.`),
     )
 
 const executionState = (record: ExecutionRecord, readHistory: () => Message[], check: () => void): ExecutionState => {
@@ -415,7 +415,7 @@ type Bridge = ReturnType<typeof stateBridge>
 function messageQuery(
   messageStore: Context.Service.Shape<typeof MessageStore>,
   threadId: string,
-  run: Bridge["run"]
+  run: Bridge["run"],
 ): ThreadState["getMessages"] {
   return async (options = {}) => {
     if (!Predicate.isObject(options)) {
@@ -444,14 +444,14 @@ function messageQuery(
         offset,
         ...(limit !== undefined && { limit }),
         ...(maxDepth !== undefined && { maxDepth }),
-      })
+      }),
     )
   }
 }
 
 function messageMethods(
   state: StateContext,
-  { run, read, origin, relayed }: Bridge
+  { run, read, origin, relayed }: Bridge,
 ): Pick<
   ThreadState,
   "getMessages" | "getMessage" | "injectMessage" | "updateMessage" | "deleteMessage" | "queueMessage"
@@ -508,8 +508,8 @@ function messageMethods(
           status: "completed",
         }).pipe(
           Effect.catchTag("HookFailed", writeFailure),
-          Effect.map((inserted) => inserted.message)
-        )
+          Effect.map((inserted) => inserted.message),
+        ),
       )
     },
     updateMessage: async (id, updates) => {
@@ -539,8 +539,8 @@ function messageMethods(
                 if (removed) {
                   write.history?.deleted(id)
                 }
-              })
-            )
+              }),
+            ),
           )
         : invalid("deleteMessage takes a string id"),
     queueMessage: (input) => {
@@ -569,7 +569,7 @@ const relayProvenance =
     const given = metadata === undefined ? {} : metadata
     if (authority === undefined || source === undefined || !isRecord(given)) {
       return Result.succeed(
-        metadata === undefined ? { provenance: {} } : { metadata: metadata as Record<string, unknown>, provenance: {} }
+        metadata === undefined ? { provenance: {} } : { metadata: metadata as Record<string, unknown>, provenance: {} },
       )
     }
     return Result.map(plainMetadata(given as object, authority.secrets), (plain) => ({
@@ -611,7 +611,7 @@ function definitions(state: StateContext, { run, check }: Bridge) {
 
 function environment(
   state: StateContext,
-  { run, read, origin }: Bridge
+  { run, read, origin }: Bridge,
 ): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> {
   const { secrets } = state
   const store = Context.get(state.services, ThreadStore)
@@ -629,8 +629,8 @@ function environment(
               recordSecret(known.secrets.values, found.fromInstance ? `instance:${name}` : name, found.value)
             }
             return found
-          })
-        )
+          }),
+        ),
       )
       if (found === undefined) {
         throw new Error(`Environment variable ${name} has no value`)
@@ -653,8 +653,8 @@ function environment(
       }
       return read(
         Effect.zipWith(classified, store.getEnv(state.thread.id, name, origin), (known, row) =>
-          row ? learnRow(known.secrets, row) : "secret"
-        )
+          row ? learnRow(known.secrets, row) : "secret",
+        ),
       )
     },
     setEnv: async (name, value, options) => {
@@ -675,7 +675,7 @@ function environment(
         Effect.map(setEnvInherited(state.thread.id, name, value, type, origin), (row) => {
           // Fix round 2, R6: a value the crossing's full set classifies joins the writer's live set, as rule C18 learns one.
           learnRow(secrets, row.classified ? { ...row, type: "secret" } : row, value)
-        })
+        }),
       )
     },
   }
@@ -699,7 +699,7 @@ const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
 
 function toolMethods(
   state: StateContext,
-  { check, run, runPromise, runSync, signal, origin, relayed }: Bridge
+  { check, run, runPromise, runSync, signal, origin, relayed }: Bridge,
 ): Pick<ThreadState, "invokeTool" | "queueTool"> {
   return {
     // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
@@ -722,7 +722,7 @@ function toolMethods(
           const target = yield* queueTargetOf(state, toolName)
           const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
-        })
+        }),
       ),
     // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
     invokeTool: async (toolName, input) => {
@@ -757,8 +757,8 @@ function toolMethods(
                   ? [...(state.chain ?? []), { threadId: state.thread.id, origin, ...linkRun(state.callback) }]
                   : state.chain,
             },
-            origin
-          )
+            origin,
+          ),
         )
       }
       const { run: owner, toolContext } = state.execution
@@ -778,9 +778,9 @@ function toolMethods(
             () => {
               entered = true
             },
-            writeCall
+            writeCall,
           ),
-          signal
+          signal,
         )
         return !entered && owner.stopAtBoundary() ? notRun : result
       } catch (error) {
@@ -852,7 +852,7 @@ const parentSignals = (state: StateContext, bridge: Bridge): Pick<ThreadState, "
   const send = <E>(
     member: string,
     value: unknown,
-    write: (text: string) => Effect.Effect<void, E, Registry | Stores>
+    write: (text: string) => Effect.Effect<void, E, Registry | Stores>,
   ) => {
     const problem = signalProblem(state, member, value)
     if (problem !== undefined) {
@@ -865,8 +865,8 @@ const parentSignals = (state: StateContext, bridge: Bridge): Pick<ThreadState, "
     notifyParent: async (content) =>
       send("notifyParent", content, (text) =>
         Effect.flatMap(runs.notifyParent(threadId, text, bridge.origin, secrets), (parent) =>
-          parent === undefined ? Effect.void : state.control.of(parent).wake
-        )
+          parent === undefined ? Effect.void : state.control.of(parent).wake,
+        ),
       ),
     setStatus: async (status) =>
       send("setStatus", status, (text) => registry.setStatusText(threadId, text, bridge.origin, secrets)),
@@ -972,7 +972,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
                 return null
               }
               return yield* relay(yield* threads.getThread(id))
-            })
+            }),
           )
         : invalid("getChildThread takes a string reference id"),
     getParentThread: () =>
@@ -986,7 +986,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
 // The members that act on the thread's session, its queue of agents, and its status.
 const sessionMembers = (
   state: StateContext,
-  { run, read, check, origin, relayed }: Bridge
+  { run, read, check, origin, relayed }: Bridge,
 ): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) {
@@ -1002,7 +1002,7 @@ const sessionMembers = (
           return yield* new SetupError({ message: `No agent named ${name} is defined` })
         }
         yield* state.control.runAgent(agent.qualifiedName, origin, state.secrets.values)
-      })
+      }),
     )
   },
   stopSession: async (options = {}) => {
@@ -1035,7 +1035,7 @@ const sessionMembers = (
 // The thread's key-value store. A relayed setValue refuses a secret of its source (rule C17).
 const valueMethods = (
   state: StateContext,
-  { run, read, origin }: Bridge
+  { run, read, origin }: Bridge,
 ): Pick<ThreadState, "getValue" | "setValue"> => {
   const threadStore = Context.get(state.services, ThreadStore)
   const threadId = state.thread.id
@@ -1049,9 +1049,9 @@ const valueMethods = (
         ? run(
             state.authority
               ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
-                  threadStore.setValue(threadId, key, plain, origin)
+                  threadStore.setValue(threadId, key, plain, origin),
                 )
-              : threadStore.setValue(threadId, key, value, origin)
+              : threadStore.setValue(threadId, key, value, origin),
           )
         : invalid("setValue takes a string key"),
   }
@@ -1084,7 +1084,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     get children() {
       gateNow()
       children ??= readNow(state.services, Context.get(state.services, SubagentStore).list(threadId), "children").map(
-        registryEntry
+        registryEntry,
       )
       return children
     },
@@ -1147,7 +1147,7 @@ export const atRest = (
     readonly callback?: Callback
     // Defect 13: the namespace the endpoint's code resolves names in.
     readonly namespace?: NamespaceContext
-  }
+  },
 ) =>
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
@@ -1163,8 +1163,8 @@ export const atRest = (
       yield* Effect.ignore(
         Effect.flatMap(
           Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
-          (env) => prepareSides(agent, secrets, env)
-        )
+          (env) => prepareSides(agent, secrets, env),
+        ),
       )
     }
     const base = {

@@ -100,7 +100,7 @@ export const M1: Scenario = {
           expect(ids[2]).toBe(message?.id)
           expect(filtered[1]).toEqual(ids.slice(0, 5))
           expect(live).toEqual([ids.slice(0, 1), ids.slice(0, 4), ids.slice(0, 5)])
-        }
+        },
       )
     }
   },
@@ -137,7 +137,7 @@ export const M2: Scenario = {
               calls.push([id, updates.content, context.source, state.execution === null])
               return updates
             },
-          })
+          }),
         ),
       ]
       const provider = new ScriptedProvider([{ text: "answer" }])
@@ -178,7 +178,7 @@ export const M2: Scenario = {
             ["agent_after", "go", agent, false],
             ["prompt_before", "answer", { kind: "prompt", promptName: "helper" }, false],
           ])
-        }
+        },
       )
     }
   },
@@ -269,7 +269,7 @@ export const M9: Scenario = {
             ["before", "noted at rest", null],
             ["after", "noted at rest", null],
           ])
-        }
+        },
       )
     }
   },
@@ -376,7 +376,7 @@ export const M3: Scenario = {
           expect(filtered[1]).toContainEqual(["loud note", false])
           expect(prefiltered[1]).toEqual(expect.arrayContaining(["loud note", "quiet note"]))
           expect(contents(history(provider.requests[1]))).toEqual(expect.arrayContaining(["loud note", "quiet note"]))
-        }
+        },
       )
     }
   },

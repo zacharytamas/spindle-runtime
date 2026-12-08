@@ -50,11 +50,11 @@ const holdAfterScan = () => {
                 : Effect.promise(async () => {
                     observed.release()
                     await release.opened
-                  })
-            )
+                  }),
+            ),
           ),
-      })
-    )
+      }),
+    ),
   ).pipe(Layer.provideMerge(inMemory))
   const fx = upwardSetup([{ text: "please review" }], {
     setup: {
@@ -76,7 +76,7 @@ const holdAfterScan = () => {
       WHERE parent_id=${parent.threadId} AND run_state='idle' AND session_due IS NOT NULL`
     yield* until(
       "the parked child",
-      Effect.map(parked, (rows) => rows.length === 1)
+      Effect.map(parked, (rows) => rows.length === 1),
     )
     const [child] = yield* parked
     expect.assert(child)

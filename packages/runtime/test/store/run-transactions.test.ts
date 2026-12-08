@@ -22,7 +22,7 @@ const snapshot = (id: string) =>
         messages: yield* sql`SELECT * FROM messages WHERE thread_id = ${id} ORDER BY seq`,
         queue: yield* sql`SELECT * FROM queue WHERE thread_id = ${id} ORDER BY seq`,
       }
-    })
+    }),
   )
 
 for (const op of ["settle", "terminate", "recoverThread", "recoverLost"] as const) {
@@ -36,7 +36,7 @@ for (const op of ["settle", "terminate", "recoverThread", "recoverLost"] as cons
       yield* messages.insertMessage(
         id,
         { role: "assistant", id: "caller", created_at: 1, tool_calls: toolCalls("c") },
-        flow
+        flow,
       )
       const before = yield* snapshot(id)
       yield* sql`CREATE TRIGGER no_release BEFORE UPDATE OF flow_id ON threads WHEN NEW.flow_id IS NULL BEGIN SELECT RAISE(ABORT, 'release refused'); END`
@@ -52,7 +52,7 @@ for (const op of ["settle", "terminate", "recoverThread", "recoverLost"] as cons
       yield* sql`DROP TRIGGER no_release`
       yield* operation
       expect((yield* snapshot(id)).messages).toHaveLength(2)
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 }
 
@@ -65,7 +65,7 @@ it.effect("admit rolls back the queue insert when claiming the thread fails", ()
     yield* sql`CREATE TRIGGER no_claim BEFORE UPDATE OF flow_id ON threads WHEN NEW.flow_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'claim refused'); END`
     expect(yield* Effect.flip(runs.admit(id, entry, claim, external))).toMatchObject({ _tag: "SqlError" })
     expect(yield* snapshot(id)).toStrictEqual(before)
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect("refuses a handle that expires after submission and before its write commits", () =>
@@ -87,10 +87,10 @@ it.effect("refuses a handle that expires after submission and before its write c
         return statement
       })
     expect(
-      yield* Effect.flip(write.pipe(Effect.provideService(Statement.CurrentTransformer, expireInsideWrite)))
+      yield* Effect.flip(write.pipe(Effect.provideService(Statement.CurrentTransformer, expireInsideWrite))),
     ).toMatchObject({ _tag: "HandleExpired" })
     expect(yield* threads.getValue(id, "key")).toBeNull()
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect("only the owning flow can set aside an unreadable queue entry", () =>
@@ -108,14 +108,14 @@ it.effect("only the owning flow can set aside an unreadable queue entry", () =>
     const messages = yield* MessageStore
     expect(
       yield* Effect.flip(
-        messages.insertMessage(id, { id: "late", role: "user", created_at: 1 }, flow, { dequeue: queued.seq })
-      )
+        messages.insertMessage(id, { id: "late", role: "user", created_at: 1 }, flow, { dequeue: queued.seq }),
+      ),
     ).toMatchObject({ _tag: "QueueEntryGone" })
     expect(yield* messages.getMessage(id, "late")).toBeNull()
     expect(yield* sql`SELECT disposition FROM queue WHERE seq = ${queued.seq}`).toEqual([
       { disposition: "failed_delivery" },
     ])
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 for (const change of ["flow", "process"] as const) {
@@ -152,6 +152,6 @@ for (const change of ["flow", "process"] as const) {
       expect(changed).toBe(true)
       expect(recovered).toStrictEqual([])
       expect((yield* threads.getThread(id)).status.state).toBe("running")
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 }

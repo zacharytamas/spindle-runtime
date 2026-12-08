@@ -62,7 +62,7 @@ const relaySetup = (created: string[]) => {
             subagents: [{ agent: "notes" }, { agent: "responder", maxInstances: 1, blocking: true }],
           },
         })
-      : a
+      : a,
   )
   agents.push(
     defineAgent({ name: "responder", sideA: { handler: "answer" }, sideB: { human: true } }),
@@ -72,7 +72,7 @@ const relaySetup = (created: string[]) => {
       exposeAsTool: true,
       sideA: { prompt: "notes" },
       sideB: { human: true },
-    })
+    }),
   )
   const prompts = (setup.prompts ?? []).map((p) =>
     p.name === "asker"
@@ -81,7 +81,7 @@ const relaySetup = (created: string[]) => {
           tools: ["work", "successor"],
           variables: [{ name: "STABLE", description: "Fixture secret", required: false, type: "secret" }],
         })
-      : p
+      : p,
   )
   return { ...setup, agents, prompts }
 }
@@ -120,7 +120,7 @@ const runRelays = (created: string[]) =>
     live.queueTool("work", {})
     yield* settled(ref)
     expect((yield* admissions(ref)).map((r) => r.kind)).toStrictEqual(
-      expect.arrayContaining(["message", "agent", "tool"])
+      expect.arrayContaining(["message", "agent", "tool"]),
     )
     yield* Effect.promise(() => live.terminate())
     expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
@@ -134,7 +134,7 @@ const handoffSetup = (pause: ReturnType<typeof defineHook<"before_create_message
       ? defineAgent({ ...a, hooks: ["pause"] })
       : a.name === "notes"
         ? defineAgent({ ...a, name: "successor", exposeAsTool: true })
-        : a
+        : a,
   )
   const prompts = (setup.prompts ?? []).map((p) =>
     p.name === "notes"
@@ -142,7 +142,7 @@ const handoffSetup = (pause: ReturnType<typeof defineHook<"before_create_message
           ...p,
           variables: [{ name: "POLICY", type: "secret", description: "Now private", required: false }],
         })
-      : p
+      : p,
   )
   return { ...setup, agents, prompts }
 }
@@ -158,8 +158,8 @@ const insertAttempts = (record: () => void) =>
             record()
             return store.insertMessage(...args)
           }),
-      })
-    )
+      }),
+    ),
   ).pipe(Layer.provideMerge(inMemory))
 
 const handoffBetweenGateAndCommit = (entry: Entry) => {
@@ -214,7 +214,7 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
       if (afterHandoff) {
         attempts++
       }
-    })
+    }),
   )
 }
 
@@ -232,13 +232,13 @@ for (const entry of entries) {
           yield* runRelays(created)
           expect(settings.startup.filter((name) => name === "STABLE")).toStrictEqual(["STABLE"])
           expect(settings.late).toStrictEqual([])
-        })
+        }),
       )
     })
 
     it.effect(
       "a handoff between the gate and commit reclassifies the stored message without waiting or replaying its hook",
-      () => handoffBetweenGateAndCommit(entry)
+      () => handoffBetweenGateAndCommit(entry),
     )
   })
 }

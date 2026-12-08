@@ -156,8 +156,8 @@ export const integrityScenarios: readonly Scenario[] = [
               outcomes.push(
                 await state.injectMessage({ role: "user", content }).then(
                   async (message) => [content, (await state.getMessage(message.id))?.id === message.id],
-                  (error: Error) => [content, error.message]
-                )
+                  (error: Error) => [content, error.message],
+                ),
               )
             }
             return ok("injected")
@@ -178,7 +178,7 @@ export const integrityScenarios: readonly Scenario[] = [
           expect(stored.map((m) => m.id)).toContain("y".repeat(255))
           expect(shape(stored).filter(([role]) => role === "tool")).toEqual([["tool", "c1"]])
         },
-        { instanceEnv: { CANARY } }
+        { instanceEnv: { CANARY } },
       )
       const refused = (content: string) => [
         content,
@@ -231,7 +231,7 @@ export const integrityScenarios: readonly Scenario[] = [
           })
           expect(firstToolResult(stored)?.metadata).toMatchObject({ error_code: "E_FAIL" })
         },
-        { instanceEnv: { CANARY } }
+        { instanceEnv: { CANARY } },
       )
     },
   },
@@ -273,7 +273,7 @@ export const integrityScenarios: readonly Scenario[] = [
             expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
             expect(holding(outcome, CANARY)).toEqual([])
           },
-          { instanceEnv: { CANARY } }
+          { instanceEnv: { CANARY } },
         )
         expect(provider.requests).toHaveLength(1)
         expect(provider.requests[0]?.messages.at(-1)).toEqual({ role: "system", content: "key [redacted]" })

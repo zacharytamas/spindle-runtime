@@ -70,7 +70,7 @@ it.effect(
           }),
         ],
         hooks: [hook, delivery],
-      }
+      },
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -102,7 +102,7 @@ it.effect(
       expect(first?.created_at).toBeGreaterThanOrEqual(Number(thread?.initialized_at))
       expect(first).toMatchObject({ role: "user", metadata: { forwarded_from: id } })
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 for (const wake of [true, false]) {
@@ -139,7 +139,7 @@ for (const wake of [true, false]) {
               sideB: { human: true },
             }),
           ],
-        }
+        },
       )
       return Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
@@ -149,7 +149,7 @@ for (const wake of [true, false]) {
           yield* Effect.promise(() => entered.opened)
           if (wake) {
             expect(
-              yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "again" })
+              yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "again" }),
             ).toMatchObject({ status: "success" })
           } else {
             // Server rule 22: an admission from outside the thread's flow wakes it, even at a turn boundary. Only the
@@ -176,7 +176,7 @@ for (const wake of [true, false]) {
         }
         expect(yield* sql`SELECT wake FROM queue WHERE thread_id=${ref}`).toEqual(wake ? [] : [{ wake: 0 }])
       }).pipe(Effect.provide(setup.layer))
-    }
+    },
   )
 }
 for (const failure of ["initialization", "setup"]) {
@@ -235,10 +235,10 @@ for (const failure of ["initialization", "setup"]) {
         expect(yield* sql`SELECT thread_id FROM starts WHERE thread_id=${ref}`).toHaveLength(2)
         expect(yield* row(ref)).toMatchObject({ start_failed_at: null, run_state: "idle" })
         expect(
-          (yield* storedMessages(ref)).messages.filter((m) => m.role === "user").map((m) => m.content)
+          (yield* storedMessages(ref)).messages.filter((m) => m.role === "user").map((m) => m.content),
         ).toStrictEqual(['{"topic":"tides"}', "retry"])
       }).pipe(Effect.provide(layer))
-    }
+    },
   )
 }
 
@@ -260,13 +260,13 @@ it.effect("decision 6 the first control poll claims obligations only in an opene
     expect((yield* storedMessages(child.id)).messages.map((m) => m.content)).toContain("pending")
     expect(yield* row(unrelated.id)).toMatchObject({ run_state: "idle", initialized_at: null })
     expect(yield* sql`SELECT thread_id FROM queue WHERE wake=1`).toEqual([{ thread_id: unrelated.id }])
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 const pendingWake = (threadId: string) =>
   SqlClient.use(
     (sql) =>
-      sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${threadId},'message','{"role":"user","content":"pending"}',0,1)`
+      sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${threadId},'message','{"role":"user","content":"pending"}',0,1)`,
   )
 const contents = (threadId: string) => Effect.map(storedMessages(threadId), (r) => r.messages.map((m) => m.content))
 
@@ -293,7 +293,7 @@ it.effect("decision 6 every control poll claims an opened tree's obligation once
     expect(yield* contents(child.id)).toContain("pending")
     yield* TestClock.adjust("250 millis")
     expect(yield* Fiber.join(waiting)).toBe(0)
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 // Fix round 1: a stop holds only what it stopped, so the Ctrl-C here stops the root's running send.
@@ -328,7 +328,7 @@ it.effect(
       yield* supervisor.settled(child.id)
       expect(yield* contents(child.id)).toContain("pending")
     }).pipe(Effect.provide(treeSetup({ byModel: { lead: { responses: [held, { text: "lead reply" }] } } }).layer))
-  }
+  },
 )
 
 it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entry that no claim starts", () => {
@@ -349,7 +349,7 @@ it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entr
   })
   const { layer } = treeSetup(
     { byModel: { lead: { responses: [{ toolCalls: [{ name: "relay", arguments: {} }] }, { text: "done" }] } } },
-    { tools: { relay } }
+    { tools: { relay } },
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -453,8 +453,8 @@ it.effect(
           Effect.promise(async () => {
             locked.release()
             await unlock.opened
-          })
-        )
+          }),
+        ),
       )
       yield* Effect.promise(() => locked.opened)
       const wake = yield* Effect.forkChild(supervisor.control(child.id).wake, { startImmediately: true })
@@ -481,7 +481,7 @@ it.effect(
         { disposition: "pending" },
       ])
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("decision 5 a terminated thread inside the subtree still connects its descendants to the quiet test", () =>
@@ -500,7 +500,7 @@ it.effect("decision 5 a terminated thread inside the subtree still connects its 
     yield* sql`DELETE FROM queue`
     yield* sql`UPDATE threads SET run_state='running' WHERE id IN (${middle.id},${leaf.id})`
     expect(yield* runs.subtreeBusy(id)).toStrictEqual({ running: 1, waiting: 0, held: false })
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect(
@@ -523,14 +523,14 @@ it.effect(
         Effect.gen(function* () {
           yield* sql`DELETE FROM queue WHERE thread_id=${child.id}`
           yield* sql`UPDATE threads SET run_state='running',holder_id=${holder.id},flow_id=${claim.flowId} WHERE id=${child.id}`
-        })
+        }),
       )
       yield* TestClock.adjust("250 millis")
       expect(waiting.pollUnsafe()).toBeUndefined()
       yield* sql`UPDATE threads SET run_state='idle',holder_id=NULL,flow_id=NULL WHERE id=${child.id}`
       yield* TestClock.adjust("250 millis")
       yield* Fiber.join(waiting)
-    }).pipe(Effect.provide(treeSetup().layer))
+    }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.live(
@@ -547,7 +547,7 @@ it.live(
       const done = yield* Effect.forkScoped(writer.exit)
       yield* until(
         "probe held or exited",
-        Effect.sync(() => writer.out.includes("held after-claim") || done.pollUnsafe() !== undefined)
+        Effect.sync(() => writer.out.includes("held after-claim") || done.pollUnsafe() !== undefined),
       )
       expect(writer.out, writer.err.join("\n")).toContain("held after-claim")
       yield* writer.signal("SIGKILL")
@@ -559,7 +559,7 @@ it.live(
       const pending = yield* query(
         db,
         "SELECT seq,json_extract(payload,'$.content') AS content FROM queue WHERE thread_id=? AND wake=1 AND disposition='pending'",
-        [ref]
+        [ref],
       )
       expect(pending).toHaveLength(1)
       // A hook may have completed before the killed process committed initialized_at.
@@ -577,12 +577,12 @@ it.live(
         yield* query(
           db,
           "SELECT admission_seq AS seq,content FROM messages WHERE thread_id=? AND role='user' AND admission_seq IS NOT NULL",
-          [ref]
-        )
+          [ref],
+        ),
       ).toStrictEqual(pending)
       expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [ref])).toStrictEqual([])
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  35_000
+  35_000,
 )
 
 // Server rule 23: the settings are the root's stored ones, so each send names its own retries.
@@ -647,7 +647,7 @@ it.effect(
       yield* settled(ref)
       expect(attempts).toBe(2)
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect(
@@ -679,7 +679,7 @@ it.effect(
               ...prompt,
               variables: [{ name: "TOKEN", type: "secret", required: false, description: "A token" }],
             })
-          : prompt
+          : prompt,
       ),
       hooks: [hook],
     })
@@ -698,5 +698,5 @@ it.effect(
       expect(contents).toContain("token [redacted]")
       expect(contents.filter((content) => content?.includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(layer))
-  }
+  },
 )

@@ -31,5 +31,5 @@ export default defineEffect(
       await wait(`finish-${process.pid}`)
       await mark(`returned-${process.pid}`)
     }
-  }
+  },
 )

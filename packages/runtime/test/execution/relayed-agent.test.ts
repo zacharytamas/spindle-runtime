@@ -184,7 +184,7 @@ for (const kind of ["tool", "hook", "handler"] as const) {
       expect(observations).toStrictEqual(["done"])
       yield* settled(ref)
       expect(
-        (yield* admissions(ref)).filter((r) => r.kind === "agent").map((r) => JSON.parse(r.payload).agentName)
+        (yield* admissions(ref)).filter((r) => r.kind === "agent").map((r) => JSON.parse(r.payload).agentName),
       ).toStrictEqual(["writer/notes"])
       expect((yield* storedMessages(ref)).messages.map((m) => m.content)).toContain("packed notes ran")
     }).pipe(Effect.provide(layer))

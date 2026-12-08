@@ -68,7 +68,7 @@ export const usingDirect = async <A>(
   driver: RuntimeDriver,
   setup: DirectSetup,
   body: (session: RuntimeSession, thread: string) => Promise<A>,
-  options?: LoadOptions
+  options?: LoadOptions,
 ): Promise<A> => {
   const session = await driver.load(directProject(setup), options)
   try {
@@ -82,7 +82,7 @@ export const usingDirectPeer = async (
   driver: RuntimeDriver,
   setup: DirectSetup,
   body: (session: RuntimeSession, thread: string, peer: RuntimeSession) => Promise<void>,
-  options: LoadOptions = {}
+  options: LoadOptions = {},
 ) => {
   const session = await driver.load(directProject(setup), options)
   const peer = await session.peer()
@@ -105,8 +105,8 @@ export const raceGate = async (opened: Promise<void>, pending: Promise<unknown>,
         },
         (error: unknown) => {
           throw new Error(`call rejected before ${label}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      )
+        },
+      ),
     ),
   ])
 }
@@ -163,7 +163,7 @@ export const STORAGE_HOOK_IDS = [
 export const promptAgent = (
   name: string,
   provider: ScriptedProvider,
-  options: { readonly includeChat?: boolean; readonly side?: "a" | "b"; readonly tools?: string[] } = {}
+  options: { readonly includeChat?: boolean; readonly side?: "a" | "b"; readonly tools?: string[] } = {},
 ) => {
   const modelName = `${name}_model`
   const promptName = `${name}_prompt`
@@ -191,7 +191,7 @@ export const promptAgent = (
 export const gatedTool = (
   entered: { release: () => void },
   release: { opened: Promise<void> },
-  onEnter?: (state: ThreadState) => Promise<void> | void
+  onEnter?: (state: ThreadState) => Promise<void> | void,
 ) =>
   defineTool({
     description: "Wait until released",

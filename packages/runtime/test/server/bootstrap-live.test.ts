@@ -11,7 +11,7 @@ import { suiteEnv } from "#runtime/test/store/env-rows.ts"
 
 type Boundary = "before-commit" | "after-commit" | "hook-entry"
 const preload = decodeURIComponent(
-  new URL("../../../conformance/fixtures/endpoints/bootstrap-crash.mjs", import.meta.url).pathname
+  new URL("../../../conformance/fixtures/endpoints/bootstrap-crash.mjs", import.meta.url).pathname,
 )
 const prepare = Effect.fn(function* () {
   const files = yield* setup
@@ -32,7 +32,7 @@ const childRows = ({ files, parent }: Prepared) =>
      EXISTS(SELECT 1 FROM queue q WHERE q.thread_id=t.id AND q.wake=1 AND q.disposition='pending') AS wake,
      EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=t.id AND m.role='user' AND m.content='original topic') AS taken
      FROM threads t LEFT JOIN subagents s ON s.reference=t.id WHERE t.parent_id=?`,
-    [parent]
+    [parent],
   )
 const saved = ({ files, row }: Prepared) =>
   query(files.db, "SELECT status,sealed_values FROM env_requests WHERE id=?", [row.id])
@@ -51,7 +51,7 @@ const killAt = Effect.fn(function* (test: Prepared, boundary: Boundary) {
     try {
       const r = await fetch(
         `${server.url}/threads/${parent}/variables/${row.id}`,
-        posted(headers, { BOOT_VALUE: crypto.randomUUID() })
+        posted(headers, { BOOT_VALUE: crypto.randomUUID() }),
       )
       await r.arrayBuffer()
       return `HTTP ${r.status}`
@@ -101,10 +101,10 @@ const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
           files.db,
           `SELECT m.content FROM messages m JOIN threads t ON t.id=m.thread_id
       WHERE t.parent_id=? AND m.role='assistant' AND m.content='ack: original topic'`,
-          [parent]
+          [parent],
         ),
-        (r) => r.length === 1
-      )
+        (r) => r.length === 1,
+      ),
     )
   }
   yield* shutdown(restart.cli, files.db)
@@ -116,8 +116,8 @@ const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
     yield* query(
       files.db,
       `SELECT COUNT(*) AS n FROM messages WHERE thread_id=? AND role='user' AND content='original topic'`,
-      [after[0]?.id]
-    )
+      [after[0]?.id],
+    ),
   ).toEqual([{ n: 1 }])
 })
 
@@ -148,7 +148,7 @@ describe("bootstrap recovery", () => {
           }
           expect(reached, "serve reached the armed crash boundary").toBe(true)
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      45_000
+      45_000,
     )
   }
 })
@@ -162,7 +162,7 @@ describe("bootstrap lifetime on disk", () => {
         const { files, row, parent, headers } = test
         const key = Uint8Array.from(atob(suiteEnv.SPINDLE_ENCRYPTION_KEY), (c) => c.charCodeAt(0))
         const sealed = yield* Effect.promise(async () =>
-          (await requestCipher(row.id, key)).seal({ BOOT_VALUE: crypto.randomUUID() })
+          (await requestCipher(row.id, key)).seal({ BOOT_VALUE: crypto.randomUUID() }),
         )
         yield* query(files.db, "UPDATE env_requests SET sealed_values=? WHERE id=?", [sealed, row.id])
         const first = yield* listen(files)
@@ -196,7 +196,7 @@ describe("bootstrap lifetime on disk", () => {
         expect(yield* childRows(test)).toStrictEqual([])
         yield* shutdown(restart.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45_000
+    45_000,
   )
 })
 
@@ -221,10 +221,10 @@ describe("serve bootstrap options", () => {
         expect(
           yield* query(files.db, "SELECT expires_at-created_at AS ttl FROM env_requests WHERE id=?", [
             result.error_data.requestId,
-          ])
+          ]),
         ).toEqual([{ ttl: 12_345_000 }])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45_000
+    45_000,
   )
 })

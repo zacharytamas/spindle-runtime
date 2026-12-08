@@ -76,7 +76,7 @@ it.effect("C24: classified arguments reject before a claim and public arguments 
         const pending = live.invokeTool("record", args)
         args.note = "reused"
         return { pending }
-      })
+      }),
     )
     expect(yield* Effect.promise(() => pending)).toStrictEqual(ok("original"))
     expect(seen).toStrictEqual([{ note: "original" }])
@@ -187,7 +187,7 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
             return yield* runs.claimDirect(...args)
           }),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { root, ref } = yield* family
@@ -236,7 +236,7 @@ it.effect("C36: a new writer keeps the declared secret names of earlier chain li
             ...p,
             variables: [{ name: setting, type: "secret", required: false, description: "fixture label" }],
           })
-        : p
+        : p,
     ),
   }
   return Effect.gen(function* () {
@@ -279,10 +279,10 @@ it.effect("C36: a crossing back to an earlier writer keeps its tool-only declara
               classified = full.has(sample)
               const decision = yield* Effect.result(store.refuseHeld(args[1], sample))
               refusal = Result.isFailure(decision) ? decision.failure._tag : "accepted"
-            })
+            }),
           ),
       }
-    })
+    }),
   ).pipe(Layer.provideMerge(inMemory))
   const post = defineTool({
     description: "Return an acknowledgement to the child",

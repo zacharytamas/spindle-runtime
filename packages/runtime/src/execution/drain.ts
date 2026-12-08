@@ -42,7 +42,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     const candidates = registry.definitions.filter(
       (candidate) =>
         candidate.qualifiedName === entry.toolName &&
-        (entry.toolKind === undefined || entry.toolKind === candidate.kind)
+        (entry.toolKind === undefined || entry.toolKind === candidate.kind),
     )
     const definition =
       candidates.find(isFunctionTool) ??
@@ -95,7 +95,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
             hookCall(call, JSON.stringify(mapStrings(JSON.parse(argumentsText), redact, redact))),
           ]),
         }),
-      }
+      },
     )
     yield* record("drain", `tool ${name} ${call.id}`)
     yield* observe({ type: "message", message })
@@ -108,7 +108,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
       call,
       tool === undefined
         ? Effect.succeed(toolFailure(call.problem ?? ""))
-        : executeTool(context, tool, exposed?.entry, entry.args)
+        : executeTool(context, tool, exposed?.entry, entry.args),
     )
   })
 
@@ -130,7 +130,7 @@ export function queueRecipient(sides: AgentSides, entry: Queued | undefined) {
 export const deliverQueued = Effect.fnUntraced(function* (
   thread: ThreadScope,
   entry: Queued & { kind: "message" },
-  deliveredTo?: "a" | "b"
+  deliveredTo?: "a" | "b",
 ) {
   const draft = draftOf(entry.message)
   const { message, seq } = yield* commitMessage(thread.delivery, draft, {

@@ -52,7 +52,7 @@ export const T13: Scenario = {
           quiet(
             run.then((outcome) => {
               throw new Error(`run settled before entering b_open: ${outcome.status} (${outcome.reason})`)
-            })
+            }),
           ),
         ])
         try {
@@ -76,7 +76,7 @@ export const T13: Scenario = {
           reason: "max_session_turns",
           steps: 2,
         })
-      }
+      },
     )
   },
 }

@@ -53,7 +53,7 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
       yield* Effect.promise(() => write)
       expect({ outcome, seen }).toStrictEqual({ outcome: "HandleExpired", seen: [] })
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }), { filename })))
-  })
+  }),
 )
 
 // Rule C44 end to end: another process recovers the caller's thread while a direct run it started waits. The run's
@@ -93,5 +93,5 @@ it.effect("C44: a direct run's read after another process recovers its caller re
       yield* Effect.promise(() => outer)
       expect(outcome).toBe("HandleExpired")
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  })
+  }),
 )

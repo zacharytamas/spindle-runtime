@@ -145,7 +145,7 @@ const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
 const rowOf = (sql: SqlClient, parentId: string, id: string) =>
   Effect.map(
     sql<RequestRow>`SELECT * FROM env_requests WHERE id = ${id} AND parent_id = ${parentId}`,
-    (rows) => rows[0]
+    (rows) => rows[0],
   )
 
 // Defect 19: an ended request keeps its row, so a POST can tell a replay from an unknown id, and loses its values. Fix
@@ -233,7 +233,7 @@ const describeRequest = ({ sql }: Database) =>
     function* <A, E, R>(
       parentId: string,
       id: string,
-      dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A | undefined, E, R>) | undefined
+      dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A | undefined, E, R>) | undefined,
     ) {
       const found = yield* standing(sql, parentId, id)
       if (typeof found === "string") {
@@ -243,7 +243,7 @@ const describeRequest = ({ sql }: Database) =>
       return names ?? (yield* ended(sql, id))
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // Rule 46 and defect 18: one transaction rechecks the request, stages its values sealed, creates the child with its
@@ -258,7 +258,7 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       values: Readonly<Record<string, string>> | undefined,
       plan:
         | ((request: EnvRequest, staged: ReadonlyMap<string, string>, flowId: string | null) => BootPlan<E, R>)
-        | undefined
+        | undefined,
     ) {
       const found = yield* standing(sql, parentId, id)
       if (typeof found === "string") {
@@ -288,7 +288,7 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       return created
     },
     sql.withTransaction,
-    unyielding
+    unyielding,
   )
 
 // Defect 19: the control poll ends every request past its stored deadline, so its values go without a client poll.

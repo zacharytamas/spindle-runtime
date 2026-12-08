@@ -78,7 +78,7 @@ const learnPromptSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
   agent: Loaded<DeclaredAgent>,
-  entryEnv?: PromptSideValue["entryEnv"]
+  entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
   for (const { model } of prompts) {
@@ -104,7 +104,7 @@ export const preparePromptTool = Effect.fnUntraced(function* (
   owner: Pick<AutomatedSide, "agent" | "side"> | AutomatedSide,
   prompt: PromptSideValue["prompt"],
   shared: Secrets,
-  entryEnv?: PromptSideValue["entryEnv"]
+  entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const prepared = yield* preparePrompt(owner.agent, owner.side, { prompt: prompt.qualifiedName }, prompt, entryEnv)
   const turn: PromptSideValue =
@@ -123,7 +123,7 @@ export const learnSideSecrets = Effect.fnUntraced(function* (
   prompts: readonly DeclaredTurn[],
   secrets: Secrets,
   agent: Loaded<DeclaredAgent>,
-  entryEnv?: PromptSideValue["entryEnv"]
+  entryEnv?: PromptSideValue["entryEnv"],
 ) {
   for (const turn of prompts) {
     for (const name of promptSecrets(turn, secrets).declaredText) {
@@ -149,7 +149,7 @@ const lookupDeclaredCallable = Effect.fnUntraced(function* (name: string, from: 
 export const declaredPromptTurn = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent>,
   prompt: Loaded<DeclaredPrompt>,
-  entryEnv?: PromptSideValue["entryEnv"]
+  entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const named: unknown = prompt.value.model
   const rawModel = typeof named === "string" ? yield* lookupRaw("model", named, prompt) : undefined
@@ -170,7 +170,7 @@ export const declaredPromptTurn = Effect.fnUntraced(function* (
 // rest of the prompt's declarations in place. A definition's getter runs here as it does in a run, as module code.
 export const declaredSides = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent, "agent">,
-  entryEnv?: PromptSideValue["entryEnv"]
+  entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const turns: DeclaredTurn[] = []
   for (const config of [agent.value.sideA, agent.value.sideB]) {
@@ -189,7 +189,7 @@ export const declaredSides = Effect.fnUntraced(function* (
 export const prepareSides = Effect.fn("prepareSides")(function* (
   agent: AgentSides["agent"],
   secrets: Secrets,
-  entryEnv?: PromptSideValue["entryEnv"]
+  entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const a = yield* Effect.result(prepareSideValue(agent, "a", entryEnv))
   // Rule C42: side a's schemas ran user code, so the span is read before side b's do.
@@ -209,7 +209,7 @@ export const prepareSides = Effect.fn("prepareSides")(function* (
 // A handoff stores where its entry env came from. Each run that prepares the persisted owner re-reads that entry.
 export const handoffEntryEnv = Effect.fnUntraced(function* (
   thread: Pick<Thread, "id" | "agentId" | "handoffEntry">,
-  name: string
+  name: string,
 ) {
   const reference = thread.handoffEntry
   if (reference === null || name !== thread.agentId) {
@@ -220,7 +220,7 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
   const tools = Array.isArray(prompt?.value.tools) ? prompt.value.tools : []
   const entry = tools.find(
     (candidate): candidate is string | ToolEntry =>
-      candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool)
+      candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),
   )
   const target = prompt !== undefined && entry !== undefined ? yield* lookupCallable(reference.tool, prompt) : undefined
   if (target?.kind !== "agent" || target.qualifiedName !== thread.agentId) {

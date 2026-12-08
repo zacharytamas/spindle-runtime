@@ -104,7 +104,7 @@ export const spanned = <A, E, R>(deadline: bigint | undefined, effect: Effect.Ef
     ? effect
     : Effect.andThen(
         Effect.provideService(pastSpan, SpanDeadline, deadline),
-        Effect.raceFirst(effect, expiry(deadline))
+        Effect.raceFirst(effect, expiry(deadline)),
       )
 
 // Rule C42: the producer of a direct run observes the deadline itself, so the caller stops waiting at it and leaves the
@@ -117,7 +117,7 @@ export const detachedUntil = <A, E, R>(deadline: bigint | undefined, effect: Eff
 // Rule C39: the call a relayed handle's gate makes.
 export const open = <E, R>(
   authority: Authority,
-  gate: Effect.Effect<Pick<Call, "agentId" | "terminated" | "identities">, E, R>
+  gate: Effect.Effect<Pick<Call, "agentId" | "terminated" | "identities">, E, R>,
 ) => Effect.zipWith(gate, knownFacts, (row, facts) => made(authority, facts, row))
 
 // A call that no member's gate made, whose transactions read the identities themselves (rule C41).
@@ -127,7 +127,7 @@ const fresh = (authority: Authority) =>
       agentId: authority.target.agentId,
       terminated: authority.terminated,
       identities: new Map(),
-    })
+    }),
   )
 
 // The call a relayed write runs in. Each origin a handle gives reads it, and its absence is a defect (decision D6).
@@ -137,7 +137,7 @@ const Current = Context.Reference<Call | undefined>("spindle/Call", { defaultVal
 export const within = <A, E, R>(call: Call, effect: Effect.Effect<A, E, R>) =>
   Effect.andThen(
     spanned(call.authority.deadline, declare(call, call.identities)),
-    Effect.provideService(effect, Current, call)
+    Effect.provideService(effect, Current, call),
   )
 
 // Rule C40: work that checks crossed data outside a member's call, such as the error a member rejects with (R5).
@@ -156,7 +156,7 @@ export const synchronously = <A, E, R>(authority: Authority, effect: Effect.Effe
 export const currentCall = Effect.filterOrElse(
   Current,
   (call): call is Call => call !== undefined,
-  () => Effect.die(new Error("Spindle ran a relayed call outside its context"))
+  () => Effect.die(new Error("Spindle ran a relayed call outside its context")),
 )
 
 // Rule C36: the full set of the call at one transaction, the live set joined with what every thread of the crossing
@@ -171,7 +171,7 @@ export const fullSetAt = (call: Call, sql: SqlClient) =>
     const sets = yield* Effect.forEach(
       threads,
       (threadId) => classifiedAt(sql, threadId, { values, names: call.names.get(threadId) ?? none }),
-      { concurrency: 1 }
+      { concurrency: 1 },
     )
     return new Set(sets.flatMap((set) => [...set]))
   })
@@ -195,7 +195,7 @@ export const originOf = (authority: Authority): WriteOrigin => ({
     Effect.flatMap(Current, (call) =>
       call?.authority === authority
         ? fullSetAt(call, sql)
-        : Effect.die(new Error("Spindle checked a relayed write outside the call that made it"))
+        : Effect.die(new Error("Spindle checked a relayed write outside the call that made it")),
     ),
 })
 

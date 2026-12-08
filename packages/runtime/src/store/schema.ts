@@ -204,7 +204,7 @@ export const messageRow = (
   id: string,
   createdAt: number,
   message: NewMessage,
-  json: Pick<MessageRow, "attachments" | "metadata">
+  json: Pick<MessageRow, "attachments" | "metadata">,
 ): MessageRow & { readonly thread_id: string } => ({
   thread_id: threadId,
   id,
@@ -241,7 +241,7 @@ export const callsIn = (toolCalls: Text): { readonly id: string; readonly name: 
               Predicate.isObject(entry.function) && typeof entry.function.name === "string" ? entry.function.name : "",
           },
         ]
-      : []
+      : [],
   )
 }
 
@@ -295,7 +295,7 @@ const matchesMessage = Schema.is(
     metadata: Schema.optional(record),
     attachments: Schema.optional(Schema.mutable(Schema.Array(attachment))),
     subagent_id: Schema.optional(Schema.String),
-  })
+  }),
 )
 const isQueueMessage = (value: unknown): value is QueuedMessage => matchesMessage(value)
 const isQueueTool = Schema.is(
@@ -304,7 +304,7 @@ const isQueueTool = Schema.is(
     toolKind: Schema.optionalKey(Schema.Literals(["tool", "prompt", "agent", "lifecycle"])),
     args: record,
     side: Schema.optionalKey(Schema.NullOr(Schema.Literals(["a", "b"]))),
-  })
+  }),
 )
 const parsePayload = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 

@@ -111,7 +111,7 @@ const bench = Effect.gen(function* () {
           }
         }
       }),
-    { concurrency: "unbounded" }
+    { concurrency: "unbounded" },
   )
   for (const id of ids) {
     yield* rest(id)
@@ -138,7 +138,7 @@ const bench = Effect.gen(function* () {
       replies,
       left,
       elapsedMs: Number(elapsed.toFixed(1)),
-    })
+    }),
   )
   if (!ok) {
     process.exitCode = 1
@@ -161,7 +161,7 @@ const main = Effect.gen(function* () {
     Effect.tryPromise({
       try: () => act(state),
       catch: (cause) => (cause instanceof Error ? cause.message : "An error occurred in Effect.tryPromise"),
-    })
+    }),
   )
   if (Exit.isFailure(done)) {
     const cause = Cause.squash(done.cause)
@@ -191,12 +191,12 @@ if (command === "bench") {
               supervisorLayer({ provider: scriptedProvider({ responses: [{ text: "ok" }], repeat: true }) }),
               Layer.provide(
                 settingsStores(path.join(dir, "bench.db")),
-                SqliteLive({ filename: path.join(dir, "bench.db") })
-              )
-            )
-          ).pipe(Layer.provide(PlatformLive))
-        )
-      )
+                SqliteLive({ filename: path.join(dir, "bench.db") }),
+              ),
+            ),
+          ).pipe(Layer.provide(PlatformLive)),
+        ),
+      ),
     )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -204,7 +204,7 @@ if (command === "bench") {
 } else if (
   command === "help" ||
   !["create", "queue-message", "queue-tool", "invoke-tool", "run-agent", "terminate", "status", "subagents"].includes(
-    command
+    command,
   )
 ) {
   console.log(USAGE)
@@ -222,10 +222,10 @@ if (command === "bench") {
           supervisorLayer(provider === undefined ? {} : { provider }),
           Layer.provide(
             settingsStores(path.resolve(required("db"))),
-            SqliteLive({ filename: path.resolve(required("db")) })
-          )
-        ).pipe(Layer.provideMerge(Registry.layer(path.resolve(required("dir")))), Layer.provide(PlatformLive))
-      )
-    )
+            SqliteLive({ filename: path.resolve(required("db")) }),
+          ),
+        ).pipe(Layer.provideMerge(Registry.layer(path.resolve(required("dir")))), Layer.provide(PlatformLive)),
+      ),
+    ),
   )
 }

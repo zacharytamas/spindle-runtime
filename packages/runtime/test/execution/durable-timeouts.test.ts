@@ -88,11 +88,11 @@ describe("durable CLI timeouts", () => {
             expect(atDeadline).toEqual(
               kind === "hook"
                 ? [{ content: "completed" }]
-                : [{ content: "Tool hold timed out after 1s", tool_status: "error" }]
+                : [{ content: "Tool hold timed out after 1s", tool_status: "error" }],
             )
           }).pipe(Effect.provide(server(db, block.setup).pipe(Layer.provideMerge(TestClock.layer()))))
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      15_000
+      15_000,
     )
   }
 })

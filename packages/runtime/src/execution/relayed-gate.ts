@@ -144,7 +144,7 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
           return key === "decide"
             ? untilAborted(
                 reply(() => invoke(...args)),
-                signalOf(args[0])
+                signalOf(args[0]),
               )
             : reply(() => invoke(...args))
         }

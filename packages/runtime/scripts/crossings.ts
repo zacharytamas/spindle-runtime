@@ -262,7 +262,7 @@ const selfCheck = () => {
     [
       ["runAgent", true],
       ["queueMessage", true],
-    ]
+    ],
   )
 }
 
@@ -291,7 +291,7 @@ const main = () => {
   const all = args.includes("--all")
   const root = path.resolve(args.find((arg) => !arg.startsWith("--")) ?? path.join(import.meta.dirname, "..", "src"))
   const sites = filesUnder(root).flatMap((file) =>
-    sitesIn(path.relative(root, file), fs.readFileSync(file, "utf8").split("\n"))
+    sitesIn(path.relative(root, file), fs.readFileSync(file, "utf8").split("\n")),
   )
   const crossing = sites.filter((site) => site.crossing)
   for (const site of crossing) {

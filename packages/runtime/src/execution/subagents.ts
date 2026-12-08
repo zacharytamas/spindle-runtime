@@ -137,7 +137,7 @@ const valueAt = (value: unknown, path: readonly PropertyKey[]) => {
 // so it is read once into inert data, and an output that is not a plain JSON object fails the call.
 const validatedOf = (output: unknown, name: string) =>
   Result.mapError(toPlainObject(output), () =>
-    toolFailure(`The validated arguments for relationship ${name} are not a plain JSON object`)
+    toolFailure(`The validated arguments for relationship ${name} are not a plain JSON object`),
   )
 
 // Rule 13: arguments are checked against the child's side A requiredSchema when the call runs. The schema is user code,
@@ -146,7 +146,7 @@ const checkArguments = Effect.fnUntraced(function* (
   context: ToolContext,
   child: Loaded<AgentDefinition>,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
 ) {
   const schema = yield* sideASchema(child)
   if (schema === undefined) {
@@ -167,8 +167,8 @@ const checkArguments = Effect.fnUntraced(function* (
           parsing,
           timeout ?? Duration.infinity,
           () => `Validating the arguments for relationship ${name} timed out`,
-          context.scope
-        )
+          context.scope,
+        ),
   )
   if (Result.isFailure(parsed)) {
     return Result.fail(toolFailure(parsed.failure))
@@ -185,8 +185,8 @@ const checkArguments = Effect.fnUntraced(function* (
     errorResult(
       `The arguments for relationship ${name} do not match the requiredSchema of its side A prompt.`,
       "subagent_arguments_required",
-      { missing, invalid }
-    )
+      { missing, invalid },
+    ),
   )
 })
 
@@ -208,7 +208,7 @@ const maxInstancesResult = (error: SubagentMaxInstances) => {
   return errorResult(
     `Relationship ${error.relationship} allows ${error.maxInstances} live ${error.maxInstances === 1 ? "instance" : "instances"}. ${error.references.join(", ")} ${live === 1 ? "is" : "are"} live. Call subagent_message with one of these references to continue it.`,
     "subagent_max_instances",
-    { maxInstances: error.maxInstances, references: [...error.references] }
+    { maxInstances: error.maxInstances, references: [...error.references] },
   )
 }
 
@@ -231,7 +231,7 @@ const isLost = (error: { readonly _tag: string }): error is Lost => lost.has(err
 // write itself is the call's error result.
 const refused = (
   context: ToolContext,
-  error: { readonly _tag: string; readonly message: string }
+  error: { readonly _tag: string; readonly message: string },
 ): Effect.Effect<ToolOutcome | undefined, Lost> => {
   if (error instanceof SubagentMaxInstances) {
     return Effect.succeed(maxInstancesResult(error))
@@ -245,7 +245,7 @@ const refused = (
       errorResult(error.message, "subagent_env_required", {
         missing: [...error.missing],
         ...(error.requestId !== undefined && { requestId: error.requestId }),
-      })
+      }),
     )
   }
   if (error._tag === "HandleExpired") {
@@ -285,7 +285,7 @@ const immediateTree = (
     readonly child: Loaded<AgentDefinition, "agent">
     readonly secrets: ReadonlySet<string>
     readonly transfers: readonly Transfer[]
-  }
+  },
 ) =>
   Effect.flatMap(envRowsAt(sql, frame.parentId), (rows) => {
     const named = rows.filter((row) => row.type === "secret" || row.transfer || frame.secrets.names.has(row.name))
@@ -306,8 +306,8 @@ const immediateTree = (
     Effect.flatMap((tree) =>
       frame.gaps.missing.length > 0
         ? Effect.fail(new SubagentEnvRequired({ relationship, missing: [...frame.gaps.missing] }))
-        : Effect.succeed(tree.map((spawned) => spawned.reference))
-    )
+        : Effect.succeed(tree.map((spawned) => spawned.reference)),
+    ),
   )
 
 // Rule 17: what a create writes, every value derived from the validated arguments and the definitions redacted with
@@ -322,7 +322,7 @@ export const childRow = Effect.fnUntraced(function* (
   given: Record<string, unknown>,
   files: readonly unknown[],
   secrets: ReadonlySet<string>,
-  transfers: readonly Transfer[]
+  transfers: readonly Transfer[],
 ) {
   const { parentId } = frame
   const services = yield* Effect.context<Registry>()
@@ -354,7 +354,7 @@ export const childRow = Effect.fnUntraced(function* (
         sql,
         admitted.entry.message,
         { source: parentId, items: files, secrets: { values: secrets, names: frame.secrets.names } },
-        target
+        target,
       ),
   } as const
 }, Effect.orDie)
@@ -366,7 +366,7 @@ export const transfersAt = Effect.fnUntraced(function* (
   sql: SqlClient,
   frame: CreateFrame,
   { name, declared }: Relationship,
-  target: string
+  target: string,
 ) {
   const rows = new Map((yield* envRowsAt(sql, frame.parentId)).map((row) => [row.name, row]))
   const secrets = { ...frame.secrets, threadEnv: (variable: string) => Effect.succeed(rows.get(variable)) }
@@ -379,7 +379,7 @@ const liveSingleton = (call: LifecycleCall, { name, declared }: LifecycleCall["v
   declared.blocking === true && declared.maxInstances === 1
     ? Effect.map(
         SubagentStore.use((store) => store.list(call.context.thread.id)),
-        (rows) => rows.find((row) => row.relationship === name && row.terminated_at === null)
+        (rows) => rows.find((row) => row.relationship === name && row.terminated_at === null),
       )
     : Effect.undefined
 
@@ -428,7 +428,7 @@ const rowPolicy = (
   call: LifecycleCall,
   relationship: Relationship,
   child: Loaded<AgentDefinition, "agent">,
-  made: Made
+  made: Made,
 ) => {
   const { context } = call
   const crossed = context.crossing?.call
@@ -466,7 +466,7 @@ const commitChild = Effect.fnUntraced(function* (
   call: LifecycleCall,
   relationship: Relationship,
   child: Loaded<AgentDefinition, "agent">,
-  made: Made
+  made: Made,
 ) {
   const { context, origin } = call
   const subagents = yield* SubagentStore
@@ -479,7 +479,7 @@ const commitChild = Effect.fnUntraced(function* (
     rowPolicy(call, relationship, child, made),
     origin,
     wait,
-    continues
+    continues,
   )
   const created = yield* Effect.result(crossed ? within(crossed, create) : create)
   if (Result.isFailure(created)) {
@@ -498,7 +498,7 @@ const commitChild = Effect.fnUntraced(function* (
   }
   // Review R3: an expired call's HandleExpired reaches the code that started it, so nothing is delivered to it.
   const answer = awaitAnswer(context, wait, reference).pipe(
-    Effect.catchTags({ FlowEnded: (error) => refused(context, error), SqlError: (error) => refused(context, error) })
+    Effect.catchTags({ FlowEnded: (error) => refused(context, error), SqlError: (error) => refused(context, error) }),
   )
   return yield* watching(wait, reference, Effect.andThen(started, answer))
 })
@@ -581,7 +581,7 @@ const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: un
   const row = yield* registry.get(context.thread.id, reference)
   if (row?.relationship !== relationship.success.name) {
     return toolFailure(
-      `No child of this thread with reference ${reference} was created under relationship ${relationship.success.name}.`
+      `No child of this thread with reference ${reference} was created under relationship ${relationship.success.name}.`,
     )
   }
   // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12). Rule 50:
@@ -593,7 +593,7 @@ const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: un
     ...(attachments !== undefined && attachments.length > 0 && { attachments }),
   }
   const admitted = yield* Effect.result(
-    context.control.relayed(authority).queueMessage(message, { forwarded_from: context.thread.id })
+    context.control.relayed(authority).queueMessage(message, { forwarded_from: context.thread.id }),
   )
   // A terminated child refuses the entry, which is this call's error and not the parent's.
   if (Result.isFailure(admitted)) {
@@ -621,7 +621,7 @@ const listChildren = Effect.fnUntraced(function* (call: LifecycleCall) {
         statusText: row.status_text,
         initialArguments: row.creation_arguments === null ? null : JSON.parse(row.creation_arguments),
         createdAt: row.created_at,
-      }))
+      })),
   )
 })
 
@@ -630,7 +630,7 @@ const runLifecycle = Effect.fnUntraced(function* (
   tool: LifecycleTool,
   input: unknown,
   origin: WriteOrigin,
-  entry?: ToolEntry
+  entry?: ToolEntry,
 ) {
   const { side, view } = yield* callerView(context.turn, context.execution, context.secrets, tool.caller === "model")
   const call = { context, side, view, origin, scope: scopeFor(context.turn, entry), entry }

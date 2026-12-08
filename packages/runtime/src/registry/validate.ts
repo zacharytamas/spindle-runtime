@@ -102,8 +102,8 @@ const checkDisclosures = (registry: Registry["Service"], issues: Issue[]) => {
           "package_invalid",
           pkg.file,
           "",
-          `${pkg.signature.packageId} threw while Spindle compared its parentHooks disclosures. ${describeCause(error)}`
-        )
+          `${pkg.signature.packageId} threw while Spindle compared its parentHooks disclosures. ${describeCause(error)}`,
+        ),
       )
     }
   }
@@ -128,7 +128,7 @@ export const validate = Effect.map(Registry, (registry): Validation => {
       at.report(
         "definition_load_failed",
         "",
-        `The ${definition.kind} threw while Spindle checked it. ${describeCause(error)}`
+        `The ${definition.kind} threw while Spindle checked it. ${describeCause(error)}`,
       )
     }
   }
@@ -141,7 +141,7 @@ export const validate = Effect.map(Registry, (registry): Validation => {
         path,
         cycle.length === 1
           ? `Prompt ${names[0]} includes itself`
-          : `Prompts ${listed(names)} include each other (${[...names, names[0]].join(" -> ")})`
+          : `Prompts ${listed(names)} include each other (${[...names, names[0]].join(" -> ")})`,
       )
     } else if (definition.kind === "agent") {
       at.report(
@@ -149,14 +149,14 @@ export const validate = Effect.map(Registry, (registry): Validation => {
         path,
         cycle.length === 1
           ? `Agent ${names[0]} spawns itself as an immediate child, so its creation does not end`
-          : `Agents ${listed(names)} spawn each other as immediate children (${[...names, names[0]].join(" -> ")}), so their creation does not end`
+          : `Agents ${listed(names)} spawn each other as immediate children (${[...names, names[0]].join(" -> ")}), so their creation does not end`,
       )
     } else if (cycle.length > 1) {
       at.report(
         "model_fallback_circular",
         path,
         `Models ${listed(names)} name each other as fallbacks (${[...names, names[0]].join(" -> ")}). A fallback chain that returns to its first model does not end.`,
-        "warning"
+        "warning",
       )
     }
   }

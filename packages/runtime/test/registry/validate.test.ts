@@ -9,7 +9,7 @@ import { packageEntryNames } from "#runtime/test/package-entry-fixture.ts"
 
 const fixture = (name: string) =>
   Path.Path.pipe(
-    Effect.flatMap((path) => path.fromFileUrl(new URL(`../../../conformance/fixtures/${name}`, import.meta.url)))
+    Effect.flatMap((path) => path.fromFileUrl(new URL(`../../../conformance/fixtures/${name}`, import.meta.url))),
   )
 
 const validateRoot = (root: string) => validate.pipe(Effect.provide(Registry.layer(root)))
@@ -430,7 +430,7 @@ describe("validate", () => {
         Effect.gen(function* () {
           const { issues } = yield* validateFixture(`invalid/${name}`)
           expect(located(issues)).toStrictEqual(expected)
-        }).pipe(Effect.provide(PlatformLive))
+        }).pipe(Effect.provide(PlatformLive)),
       )
     }
   })
@@ -442,7 +442,7 @@ describe("validate", () => {
         expect(located(issues.filter((issue) => issue.file === "agents/prompts/missing_include.ts"))).toStrictEqual([
           error("prompt_include_undefined", "agents/prompts/missing_include.ts:prompt[0].prompt"),
         ])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
   })
 
@@ -474,7 +474,7 @@ describe("validate", () => {
           handler: 1,
           effect: 1,
         })
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("accepts a human on side A and maxSessionTurns on every agent shape", () =>
@@ -489,7 +489,7 @@ describe("validate", () => {
         const relay = definitions.find((d) => d.kind === "agent" && d.name === "relay")
         expect(relay?.value).not.toHaveProperty("maxSessionTurns")
         expect(issues.filter((issue) => issue.file.startsWith("agents/agents/"))).toStrictEqual([])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("accepts maxSessionTurns, or no maxSessionTurns, on two-prompt and handler-and-prompt agents", () =>
@@ -502,7 +502,7 @@ describe("validate", () => {
           "two_prompts",
           "two_prompts_uncapped",
         ])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("accepts packaging metadata on an agent", () =>
@@ -516,7 +516,7 @@ describe("validate", () => {
           license: "MIT",
         })
         expect(issues).toStrictEqual([])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("accepts several hooks of one type with distinct ids", () =>
@@ -528,21 +528,21 @@ describe("validate", () => {
           "filter_messages",
         ])
         expect(issues).toStrictEqual([])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("accepts a prompt that names a packed entry agent", () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture("packed-entry-agent")
         expect(located(issues)).toStrictEqual([warning("package_name_prefix", "agents/packed/packed-a/package.json")])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("accepts parent hook disclosures whose object keys are in another order", () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture("parent-hooks-key-order")
         expect(issues).toStrictEqual([])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect(
@@ -564,7 +564,7 @@ describe("validate", () => {
             model: "fixture-model",
             __package: { packageId: "standardagent-other-realm" },
           })
-        }).pipe(Effect.provide(PlatformLive))
+        }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("skips declaration files next to definitions", () =>
@@ -572,7 +572,7 @@ describe("validate", () => {
         const { definitions, issues } = yield* validateFixture("declaration-files")
         expect(issues).toStrictEqual([])
         expect(definitions.map((d) => d.file)).toStrictEqual(["agents/models/conversational.ts"])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("resolves a scoped package id and name", () =>
@@ -582,7 +582,7 @@ describe("validate", () => {
         const agent = definitions.find((d) => d.qualifiedName === "@scope/pkg/agent")
         expect(agent?.package?.signature.packageId).toBe("@scope/pkg")
         expect(agent?.name).toBe("agent")
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
   })
 
@@ -596,7 +596,7 @@ describe("validate", () => {
           ["packed-a/search", "local"],
           ["packed-b/search", "local"],
         ])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("discovers packages in node_modules by their standardagent field", () =>
@@ -609,7 +609,7 @@ describe("validate", () => {
         yield* fs.writeFileString(path.join(root, "node_modules", "plain", "package.json"), '{ "name": "plain" }')
         yield* fs.writeFileString(
           path.join(root, "node_modules", "plain", "index.js"),
-          "globalThis.spindleImportedPlainPackage = true\n"
+          "globalThis.spindleImportedPlainPackage = true\n",
         )
         yield* fs.copy(yield* fixture("packed-a"), path.join(root, "node_modules", "packed-a"))
         const { definitions, issues } = yield* validateRoot(root)
@@ -621,7 +621,7 @@ describe("validate", () => {
           ["tool", "packed-a/search", "npm"],
           ["model", "packed-a/fast", "npm"],
         ])
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     )
 
     it.effect("imports nothing from a package whose entry resolves outside its directory", () =>
@@ -633,7 +633,7 @@ describe("validate", () => {
         ])
         expect(definitions).toStrictEqual([])
         expect(Reflect.get(globalThis, "spindleImportedOutsideEntry")).toBeUndefined()
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("loads the root entry that Node and Bun import for each exports and main shape", () =>
@@ -641,7 +641,7 @@ describe("validate", () => {
         const { definitions, issues } = yield* validateFixture("package-entries")
         expect(issues).toStrictEqual([])
         expect(definitions.map((d) => d.qualifiedName)).toStrictEqual(packageEntryNames)
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("loads a package whose main is an absolute path inside the package", () =>
@@ -658,7 +658,7 @@ describe("validate", () => {
         const { definitions, issues } = yield* validateRoot(root)
         expect(issues).toStrictEqual([])
         expect(definitions.map((d) => d.qualifiedName)).toContain("standardagent-exports-string/exports_string")
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     )
 
     it.effect("rejects a package entry that Node or Bun would not import, names the package, and imports nothing", () =>
@@ -677,14 +677,14 @@ describe("validate", () => {
           "null-root",
         ]
         expect(located(issues)).toStrictEqual(
-          shapes.map((shape) => error("package_invalid", `agents/packed/standardagent-${shape}/package.json`))
+          shapes.map((shape) => error("package_invalid", `agents/packed/standardagent-${shape}/package.json`)),
         )
         expect(issues.map((issue) => issue.message.split(" ")[0])).toStrictEqual(
-          shapes.map((shape) => `standardagent-${shape}`)
+          shapes.map((shape) => `standardagent-${shape}`),
         )
         expect(definitions).toStrictEqual([])
         expect(Reflect.get(globalThis, "spindleImportedRejectedEntry")).toBeUndefined()
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("finds a package entry under the node export condition", () =>
@@ -692,7 +692,7 @@ describe("validate", () => {
         const { definitions, issues } = yield* validateFixture("export-conditions")
         expect(issues).toStrictEqual([])
         expect(definitions.map((d) => d.qualifiedName)).toStrictEqual(["standardagent-conditions/lookup"])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
 
     it.effect("keeps the non-enumerable fields of a packed definition when it attaches the package signature", () =>
@@ -709,7 +709,7 @@ describe("validate", () => {
             type: "module",
             keywords: ["standardagent"],
             standardagent: {},
-          })
+          }),
         )
         yield* fs.writeFileString(
           path.join(dir, "index.js"),
@@ -727,7 +727,7 @@ describe("validate", () => {
             '    Object.defineProperties({}, { name: { value: "fast" }, provider: { value: provider }, model: { value: "m" } }),',
             "}",
             'export const __meta = { packageId: "standardagent-hidden-fields", version: "1.0.0", entryAgents: [], packedAt: 0 }',
-          ].join("\n")
+          ].join("\n"),
         )
         const { definitions, issues } = yield* validateRoot(root)
         expect(located(issues)).toStrictEqual([
@@ -736,7 +736,7 @@ describe("validate", () => {
         expect(definitions.filter((d) => d.kind === "model").map((d) => d.qualifiedName)).toStrictEqual([
           "standardagent-hidden-fields/fast",
         ])
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     )
 
     it.effect("attaches a package signature to each packed definition of every kind at load time", () =>
@@ -759,9 +759,9 @@ describe("validate", () => {
             version: "1.0.0",
             source: "local",
             packedAt: 1_764_028_800_000,
-          }))
+          })),
         )
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
   })
 
@@ -771,13 +771,13 @@ describe("validate", () => {
         const root = yield* fixture("invalid/no-agents-directory")
         const missing = `${root}-absent`
         const messages = [...(yield* validateRoot(root)).issues, ...(yield* validateRoot(missing)).issues].map(
-          (issue) => issue.message
+          (issue) => issue.message,
         )
         expect(messages).toStrictEqual([
           `The directory ${root} has no agents directory. Run spindle validate on the project directory that holds agents/.`,
           `The directory ${missing} does not exist`,
         ])
-      }).pipe(Effect.provide(PlatformLive))
+      }).pipe(Effect.provide(PlatformLive)),
     )
   })
 
@@ -789,7 +789,7 @@ describe("validate", () => {
           error("agent_both_sides_human", "agents/agents/both_human.ts:sideB"),
           error("package_invalid", "agents/packed/sample/package.json"),
         ])
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     )
 
     it("explains in plain words that Node cannot strip an enum", () => {
@@ -812,7 +812,7 @@ describe("Registry", () => {
         spindle_test: { sentinel: "kept as written" },
         someone_else: { codemode: { codeArgument: "x" } },
       })
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 })
 
@@ -825,9 +825,9 @@ describe("required parent hook definitions", () => {
           error("agent_parent_hooks_invalid", "agents/agents/child.ts:parentHooks[0].reason"),
           error("agent_parent_hooks_invalid", "agents/agents/child.ts:parentHooks[0].stage"),
           error("hook_type_invalid", "agents/hooks/user_only.ts:hook"),
-        ])
+        ]),
       )
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 
   it.effect("accepts the live subagent fixture and rejects the installation with unloadable packed definitions", () =>
@@ -839,8 +839,8 @@ describe("required parent hook definitions", () => {
         expect.arrayContaining([
           error("definition_load_failed", `${entry}:hooks.offline`),
           error("definition_load_failed", `${entry}:agents.unavailable`),
-        ])
+        ]),
       )
-    }).pipe(Effect.provide(PlatformLive))
+    }).pipe(Effect.provide(PlatformLive)),
   )
 })

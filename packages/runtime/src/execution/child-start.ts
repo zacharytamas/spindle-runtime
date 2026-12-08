@@ -28,13 +28,13 @@ const initialize = Effect.fnUntraced(function* (
   run: Execution,
   control: ThreadControl,
   options: ExecutionOptions,
-  deadline: bigint | undefined
+  deadline: bigint | undefined,
 ) {
   // Rule C42 and fix round 1, B9: the read that decides is a wait of a direct run's span. At its expiry nothing
   // initializes, and the run's setup ends the call. Only an initialization that runs pauses the span.
   const thread = yield* spanned(
     deadline,
-    ThreadStore.use((threads) => threads.getThread(threadId))
+    ThreadStore.use((threads) => threads.getThread(threadId)),
   ).pipe(Effect.catchTag("HandleExpired", () => Effect.undefined))
   if (thread === undefined || thread.parentId === null || thread.initializedAt !== null) {
     return
@@ -58,10 +58,10 @@ const initialize = Effect.fnUntraced(function* (
     base,
     { kind: "agent", agent },
     yield* initialParentHooks(agent, secrets, threadId),
-    options
+    options,
   )
   yield* strictHooks(hooks, "after_thread_created", []).pipe(
-    Effect.mapError((error) => new SetupError({ message: error.message }))
+    Effect.mapError((error) => new SetupError({ message: error.message })),
   )
   yield* announceImmediate(hooks, threadId)
   yield* (yield* RunStore).markInitialized(threadId, flow)
@@ -71,7 +71,7 @@ type Prepare = (
   threadId: string,
   run: Execution,
   control: ThreadControl,
-  options: ExecutionOptions
+  options: ExecutionOptions,
 ) => Effect.Effect<ExecutionWork>
 
 export const withInitialization =
@@ -100,7 +100,7 @@ const labelWith =
       observe(
         event.type === "message" && event.message.role !== "tool" && event.message.content
           ? { ...event, message: { ...event.message, content: label + event.message.content } }
-          : event
+          : event,
       )
     bases.set(labelled, observe)
     return { ...settings, observe: labelled }

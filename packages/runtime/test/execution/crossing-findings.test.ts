@@ -66,7 +66,7 @@ it.effect(
       agents: (base.setup.agents ?? []).map((agent) =>
         agent.name === "asker"
           ? defineAgent({ ...agent, sideA: { prompt: "asker", stopOnResponse: true, subagents: [{ agent: "notes" }] } })
-          : agent
+          : agent,
       ),
       packages: [
         {
@@ -99,7 +99,7 @@ it.effect(
       expect(yield* queuedTools(worker)).toStrictEqual([])
       expect(yield* queuedTools(asker)).toStrictEqual(["send", "subagent_create"])
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 // A researcher whose side A schema is the given topic schema.
@@ -108,7 +108,7 @@ const researcherWith = (topic: z.ZodString) => {
   return makeLayer({
     ...base.setup,
     prompts: (base.setup.prompts ?? []).map((prompt) =>
-      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt
+      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt,
     ),
   })
 }
@@ -128,7 +128,7 @@ it.effect("finding 2 rule 13 a local create validates the redacted snapshot of t
     const root = yield* stateAtRest(id)
     yield* Effect.promise(() => root.setEnv("PARENT_TOKEN", secret, { type: "secret" }))
     const result = yield* Effect.promise(() =>
-      root.invokeTool("subagent_create", { agent: "researcher", name: "r", arguments: { topic: `about ${secret}` } })
+      root.invokeTool("subagent_create", { agent: "researcher", name: "r", arguments: { topic: `about ${secret}` } }),
     )
     expect(seen.filter((value) => value.includes(secret))).toStrictEqual([])
     expect(result).toMatchObject({ status: "error", error_code: "subagent_arguments_required" })
@@ -216,7 +216,7 @@ it.live(
       })
       expect(logs.join("\n")).toMatch(/observe_child \(after_subagent_created.*inherited deadline/su)
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 const delivered = (threadId: string) =>
@@ -304,7 +304,7 @@ it.effect("finding 5 rule C16 a child whose hook binding is missing can still be
     const missing = {
       ...base.setup,
       agents: (base.setup.agents ?? []).map((agent) =>
-        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["no_such_hook"] }) : agent
+        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["no_such_hook"] }) : agent,
       ),
     }
     return Effect.gen(function* () {
@@ -325,7 +325,7 @@ it.effect("finding 5 rule C16 a child whose hook binding is missing can still be
         expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
       }).pipe(Effect.provide(makeLayer(missing, { filename })))
     })
-  })
+  }),
 )
 
 it.effect(
@@ -358,12 +358,12 @@ it.effect(
     const held = heldSend()
     const base = treeSetup(
       { byModel: { watcher: { responses: [held.reply] } } },
-      { tools: { learn }, hooks: [initialize] }
+      { tools: { learn }, hooks: [initialize] },
     )
     const layer = makeLayer({
       ...base.setup,
       agents: (base.setup.agents ?? []).map((agent) =>
-        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["init_secret"] }) : agent
+        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["init_secret"] }) : agent,
       ),
     })
     return Effect.gen(function* () {
@@ -381,10 +381,10 @@ it.effect(
           expect(seen).toStrictEqual({ init: true, tool: true })
           yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
           expect(yield* delivered(ref)).toContain("[redacted] [redacted]")
-        })
+        }),
       )
     }).pipe(Effect.provide(layer))
-  }
+  },
 )
 
 it.effect("finding 7 rule C14 a read through a handle checks every link's flow after a remote recovery", () => {
@@ -415,7 +415,7 @@ it.effect("finding 7 rule C14 a read through a handle checks every link's flow a
   })
   const { layer } = treeSetup(
     { byModel: { lead: { responses: [{ toolCalls: [{ name: "reader", arguments: {} }] }] } } },
-    { tools: { reader } }
+    { tools: { reader } },
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -463,11 +463,11 @@ it.effect("finding 7 rules C16 and C17 a relayed terminate and setValue check ex
     const terminated = yield* Effect.result(runs.terminate(id, expiresAfterFirstCheck()))
     const written = yield* Effect.result(threads.setValue(other.id, "late", "value", expiresAfterFirstCheck()))
     expect(
-      [terminated, written].map((result) => (Result.isFailure(result) ? result.failure._tag : "done"))
+      [terminated, written].map((result) => (Result.isFailure(result) ? result.failure._tag : "done")),
     ).toStrictEqual(["HandleExpired", "HandleExpired"])
     expect(yield* row(id)).toMatchObject({ terminated_at: null })
     expect(yield* threads.getValue(other.id, "late")).toBeNull()
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect("finding 7 rule C16 a terminate whose chain holds the target's own flow still commits", () =>
@@ -487,7 +487,7 @@ it.effect("finding 7 rule C16 a terminate whose chain holds the target's own flo
     }
     const time = yield* runs.terminate(id, origin)
     expect(yield* row(id)).toMatchObject({ terminated_at: time, run_state: "idle" })
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 it.effect(
@@ -507,7 +507,7 @@ it.effect(
       const contents = (yield* storedMessages(ref)).messages.map((m) => m.content)
       expect(contents).toStrictEqual(expect.arrayContaining([text, "same words [redacted]"]))
     }).pipe(Effect.provide(treeSetup().layer))
-  }
+  },
 )
 
 it.effect(
@@ -530,7 +530,7 @@ it.effect(
         const refusal = async (write: () => Promise<void>) =>
           write().then(
             () => "written",
-            (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`
+            (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`,
           )
         return [
           await refusal(() => child.setValue(`key ${secret}`, "plain")),
@@ -549,7 +549,7 @@ it.effect(
       const sql = yield* SqlClient
       expect(yield* sql`SELECT key FROM kv WHERE thread_id=${ref}`).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
-  }
+  },
 )
 
 it.effect("finding 9 rule C4 a relayed control is bound to its authority's target, origin, and secret set", () => {
@@ -597,7 +597,7 @@ it.effect("finding 6 rule C6 a direct run at rest redacts a value its tree's pri
         const result = yield* Effect.promise(() => retained.invokeTool("echo", {}))
         expect(result, result.error).toMatchObject({ status: "success" })
         expect(yield* delivered(id)).toContain("echo [redacted]")
-      })
+      }),
     )
   }).pipe(Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] } } }, { tools: { echo } }).layer))
 })

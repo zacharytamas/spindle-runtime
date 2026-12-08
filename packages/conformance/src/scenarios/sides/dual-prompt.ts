@@ -72,7 +72,7 @@ export const T01: Scenario = {
           callers[2]?.seq,
           callers[4]?.seq,
         ])
-      }
+      },
     )
     const flows = probes.map((p) => (p as unknown[])[0])
     expect(typeof flows[0]).toBe("string")
@@ -146,7 +146,7 @@ export const T02: Scenario = {
           { role: "tool", content: "seed att", name: "work", tool_call_id: "seed_att", tool_status: "success" },
         ])
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "max_session_turns" })
-      }
+      },
     )
     expect(history(providerB.requests[0]).map(sideOf)).toEqual([
       ["user", "[Attachment a.txt (text/plain) at /notes/a.txt]"],
@@ -210,10 +210,10 @@ export const T03: Scenario = {
           steps: 3,
         })
         const remaining = (await session.inspect(thread)).queue.map(
-          (entry) => (JSON.parse(entry.payload) as { content?: string }).content
+          (entry) => (JSON.parse(entry.payload) as { content?: string }).content,
         )
         expect(remaining).toEqual(["after B"])
-      }
+      },
     )
     expect(history(providerA.requests[1]).map(sideOf)).toEqual([
       ["user", "start"],
@@ -268,7 +268,7 @@ export const T04: Scenario = {
           ["assistant", "A2"],
           ["user", "B2"],
         ])
-      }
+      },
     )
   },
 }

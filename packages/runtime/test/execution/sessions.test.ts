@@ -46,7 +46,7 @@ it.effect("rule 2 the first take opens above earlier messages, records its flow 
     expect.assert(delivered)
     expect(after?.session_seq).toBeLessThanOrEqual(delivered.seq)
     expect(yield* sql`SELECT status_text FROM subagents WHERE reference=${child}`).toEqual([{ status_text: null }])
-  }).pipe(Effect.provide(inMemory))
+  }).pipe(Effect.provide(inMemory)),
 )
 
 it.effect("rules 1 and 3 a human handoff parks the same session until its answer is taken", () =>
@@ -61,7 +61,7 @@ it.effect("rules 1 and 3 a human handoff parks the same session until its answer
       session_flow: "answer-flow",
       session_due: null,
     })
-  }).pipe(Effect.provide(treeSetup().layer))
+  }).pipe(Effect.provide(treeSetup().layer)),
 )
 
 for (const reason of [
@@ -94,7 +94,7 @@ for (const reason of [
       const next = yield* row(id)
       expect(next?.session_id).toStrictEqual(expect.any(String))
       expect(next?.session_id).not.toStrictEqual(before?.session_id)
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 }
 
@@ -135,7 +135,7 @@ it.effect(
       yield* invoke(child, "finish")
       expect(yield* session()).toMatchObject([{ session_id: null, session_due: null, session_turns: 0 }])
     }).pipe(Effect.provide(treeSetup({}, { tools }).layer))
-  }
+  },
 )
 
 for (const throwing of [false, true]) {
@@ -156,7 +156,7 @@ for (const throwing of [false, true]) {
         {
           agents: [defineAgent({ name: "asker", sideA: { handler: "reply" }, sideB: { human: true } })],
           handlers: { reply: handler },
-        }
+        },
       )
       return Effect.gen(function* () {
         const parent = yield* createThread("assistant")
@@ -169,7 +169,7 @@ for (const throwing of [false, true]) {
         })
         expect(yield* registry(parent.id)).toMatchObject([{ status: throwing ? "failed" : "awaiting_human" }])
       }).pipe(Effect.provide(setup.layer))
-    }
+    },
   )
 }
 
@@ -190,7 +190,7 @@ it.effect("rule 2 an answered child reads running through its parent's handle be
   })
   const setup = treeSetup(
     { byModel: { asker: { responses: [{ text: "Approve?" }, { toolCalls: [call("observe")] }, { text: "Thanks" }] } } },
-    { tools: { observe } }
+    { tools: { observe } },
   )
   return Effect.gen(function* () {
     const parent = yield* createThread("assistant")

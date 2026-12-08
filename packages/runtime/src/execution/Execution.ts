@@ -190,7 +190,7 @@ export class Execution {
     onTake?: (seq: number, run: Execution) => void,
     directWatermark?: number,
     start = false,
-    secrets = new Set<string>()
+    secrets = new Set<string>(),
   ) {
     this.directWatermark = directWatermark
     this.#onTake = onTake
@@ -426,7 +426,7 @@ export class Execution {
               served: (threadId, flowId) => {
                 served.push({ threadId, flowId })
               },
-            }
+            },
           )
     // A poll must not observe the released claim between SQLite commit and this local transition.
     return settle.pipe(
@@ -442,16 +442,16 @@ export class Execution {
           if (Exit.isFailure(exit) || exit.value.settlement !== "continue") {
             this.#phase = "ended"
           }
-        })
+        }),
       ),
-      Effect.provideService(Scheduler.PreventSchedulerYield, true)
+      Effect.provideService(Scheduler.PreventSchedulerYield, true),
     )
   }
 
   #proposeEnd(
     exit: Exit.Exit<End, { readonly message: string }>,
     interrupted: boolean,
-    notify: NonNullable<ExecutionOptions["onHold"]>
+    notify: NonNullable<ExecutionOptions["onHold"]>,
   ) {
     return Effect.gen({ self: this }, function* () {
       const proposed = Exit.isSuccess(exit)
@@ -512,7 +512,7 @@ export class Execution {
                 Effect.catchCauseIf(Cause.hasInterruptsOnly, () => {
                   this.#abort.abort()
                   return report(result, true)
-                })
+                }),
               )
         return { outcome, restart, settlement }
       }
@@ -526,7 +526,7 @@ export class Execution {
     resume: Effect.Effect<unknown, never, R>,
     remove: () => void,
     onHold?: ExecutionOptions["onHold"],
-    reclaim: Effect.Effect<void, never, R> = Effect.void
+    reclaim: Effect.Effect<void, never, R> = Effect.void,
   ) {
     // Mask the driver before its first turn. Only the work between settlement boundaries is interruptible.
     const publish = Effect.gen({ self: this }, function* () {
@@ -545,7 +545,7 @@ export class Execution {
         this.turns.handlerScopes.clear()
         remove()
         return Deferred.done(this.#done, exit)
-      })
+      }),
     )
     return Effect.map(Effect.forkIn(Effect.scoped(publish), scope, { uninterruptible: true }), (fiber) => {
       this.#fiber = fiber

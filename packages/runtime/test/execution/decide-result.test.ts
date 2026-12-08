@@ -73,7 +73,7 @@ describe("decision result", () => {
         const state = yield* resting
         const provider = new ScriptedDecisionProvider([answer()])
         yield* Effect.promise(() => expect(state.decide(optionsFor(provider.factory))).resolves.toStrictEqual(answer()))
-      }).pipe(Effect.provide(decisionLayer))
+      }).pipe(Effect.provide(decisionLayer)),
   )
 
   it.effect("refuses a result that misanswers the request or leaves [0, 1], with a typed error", () =>
@@ -85,13 +85,13 @@ describe("decision result", () => {
         for (const [name, step] of Object.entries(cases)) {
           seen[name] = await state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)).then(
             () => "done",
-            (error: unknown) => [Reflect.get(Object(error), "_tag"), Reflect.get(Object(error), "message")]
+            (error: unknown) => [Reflect.get(Object(error), "_tag"), Reflect.get(Object(error), "message")],
           )
         }
         return seen
       })
       expect(outcomes).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, misanswered])))
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 
   // Final check, F8: the answers are exactly the questions asked. An empty request takes only an empty answer map, and a
@@ -113,7 +113,7 @@ describe("decision result", () => {
           } as never)
           .then(
             () => "done",
-            (error: unknown) => Reflect.get(Object(error), "_tag")
+            (error: unknown) => Reflect.get(Object(error), "_tag"),
           )
       const outcomes = yield* Effect.promise(async () => ({
         emptyWithAnswers: await call({}, result.answers),
@@ -128,7 +128,7 @@ describe("decision result", () => {
         protoComplete: "done",
         protoIncomplete: "DecisionFailed",
       })
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 
   it.effect("refuses token counts that are not numbers and map keys outside the question, with a typed error", () =>
@@ -143,7 +143,7 @@ describe("decision result", () => {
         return seen
       })
       expect(outcomes).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 
   // Decoding validates only. A map that omits a key, and a field the spec does not name on the result, its usage or
@@ -159,10 +159,10 @@ describe("decision result", () => {
         { ...base, answers: { ...base.answers, ready: { ...ready, rationale: "public" } } },
       ]
       const returned = yield* Effect.promise(() =>
-        Promise.all(given.map((result) => state.decide(optionsFor(new ScriptedDecisionProvider([result]).factory))))
+        Promise.all(given.map((result) => state.decide(optionsFor(new ScriptedDecisionProvider([result]).factory)))),
       )
       expect(returned).toStrictEqual(given)
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 
   // Fix round 3, F8: an adapter that adds a question of its own, or uses up its levels, while it prepares its request
@@ -187,6 +187,6 @@ describe("decision result", () => {
         consumed: await state.decide(optionsFor(consumed)).catch((error: unknown) => error),
       }))
       expect(outcomes).toStrictEqual({ added: "DecisionFailed", consumed: answer() })
-    }).pipe(Effect.provide(decisionLayer))
+    }).pipe(Effect.provide(decisionLayer)),
   )
 })

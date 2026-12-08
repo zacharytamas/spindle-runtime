@@ -55,7 +55,7 @@ export const usingDual = async <A>(
   driver: RuntimeDriver,
   setup: DualSetup,
   body: (session: RuntimeSession, thread: string) => Promise<A>,
-  options?: LoadOptions
+  options?: LoadOptions,
 ): Promise<A> => {
   const session = await driver.load(dualProject(setup), options)
   try {
@@ -69,7 +69,7 @@ export const usingDualPeer = async (
   driver: RuntimeDriver,
   setup: DualSetup,
   body: (session: RuntimeSession, thread: string, peer: RuntimeSession) => Promise<void>,
-  options: LoadOptions = {}
+  options: LoadOptions = {},
 ) => {
   const session = await driver.load(dualProject(setup), options)
   const peer = await session.peer()

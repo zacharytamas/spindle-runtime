@@ -51,7 +51,7 @@ const goodAgent = def("agent", "good", defineAgent({ name: "good", sideA: { prom
 const goodPrompt = def(
   "prompt",
   "good",
-  definePrompt({ name: "good", toolDescription: "Good", model: "good", prompt: "Hi." })
+  definePrompt({ name: "good", toolDescription: "Good", model: "good", prompt: "Hi." }),
 )
 const valid = [
   goodAgent,
@@ -61,7 +61,7 @@ const valid = [
   def(
     "tool",
     "good",
-    defineTool({ description: "Good", args: null, execute: async () => ({ status: "success", result: "ok" }) })
+    defineTool({ description: "Good", args: null, execute: async () => ({ status: "success", result: "ok" }) }),
   ),
 ]
 const malformed = [
@@ -81,13 +81,13 @@ describe("lookup", () => {
   it.effect.each(valid)("returns the registry's own $kind definition", (definition) =>
     Effect.gen(function* () {
       expect(yield* lookup(definition.kind, definition.name, undefined)).toBe(definition)
-    }).pipe(Effect.provide(shapes))
+    }).pipe(Effect.provide(shapes)),
   )
 
   it.effect.each(malformed)("finds no $kind for the malformed or unloaded $name", (definition) =>
     Effect.gen(function* () {
       expect(yield* lookup(definition.kind, definition.name, undefined)).toBeUndefined()
-    }).pipe(Effect.provide(shapes))
+    }).pipe(Effect.provide(shapes)),
   )
 
   it("treats only valid agents and prompts as tools", () => {
@@ -112,24 +112,24 @@ describe("lookup", () => {
       const unbrandedAgent = def(
         "agent",
         "with_unbranded",
-        defineAgent({ name: "with_unbranded", sideA: { handler: "plain" }, sideB: { human: true } })
+        defineAgent({ name: "with_unbranded", sideA: { handler: "plain" }, sideB: { human: true } }),
       )
       const plainHandler = def("handler", "plain", { execute: async () => {} })
       const badPromptAgent = def(
         "agent",
         "with_bad_prompt",
-        defineAgent({ name: "with_bad_prompt", sideA: { prompt: "bad_prompt" }, sideB: { human: true } })
+        defineAgent({ name: "with_bad_prompt", sideA: { prompt: "bad_prompt" }, sideB: { human: true } }),
       )
       const badPrompt = def("prompt", "bad_prompt", { name: "bad_prompt", prompt: "Hi." })
       const badModelAgent = def(
         "agent",
         "with_bad_model",
-        defineAgent({ name: "with_bad_model", sideA: { prompt: "uses_bad_model" }, sideB: { human: true } })
+        defineAgent({ name: "with_bad_model", sideA: { prompt: "uses_bad_model" }, sideB: { human: true } }),
       )
       const usesBadModel = def(
         "prompt",
         "uses_bad_model",
-        definePrompt({ name: "uses_bad_model", toolDescription: "Bad model", model: "bad_model", prompt: "Hi." })
+        definePrompt({ name: "uses_bad_model", toolDescription: "Bad model", model: "bad_model", prompt: "Hi." }),
       )
       const badModel = def("model", "bad_model", { name: "bad_model", model: "m1" })
 
@@ -149,28 +149,28 @@ describe("lookup", () => {
       yield* Effect.gen(function* () {
         expect((yield* Effect.flip(loadAgent("absent"))).message).toBe("No agent named absent is defined")
         expect((yield* Effect.flip(loadAgent("empty_backing"))).message).toBe(
-          "Agent empty_backing must define a backing for both sides"
+          "Agent empty_backing must define a backing for both sides",
         )
         expect((yield* Effect.flip(loadAgent("one_side"))).message).toBe(
-          "Agent one_side must define a backing for both sides"
+          "Agent one_side must define a backing for both sides",
         )
         expect((yield* Effect.flip(loadAgent("null_agent"))).message).toBe(
-          "Agent null_agent is not a valid agent definition"
+          "Agent null_agent is not a valid agent definition",
         )
 
         const loadedHandlerAgent = yield* loadAgent("with_unbranded")
         expect((yield* Effect.flip(prepareSideValue(loadedHandlerAgent, "a"))).message).toBe(
-          "Agent with_unbranded needs a handler defined with defineHandler() for plain"
+          "Agent with_unbranded needs a handler defined with defineHandler() for plain",
         )
 
         const loadedPromptAgent = yield* loadAgent("with_bad_prompt")
         expect((yield* Effect.flip(prepareSideValue(loadedPromptAgent, "a"))).message).toBe(
-          "Prompt bad_prompt is not a valid prompt definition"
+          "Prompt bad_prompt is not a valid prompt definition",
         )
 
         const loadedModelAgent = yield* loadAgent("with_bad_model")
         expect((yield* Effect.flip(prepareSideValue(loadedModelAgent, "a"))).message).toBe(
-          "Model bad_model is not a valid model definition"
+          "Model bad_model is not a valid model definition",
         )
 
         // lookupRaw retains loaded values regardless of shape so ThreadState.load* stays consistent with get*Names.
@@ -178,7 +178,7 @@ describe("lookup", () => {
         expect(yield* lookupRaw("prompt", "bad_prompt", undefined)).toBe(badPrompt)
         expect(yield* lookupRaw("model", "bad_model", undefined)).toBe(badModel)
       }).pipe(Effect.provide(layer))
-    })
+    }),
   )
 
   it.effect("assignedAgent and lookupAssignedRaw resolve packed internal definitions in their own namespace", () =>
@@ -195,14 +195,14 @@ describe("lookup", () => {
         "agent",
         "internal_agent",
         defineAgent({ name: "internal_agent", sideA: { prompt: "internal" }, sideB: { human: true } }),
-        pkg
+        pkg,
       )
       const badAgent = def("agent", "broken_agent", { name: "broken_agent" }, pkg)
       const hiddenPrompt = def(
         "prompt",
         "internal",
         definePrompt({ name: "internal", toolDescription: "Internal", model: "m", prompt: "Hi." }),
-        pkg
+        pkg,
       )
 
       yield* Effect.gen(function* () {
@@ -211,7 +211,7 @@ describe("lookup", () => {
         expect(yield* assignedAgent("pack-x/broken_agent")).toBeUndefined()
         expect(yield* lookupAssignedRaw("prompt", "pack-x/internal")).toBe(hiddenPrompt)
       }).pipe(Effect.provide(registryLayer([hiddenAgent, badAgent, hiddenPrompt], [pkg])))
-    })
+    }),
   )
 
   it.effect(
@@ -227,7 +227,7 @@ describe("lookup", () => {
             toolDescription: "Transfer to billing",
             sideA: { prompt: "worker" },
             sideB: { human: true },
-          })
+          }),
         )
         const collidingMalformedPrompt = def("prompt", "billing", { name: "billing" })
         const originatingPrompt = def("prompt", "router", {
@@ -238,11 +238,11 @@ describe("lookup", () => {
         yield* Effect.gen(function* () {
           const env = yield* handoffEntryEnv(
             { id: "t1", agentId: "billing", handoffEntry: { prompt: "router", tool: "billing" } },
-            "billing"
+            "billing",
           )
           expect(env).toStrictEqual({ QUEUE: "billing-public" })
         }).pipe(Effect.provide(registryLayer([targetAgent, collidingMalformedPrompt, originatingPrompt])))
-      })
+      }),
   )
 
   it.effect(
@@ -252,13 +252,13 @@ describe("lookup", () => {
         const validPrompt = def(
           "prompt",
           "valid_prompt",
-          definePrompt({ name: "valid_prompt", toolDescription: "Valid", model: "m", prompt: "Hi." })
+          definePrompt({ name: "valid_prompt", toolDescription: "Valid", model: "m", prompt: "Hi." }),
         )
         const validModel = def("model", "m", defineModel({ name: "m", model: "m1", provider: dummyProvider }))
         const validAgent = def(
           "agent",
           "valid_agent",
-          defineAgent({ name: "valid_agent", sideA: { prompt: "valid_prompt" }, sideB: { human: true } })
+          defineAgent({ name: "valid_agent", sideA: { prompt: "valid_prompt" }, sideB: { human: true } }),
         )
         const malformedStandalonePrompt = def("prompt", "broken_prompt", {
           name: "broken_prompt",
@@ -273,11 +273,13 @@ describe("lookup", () => {
 
         const learned = newSecrets()
         yield* learnRegistrySecrets(learned).pipe(
-          Effect.provide(registryLayer([validAgent, validPrompt, validModel, malformedStandalonePrompt, oneSidedAgent]))
+          Effect.provide(
+            registryLayer([validAgent, validPrompt, validModel, malformedStandalonePrompt, oneSidedAgent]),
+          ),
         )
         expect(learned.values.has("standalone-prompt-secret")).toBe(true)
         expect(learned.values.has("half-agent-secret")).toBe(true)
-      })
+      }),
   )
 
   it.effect("classify preserves secret declarations on malformed agents, prompts, and models", () =>
@@ -290,7 +292,7 @@ describe("lookup", () => {
           configSlots: {
             apiKey: { type: "secret", defaultEnv: "PROVIDER_SLOT_SECRET", required: false },
           },
-        }
+        },
       )
       const oneSidedAgent = def("agent", "half_agent", {
         name: "half_agent",
@@ -315,7 +317,7 @@ describe("lookup", () => {
 
       const layer = Layer.merge(
         registryLayer([oneSidedAgent, missingModelPrompt, missingIdModel, nestedMissingModel]),
-        inMemory
+        inMemory,
       )
 
       yield* Effect.gen(function* () {
@@ -334,6 +336,6 @@ describe("lookup", () => {
         expect(classified.secrets.values.has("agent-default-canary")).toBe(true)
         expect(classified.env).toStrictEqual({ AGENT_DEFAULT_SECRET: "agent-default-canary" })
       }).pipe(Effect.provide(layer))
-    })
+    }),
   )
 })

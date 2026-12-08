@@ -75,7 +75,7 @@ const provenanceOf = (authority: Authority): Provenance => {
 const withProvenance = (
   metadata: Record<string, unknown> | undefined,
   provenance: Provenance,
-  redact: (text: string) => string
+  redact: (text: string) => string,
 ) => {
   const kept = Object.entries(metadata ?? {}).filter(([key]) => !Object.hasOwn(provenance, key))
   return { ...redactMetadata(Object.fromEntries(kept), redact), ...provenance }
@@ -96,7 +96,7 @@ const targetWrite = (authority: Authority, control: ThreadControl, target: Threa
       parent: undefined,
       history: undefined,
       origin: originOf(authority),
-    })
+    }),
   )
 
 // Rule C38: the member resolves if and only if its own commit committed. An abort of a flow of the chain, or the end of
@@ -109,8 +109,8 @@ const crossedWrite = <E, R>(
   write: (
     crossed: Pick<CrossedWrite<never>, "onCommitted">,
     guard: TargetGuard,
-    precheck: ReturnType<RunStore["Service"]["precheck"]>
-  ) => Effect.Effect<Message, E, R>
+    precheck: ReturnType<RunStore["Service"]["precheck"]>,
+  ) => Effect.Effect<Message, E, R>,
 ) =>
   Effect.gen(function* () {
     const runs = yield* RunStore
@@ -126,7 +126,7 @@ const crossedWrite = <E, R>(
         },
       },
       guard,
-      precheck
+      precheck,
     )
     return yield* untilChainAbort(authority.chain, work, () => committed, guard, authority.deadline)
   })
@@ -143,7 +143,7 @@ interface Draft {
 // Rule C36: a draft is read once in the call into inert data.
 const takeDraft = (
   input: unknown,
-  secrets: ReadonlySet<string>
+  secrets: ReadonlySet<string>,
 ): Result.Result<Draft, InvalidArguments | ValueNotJson> => {
   if (!Predicate.isObject(input)) {
     return invalidInput("injectMessage takes a message object")
@@ -172,7 +172,7 @@ const takeDraft = (
 // Rule C36: a patch is read once in the call into inert data. Only content and metadata are updates.
 const takePatch = (
   updates: unknown,
-  secrets: ReadonlySet<string>
+  secrets: ReadonlySet<string>,
 ): Result.Result<MessageUpdates, InvalidArguments | ValueNotJson> => {
   if (!Predicate.isObject(updates)) {
     return invalidInput("updateMessage takes an updates object")
@@ -226,7 +226,7 @@ export const relayedInject = (authority: Authority, control: ThreadControl, inpu
         const target = yield* (yield* ThreadStore).getThread(authority.target.id)
         const write = yield* targetWrite(authority, control, target, guard)
         return (yield* injectMessage(write, draft, { ...crossed, atCommit })).message
-      })
+      }),
     )
   })
 }
@@ -252,7 +252,7 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
         }
         const write = yield* targetWrite(authority, control, yield* (yield* ThreadStore).getThread(threadId), guard)
         return yield* updateMessage(write, messageId, redactPatch(redactor(full))(given), { ...crossed, atCommit })
-      })
+      }),
     )
   })
 }
@@ -274,7 +274,7 @@ export interface DirectCrossing {
   // Fix round 1, S1: the flow that produced the result, which must still hold the run when the result is published.
   readonly returned: (
     result: ToolResult,
-    flowId: string
+    flowId: string,
   ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Registry | Stores>
   readonly refusal: () => Refusal | undefined
 }
@@ -317,7 +317,7 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
               refusal ??= new SecretInArguments()
             }
             return refusal === undefined
-          }
+          },
         ),
       // Rule C42: the publication is a wait of the runtime inside the span.
       returned: (result, flowId) =>
@@ -326,14 +326,14 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
           spanned(
             authority.deadline,
             RunStore.use((runs) =>
-              runs.returnResult(result, authority.target.id, authority.writer.threadId, origin, flowId)
-            )
-          )
+              runs.returnResult(result, authority.target.id, authority.writer.threadId, origin, flowId),
+            ),
+          ),
         ).pipe(
           Effect.catchTags({
             HandleExpired: refuseReturn(result),
             ThreadTerminated: refuseReturn(result),
-          })
+          }),
         ),
       refusal: () => refusal,
     },
@@ -349,7 +349,7 @@ const callProblem = (authority: Authority, name: string) =>
       authority.writer.tool,
       yield* assignedAgent(agentId),
       name,
-      yield* agentDeclares(agentId)
+      yield* agentDeclares(agentId),
     )
     return Result.isFailure(resolved) ? resolved.failure : undefined
   })
@@ -365,7 +365,7 @@ export type Runner = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => P
 const takeCall = (
   name: unknown,
   input: unknown,
-  secrets: ReadonlySet<string>
+  secrets: ReadonlySet<string>,
 ): Result.Result<{ name: string; args: Record<string, unknown> }, InvalidArguments | ValueNotJson> => {
   if (typeof name !== "string") {
     return invalidInput("invokeTool takes a string name")
@@ -421,7 +421,7 @@ export const relayedInvoke = (
   direct: (call: Call, name: string, args: Record<string, unknown>) => ReturnType<ThreadControl["direct"]>,
   name: unknown,
   input: unknown,
-  run: Runner
+  run: Runner,
 ): Promise<ToolResult> => {
   const taken = takeCall(name, input, authority.secrets)
   const release = pendingOn(authority.chain, crossedLabel(authority.target.id))

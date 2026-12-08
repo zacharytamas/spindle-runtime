@@ -306,7 +306,7 @@ export const S14b: Scenario = {
           ["c_prickly", "prickly", "error", "Reading the result of tool prickly threw: no result", null, {}],
           ["c_thrower", "thrower", "error", 'Tool thrower threw: {"reason":"quota","retry":false}', null, {}],
           ["c_fine", "fine", "success", "fine", null, {}],
-        ]
+        ],
       )
     })
     expect(history(provider.requests[1]).map(sideOf)).toEqual([
@@ -398,7 +398,7 @@ export const S14c: Scenario = {
           }
           expect(results[3]?.tool_status).toBe("error")
           expect(results[3]?.content).toContain("Spindle dropped the error data")
-        }
+        },
       )
     }
     expect(branches).toEqual([
@@ -468,8 +468,8 @@ export const S15: Scenario = {
         execute: async (state: ThreadState) =>
           ok(
             JSON.stringify(
-              await Promise.all(["structured", "refs"].map((variant) => state.invokeTool("shape", { variant })))
-            )
+              await Promise.all(["structured", "refs"].map((variant) => state.invokeTool("shape", { variant }))),
+            ),
           ),
       }),
     }
@@ -587,7 +587,7 @@ export const S16: Scenario = {
         expect(JSON.parse(results.c_limited?.content ?? "{}").error).toContain("uses")
         expect(JSON.parse(results.c_closed?.content ?? "{}")).toMatchObject({ status: "error" })
         expect(JSON.parse(results.c_open?.content ?? "{}")).toEqual({ status: "success", result: "hidden ran" })
-      }
+      },
     )
     expect(provider.requests[0]?.tools?.map((tool) => tool.function.name)).toEqual([
       "visible",

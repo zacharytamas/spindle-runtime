@@ -39,12 +39,12 @@ describe("Thread file store", () => {
       const sql = yield* SqlClient
       expect(
         yield* sql`SELECT name, wr, strict FROM pragma_table_list
-        WHERE name IN ('files', 'file_chunks') ORDER BY name`
+        WHERE name IN ('files', 'file_chunks') ORDER BY name`,
       ).toEqual([
         { name: "file_chunks", wr: 0, strict: 1 },
         { name: "files", wr: 1, strict: 1 },
       ])
-    }).pipe(Effect.provide(inMemory))
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("path rule 3: the store refuses moving or removing an empty root", () =>
@@ -56,7 +56,7 @@ describe("Thread file store", () => {
       expect(yield* Effect.result(files.moveFile(id, root, path, external))).toMatchObject(refused)
       expect(yield* Effect.result(files.rmdirFile(id, root, external))).toMatchObject(refused)
       expect(yield* files.statFile(id, root, external)).toMatchObject({ path: "/", isDirectory: true })
-    })
+    }),
   )
 
   it.effect("performance guard 4: move searches descendants by an indexed path range", () =>
@@ -80,7 +80,7 @@ describe("Thread file store", () => {
       const details = plan.map((row) => row.detail)
       expect(details).toContainEqual(expect.stringMatching(/path>\? AND path<\?/iu))
       expect(details).not.toContainEqual(expect.stringMatching(/SCAN files\b|\(thread_id=\?\)/iu))
-    })
+    }),
   )
 
   it.effect("rules 1, 4, 10: replace keeps creation microseconds, versions identical bytes and drops old chunks", () =>
@@ -113,7 +113,7 @@ describe("Thread file store", () => {
       expect(yield* sql`SELECT content_id FROM files WHERE thread_id = ${id} AND path = ${path}`).toEqual([
         { content_id: newId },
       ])
-    })
+    }),
   )
 })
 
@@ -128,7 +128,7 @@ describe("Thread file transactions", () => {
       const write = files.writeFile(id, parseFilePath("new/leaf"), new Uint8Array(MiB + 1), mime, undefined, external)
       expect(yield* Effect.flip(write)).toMatchObject({ _tag: "SqlError" })
       expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
-    })
+    }),
   )
 
   it.effect("rules 1, 2; write fence: expiry during chunk insertion rolls back bytes and parents", () =>
@@ -146,12 +146,12 @@ describe("Thread file transactions", () => {
       }
       const write = files.writeFile(id, parseFilePath("new/leaf"), new Uint8Array(MiB + 1), mime, undefined, origin)
       expect(
-        yield* Effect.flip(write.pipe(Effect.provideService(Statement.CurrentTransformer, expireOnChunk)))
+        yield* Effect.flip(write.pipe(Effect.provideService(Statement.CurrentTransformer, expireOnChunk))),
       ).toMatchObject({
         _tag: "HandleExpired",
       })
       expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
-    })
+    }),
   )
 
   for (const drop of ["replace", "unlink"] as const) {
@@ -184,7 +184,7 @@ describe("Thread file transactions", () => {
           expect(yield* files.readFile(second.id, path, external)).toStrictEqual(bytes.buffer)
           yield* files.unlinkFile(second.id, path, external)
           expect(yield* chunks()).toStrictEqual([])
-        })
+        }),
     )
   }
 })
@@ -204,7 +204,7 @@ const withWriterLock = (check: (id: string) => StoreTest) =>
         yield* writer`BEGIN IMMEDIATE`
         yield* Effect.gen(() => check(id)).pipe(Effect.ensuring(Effect.orDie(writer`ROLLBACK`)))
       }).pipe(Effect.provide(storeAt(filename)))
-    }).pipe(Effect.provide(storeAt(filename)))
+    }).pipe(Effect.provide(storeAt(filename))),
   )
 
 describe("Thread file lock boundaries", () => {
@@ -212,7 +212,7 @@ describe("Thread file lock boundaries", () => {
     withWriterLock(function* (id) {
       const files = yield* FileStore
       expect(yield* files.readFile(id, path, external)).toStrictEqual(Uint8Array.of(1, 2, 3).buffer)
-    })
+    }),
   )
 
   it.effect("storage rule 1 (256 MiB limit): an oversized write is refused before taking the write lock", () =>
@@ -223,6 +223,6 @@ describe("Thread file lock boundaries", () => {
       const write = files.writeFile(id, parseFilePath("new/large"), tooLarge, mime, undefined, external)
       expect(yield* Effect.flip(write)).toMatchObject({ message: expect.stringMatching(/256\s*MiB|268435456/iu) })
       expect(yield* counts(sql)).toEqual([{ entries: 1, chunks: 1 }])
-    })
+    }),
   )
 })

@@ -33,7 +33,7 @@ const withHandles = <A, E, R>(
     live: ThreadState
     expired: ThreadState
     root: ThreadState
-  }) => Effect.Effect<A, E, R>
+  }) => Effect.Effect<A, E, R>,
 ) => {
   const { handles, keep } = kept()
   return Effect.gen(function* () {
@@ -59,9 +59,9 @@ const withHandles = <A, E, R>(
             keep,
             ping: defineTool({ description: "Identify target", execute: async (s: ThreadState) => ok(s.threadId) }),
           },
-        }
-      ).layer
-    )
+        },
+      ).layer,
+    ),
   )
 }
 
@@ -97,14 +97,14 @@ for (const method of Object.keys(reads(""))) {
     withHandles(({ ref, live, expired }) =>
       Effect.gen(function* () {
         const [first] = yield* SqlClient.use(
-          (sql) => sql<{ id: string }>`SELECT id FROM messages WHERE thread_id=${ref}`
+          (sql) => sql<{ id: string }>`SELECT id FROM messages WHERE thread_id=${ref}`,
         )
         const read = reads(first?.id ?? "")[method]
         expect.assert(read)
         expect(yield* Effect.promise(() => attempt(() => read(live)))).toBe("done")
         expect(yield* Effect.promise(() => attempt(() => read(expired)))).toBe("HandleExpired")
-      })
-    )
+      }),
+    ),
   )
 }
 
@@ -121,8 +121,8 @@ it.effect("C14: the three code-running members check expiry before invalid argum
         content: "updated",
       })
       expect(yield* Effect.promise(() => live.invokeTool("ping", {}))).toMatchObject({ status: "success" })
-    })
-  )
+    }),
+  ),
 )
 
 const secret = "source-secret-3307"
@@ -142,7 +142,7 @@ it.effect(
         yield* Effect.promise(() => root.setEnv("SOURCE_TOKEN", secret, { type: "secret" }))
         const outcomes = yield* Effect.promise(async () => [
           await attempt(() =>
-            live.queueMessage({ role: "user", content: `down ${secret}`, metadata: { note: secret } })
+            live.queueMessage({ role: "user", content: `down ${secret}`, metadata: { note: secret } }),
           ),
           await attempt(() => expired.queueMessage({ role: "user", content: "late" })),
         ])
@@ -152,8 +152,8 @@ it.effect(
           { role: "user", metadata: { note: "[redacted]", forwarded_from: id } },
         ])
         expect(messages.filter((m) => m.content === "late" || JSON.stringify(m).includes(secret))).toStrictEqual([])
-      })
-    )
+      }),
+    ),
 )
 
 it.effect("rules C7, C9 and C15 a relayed queueTool refuses a secret of the source and is fenced on its chain", () =>
@@ -171,8 +171,8 @@ it.effect("rules C7, C9 and C15 a relayed queueTool refuses a secret of the sour
       expect(queued.map((m) => callsOf(m).map((call) => [call.function.name, call.function.arguments]))).toStrictEqual([
         [["keep", "{}"]],
       ])
-    })
-  )
+    }),
+  ),
 )
 
 it.effect("rules C7 and C17 a relayed setValue refuses a secret of the source and is fenced on its chain", () =>
@@ -187,10 +187,10 @@ it.effect("rules C7 and C17 a relayed setValue refuses a secret of the source an
       expect(outcomes).toStrictEqual(["SecretInValue", "HandleExpired", "done"])
       const own = yield* stateAtRest(ref)
       expect(
-        yield* Effect.promise(async () => [await own.getValue("result"), await own.getValue("late")])
+        yield* Effect.promise(async () => [await own.getValue("result"), await own.getValue("late")]),
       ).toStrictEqual([{ text: "plain" }, null])
-    })
-  )
+    }),
+  ),
 )
 
 it.effect("rules C7 and C16 a relayed terminate is fenced on its chain at commit", () =>
@@ -202,8 +202,8 @@ it.effect("rules C7 and C16 a relayed terminate is fenced on its chain at commit
       expect(yield* row()).toEqual([{ terminated_at: null }])
       yield* Effect.promise(() => live.terminate())
       expect(yield* row()).toEqual([{ terminated_at: live.terminated }])
-    })
-  )
+    }),
+  ),
 )
 
 it.effect("rule C18 a value read with env through a relayed handle joins the source's live set", () =>
@@ -217,8 +217,8 @@ it.effect("rule C18 a value read with env through a relayed handle joins the sou
       expect(value).toBe(secret)
       yield* Effect.promise(() => root.queueMessage({ role: "user", content: `echo ${value}` }))
       expect((yield* delivered(id)).map((m) => m.content)).toContain("echo [redacted]")
-    })
-  )
+    }),
+  ),
 )
 
 const deferredMethods = ["getUserValue", "setUserValue", "listUserValues", "runCode"] as const
@@ -261,7 +261,7 @@ async function exerciseSurface(handle: ThreadState, own: ThreadState) {
   for (const [method, read] of Object.entries(reads(m.id))) {
     await expect(
       attempt(() => read(handle)),
-      method
+      method,
     ).resolves.toBe("done")
   }
   await expect(handle.getValue("k")).resolves.toBe("on target")
@@ -299,7 +299,7 @@ it.effect("C1: parent and child lookups expose the full at-rest ThreadState surf
       const { messages } = yield* storedMessages(target.threadId)
       expect(messages).toContainEqual(expect.objectContaining({ content: "queued" }))
       expect(messages).toContainEqual(
-        expect.objectContaining({ role: "tool", name: "identify", content: target.threadId })
+        expect.objectContaining({ role: "tool", name: "identify", content: target.threadId }),
       )
       expect(messages).toContainEqual(expect.objectContaining({ content: "notes reply" }))
       yield* Effect.promise(() => handle.terminate())
@@ -317,8 +317,8 @@ it.effect("C1: parent and child lookups expose the full at-rest ThreadState surf
             notes: { responses: [{ text: "notes reply" }, { text: "notes reply" }] },
           },
         },
-        { tools: { identify }, side: { stopOnResponse: true } }
-      ).layer
-    )
+        { tools: { identify }, side: { stopOnResponse: true } },
+      ).layer,
+    ),
   )
 })

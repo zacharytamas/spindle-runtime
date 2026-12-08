@@ -51,7 +51,7 @@ it.effect(
           })
         }
         return RunStore.of({ ...store, settle })
-      })
+      }),
     )
     const declared = defineTool({
       description: "Tool with a declared name",
@@ -86,7 +86,7 @@ it.effect(
       expect(observed).toContain(declaration)
       expect(activeClassified).toBe(true)
     }).pipe(Effect.provide(env.layer))
-  }
+  },
 )
 
 for (const refuse of [true, false]) {
@@ -131,6 +131,6 @@ for (const refuse of [true, false]) {
         leave.release()
         yield* Fiber.join(run)
       }).pipe(Effect.provide(env.layer))
-    }
+    },
   )
 }

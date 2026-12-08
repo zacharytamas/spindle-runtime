@@ -49,7 +49,7 @@ const learnEntries = Effect.fnUntraced(function* (
   secrets: Secrets,
   scope: Scope,
   into: Contribution[],
-  prepared: Prepared
+  prepared: Prepared,
 ) {
   for (const { tool, entry } of turn.tools.values()) {
     if (!entry?.env) {
@@ -79,7 +79,7 @@ const learnUnowned = Effect.fnUntraced(function* (
   caller: Caller,
   prompts: ReadonlySet<Loaded<DeclaredPrompt>>,
   into: Contribution[],
-  prepared: Prepared
+  prepared: Prepared,
 ) {
   const values = group(into, null)
   // A prompt that throws while it is read contributes what was read before, as the validator reports it.
@@ -116,7 +116,7 @@ const learnToolVariables = Effect.fnUntraced(function* (into: Contribution[]) {
             names.add(variable.name)
           }
         }
-      })
+      }),
     )
   }
   for (const name of names) {
@@ -131,7 +131,7 @@ const learnToolVariables = Effect.fnUntraced(function* (into: Contribution[]) {
 const learnAgent = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent, "agent">,
   into: Contribution[],
-  prepared: Prepared
+  prepared: Prepared,
 ) {
   const local = newSecrets(group(into, [agent.qualifiedName]))
   const sides = isAgentTool(agent)

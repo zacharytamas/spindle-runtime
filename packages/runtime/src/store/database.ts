@@ -75,7 +75,7 @@ export const marked = (sql: SqlClient): SqlClient => {
         sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),
         Effect.sync(() => {
           opened.open = false
-        })
+        }),
       )
     })
   return new Proxy(sql, {
@@ -98,7 +98,7 @@ export const authorize = (
   threadId: string,
   row: { flow_id: string | null; terminated_at: number | null },
   origin: WriteOrigin,
-  operation?: "insert"
+  operation?: "insert",
 ) => {
   const flowId = originFlow(origin)
   if (flowId !== null && row.flow_id !== flowId) {
@@ -142,8 +142,8 @@ export const identitiesAt = (sql: SqlClient, threadIds: readonly string[]) =>
             agentId: text(row.agent_id),
             handoffEntry: row.handoff_entry === null ? null : JSON.parse(row.handoff_entry),
           },
-        ])
-      )
+        ]),
+      ),
   )
 
 // Design note rule C36: the full set of a write through a relayed handle, read in the caller's transaction. Undefined for
@@ -156,7 +156,7 @@ export const fullSetOf = (sql: SqlClient, origin: WriteOrigin) =>
 export const refuseHeld = <E>(sql: SqlClient, origin: WriteOrigin, data: Effect.Effect<readonly unknown[], E>) =>
   origin.kind === "handle" && origin.fullSet
     ? Effect.flatMap(Effect.zip(origin.fullSet(sql), data), ([full, items]) =>
-        holdsSecret(full, items) ? Effect.fail(new SecretInValue()) : Effect.void
+        holdsSecret(full, items) ? Effect.fail(new SecretInValue()) : Effect.void,
       )
     : Effect.void
 
@@ -206,7 +206,7 @@ export const database = (sql: SqlClient) => {
     threadId: string,
     row: { flow_id: string | null; terminated_at: number | null },
     origin: WriteOrigin,
-    operation?: "insert"
+    operation?: "insert",
   ) =>
     Effect.gen(function* () {
       const refusal = authorize(threadId, row, origin, operation)

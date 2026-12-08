@@ -49,7 +49,7 @@ const defaultRunsAtStartup = (owners: number) => {
     "makeLayer",
     setup,
     ConfigProvider.fromEnvRecord({}),
-    Effect.sync(() => runs)
+    Effect.sync(() => runs),
   )
 }
 
@@ -59,6 +59,6 @@ describe("registry contributions", () => {
       const runs = yield* Effect.forEach([1, 2, 3], defaultRunsAtStartup, { concurrency: 1 })
       expect(runs[0]).toBeGreaterThan(0)
       expect(runs).toStrictEqual([runs[0], runs[0], runs[0]])
-    })
+    }),
   )
 })

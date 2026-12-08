@@ -46,10 +46,10 @@ const result = await Effect.runPromise(
     Effect.provide(
       Layer.mergeAll(
         Registry.layer(project),
-        Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: ":memory:" })))
-      ).pipe(Layer.provide(PlatformLive))
-    )
-  )
+        Layer.provideMerge(supervisorLayer(), Layer.provide(layer, SqliteLive({ filename: ":memory:" }))),
+      ).pipe(Layer.provide(PlatformLive)),
+    ),
+  ),
 )
 if (typeof result !== "string") {
   throw new Error("oversized_write returned no result")
